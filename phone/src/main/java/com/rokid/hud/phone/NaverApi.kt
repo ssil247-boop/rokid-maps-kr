@@ -28,20 +28,31 @@ internal object NaverApi {
     fun getJson(pathAndQuery: String, clientId: String, clientSecret: String): String =
         request(pathAndQuery, clientId, clientSecret, "application/json")
 
-    /** GET raw bytes (used for the Static Map raster). */
-    fun getBytes(pathAndQuery: String, clientId: String, clientSecret: String): ByteArray? =
-        request(pathAndQuery, clientId, clientSecret, "image/png").toByteArray()
+    /** GET raw bytes (used for the Static Map raster). Binary safe. */
+    fun getBytes(pathAndQuery: String, clientId: String, clientSecret: String): ByteArray? {
+        val conn = open(pathAndQuery, clientId, clientSecret, "image/png")
+        return try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val err = conn.errorStream?.bufferedReader()?.readText()?.take(200) ?: ""
+                throw NaverApiException(describeError(code, err), code)
+            }
+            conn.inputStream.readBytes()
+        } finally {
+            conn.disconnect()
+        }
+    }
 
-    private fun request(
+    private fun open(
         pathAndQuery: String,
         clientId: String,
         clientSecret: String,
         accept: String
-    ): String {
+    ): HttpURLConnection {
         if (clientId.isBlank() || clientSecret.isBlank()) {
             throw NaverApiException("네이버 지도 Client ID/Secret이 없습니다. '경로 API 설정'에서 입력해 주세요.", 0)
         }
-        val conn = (URL(BASE + pathAndQuery).openConnection() as HttpURLConnection).apply {
+        return (URL(BASE + pathAndQuery).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             setRequestProperty("x-ncp-apigw-api-key-id", clientId.trim())
             setRequestProperty("x-ncp-apigw-api-key", clientSecret.trim())
@@ -50,6 +61,15 @@ internal object NaverApi {
             connectTimeout = 8000
             readTimeout = 12000
         }
+    }
+
+    private fun request(
+        pathAndQuery: String,
+        clientId: String,
+        clientSecret: String,
+        accept: String
+    ): String {
+        val conn = open(pathAndQuery, clientId, clientSecret, accept)
         return try {
             val code = conn.responseCode
             if (code !in 200..299) {
@@ -65,8 +85,11 @@ internal object NaverApi {
     private fun describeError(code: Int, body: String): String {
         val detail = try {
             val j = JSONObject(body)
+            val nested = j.optJSONObject("error")?.optString("message", "") ?: ""
             j.optString("message").ifBlank {
-                j.optString("errorMessage").ifBlank { j.optString("error", body) }
+                j.optString("errorMessage").ifBlank {
+                    nested.ifBlank { body }
+                }
             }
         } catch (_: Exception) { body }
         val hint = when (code) {

@@ -287,7 +287,8 @@ class HudStreamingService : Service() {
             alightStop = step.alightStop,
             stopCount = step.stopCount,
             departTime = step.departTime,
-            arriveTime = step.arriveTime
+            arriveTime = step.arriveTime,
+            realtime = step.realtime
         )))
     }
 
@@ -299,7 +300,8 @@ class HudStreamingService : Service() {
                 it.instruction, it.maneuver, it.distance,
                 transitType = it.transitType, transitLine = it.transitLine,
                 boardStop = it.boardStop, alightStop = it.alightStop,
-                stopCount = it.stopCount, departTime = it.departTime, arriveTime = it.arriveTime
+                stopCount = it.stopCount, departTime = it.departTime, arriveTime = it.arriveTime,
+                realtime = it.realtime
             )
         }
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(stepInfos, nav.currentStepIndex)))
