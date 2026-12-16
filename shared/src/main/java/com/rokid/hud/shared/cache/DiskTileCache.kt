@@ -14,6 +14,8 @@ class DiskTileCache(
     companion object {
         private const val TAG = "DiskTileCache"
         private const val CACHE_DIR_NAME = "map_tiles"
+        /** 지도 타일 캐시 유효기간 — 7일이 지나면 자동 만료되어 새 지도 데이터를 다시 받는다. */
+        const val TILE_TTL_MS = 7L * 24 * 60 * 60 * 1000
     }
 
     private val cacheDir = File(context.cacheDir, dirName)
@@ -27,8 +29,12 @@ class DiskTileCache(
         val file = tileFile(z, x, y)
         if (!file.exists()) return null
         return try {
-            // Touch lastModified for LRU
-            file.setLastModified(System.currentTimeMillis())
+            // lastModified 는 "내려받은 시각" — 7일 TTL 이 지난 타일은 지우고 새로 받아오게 한다.
+            // (읽을 때마다 갱신하지 않으므로 조회해도 TTL 이 연장되지 않는다)
+            if (System.currentTimeMillis() - file.lastModified() > TILE_TTL_MS) {
+                file.delete()
+                return null
+            }
             file.readBytes()
         } catch (e: Exception) {
             Log.w(TAG, "Read tile $z/$x/$y failed: ${e.message}")
@@ -80,11 +86,18 @@ class DiskTileCache(
 
     private fun evictIfNeeded() {
         try {
+            val now = System.currentTimeMillis()
             val files = cacheDir.walkTopDown().filter { it.isFile }.toMutableList()
+            // 1) 7일 TTL 이 지난 타일은 크기와 무관하게 먼저 지운다 (지도 데이터 현행화).
+            files.removeAll { f ->
+                val expired = now - f.lastModified() > TILE_TTL_MS
+                if (expired) f.delete()
+                expired
+            }
             var totalSize = files.sumOf { it.length() }
             if (totalSize <= maxSizeBytes) return
 
-            // Sort by lastModified ascending (oldest first)
+            // 2) 오래전에 받은 타일부터 지워 크기 한도에 맞춘다.
             files.sortBy { it.lastModified() }
             for (file in files) {
                 if (totalSize <= maxSizeBytes) break

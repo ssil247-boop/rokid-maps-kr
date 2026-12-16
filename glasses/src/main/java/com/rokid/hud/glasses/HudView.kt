@@ -19,6 +19,19 @@ class HudView @JvmOverloads constructor(
         private const val MAP_ZOOM = 16
         private const val GPS_BAD = "GPS:수신불량"
         private const val GPS_OK = "GPS:양호"
+        /** 상태줄 기본선 y — 안경 디스플레이 상단과 겹치지 않도록 내린 위치(14 → 32). */
+        private const val STATUS_BAR_Y = 32f
+        /** 상태줄을 내린 만큼(18) 그 아래 내용(지도·지시·요약)도 같은 양만큼 내린다. */
+        private const val STATUS_BAR_SHIFT = STATUS_BAR_Y - 14f
+        /** 상태줄 글자 아래쪽 끝(≈35)보다 내려 잡은 내용 시작 y — 상태줄과 지도·지시가 겹치지 않는다. */
+        private const val CONTENT_TOP = STATUS_BAR_Y + 4f
+        /** 과속 배지 상단 y — 상태줄 아래에 오도록 내림. */
+        private const val OVERSPEED_BADGE_TOP = 46f
+        private const val OVERSPEED_BADGE_HEIGHT = 30f
+        /** 과속 배지 아래쪽 끝 — 배지가 뜨면 글자 내용은 이 아래에서 시작해 겹치지 않는다. */
+        private const val OVERSPEED_BADGE_BOTTOM = OVERSPEED_BADGE_TOP + OVERSPEED_BADGE_HEIGHT
+        /** 전방 과속 단속 카메라 알림 거리 범위(m) — 폰과 동일. */
+        private const val CAMERA_ALERT_RANGE_M = 500
     }
 
     // Monochrome green palette — these glasses only display green
@@ -318,9 +331,13 @@ class HudView @JvmOverloads constructor(
     private fun drawFullScreenLayout(canvas: Canvas, w: Float, h: Float) {
         val mapH = h * 0.72f
         val pad = 8f
-        drawLiveMap(canvas, pad, pad, w - 2 * pad, mapH - 2 * pad)
-        canvas.drawRect(pad, pad, w - pad, mapH - pad, mapBorderPaint)
-        drawCompass(canvas, w - 50f, 50f, 36f)
+        // 상태줄(STATE_BAR_Y)과 겹치지 않도록 지도 상단을 그만큼 내린다.
+        val mapTop = maxOf(pad + STATUS_BAR_SHIFT, CONTENT_TOP)
+        drawLiveMap(canvas, pad, mapTop, w - 2 * pad, mapH - pad - mapTop)
+        canvas.drawRect(pad, mapTop, w - pad, mapH - pad, mapBorderPaint)
+        // 과속 배지가 뜰 때는 나침반도 배지 아래로 내려 겹치지 않게 한다.
+        val compassCy = maxOf(50f + STATUS_BAR_SHIFT + 4f, if (isOverspeed()) OVERSPEED_BADGE_BOTTOM + 36f + 2f else 0f)
+        drawCompass(canvas, w - 50f, compassCy, 36f)
 
         val textTop = mapH + 4f
         val dirH = drawDirections(canvas, pad, textTop, w - 2 * pad)
@@ -387,6 +404,7 @@ class HudView @JvmOverloads constructor(
                 val extra = listOfNotNull(
                     state.landmark.takeIf { it.isNotBlank() }?.let { "$it 앞" },
                     state.transitStopInfo.takeIf { it.isNotBlank() },
+                    if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) "카메라 ${state.cameraDistM}m" else null,
                     laneText(state.lanes, state.maneuver).takeIf { it.isNotBlank() }
                 ).joinToString(" · ")
                 if (extra.isNotBlank()) {
@@ -413,8 +431,10 @@ class HudView @JvmOverloads constructor(
         drawCompass(canvas, mapLeft + mapW - 30f, mapTop - 36f, 28f)
 
         val textW = w - mapW - 20f
-        val dirH = drawDirections(canvas, pad, pad, textW)
-        drawInfoArea(canvas, pad, pad + dirH, textW, h - dirH - 2 * pad)
+        // 과속 배지가 뜨면 그 아래에서 지시 글자를 시작해 배지와 겹치지 않는다.
+        val textTop = maxOf(pad + STATUS_BAR_SHIFT, CONTENT_TOP, if (isOverspeed()) OVERSPEED_BADGE_BOTTOM + 2f else 0f)
+        val dirH = drawDirections(canvas, pad, textTop, textW)
+        drawInfoArea(canvas, pad, textTop + dirH, textW, h - dirH - textTop - pad)
     }
 
     // ── Summary layout: key points of the whole route ────────────────────
@@ -444,7 +464,10 @@ class HudView @JvmOverloads constructor(
         val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 14f
         }
-        var y = 38f
+        var y = 38f + STATUS_BAR_SHIFT
+        // 과속 배지가 뜨면 제목이 배지 아래에 오도록 내린다.
+        if (isOverspeed()) y = OVERSPEED_BADGE_BOTTOM + 20f + 2f
+        y = maxOf(y, CONTENT_TOP + 20f)
         canvas.drawText("주요 지점 요약", pad, y, headerPaint)
         y += 18f
         val summary = "${summaryModeKo(state.summaryMode)} · ${formatDistance(state.summaryTotalDistance)} · 약 ${formatDurationKo(state.summaryTotalDuration)}"
@@ -538,7 +561,7 @@ class HudView @JvmOverloads constructor(
         val bw = tw + 26f
         val bh = 30f
         val left = (w - bw) / 2f
-        val top = 20f
+        val top = OVERSPEED_BADGE_TOP
         val blinkOn = (System.currentTimeMillis() / 450L) % 2L == 0L
         if (blinkOn) {
             canvas.drawRect(left, top, left + bw, top + bh, overspeedBgPaint)
@@ -738,6 +761,15 @@ class HudView @JvmOverloads constructor(
             canvas.drawText(truncateText(stopLine, stopPaint, maxWidth), left, y, stopPaint)
             y += 16f
         }
+        // 전방 과속 단속 카메라 한 줄 (예: "! 320m 전방 과속카메라 · 제한 50km/h")
+        if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) {
+            val camText = cameraAlertText()
+            val camPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 14f
+            }
+            canvas.drawText(truncateText(camText, camPaint, maxWidth), left, y, camPaint)
+            y += 16f
+        }
         if (hasLandmark) {
             // 회전 지점 대표 상점/건물 — 작은 원 표시 + 이름
             val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hudBrightGreen; style = Paint.Style.FILL }
@@ -806,10 +838,18 @@ class HudView @JvmOverloads constructor(
 
     private fun isWalking(): Boolean = state.travelMode.equals("walking", true)
 
+    /** 안경 HUD용 과속 단속 카메라 한 줄 (모노크롬 안경이라 이모지 대신 '!' 사용). */
+    private fun cameraAlertText(): String {
+        if (state.cameraDistM !in 1..CAMERA_ALERT_RANGE_M) return ""
+        val lim = if (state.cameraLimitKmh > 0) " · 제한 ${state.cameraLimitKmh}km/h" else ""
+        return "! ${state.cameraDistM}m 전방 과속카메라$lim"
+    }
+
     /** 대중교통 안내 아래에 표시할 출발·도착 시각 + 실시간 도착 정보 한 줄. */
     private fun transitStatusLine(includeStopInfo: Boolean = false, extra: String = ""): String {
         val parts = mutableListOf<String>()
         if (includeStopInfo && state.transitStopInfo.isNotBlank()) parts.add(state.transitStopInfo)
+        if (includeStopInfo && state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) parts.add("카메라 ${state.cameraDistM}m")
         if (state.departTime.isNotBlank() || state.arriveTime.isNotBlank()) {
             parts.add("${state.departTime} → ${state.arriveTime}".trim(' ', '→'))
         }
@@ -887,7 +927,7 @@ class HudView @JvmOverloads constructor(
             "good" -> GPS_OK
             else -> when {
                 state.latitude == 0.0 && state.longitude == 0.0 -> GPS_BAD
-                state.accuracy > 80f -> GPS_BAD
+                state.accuracy > 200f -> GPS_BAD
                 else -> GPS_OK
             }
         }
@@ -897,7 +937,7 @@ class HudView @JvmOverloads constructor(
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.MONOSPACE; textSize = 11f; textAlign = Paint.Align.LEFT
         }
-        val y = 14f
+        val y = STATUS_BAR_Y
         var x = 8f
 
         p.color = if (state.btConnected) hudGreen else hudDimGreen
@@ -969,7 +1009,7 @@ class HudView @JvmOverloads constructor(
             MapLayoutMode.MINI_SPLIT -> "[ 스플릿 ]"
         }
         val p = Paint(smallTextPaint).apply { textSize = 11f; textAlign = Paint.Align.RIGHT }
-        canvas.drawText(label, w - 8f, 14f, p)
+        canvas.drawText(label, w - 8f, STATUS_BAR_Y, p)
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────

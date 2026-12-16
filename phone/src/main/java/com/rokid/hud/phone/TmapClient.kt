@@ -19,6 +19,33 @@ object TmapClient {
 
     private const val USER_AGENT = "RokidHudMaps-KR/2.0"
 
+    /** TMAP Road API '가까운 도로 찾기' 결과 — 가장 가까운 도로 링크의 제한속도(km/h)와 도로명. */
+    data class RoadSpeedInfo(val speedKmh: Int, val roadName: String)
+
+    /**
+     * TMAP Road API '가까운 도로 찾기' — 현재 좌표에서 가장 가까운 TMAP 도로 링크의 제한속도를 돌려준다.
+     * GET https://apis.openapi.sk.com/tmap/road/nearToRoad?version=1&lat=..&lon=..&radius=100
+     * 응답 `resultData.header.speed`(제한속도 km/h), `resultData.header.roadName`.
+     * (TMAP 경로안내 응답 자체에는 제한속도·단속카메라 필드가 없어, 제한속도는 이 도로 API로 보강한다.
+     *  TMAP Open API에는 단속카메라 조회 API가 없다.)
+     */
+    fun getNearbyRoadSpeed(lat: Double, lng: Double, appKey: String): RoadSpeedInfo? {
+        val key = appKey.trim()
+        if (key.isBlank()) return null
+        val url = "https://apis.openapi.sk.com/tmap/road/nearToRoad?version=1" +
+            "&lat=$lat&lon=$lng&radius=100&opt=0"
+        return try {
+            val header = JSONObject(getJson(url, key))
+                .optJSONObject("resultData")?.optJSONObject("header") ?: return null
+            val speed = header.optInt("speed", -1)
+            if (speed <= 0) null
+            else RoadSpeedInfo(speed, header.optString("roadName", "").trim())
+        } catch (e: Exception) {
+            android.util.Log.w("TmapClient", "nearToRoad 제한속도 조회 실패: ${e.message}")
+            null
+        }
+    }
+
     fun getRoute(
         fromLat: Double,
         fromLng: Double,

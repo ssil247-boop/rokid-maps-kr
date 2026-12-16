@@ -79,6 +79,10 @@ data class HudState(
     val summaryChain: String = "",
     /** GPS 수신 품질 — good | poor | none (빈 값이면 좌표·정확도로 판단) */
     val gpsQuality: String = "",
+    /** 전방 과속 단속 카메라까지 거리(m) — 500m 안에 없으면 -1 */
+    val cameraDistM: Int = -1,
+    /** 전방 카메라/도로의 제한속도(km/h) — 모르면 -1 */
+    val cameraLimitKmh: Int = -1,
     /** 마지막으로 위치 상태를 받은 시각 — 오래되면 GPS 수신불량으로 본다. */
     val lastStateAtMs: Long = 0L,
     /** When set, shown prominently (e.g. "Rokid Maps is closing") before app exits. */

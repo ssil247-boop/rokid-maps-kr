@@ -14,7 +14,11 @@ data class StateMessage(
     /** 현재 안내 모드 — 대중교통 경로의 도보 구간에서는 "walking" (빈 문자열이면 안경의 이전 값 유지) */
     val travelMode: String = "",
     /** GPS 수신 품질 — good | poor(실내·음영) | none(위치 없음). 안경 상태줄 "GPS:수신불량" 표시용 */
-    val gpsQuality: String = ""
+    val gpsQuality: String = "",
+    /** 전방 과속 단속 카메라까지 거리(m) — 500m 안에 없으면 -1 */
+    val cameraDistM: Int = -1,
+    /** 전방 카메라/도로의 제한속도(km/h) — 모르면 -1 */
+    val cameraLimitKmh: Int = -1
 )
 
 data class Waypoint(

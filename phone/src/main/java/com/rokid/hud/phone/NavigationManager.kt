@@ -34,6 +34,9 @@ interface NavigationCallback {
 
     /** 음성 "경로 취소" 등으로 내비게이션이 중단됐을 때 — 폰 화면의 안내 상태를 초기화한다. */
     fun onNavigationStopped() {}
+
+    /** 전방 500m 안 과속 단속 카메라에 처음 접근할 때 1회 — TTS 안내용 */
+    fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int) {}
 }
 
 class NavigationManager(
@@ -73,6 +76,12 @@ class NavigationManager(
         private const val WALK_PREPEND_MIN_DISTANCE_M = 30.0
         /** 경로선(웨이포인트) 최대 개수 */
         private const val MAX_ROUTE_WAYPOINTS = 500
+
+        // ── 대중교통 시간 기반 진행 추정 (GPS 음영 구간) ─────────────────────
+        /** 하차 예정 시각 이만큼(초) 전부터는 하차역 도착 임박으로 본다. */
+        private const val TRANSIT_ARRIVE_LEAD_SEC = 20.0
+        /** 정류장 도착으로 보는 체류 창의 최대 길이(초) — 구간 소요의 40%와 이 값 중 작은 쪽. */
+        private const val TRANSIT_STOP_DWELL_MAX_SEC = 20.0
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -102,6 +111,10 @@ class NavigationManager(
     /** 이미 안내한 정류장 순번 (정류장당 1회만 음성 안내). */
     private var transitAnnounced = HashSet<Int>()
     private var lastTransitInfo = ""
+    /** 승차 구간에 들어온 벽시계 시각 — GPS 음영 구간 시간 기반 진행 추정의 시작점. */
+    private var rideStartWallMs = 0L
+    /** 지금 대중교통 승차 구간을 시간 기반(경과 시간/구간 소요)으로 추정해 안내 중인지. */
+    private var timeBasedTransit = false
 
     // ── 대중교통 도보 구간(자동 도보 내비) 상태 ───────────────────────────
     /** 대중교통 경로 안의 도보 구간에서 도보 내비 스타일(1m·8방향·랜드마크·도보 TTS)로 안내 중인지 */
@@ -179,7 +192,7 @@ class NavigationManager(
         turnPointRequested.clear()
     }
 
-    fun onLocationUpdate(lat: Double, lng: Double, accuracy: Float = 0f, speed: Float = -1f) {
+    fun onLocationUpdate(lat: Double, lng: Double, accuracy: Float = 0f, speed: Float = -1f, gpsGood: Boolean = true) {
         lastLat = lat
         lastLng = lng
         lastAccuracy = accuracy
@@ -196,11 +209,17 @@ class NavigationManager(
         }
 
         if (currentStepIndex < steps.size - 1) {
-            val next = steps[currentStepIndex + 1]
-            val distToNext = haversineM(lat, lng, next.locationLat, next.locationLng)
-            if (distToNext < stepAdvanceRadius(currentStep)) {
-                advanceStep()
-                return
+            val cur = steps.getOrNull(currentStepIndex)
+            // 대중교통 승차 구간은 GPS 품질이 GOOD일 때만 다음 스텝(하차) 도달로 넘긴다.
+            // 수신불량 fix로 하차역을 지나쳤다고 오판하지 않도록.
+            val rideWithPoorGps = travelMode == TravelMode.TRANSIT && cur != null && isRideStep(cur) && !gpsGood
+            if (!rideWithPoorGps) {
+                val next = steps[currentStepIndex + 1]
+                val distToNext = haversineM(lat, lng, next.locationLat, next.locationLng)
+                if (distToNext < stepAdvanceRadius(cur)) {
+                    advanceStep()
+                    return
+                }
             }
         }
 
@@ -209,8 +228,13 @@ class NavigationManager(
             val step = steps.getOrNull(currentStepIndex)
             if (walkingSubNav || isWalkStep(step)) {
                 updateWalkLegProgress(lat, lng)
-            } else {
-                updateTransitProgress(lat, lng)
+            } else if (step != null && isRideStep(step)) {
+                if (gpsGood) {
+                    // GPS 회복: 시간 추정 상태만 끄고(커서·안내 이력은 유지) GPS 기반 정류장 추적을 그대로 이어 간다.
+                    timeBasedTransit = false
+                    updateTransitProgress(lat, lng)
+                }
+                // GPS 수신불량 구간에서는 updateTimeBasedTransit() 틱이 시간 기반으로 추정한다.
             }
             return
         }
@@ -246,6 +270,8 @@ class NavigationManager(
         val now = steps.getOrNull(currentStepIndex) ?: return
         val enteringWalkLeg = isWalkStep(now) && !isWalkStep(prev)
         resetTransitTracking(clearInfo = !isWalkStep(now))
+        // 대중교통 승차 구간에 들어온 시각 기록 — GPS 음영 구간 시간 기반 진행 추정의 기준.
+        if (isRideStep(now)) rideStartWallMs = System.currentTimeMillis()
         refreshGuidanceMode()
         Log.i(TAG, "Advanced to step $currentStepIndex: ${now.instruction}")
         val step = withTurnInfo(currentStepIndex)
@@ -321,6 +347,10 @@ class NavigationManager(
                 mainHandler.post {
                     if (gen != routeGen) return@post
                     refreshGuidanceMode()
+                    // 첫 스텝부터 승차 구간이면 승차 시작 시각을 지금으로 잡는다.
+                    if (steps.isNotEmpty() && isRideStep(steps[0])) {
+                        rideStartWallMs = System.currentTimeMillis()
+                    }
                     // 대중교통 경로가 첫 승차 정류장/역으로 가는 도보로 시작하면 즉시 도보 안내 모드로 들어간다.
                     val startedWithWalk = beginInitialWalkGuidance()
                     callback.onRouteCalculated(result)
@@ -417,6 +447,204 @@ class NavigationManager(
         return haversineM(lat, lng, step.locationLat, step.locationLng)
     }
 
+    /**
+     * 안경 상태 메시지·폰 화면에 넣을 다음 안내 지점까지 거리.
+     * 대중교통 승차 구간을 시간 기반으로 추정 중이면 남은 승차 거리 추정값을 돌려준다.
+     */
+    fun getDisplayDistanceToNextStep(lat: Double, lng: Double): Double {
+        if (timeBasedTransit) timeBasedRemainingDistanceM()?.let { return it }
+        return getDistanceToNextStep(lat, lng)
+    }
+
+    /** 시간 기반 대중교통 추정 중일 때 남은 승차 거리(m) 추정값. 추정 중이 아니면 null. */
+    fun timeBasedRemainingDistanceM(): Double? {
+        if (!timeBasedTransit || !isNavigating) return null
+        val step = steps.getOrNull(currentStepIndex) ?: return null
+        if (!isRideStep(step)) return null
+        val durationSec = effectiveTransitDurationSec(step)
+        val elapsedSec = ((System.currentTimeMillis() - rideStartWallMs).coerceAtLeast(0L)) / 1000.0
+        val fraction = (elapsedSec / durationSec).coerceIn(0.0, 1.0)
+        val stops = step.transitStops
+        if (stops.size >= 2) {
+            val segCount = stops.size - 1
+            val pos = fraction * segCount
+            val i = pos.toInt().coerceIn(0, segCount - 1)
+            val within = pos - i
+            var remaining = haversineM(stops[i].lat, stops[i].lon, stops[i + 1].lat, stops[i + 1].lon) * (1.0 - within)
+            for (k in i + 1 until segCount) {
+                remaining += haversineM(stops[k].lat, stops[k].lon, stops[k + 1].lat, stops[k + 1].lon)
+            }
+            return remaining.coerceAtLeast(0.0)
+        }
+        return (step.distance * (1.0 - fraction)).coerceAtLeast(0.0)
+    }
+
+    // ── 대중교통 시간 기반 진행 추정 (GPS 음영 구간) ────────────────────────
+
+    /**
+     * 대중교통 승차 구간에서 GPS 품질이 NONE/POOR일 때 경과 시간(elapsed / step.duration)으로
+     * 경유 정류장·역 진행과 하차 임박을 추정해 HUD·TTS를 갱신한다.
+     * HudStreamingService의 1초 ticker와 5초 상태 재전송에서 호출된다.
+     * @return 표시 정보가 바뀌었으면 true (호출한 쪽에서 상태를 바로 브로드캐스트)
+     */
+    fun updateTimeBasedTransit(gpsGood: Boolean, nowWallMs: Long = System.currentTimeMillis()): Boolean {
+        if (!isNavigating || travelMode != TravelMode.TRANSIT) {
+            timeBasedTransit = false
+            return false
+        }
+        val rideIdx = currentStepIndex
+        val step = steps.getOrNull(rideIdx)
+        if (step == null || !isRideStep(step) || walkingSubNav) {
+            timeBasedTransit = false
+            return false
+        }
+        if (gpsGood) {
+            // GPS가 회복되면 GPS 기반 정류장 추적에 그대로 넘긴다(커서·안내 이력 유지).
+            timeBasedTransit = false
+            return false
+        }
+        if (rideStartWallMs <= 0L) rideStartWallMs = nowWallMs
+        val elapsedSec = ((nowWallMs - rideStartWallMs).coerceAtLeast(0L)) / 1000.0
+        val durationSec = effectiveTransitDurationSec(step)
+        timeBasedTransit = true
+        return if (step.transitStops.size >= 2) {
+            updateTimeBasedStops(rideIdx, step, elapsedSec, durationSec)
+        } else {
+            updateTimeBasedApprox(rideIdx, step, elapsedSec, durationSec)
+        }
+    }
+
+    /** 승차 구간 소요 시간(초) — 응답에 없으면 거리/정거장 수로 보수적으로 추정한다. */
+    private fun effectiveTransitDurationSec(step: NavigationStep): Double {
+        if (step.duration > 1.0) return step.duration
+        if (step.distance > 50.0) return (step.distance / 8.0).coerceAtLeast(60.0)
+        val segs = (step.transitStops.size - 1).takeIf { it > 0 }
+            ?: step.stopCount.takeIf { it > 0 }
+            ?: 1
+        return segs * 120.0
+    }
+
+    private fun updateTimeBasedStops(rideIdx: Int, step: NavigationStep, elapsedSec: Double, durationSec: Double): Boolean {
+        val stops = step.transitStops
+        val alightIndex = stops.size - 1
+        val segSec = durationSec / alightIndex.coerceAtLeast(1)
+        val secToAlight = (durationSec - elapsedSec).coerceAtLeast(0.0)
+
+        if (transitCursor < 0) {
+            transitCursor = 0
+            // 승차역은 승차 스텝 안내에서 이미 말했으므로 중복 안내하지 않는다.
+            transitAnnounced.add(0)
+        }
+
+        // 경과 시간으로 현재 정류장 추정 (뒤로 되돌아가지 않는다 — GPS 커서와 공유).
+        var est = floor(elapsedSec / segSec).toInt().coerceIn(0, alightIndex)
+        if (est >= alightIndex || secToAlight <= TRANSIT_ARRIVE_LEAD_SEC) est = alightIndex
+        if (est > transitCursor) transitCursor = est
+
+        val cursor = transitCursor.coerceIn(0, alightIndex)
+        val stopsLeft = (alightIndex - cursor).coerceAtLeast(0)
+        val timeIntoSeg = elapsedSec - cursor * segSec
+        val dwellSec = (segSec * 0.4).coerceIn(5.0, TRANSIT_STOP_DWELL_MAX_SEC)
+        val atStop = cursor >= alightIndex || timeIntoSeg <= dwellSec
+        val remainingSec = (durationSec - elapsedSec).coerceAtLeast(0.0)
+        val info = buildTimeBasedTransitInfo(rideIdx, step, cursor, stopsLeft, atStop, remainingSec)
+        return emitTransitProgress(rideIdx, step, cursor, stopsLeft, info, atStop)
+    }
+
+    private fun updateTimeBasedApprox(rideIdx: Int, step: NavigationStep, elapsedSec: Double, durationSec: Double): Boolean {
+        val unit = if (isSubway(step)) "역" else "정거장"
+        val alightName = displayStopName(cleanStopName(step.alightStop).ifBlank { "하차 $unit" })
+        val next = nextAfterRide(rideIdx)
+        val guide = next?.let { alightGuide(it) }.orEmpty()
+        val remainingSec = (durationSec - elapsedSec).coerceAtLeast(0.0)
+        val arrived = remainingSec <= TRANSIT_ARRIVE_LEAD_SEC || elapsedSec >= durationSec
+        val info = buildString {
+            append("시간추정 · ")
+            if (arrived) {
+                append(alightName).append(" 하차 임박")
+                if (guide.isNotBlank()) append(" · ").append(guide)
+            } else {
+                val mins = ((remainingSec + 59.0) / 60.0).toInt().coerceAtLeast(1)
+                append(alightName).append(" 하차 예정(약 ").append(mins).append("분)")
+            }
+        }
+        if (arrived && transitAnnounced.add(-1)) {
+            val nextSpoken = next?.let { spokenNextAfterRide(it) }.orEmpty()
+            val announcement = "이번 $unit ${cleanStopName(alightName)}에서 하차하세요." +
+                if (nextSpoken.isNotBlank()) " $nextSpoken" else ""
+            lastTransitInfo = info
+            transitStopInfo = info
+            mainHandler.post { callback.onTransitProgress(info, announcement) }
+            return true
+        }
+        if (info != lastTransitInfo || info != transitStopInfo) {
+            lastTransitInfo = info
+            transitStopInfo = info
+            mainHandler.post { callback.onTransitProgress(info, null) }
+            return true
+        }
+        return false
+    }
+
+    /** 시간 기반 추정 HUD 한 줄 — 정류장 도착/통과 시각에는 기존 음성 안내도 한 번 울린다. */
+    private fun emitTransitProgress(
+        rideIdx: Int,
+        step: NavigationStep,
+        cursor: Int,
+        stopsLeft: Int,
+        info: String,
+        atStop: Boolean
+    ): Boolean {
+        if (atStop && transitAnnounced.add(cursor)) {
+            val announcement = buildTransitAnnouncement(rideIdx, step, cursor, stopsLeft)
+            lastTransitInfo = info
+            transitStopInfo = info
+            mainHandler.post { callback.onTransitProgress(info, announcement) }
+            return true
+        }
+        if (info != lastTransitInfo || info != transitStopInfo) {
+            lastTransitInfo = info
+            transitStopInfo = info
+            mainHandler.post { callback.onTransitProgress(info, null) }
+            return true
+        }
+        return false
+    }
+
+    /**
+     * 시간 기반 HUD 문구 예:
+     *  "시간추정 · 강남역 → 교대역 · 하차까지 2정거장(약 4분)"
+     *  "시간추정 · 교대역 하차 임박 · 하차 후 환승 · 도보 240m → 72번 버스"
+     */
+    private fun buildTimeBasedTransitInfo(
+        rideIdx: Int,
+        step: NavigationStep,
+        cursor: Int,
+        stopsLeft: Int,
+        atStop: Boolean,
+        remainingSec: Double
+    ): String {
+        val stops = step.transitStops
+        val alightIndex = stops.size - 1
+        val alightName = displayStopName(stops.last().name)
+        val next = nextAfterRide(rideIdx)
+        val guide = next?.let { alightGuide(it) }.orEmpty()
+        if (stopsLeft <= 0) {
+            return buildString {
+                append("시간추정 · ").append(alightName).append(" 하차 임박")
+                if (guide.isNotBlank()) append(" · ").append(guide)
+            }
+        }
+        if (stopsLeft == 1 && next != null) {
+            // 하차 1정거장 전 — 기존 GPS 안내와 같은 하차·환승 문구를 시간추정 표시로 붙인다.
+            return "시간추정 · " + buildTransitInfo(rideIdx, step, cursor, stopsLeft, atStop)
+        }
+        val curName = displayStopName(stops[cursor.coerceIn(0, alightIndex)].name)
+        val nextName = displayStopName(stops[(cursor + 1).coerceAtMost(alightIndex)].name)
+        val mins = ((remainingSec + 59.0) / 60.0).toInt().coerceAtLeast(1)
+        return "시간추정 · $curName → $nextName · 하차까지 ${stopsLeft}정거장(약 ${mins}분)"
+    }
+
     // ── 대중교통 정류장 추적 ──────────────────────────────────────────────
 
     private fun isWalkStep(step: NavigationStep?): Boolean =
@@ -439,6 +667,8 @@ class NavigationManager(
         transitCursor = -1
         transitAnnounced.clear()
         lastTransitInfo = ""
+        rideStartWallMs = 0L
+        timeBasedTransit = false
         if (clearInfo && transitStopInfo.isNotEmpty()) {
             transitStopInfo = ""
             mainHandler.post { callback.onTransitProgress("", null) }
@@ -557,6 +787,10 @@ class NavigationManager(
                 atStop -> "다음 $unit $alightName 하차 · ${alightGuide(next, includeAlightPrefix = false)}"
                 else -> "다음 $unit: $name · $guide"
             }
+        }
+        if (stopsLeft == 1 && next == null) {
+            val alightName = displayStopName(stops.last().name)
+            return "다음 $unit: $alightName · 하차까지 1정거장"
         }
         return when {
             stopsLeft == 0 && atStop -> "이번 $unit: $name · 여기서 하차"

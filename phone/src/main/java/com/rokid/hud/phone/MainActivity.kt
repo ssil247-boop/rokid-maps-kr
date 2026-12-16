@@ -449,6 +449,19 @@ class MainActivity : AppCompatActivity() {
         override fun onOverspeed(speedKmh: Int, limitKmh: Int) {
             runOnUiThread { onOverspeedWarning(speedKmh, limitKmh) }
         }
+        /** 전방 과속 단속 카메라 접근 — 카메라당 1회 TTS 안내. */
+        override fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int) {
+            runOnUiThread {
+                if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) {
+                    val rounded = ((distanceM + 25) / 50 * 50).coerceAtLeast(50)
+                    val speech = buildString {
+                        append("전방 ${rounded}미터 과속 단속 카메라가 있습니다.")
+                        if (limitKmh > 0) append(" 제한속도 ${limitKmh}킬로미터입니다.")
+                    }
+                    btAudioRouter.speakAlert(speech)
+                }
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

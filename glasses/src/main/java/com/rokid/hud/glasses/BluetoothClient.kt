@@ -168,6 +168,8 @@ class BluetoothClient(
                     transitStopInfo = parsed.msg.transitStopInfo,
                     travelMode = parsed.msg.travelMode.ifBlank { currentState.travelMode },
                     gpsQuality = parsed.msg.gpsQuality.ifBlank { currentState.gpsQuality },
+                    cameraDistM = parsed.msg.cameraDistM,
+                    cameraLimitKmh = parsed.msg.cameraLimitKmh,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }

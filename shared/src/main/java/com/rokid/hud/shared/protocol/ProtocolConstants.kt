@@ -46,6 +46,9 @@ object ProtocolConstants {
     const val FIELD_TRAVEL_MODE = "travelMode"
     /** GPS 수신 품질 (good | poor | none) */
     const val FIELD_GPS_QUALITY = "gpsQ"
+    /** 전방 과속 단속 카메라까지 거리(m), 제한속도(km/h) */
+    const val FIELD_CAMERA_DIST = "camDist"
+    const val FIELD_CAMERA_LIMIT = "camLim"
     const val FIELD_OVERSPEED_ALERT = "overspeedAlert"
     const val FIELD_MODE = "mode"
 

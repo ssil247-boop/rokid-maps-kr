@@ -12,7 +12,7 @@
 `ssil247-boop/rokid-maps-kr` — [chartmann1590/Rokid-Maps](https://github.com/chartmann1590/Rokid-Maps)(업스트림 v1.0)를 기반으로 개조한 로키드 AI 글래스용 내비게이션 앱의 개발·버전별 이력입니다. 각 버전에서 발견·수정한 오류도 함께 기록합니다.
 
 - 저장소: <https://github.com/ssil247-boop/rokid-maps-kr>
-- 최신 테스트 빌드: v2.7 (`versionCode 9`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest)
+- 최신 테스트 빌드: v2.8 (`versionCode 10`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest)
 - **이 저장소와 APK는 개인 개발·테스트용이며 일반 사용자는 다운로드·설치하지 마세요.**
 
 ## 버전 요약
@@ -27,6 +27,7 @@
 | v2.5 | 7 | 2026-12-16 | 안경 음성 검색에 TMAP POI 검색 연결(현재 위치 중심) | 음성 검색이 여전히 Nominatim을 쓰던 버그 수정 |
 | v2.6 | 8 | 2026-12-16 | 대중교통 하차·환승 도보 안내, 지상 도보 구간 자동 도보 내비 전환, 음성 명령 "경로 취소·재검색" | 폰에서 내비 시작 시 안경 음성 질문이 다시 뜨던 문제 수정 |
 | v2.7 | 9 | 2026-12-16 | 출발 도보 내비 즉시 시작, 대중교통 여정 요약(도보 240m → 72번 버스(5정거장) → …), "경로 취소" 버튼 상단 고정, LocationManager 대체 위치 + GPS 수신불량 표시 | 초기 도보 구간이 30초 쿨다운까지 펼쳐지지 않던 문제, 실내에서 위치가 0으로 남던 문제 |
+| v2.8 | 10 | 2026-12-16 | 지하철 GPS 음영 시간기반 안내(시간추정·하차 임박 TTS), GPS 수신불량 기준 완화(200m·60초), 안경 상태줄 y=32 조정, 과속 단속 카메라 전방 안내 + 과속 시 띠링띠링, TMAP 제한속도 우선, 타일 7일·제한속도 30분 TTL 자동 현행화 | 하차 안내 조건 정리, 카메라 정지·방위 없음/통과 판정 보강, TMAP 제한속도 실패 시 Overpass 대체 |
 
 ---
 
@@ -148,7 +149,7 @@
 
 ---
 
-## v2.7 — 출발 도보 내비 즉시 시작 · 여정 요약 · 경로 취소 · GPS 보강 (versionCode 9, 2026-12-16, 최신)
+## v2.7 — 출발 도보 내비 즉시 시작 · 여정 요약 · 경로 취소 · GPS 보강 (versionCode 9, 2026-12-16)
 
 **커밋**: `1660585` v2.7: immediate walk guidance to first boarding stop, transit journey chain summary, top-positioned cancel button, LocationManager location fallback + GPS reception warning
 
@@ -172,13 +173,49 @@
 - 실내에서 Fused fix가 없을 때 위치가 0으로 남고 사용자는 그 이유를 알 수 없던 문제 → LocationManager 대체 수신 + 폰/안경 GPS 수신불량 표시.
 - 내비 종료 버튼이 전체 단계 목록 아래에 있어 스크롤해야 보이던 문제 → 안내 카드 최상단으로 이동.
 
+## v2.8 — 지하철 시간추정 안내 · GPS 기준 완화 · 과속카메라 · 맵데이터 현행화 (versionCode 10, 2026-12-16, 최신)
+
+**커밋**: (아래 커밋 해시 참고)
+
+### 추가
+- **① 지하철 등 GPS 음영구간 시간기반 자동 안내** (`NavigationManager.kt`, `HudStreamingService.kt`)
+  - 대중교통 승차 구간(지하철·버스)에 들어온 시각(`rideStartWallMs`)을 기록하고, GPS 품질이 `NONE`/`POOR`이면 경과시간 / 구간 소요시간(`step.duration`)으로 경유 정류장(`transitStops`) 진행을 추정합니다. `HudStreamingService`의 1초 ticker와 5초 상태 재전송에서 갱신합니다.
+  - HUD `transitStopInfo`: `시간추정 · 강남역 → 교대역 · 하차까지 2정거장(약 4분)` / 하차역 도착 20초 전부터 `시간추정 · 교대역 하차 임박 · 하차 후 환승 · 도보 240m → 72번 버스`.
+  - GPS 없이도 **하차 1정거장 전**·**하차역 도착 임박** TTS + HUD 하차/환승 안내가 울립니다(기존 `buildTransitInfo`/`buildTransitAnnouncement` 재사용). `distToNextStep`도 남은 승차 거리 추정값으로 전달합니다.
+  - GPS가 `GOOD`(정확도 200m 이하·60초 이내 fix)으로 회복되면 커서·안내 이력을 유지한 채 GPS 정류장 매칭으로 바로 전환합니다. GPS 불량 fix로 승차 스텝을 오판 전진하지 않도록 가드.
+  - 승차 구간 소요시간이 0인 응답은 거리/정거장 수로 보수적으로 추정합니다.
+- **② `GPS 수신불량` 오탐 기준 완화** (`HudStreamingService.kt`, `HudView.kt`)
+  - `GPS_POOR_ACCURACY_M` 80m → **200m**, `GPS_STALE_MS` 15초 → **60초** (Fused·LocationManager 위치 모두 같은 기준). 창가 실내(Wi-Fi 정확도 ~100m)·정지 중 fix 뜸함으로 인한 오탐 방지.
+- **③ 안경 HUD 상단 상태줄 위치 조정** (`HudView.kt`)
+  - `drawStatusBar` y=14 → **y=32**, 모드 표시도 y=32. 지도·지시·요약 등 상단 내용을 +18px(콘텐츠 시작 y=36) 내려 상태줄과 겹치지 않게 함.
+  - 과속 배지 `top` 20 → 46(상태줄 아래), 과속 시 모서리·요약 레이아웃 내용을 배지 아래로 내려 겹침 방지. 과속 경고 로직·배지·TTS는 그대로 유지.
+- **④ 과속 단속 카메라 전방 안내 + 과속 시 `띠링띠링`** (`OverpassSpeedLimitClient.kt`, `HudStreamingService.kt`, `MainActivity.kt`, `Messages.kt`, `ProtocolCodec.kt`, `HudState.kt`, `BluetoothClient.kt`, `HudView.kt`)
+  - Overpass `node["highway"="speed_camera"](around:2000)` 조회 + 30분 TTL 격자 캐시. 차량 모드에서 전방 500m·진행방위 ±60°(정지·방위 없음이면 거리 감소) 안의 가장 가까운 카메라를 찾습니다.
+  - `StateMessage`/`HudState`에 `cameraDistM`·`cameraLimitKmh` 추가(코덱 `camDist`/`camLim`). 안경 HUD `! 320m 전방 과속카메라 · 제한 50km/h`(모노크롬 안경이라 📷 대신 `!`).
+  - 카메라가 처음 500m 안에 들어오면 TTS 1회: `"전방 400미터 과속 단속 카메라가 있습니다. 제한속도 50킬로미터입니다."`
+  - 과속(제한속도+3km/h 초과, 카메라 `maxspeed`>0 우선·없으면 도로 제한속도)이면 통과하거나 감속할 때까지 2초 간격 `ToneGenerator` 짧은 고음 두 번(`띠링띠링`).
+- **⑤ 제한속도 TMAP 우선** (`TmapClient.kt`, `HudStreamingService.kt`)
+  - TMAP Road API **'가까운 도로 찾기'**(`GET /tmap/road/nearToRoad?version=1&lat&lon&radius=100`, 응답 `resultData.header.speed`=제한속도 km/h)를 TMAP appKey가 있으면 우선 사용(메모리 캐시 30분 TTL, 약관상 디스크 저장 안 함). TMAP 값 없음/실패/키 없음 때만 OSM Overpass `maxspeed`로 대체.
+  - TMAP 경로안내 응답에는 제한속도·단속카메라 필드가 없고(`traffic`은 통행속도), TMAP Open API에 카메라 조회 API가 없어 **카메라는 OSM Overpass만 사용**합니다(지어낸 필드 없음).
+- **⑥ 주기적 맵데이터 자동 현행화** (`DiskTileCache.kt`, `OverpassSpeedLimitClient.kt`)
+  - `DiskTileCache`: **7일 TTL** — `lastModified()`를 내려받은 시각으로 두고(읽을 때 touch 제거) 7일 지난 타일은 자동 삭제·재다운로드(Naver 타일 캐시 포함).
+  - `OverpassSpeedLimitClient`: 제한속도·카메라 격자 캐시 **30분 TTL** — 만료 시 자동 재조회.
+
+### 오류 발견·수정 (v2.8 작업 중)
+- 경과시간 추정에서 `buildTransitInfo`의 하차 안내 분기 조건이 `stopsLeft == 1`로 좁아져 GPS 모드 하차역 도착 안내 문구가 빠질 수 있던 문제 → `stopsLeft <= 1`로 복원.
+- 정지·저속에서 `loc.bearing`이 없을 때 카메라가 앞에 있어도 사라지던 문제 → 이동 궤적으로 방위를 계산하고 정지 중에는 마지막 방위를 유지.
+- `HudStreamingService` 과속카메라 상태 메시지 거리 계산 순서(내비 갱신 전) → 내비·카메라 갱신 후 계산으로 정리.
+
 ---
 
 ## 알려진 제한·주의사항 (Known Limitations & Unverified Items)
 
-- **실사용 검증 미완**: v2.4~v2.7 변경은 빌드·패키징·문자열 포함 여부까지만 확인됐고, 실제 폰·안경에서의 주행·대중교통·도보·음성 인식·TTS·하차 알림·자동 도보 전환·출발 도보 내비 동작은 실기기 테스트가 진행 중입니다. 모든 기기·환경에서 검증되지 않았습니다.
+- **실사용 검증 미완**: v2.4~v2.8 변경은 빌드·패키징·문자열 포함 여부까지만 확인됐고, 실제 폰·안경에서의 주행·대중교통·도보·음성 인식·TTS·하차 알림·자동 도보 전환·출발 도보 내비·시간추정 안내·과속카메라 알림음 동작은 실기기 테스트가 진행 중입니다. 모든 기기·환경에서 검증되지 않았습니다.
 - **API 키는 사용자가 직접 발급**: 어떤 키도 앱·저장소에 포함되지 않으며 폰에만 저장됩니다. 네이버 지도(Client ID/Secret), TMAP appKey, 공공데이터포털(TAGO), 서울 열린데이터광장, Google Directions 키가 없으면 무료 경로(OSRM·Nominatim·Overpass)로 대체되거나, 대중교통은 TMAP·ODsay·Google 키 중 하나가 없으면 안내 문구만 표시됩니다.
 - **무료 경로의 한계**: OSM/Nominatim/OSRM/Overpass 기반은 한국 주소·상호·실시간 대중교통 정확도가 제한됩니다.
+- **과속카메라·제한속도 출처**: 과속 단속 카메라는 TMAP Open API에 조회 API/응답 필드가 없어 OSM `highway=speed_camera`만 사용합니다(누락·위치 오차 가능). 제한속도는 TMAP appKey가 있으면 TMAP Road API `nearToRoad`의 `resultData.header.speed`를 우선하고(30분 메모리 캐시), 값이 없거나 실패하면 OSM `maxspeed`를 씁니다. TMAP 경로안내 응답의 `traffic`은 통행 속도(혼잡도)이지 제한속도가 아닙니다.
+- **시간 기반 대중교통 추정**: 지연/조기 도착은 반영되지 않는 예정 시간 기반 추정이며, GPS가 회복되면 GPS 정류장 매칭이 우선합니다.
+- **지도 타일 TTL**: 내려받은 지도 타일은 7일 뒤 만료되어 다시 받습니다. 오프라인 상태에서는 만료된 타일을 표시할 수 없습니다.
 - **외부 API 한도·약관**: 네이버 지도 호출 한도·요금은 NCP 정책을 따르고, 공공데이터 API의 가용성·한도는 제공 기관 정책에 따라 달라질 수 있습니다. 비공식 엔드포인트 크롤링은 사용하지 않습니다.
 - **일부 정보는 없으면 표시하지 않음**: 회전 지점 랜드마크(조회 실패·50m 내 없음), 차선 안내(OSRM lanes·OSM turn:lanes 둘 다 없음)는 표시되지 않습니다.
 - **음성 인식·TTS 의존성**: 음성 인식은 폰의 OS 음성 인식 서비스(예: Google 앱)의 한국어 지원이 필요하며 `RECORD_AUDIO` 권한이 필요합니다. TTS는 시스템 TTS를 사용합니다.
