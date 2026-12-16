@@ -12,7 +12,7 @@
 `ssil247-boop/rokid-maps-kr` — [chartmann1590/Rokid-Maps](https://github.com/chartmann1590/Rokid-Maps)(업스트림 v1.0)를 기반으로 개조한 로키드 AI 글래스용 내비게이션 앱의 개발·버전별 이력입니다. 각 버전에서 발견·수정한 오류도 함께 기록합니다.
 
 - 저장소: <https://github.com/ssil247-boop/rokid-maps-kr>
-- 최신 테스트 빌드: v2.16 (`versionCode 18`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest)
+- 최신 테스트 빌드: v2.17 (`versionCode 19`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest)
 - **이 저장소와 APK는 개인 개발·테스트용이며 일반 사용자는 다운로드·설치하지 마세요.**
 
 ## 버전 요약
@@ -36,6 +36,7 @@
 | v2.14 | 16 | 2026-12-17 | 차량 내비 **화면 하단 작은 화살표 박스**(안내 교차로 300m 안에서만, 차선 문구 없음), 지도 **주요 건물만 표시**(`majorOnly`: 도로+큰 건물 윤곽선), 폰 설정 **과속 시 경고음만(띠링띠링)** | 자잘한 건물·글자 윤곽선이 운전 시야를 가림, 과속 상세 TTS가 길어 경고음만 원함 |
 | v2.15 | 17 | 2026-12-17 | **경찰청 공식 무인교통단속카메라 DB 내장**(전국 31,073곳, 지하·터널·오프라인 0ms), **구간단속** 시점→종점 추적·남은 거리 표시, 도로 제한속도 등급 선택·`KR:urban` 파싱, 방향/교차로 오탐 필터, **Balni 브랜딩** | OSM 단속카메라 누락·제한속도 오류, 이면도로 `elements[0]` 잘못 채택, 구간단속 미표시, 앱 이름·실행 화면 표출 |
 | v2.16 | 18 | 2026-12-17 | **🏠 우리집·🏢 회사 저장·원터치 버튼**(검색창 아래 카드, 탭=현재 이동수단으로 바로 안내, 길게=변경/삭제), **안경 음성 `집/우리집/회사`/`회사로` → 저장 좌표 직행**, **안경 지도 주요 지점 라벨**(관공서·역·주요 교차로·유명 지점 최대 5곳, OSM Overpass+위키백과+TMAP 보강, 300m/60초 갱신, 500m 격자 30분 캐시) | 저장 위치를 음성·한 번 탭으로 못 쓰던 문제, 건물을 전부 그려 위치 파악이 어렵던 문제(주요 지점만·겹침 회피·12자 이름) |
+| v2.17 | 19 | 2026-12-17 | **폰 앱 `연결 끊기` 토글**(스트리밍 중 버튼이 빨간 `연결 끊기`로 바뀌어 폰에서 안경 연결 해제), 끊을 때 내비·SPP 서버/안경 세션·위치 수신·전경 알림·WakeLock·블루투스 TTS 오디오까지 정리, 안경 상태줄 `안경 미연결` 표시, `스트리밍 시작`으로 재연결 | 스트리밍 중 버튼이 `스트리밍 중`으로 잠겨 폰에서 연결을 끊을 수 없던 문제, 알림 리스너가 서비스에 바인딩되어 `stopService()`로는 소켓이 닫히지 않던 문제(보안 RFCOMM 서버 미종료 포함) |
 
 ---
 
@@ -442,7 +443,25 @@
 - `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL. aapt2 badging 폰·안경 모두 `versionCode='17' versionName='2.15'`. APK 안 `assets/kr_speed_cameras.bin`(KSC1, 31,073레코드)이 생성 원본과 sha256 일치함을 확인했습니다.
 - **실기기 확인 필요**: 실제 주행에서 내장 DB 카메라 경고·구간단속 남은 거리 표시·Balni 제목 표출은 폰·안경 실기기에서 확인해야 합니다.
 
-## v2.16 — 우리집·회사 원터치 · 안경 음성 저장 위치 · 지도 주요 지점 라벨 (versionCode 18, 2026-12-17, 최신)
+## v2.17 — 폰 앱 '연결 끊기' 토글 (versionCode 19, 2026-12-17, 최신)
+
+**커밋**: `2b1289a` (기능) · 아래 문서 커밋
+
+### 🔌 폰 앱에서 안경 연결 끊기 (`MainActivity.kt`, `HudStreamingService.kt`, `BluetoothAudioRouter.kt`)
+- `스트리밍 시작` 버튼을 **토글**로 바꿨습니다. 스트리밍 중에는 같은 버튼이 **`연결 끊기`**(빨간 `#C62828`, 활성 상태 유지)로 바뀝니다. v2.16까지는 `스트리밍 중`으로 잠겨 있어 폰에서 안경 연결을 끊을 방법이 없었습니다.
+- `stopStreamingAndDisconnect()` (`MainActivity`): ① 안내 중이면 `stopNavigation()`으로 정리(안경에 빈 Step/Route 전송) ② `BluetoothAudioRouter.disconnectAudio()`(신규)로 TTS 오디오(A2DP·SCO) 해제 — TTS·브로드캐스트 리시버는 남겨 두어 재연결이 바로 됨 ③ 서비스에 `ACTION_DISCONNECT` 전송 ④ `unbindService` ⑤ 화면을 `스트리밍 시작`(초록)·상태줄 `안경 미연결`·위치 줄 `스트리밍 시작 필요`로 즉시 복귀, 안경 HUD 오버레이(과속·대중교통·요약) 정리.
+- `HudStreamingService.disconnectAndStop()` (신규, `ACTION_DISCONNECT` 처리): `running=false` → 상태·랜드마크·대중교통 틱 중지 → `navigationManager`·`voiceNavigator`·`toneGenerator` 해제 → Fused·LocationManager 위치 수신 해지 → **SPP 서버 소켓(불안전·보안)과 안경 클라이언트 세션 종료** → WakeLock 해제 → `stopForeground(STOP_FOREGROUND_REMOVE)`로 전경 알림 제거 → `stopSelf()`. 스레드풀·타일 캐시는 재시작을 위해 남깁니다.
+- **숨은 원인 수정**: `HudNotificationListenerService`가 `BIND_AUTO_CREATE`로 이 서비스에 계속 바인딩하고 있어 `stopService()` 만으로는 `onDestroy()`가 불리지 않고 소켓이 살아 있었습니다(안경이 3초마다 재접속). 그래서 끊기 명령을 **서비스 자신이 받아 직접 정리**하게 했고, 기존에 추적하지 않던 **보안 RFCOMM 서버 소켓도 함께 닫습니다**(이 소켓이 남아 있으면 안경이 보안 채널로 붙어 `BT:연결`로 보이지만 데이터가 오지 않는 반쪽 연결이 됩니다).
+- **재연결**: `스트리밍 시작` → `startForegroundService` + `bindService` → `onStartCommand`가 `running=false`를 보고 처음부터 다시 초기화(타일 캐시는 한 번만 생성하도록 가드), `onServiceConnected`에서 안경 상태줄이 `연결됨: 이름`으로 복귀합니다.
+- 안경 상태줄은 이제 "지금 붙어 있는지"를 보여 줍니다 — 스트리밍 중 `연결됨: 이름`, 끊으면 `안경 미연결`, 페어링만 남아 있으면 `안경 미연결 (페어링: 이름)`.
+
+### 검증
+- `:phone:testDebugUnitTest` **17개 통과**(실패 0).
+- `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL — 폰·안경 모두 `versionCode 19` / `versionName "2.17"`(aapt2 badging 확인).
+- dex 문자열 확인: `연결 끊기`, `ACTION_DISCONNECT`, `disconnectAudio`, `disconnectAndStop`, `안경 연결을 끊었습니다` 포함.
+- **실기기 확인 필요**: 폰에서 `연결 끊기`를 누른 뒤 ① 안경 HUD가 미연결로 바뀌는지 ② 다시 `스트리밍 시작`으로 재연결해 지도·내비·TTS가 정상인지 ③ 전경 서비스 알림이 사라지는지.
+
+## v2.16 — 우리집·회사 원터치 · 안경 음성 저장 위치 · 지도 주요 지점 라벨 (versionCode 18, 2026-12-17)
 
 **커밋**: `c436b8d` (기능) · 아래 문서 커밋
 

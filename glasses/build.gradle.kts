@@ -33,4 +33,7 @@ dependencies {
     implementation(project(":shared"))
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.appcompat:appcompat:1.6.1")
+
+    // v2.17: OutlineFilter(순수 배열 연산) JVM 단위 테스트
+    testImplementation("junit:junit:4.13.2")
 }
