@@ -67,6 +67,9 @@
 > - 안경 HUD: 회전 안내 아래 차선 칸을 그리고, 이번 회전에 쓸 수 있는 차선은 밝은 녹색·아닌 차선은 흐린 녹색으로 표시하며 `1·2차로 좌회전 가능` 문구를 함께 보여 줍니다.
 > - 폰: `차선: [1차로 ↰] [2차로 ↰↑] [3차로 ↑] · 1·2차로 좌회전 가능`
 >
+> ### v2.5 변경 — 안경 음성 검색에 TMAP 장소 검색 연결
+> - **안경 음성 목적지 검색(`VoiceNavigator`)**: TMAP appKey가 있으면 **TMAP POI 통합검색**(`/tmap/pois`, 최대 5건)을 먼저 호출합니다(폰 검색과 동일). 현재 위치(`lastLat`/`lastLng`)를 `centerLat`/`centerLon`으로 넘겨 가까운 장소(예: 인천 도화갈비)가 먼저 나오도록 했습니다. TMAP 결과가 없거나 키가 없으면 네이버 주소 검색 → Nominatim 순으로 대체합니다.
+>
 > ### v2.4 추가 기능 — TMAP 장소 검색 · 실내 GPS 개선 · 기본 엔진 · 후원 링크 설정
 > - **TMAP POI(장소·상호명) 검색**: `경로 API 설정`에 TMAP appKey가 있으면 **TMAP POI 통합검색**(`/tmap/pois`)으로 `도화갈비` 같은 상호·식당·역명을 먼저 찾고, 네이버 지도 키가 있으면 주소 검색(Geocoding)도 함께 합칩니다(좌표 30m 이내 같은 장소는 중복 제거). 결과가 없을 때만 무료 Nominatim으로 대체합니다. 현재 위치(`centerLat`/`centerLon`)를 함께 보내 주변 결과를 우선 가져옵니다.
 > - **검색 상태 표시**: 검색창 바로 아래에 `검색 중... "도화갈비"` → `검색 결과 3개 · TMAP` / `검색 결과가 없습니다` 문구가 바로 표시됩니다. 결과가 없어도 버튼이 멈춘 것처럼 보이지 않습니다.
@@ -86,7 +89,7 @@
 > - 두 키 모두 **본인이 발급받은 키만** 사용하며, 앱·저장소에 어떤 키도 하드코딩되어 있지 않습니다.
 >
 > ### 설치
-> - 최신 빌드(v2.4, versionCode 6): Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) 에서 폰용·안경용 APK를 내려받습니다. (자동 빌드 워크플로 원문은 `docs/github-workflow-build.yml` — 저장소 권한상 `.github/workflows/`에 직접 두지 못했습니다.)
+> - 최신 빌드(v2.5, versionCode 7): Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) 에서 폰용·안경용 APK를 내려받습니다. (자동 빌드 워크플로 원문은 `docs/github-workflow-build.yml` — 저장소 권한상 `.github/workflows/`에 직접 두지 못했습니다.)
 > - 폰: `rokid-hud-maps-phone-debug.apk` 설치
 > - 안경: `adb install -r rokid-hud-maps-glasses-debug.apk` 또는 폰 앱의 "앱 업데이트" 버튼으로 전송
 >

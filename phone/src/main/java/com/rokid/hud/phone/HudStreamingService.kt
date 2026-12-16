@@ -74,8 +74,8 @@ class HudStreamingService : Service() {
     private var locationCallback: LocationCallback? = null
     @Volatile private var running = false
 
-    private var lastLat = 0.0
-    private var lastLng = 0.0
+    @Volatile private var lastLat = 0.0
+    @Volatile private var lastLng = 0.0
     private var lastBearing = 0f
     private var lastSpeed = 0f
     private var lastAccuracy = 0f
@@ -235,7 +235,7 @@ class HudStreamingService : Service() {
                 Log.i(TAG, "음성 안내 시작: ${destination.displayName} (${mode.key})")
                 startNavigation(destination.lat, destination.lng, mode)
             }
-        })
+        }, locationProvider = { getLastLocation() })
     }
 
     /** 안경에서 온 음성 목적지 요청/제어 */

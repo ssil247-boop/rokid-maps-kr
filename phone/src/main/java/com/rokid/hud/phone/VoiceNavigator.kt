@@ -28,7 +28,9 @@ import java.util.Locale
  */
 class VoiceNavigator(
     private val context: Context,
-    private val listener: Listener
+    private val listener: Listener,
+    /** 현재 위치(위도, 경도) 제공자 — 근처 장소를 먼저 찾도록 TMAP POI 검색에 넘긴다. */
+    private val locationProvider: () -> Pair<Double, Double> = { Pair(0.0, 0.0) }
 ) : TextToSpeech.OnInitListener {
 
     interface Listener {
@@ -228,6 +230,24 @@ class VoiceNavigator(
 
     private fun searchDestination(query: String): List<SearchResult> {
         val keys = RouteApiSettings.load(context)
+        val loc = try {
+            locationProvider()
+        } catch (_: Exception) {
+            Pair(0.0, 0.0)
+        }
+        val hasCenter = loc.first != 0.0 || loc.second != 0.0
+        val centerLat = if (hasCenter) loc.first else 0.0
+        val centerLon = if (hasCenter) loc.second else 0.0
+        // 1) TMAP POI 통합검색 우선 — 상호·식당·역명 같은 한국 장소 이름 (폰 검색과 동일)
+        if (keys.hasTmap) {
+            try {
+                val poi = TmapClient.searchPoi(query, keys.tmapKey, centerLat, centerLon, count = 5)
+                if (poi.isNotEmpty()) return poi
+            } catch (e: Exception) {
+                Log.w(TAG, "TMAP 장소 검색 실패: ${e.message}")
+            }
+        }
+        // 2) 네이버 주소 검색(Geocoding)
         if (keys.hasNaver) {
             try {
                 val naver = NaverGeocodeClient.search(query, keys.naverClientId, keys.naverClientSecret, 3)
@@ -236,6 +256,7 @@ class VoiceNavigator(
                 Log.w(TAG, "네이버 주소 검색 실패: ${e.message}")
             }
         }
+        // 3) 마지막으로 무료 Nominatim(OpenStreetMap)
         return NominatimClient.search(query)
     }
 
