@@ -6,6 +6,7 @@ import android.util.AttributeSet
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
+import com.rokid.hud.shared.protocol.LaneInfo
 import com.rokid.hud.shared.protocol.Waypoint
 import kotlin.math.*
 
@@ -87,10 +88,15 @@ class HudView @JvmOverloads constructor(
     private val turnAlertBgPaint = Paint().apply {
         color = Color.argb(200, 0, 0, 0); style = Paint.Style.FILL
     }
-    private val turnAlertArrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = hudBrightGreen; typeface = Typeface.MONOSPACE; textSize = 64f
-        textAlign = Paint.Align.CENTER
+    // Vector maneuver arrows (no font glyphs — crisp on the glasses display)
+    private val arrowShaftPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 3f
+        strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
     }
+    private val arrowHeadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = hudBrightGreen; style = Paint.Style.FILL
+    }
+    private val arrowPath = Path()
     private val turnAlertInstrPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = hudGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 22f
         textAlign = Paint.Align.CENTER
@@ -283,7 +289,9 @@ class HudView @JvmOverloads constructor(
         if (state.instruction.isBlank()) return
         if (state.maneuver.contains("arrive", true)) return
         val dist = state.distToNextStep
-        if (dist < 1.0 || dist > 200.0) return
+        // 도보는 곁에 있는 회전 지점만 크게 보여 준다 (걷는 동안 화면을 가리지 않도록).
+        val maxDist = if (isWalking()) 40.0 else 200.0
+        if (dist < 1.0 || dist > maxDist) return
 
         // Draw semi-transparent overlay
         canvas.drawRect(0f, h * 0.15f, w, h * 0.85f, turnAlertBgPaint)
@@ -291,17 +299,16 @@ class HudView @JvmOverloads constructor(
         val cx = w / 2f
         val cy = h / 2f
 
-        // Large maneuver arrow
-        val sym = maneuverToArrow(state.maneuver)
-        canvas.drawText(sym, cx, cy - 20f, turnAlertArrowPaint)
+        // Large maneuver arrow (vector, not a font glyph)
+        drawManeuverArrow(canvas, cx, cy - 24f, 92f, state.maneuver)
 
         // Distance
         val distStr = formatDistance(dist)
-        canvas.drawText(distStr, cx, cy + 25f, turnAlertDistPaint)
+        canvas.drawText(distStr, cx, cy + 40f, turnAlertDistPaint)
 
         // Instruction text (truncated)
         val instrTrunc = truncateText(state.instruction, turnAlertInstrPaint, w * 0.85f)
-        canvas.drawText(instrTrunc, cx, cy + 58f, turnAlertInstrPaint)
+        canvas.drawText(instrTrunc, cx, cy + 72f, turnAlertInstrPaint)
     }
 
     // ── Full-screen: map top 72%, text bottom 28% ─────────────────────────
@@ -314,23 +321,21 @@ class HudView @JvmOverloads constructor(
         drawCompass(canvas, w - 50f, 50f, 36f)
 
         val textTop = mapH + 4f
-        drawDirections(canvas, pad, textTop, w - 2 * pad)
-        val dirH = 44f
+        val dirH = drawDirections(canvas, pad, textTop, w - 2 * pad)
         drawInfoArea(canvas, pad, textTop + dirH, w - 2 * pad, h - textTop - dirH - pad)
     }
 
     // ── Mini bottom (phone toggle): map 25% at bottom, direction+distance at bottom, no notifications ─
 
     private fun drawMiniBottomLayout(canvas: Canvas, w: Float, h: Float) {
-        val dirStripH = 32f
+        val dirStripH = 52f
         val mapHeight = h * 0.25f - dirStripH
         val mapTop = h - h * 0.25f
         val pad = 6f
         drawLiveMap(canvas, pad, mapTop + pad, w - 2 * pad, mapHeight - pad)
         canvas.drawRect(pad, mapTop + pad, w - pad, mapTop + mapHeight, mapBorderPaint)
         drawCompass(canvas, w - 32f, mapTop + 20f, 20f)
-        val dirTop = h - dirStripH - 4f
-        drawDirections(canvas, pad, dirTop, w - 2 * pad)
+        drawDirections(canvas, pad, h - dirStripH, w - 2 * pad, compact = true)
     }
 
     // ── Mini split: bottom 25% — map left, directions right ───────────────
@@ -366,19 +371,28 @@ class HudView @JvmOverloads constructor(
                 canvas.drawText("\u2713", textLeft, centerY - 4f, checkPaint)
                 canvas.drawText("도착!", textLeft + 28f, centerY - 4f, arrivedPaint)
             } else {
-                val sym = maneuverToArrow(state.maneuver)
+                // Vector maneuver arrow + distance
+                drawManeuverArrow(canvas, textLeft + 14f, centerY - 16f, 28f, state.maneuver)
                 val dist = formatDistance(effectiveStepDistance())
-
-                // Maneuver arrow + distance
-                val arrowPaintL = Paint(textPaint).apply { textSize = 28f }
                 val distPaintL = Paint(textPaint).apply { textSize = 20f }
-                canvas.drawText(sym, textLeft, centerY - 6f, arrowPaintL)
-                canvas.drawText(dist, textLeft + 36f, centerY - 6f, distPaintL)
+                canvas.drawText(dist, textLeft + 36f, centerY - 8f, distPaintL)
 
-                // Instruction text (wrapped to fit)
+                // Instruction text (truncated to fit)
                 val instrPaint = Paint(smallTextPaint).apply { textSize = 14f; color = hudGreen }
                 val instrTrunc = truncateText(state.instruction, instrPaint, textW)
                 canvas.drawText(instrTrunc, textLeft, centerY + 16f, instrPaint)
+
+                val extra = listOfNotNull(
+                    state.landmark.takeIf { it.isNotBlank() }?.let { "$it 앞" },
+                    state.transitStopInfo.takeIf { it.isNotBlank() },
+                    laneText(state.lanes, state.maneuver).takeIf { it.isNotBlank() }
+                ).joinToString(" · ")
+                if (extra.isNotBlank()) {
+                    val extraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = hudBrightGreen; typeface = Typeface.MONOSPACE; textSize = 12f
+                    }
+                    canvas.drawText(truncateText(extra, extraPaint, textW), textLeft, centerY + 34f, extraPaint)
+                }
             }
         }
     }
@@ -397,8 +411,7 @@ class HudView @JvmOverloads constructor(
         drawCompass(canvas, mapLeft + mapW - 30f, mapTop - 36f, 28f)
 
         val textW = w - mapW - 20f
-        drawDirections(canvas, pad, pad, textW)
-        val dirH = 44f
+        val dirH = drawDirections(canvas, pad, pad, textW)
         drawInfoArea(canvas, pad, pad + dirH, textW, h - dirH - 2 * pad)
     }
 
@@ -650,7 +663,7 @@ class HudView @JvmOverloads constructor(
         return if (state.distToNextStep >= 0) state.distToNextStep else state.stepDistance
     }
 
-    private fun drawDirections(canvas: Canvas, left: Float, top: Float, maxWidth: Float) {
+    private fun drawDirections(canvas: Canvas, left: Float, top: Float, maxWidth: Float, compact: Boolean = false): Float {
         if (state.instruction.isBlank()) {
             val p = Paint(textPaint).apply { textSize = 18f }
             canvas.drawText("내비게이션 대기 중...", left, top + 20f, p)
@@ -658,7 +671,7 @@ class HudView @JvmOverloads constructor(
                 val hint = Paint(smallTextPaint).apply { textSize = 13f; color = hudGreen }
                 canvas.drawText("탭 하여 음성으로 목적지 말하기", left, top + 38f, hint)
             }
-            return
+            return 26f
         }
 
         val isArrived = state.maneuver.contains("arrive", true) && state.stepDistance <= 0.0
@@ -675,35 +688,119 @@ class HudView @JvmOverloads constructor(
             val cx = left + maxWidth / 2
             canvas.drawText("\u2713", cx, top + 24f, checkPaint)
             canvas.drawText("목적지에 도착했습니다!", cx, top + 52f, arrivedPaint)
-            return
+            return 56f
         }
 
-        val sym = maneuverToArrow(state.maneuver)
+        val arrowSize = 24f
+        drawManeuverArrow(canvas, left + arrowSize / 2f, top + 13f, arrowSize, state.maneuver)
+
         val dist = formatDistance(effectiveStepDistance())
         val instrPaint = Paint(textPaint).apply { textSize = 20f }
         val distPaint = Paint(textPaint).apply { textSize = 18f; textAlign = Paint.Align.RIGHT }
-        val transitStatus = transitStatusLine()
-        val hasStatus = transitStatus.isNotBlank()
-        val instrTrunc = truncateText("$sym ${state.instruction}", instrPaint, maxWidth - 80f)
-        canvas.drawText(instrTrunc, left, top + if (hasStatus) 18f else 22f, instrPaint)
-        canvas.drawText(dist, left + maxWidth, top + if (hasStatus) 18f else 22f, distPaint)
+        val textLeft = left + arrowSize + 6f
+        val laneSummary = laneText(state.lanes, state.maneuver)
+        val statusText = transitStatusLine(includeStopInfo = compact, extra = if (compact) laneSummary else "")
+        val stopLine = if (compact) "" else state.transitStopInfo
+        val landmarkLine = state.landmark.takeIf { it.isNotBlank() }?.let { "$it 앞" } ?: ""
+        val hasStatus = statusText.isNotBlank()
+        val hasStop = stopLine.isNotBlank()
+        val hasLandmark = landmarkLine.isNotBlank()
+        val instrTrunc = truncateText(state.instruction, instrPaint, (left + maxWidth) - textLeft - 72f)
+        canvas.drawText(instrTrunc, textLeft, top + 18f, instrPaint)
+        canvas.drawText(dist, left + maxWidth, top + 18f, distPaint)
+
+        var y = top + 36f
         if (hasStatus) {
             val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = hudBrightGreen; typeface = Typeface.MONOSPACE; textSize = 13f
             }
-            canvas.drawText(truncateText(transitStatus, statusPaint, maxWidth), left, top + 36f, statusPaint)
-        } else {
-            canvas.drawLine(left, top + 34f, left + maxWidth, top + 34f, separatorPaint)
+            canvas.drawText(truncateText(statusText, statusPaint, maxWidth), left, y, statusPaint)
+            y += 16f
         }
+        if (hasStop) {
+            val stopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 14f
+            }
+            canvas.drawText(truncateText(stopLine, stopPaint, maxWidth), left, y, stopPaint)
+            y += 16f
+        }
+        if (hasLandmark) {
+            // 회전 지점 대표 상점/건물 — 작은 원 표시 + 이름
+            val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hudBrightGreen; style = Paint.Style.FILL }
+            canvas.drawCircle(left + 4f, y - 5f, 3f, dot)
+            val lmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudBrightGreen; typeface = Typeface.MONOSPACE; textSize = 14f
+            }
+            canvas.drawText(truncateText(landmarkLine, lmPaint, maxWidth - 12f), left + 12f, y, lmPaint)
+            y += 16f
+        }
+        if (!compact && state.lanes.isNotEmpty()) {
+            y = drawLaneBar(canvas, left, y, maxWidth, state.lanes) + 4f
+            if (laneSummary.isNotBlank()) {
+                val lanePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 12f
+                }
+                canvas.drawText(truncateText(laneSummary, lanePaint, maxWidth), left, y + 10f, lanePaint)
+                y += 14f
+            }
+        }
+        if (y == top + 36f) {
+            canvas.drawLine(left, top + 34f, left + maxWidth, top + 34f, separatorPaint)
+            return 44f
+        }
+        return y - top + 4f
     }
 
+    /** 차선 칸: 진입 가능한 차선은 밝은 녹색, 아닌 차선은 흐린 녹색. 반환값은 다음 y. */
+    private fun drawLaneBar(canvas: Canvas, left: Float, top: Float, maxWidth: Float, lanes: List<LaneInfo>): Float {
+        val n = lanes.size
+        if (n == 0) return top
+        val gap = 3f
+        val cellW = ((maxWidth - gap * (n - 1)) / n).coerceAtMost(46f)
+        val barH = 26f
+        for (i in 0 until n) {
+            val lane = lanes[i]
+            val laneColor = if (lane.valid) hudBrightGreen else hudDarkGreen
+            val box = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = laneColor; style = Paint.Style.STROKE; strokeWidth = 1.5f
+            }
+            val x = left + i * (cellW + gap)
+            canvas.drawRect(x, top, x + cellW, top + barH, box)
+            val dirs = lane.directions.take(2)
+            if (dirs.isEmpty()) continue
+            val each = cellW / dirs.size
+            dirs.forEachIndexed { di, d ->
+                drawManeuverArrow(canvas, x + each * di + each / 2f, top + barH / 2f, 16f, d, laneColor)
+            }
+        }
+        return top + barH
+    }
+
+    /** 예: "1·2차로 좌회전 가능" (진입 가능한 차선이 일부일 때만) */
+    private fun laneText(lanes: List<LaneInfo>, maneuver: String): String {
+        if (lanes.isEmpty()) return ""
+        val valid = lanes.mapIndexedNotNull { i, lane -> if (lane.valid) i + 1 else null }
+        if (valid.isEmpty() || valid.size == lanes.size) return ""
+        val label = when {
+            maneuver.contains("uturn", true) -> "U턴"
+            maneuver.contains("left", true) -> "좌회전"
+            maneuver.contains("right", true) -> "우회전"
+            else -> "진행"
+        }
+        return "${valid.joinToString("·")}차로 $label 가능"
+    }
+
+    private fun isWalking(): Boolean = state.travelMode.equals("walking", true)
+
     /** 대중교통 안내 아래에 표시할 출발·도착 시각 + 실시간 도착 정보 한 줄. */
-    private fun transitStatusLine(): String {
+    private fun transitStatusLine(includeStopInfo: Boolean = false, extra: String = ""): String {
         val parts = mutableListOf<String>()
+        if (includeStopInfo && state.transitStopInfo.isNotBlank()) parts.add(state.transitStopInfo)
         if (state.departTime.isNotBlank() || state.arriveTime.isNotBlank()) {
             parts.add("${state.departTime} → ${state.arriveTime}".trim(' ', '→'))
         }
         if (state.realtime.isNotBlank()) parts.add(state.realtime)
+        if (extra.isNotBlank()) parts.add(extra)
         return parts.joinToString(" · ")
     }
 
@@ -753,10 +850,10 @@ class HudView @JvmOverloads constructor(
         for (i in startIdx until state.allSteps.size) {
             if (y + lineHeight > top + maxHeight) break
             val step = state.allSteps[i]
-            val sym = maneuverToArrow(step.maneuver)
             val dist = formatDistance(step.distance)
-            val instr = truncateText("$sym ${step.instruction}", stepPaint, maxWidth - 70f)
-            canvas.drawText(instr, left + 2f, y + 14f, stepPaint)
+            drawManeuverArrow(canvas, left + 8f, y + 8f, 14f, step.maneuver, hudDimGreen)
+            val instr = truncateText(step.instruction, stepPaint, maxWidth - 78f)
+            canvas.drawText(instr, left + 18f, y + 14f, stepPaint)
             canvas.drawText(dist, left + maxWidth - 2f, y + 14f, distPaint)
             y += lineHeight
             canvas.drawLine(left, y, left + maxWidth, y, separatorPaint)
@@ -859,21 +956,135 @@ class HudView @JvmOverloads constructor(
         } else {
             when {
                 meters >= 1000 -> String.format("%.1f km", meters / 1000)
-                else -> String.format("%.0f m", meters)
+                // 도보는 1m 단위 그대로, 차량·대중교통은 10m 단위로 반올림해 흔들림을 줄인다.
+                isWalking() -> String.format("%.0f m", meters)
+                else -> String.format("%.0f m", (meters / 10.0).roundToInt() * 10.0)
             }
         }
     }
 
-    private fun maneuverToArrow(maneuver: String): String = when {
-        maneuver.contains("left", true) -> "←"
-        maneuver.contains("right", true) -> "→"
-        maneuver.contains("uturn", true) -> "↩"
-        maneuver.contains("straight", true) -> "↑"
-        maneuver.contains("arrive", true) -> "●"
-        maneuver.contains("depart", true) -> "▶"
-        maneuver.contains("merge", true) -> "⤵"
-        maneuver.contains("ramp", true) -> "↗"
-        maneuver.contains("fork", true) -> "⑂"
-        else -> "↑"
+    /** 안내 방향 키: straight | slight_left | slight_right | left | right | sharp_left | sharp_right | uturn | roundabout | depart | arrive */
+    private fun maneuverKey(maneuver: String): String {
+        val m = maneuver.lowercase().replace('-', '_').replace(' ', '_')
+        return when {
+            m.isBlank() -> "straight"
+            m.contains("arrive") -> "arrive"
+            m.contains("depart") || m.contains("start") -> "depart"
+            m.contains("uturn") || m.contains("u_turn") -> "uturn"
+            m.contains("roundabout") || m.contains("rotary") -> "roundabout"
+            m.contains("sharp_left") || m.contains("sharpleft") -> "sharp_left"
+            m.contains("sharp_right") || m.contains("sharpright") -> "sharp_right"
+            m.contains("slight_left") || m.contains("slightleft") -> "slight_left"
+            m.contains("slight_right") || m.contains("slightright") -> "slight_right"
+            m.contains("keep_left") || m.contains("keepleft") -> "slight_left"
+            m.contains("keep_right") || m.contains("keepright") -> "slight_right"
+            m.contains("left") -> "left"
+            m.contains("right") -> "right"
+            else -> "straight"
+        }
+    }
+
+    /**
+     * 방향 화살표를 Canvas 벡터로 그린다(유니코드 글리프 깨짐 없이 안경에서 또렷하게).
+     * cx, cy 는 화살표 상자의 중심, size 는 상자 한 변 길이.
+     */
+    private fun drawManeuverArrow(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        size: Float,
+        maneuver: String,
+        color: Int = hudBrightGreen
+    ) {
+        arrowShaftPaint.color = color
+        arrowHeadPaint.color = color
+        arrowShaftPaint.strokeWidth = (size * 0.14f).coerceAtLeast(2f)
+        when (maneuverKey(maneuver)) {
+            "arrive" -> canvas.drawCircle(cx, cy, size * 0.26f, arrowHeadPaint)
+            "depart", "straight" -> drawStraightArrow(canvas, cx, cy, size, 0f)
+            "slight_left" -> drawStraightArrow(canvas, cx, cy, size, -42f)
+            "slight_right" -> drawStraightArrow(canvas, cx, cy, size, 42f)
+            "sharp_left" -> drawStraightArrow(canvas, cx, cy, size, -132f)
+            "sharp_right" -> drawStraightArrow(canvas, cx, cy, size, 132f)
+            "left" -> drawTurnArrow(canvas, cx, cy, size, left = true)
+            "right" -> drawTurnArrow(canvas, cx, cy, size, left = false)
+            "uturn" -> drawUturnArrow(canvas, cx, cy, size)
+            "roundabout" -> drawRoundaboutArrow(canvas, cx, cy, size)
+            else -> drawStraightArrow(canvas, cx, cy, size, 0f)
+        }
+    }
+
+    /** 직진/대각선 화살표 — angle 만큼 돌려서 쓴다(음수=왼쪽). */
+    private fun drawStraightArrow(canvas: Canvas, cx: Float, cy: Float, size: Float, angle: Float) {
+        canvas.save()
+        canvas.rotate(angle, cx, cy)
+        val topY = cy - size * 0.46f
+        val botY = cy + size * 0.46f
+        val headBase = topY + size * 0.30f
+        canvas.drawLine(cx, botY, cx, headBase, arrowShaftPaint)
+        arrowPath.reset()
+        arrowPath.moveTo(cx, topY)
+        arrowPath.lineTo(cx - size * 0.24f, headBase)
+        arrowPath.lineTo(cx + size * 0.24f, headBase)
+        arrowPath.close()
+        canvas.drawPath(arrowPath, arrowHeadPaint)
+        canvas.restore()
+    }
+
+    /** 좌/우회전 — 아래에서 올라와 옆으로 꺾이는 곡선 화살표. */
+    private fun drawTurnArrow(canvas: Canvas, cx: Float, cy: Float, size: Float, left: Boolean) {
+        val dir = if (left) -1f else 1f
+        val startX = cx - dir * size * 0.26f
+        val cornerY = cy - size * 0.24f
+        arrowPath.reset()
+        arrowPath.moveTo(startX, cy + size * 0.46f)
+        arrowPath.lineTo(startX, cornerY + size * 0.10f)
+        arrowPath.quadTo(startX, cornerY, startX + dir * size * 0.20f, cornerY)
+        arrowPath.lineTo(cx + dir * size * 0.26f, cornerY)
+        canvas.drawPath(arrowPath, arrowShaftPaint)
+
+        val tipX = cx + dir * size * 0.46f
+        arrowPath.reset()
+        arrowPath.moveTo(tipX, cornerY)
+        arrowPath.lineTo(tipX - dir * size * 0.22f, cornerY - size * 0.17f)
+        arrowPath.lineTo(tipX - dir * size * 0.22f, cornerY + size * 0.17f)
+        arrowPath.close()
+        canvas.drawPath(arrowPath, arrowHeadPaint)
+    }
+
+    /** U턴 — 위로 올라가 반원을 그린 뒤 아래로 내려오는 화살표. */
+    private fun drawUturnArrow(canvas: Canvas, cx: Float, cy: Float, size: Float) {
+        val r = size * 0.25f
+        val topY = cy - size * 0.06f
+        arrowPath.reset()
+        arrowPath.moveTo(cx + r, cy + size * 0.46f)
+        arrowPath.lineTo(cx + r, topY)
+        arrowPath.arcTo(RectF(cx - r, topY - r, cx + r, topY + r), 0f, -180f, false)
+        canvas.drawPath(arrowPath, arrowShaftPaint)
+
+        val tipY = cy + size * 0.44f
+        arrowPath.reset()
+        arrowPath.moveTo(cx - r, tipY)
+        arrowPath.lineTo(cx - r - size * 0.19f, tipY - size * 0.24f)
+        arrowPath.lineTo(cx - r + size * 0.19f, tipY - size * 0.24f)
+        arrowPath.close()
+        canvas.drawPath(arrowPath, arrowHeadPaint)
+    }
+
+    /** 회전교차로 — 원형 화살표. */
+    private fun drawRoundaboutArrow(canvas: Canvas, cx: Float, cy: Float, size: Float) {
+        val r = size * 0.30f
+        val rect = RectF(cx - r, cy - r, cx + r, cy + r)
+        arrowPath.reset()
+        arrowPath.addArc(rect, 120f, 280f)
+        canvas.drawPath(arrowPath, arrowShaftPaint)
+        val tipX = cx + r * cos(Math.toRadians(120.0)).toFloat()
+        val tipY = cy + r * sin(Math.toRadians(120.0)).toFloat()
+        arrowPath.reset()
+        arrowPath.moveTo(tipX, tipY - size * 0.20f)
+        arrowPath.lineTo(tipX - size * 0.18f, tipY + size * 0.04f)
+        arrowPath.lineTo(tipX + size * 0.16f, tipY + size * 0.06f)
+        arrowPath.close()
+        canvas.drawPath(arrowPath, arrowHeadPaint)
     }
 }

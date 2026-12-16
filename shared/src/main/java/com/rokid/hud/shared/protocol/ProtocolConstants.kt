@@ -56,6 +56,14 @@ object ProtocolConstants {
     const val FIELD_DEPART_TIME = "depT"
     const val FIELD_ARRIVE_TIME = "arrT"
     const val FIELD_REALTIME = "rt"
+    /** 이동 중 현재 통과/접근 정류장·역 한 줄 표시 (예: "이번 역: 교대역 · 하차까지 2정거장") */
+    const val FIELD_TRANSIT_STOP_INFO = "tStop"
+    /** 회전 지점 주변 대표 상점/건물 이름 */
+    const val FIELD_LANDMARK = "lm"
+    /** 차선 안내 — [{d:[방향...], v:true/false}] */
+    const val FIELD_LANES = "lanes"
+    const val FIELD_LANE_DIRS = "d"
+    const val FIELD_LANE_VALID = "v"
 
     // Voice destination flow
     const val FIELD_VOICE_STATE = "vState"

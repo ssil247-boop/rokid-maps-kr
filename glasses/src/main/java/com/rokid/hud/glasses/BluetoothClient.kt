@@ -164,7 +164,8 @@ class BluetoothClient(
                     accuracy = parsed.msg.accuracy,
                     speedLimitKmh = parsed.msg.speedLimitKmh,
                     distToNextStep = parsed.msg.distToNextStep,
-                    overSpeed = parsed.msg.overSpeed
+                    overSpeed = parsed.msg.overSpeed,
+                    transitStopInfo = parsed.msg.transitStopInfo
                 )
             }
             is ParsedMessage.Route -> {
@@ -203,7 +204,9 @@ class BluetoothClient(
                     stopCount = parsed.msg.stopCount,
                     departTime = parsed.msg.departTime,
                     arriveTime = parsed.msg.arriveTime,
-                    realtime = parsed.msg.realtime
+                    realtime = parsed.msg.realtime,
+                    landmark = parsed.msg.landmark,
+                    lanes = parsed.msg.lanes
                 )
             }
             is ParsedMessage.Notification -> {

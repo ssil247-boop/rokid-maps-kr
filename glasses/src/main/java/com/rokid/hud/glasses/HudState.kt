@@ -1,5 +1,6 @@
 package com.rokid.hud.glasses
 
+import com.rokid.hud.shared.protocol.LaneInfo
 import com.rokid.hud.shared.protocol.StepInfo
 import com.rokid.hud.shared.protocol.SummaryPoint
 import com.rokid.hud.shared.protocol.Waypoint
@@ -43,6 +44,12 @@ data class HudState(
     val arriveTime: String = "",
     /** 실시간 도착 정보 (예: "실시간 약 3분 후 도착 · 성수행") */
     val realtime: String = "",
+    /** 대중교통 승차 중 현재 정류장/역과 하차까지 남은 정거장 (예: "이번 역: 교대역 · 하차까지 2정거장") */
+    val transitStopInfo: String = "",
+    /** 회전 지점 주변 대표 상점/건물 이름 */
+    val landmark: String = "",
+    /** 차선 안내 (진입 차선 순서) */
+    val lanes: List<LaneInfo> = emptyList(),
     val notifications: List<NotificationItem> = emptyList(),
     val layoutMode: MapLayoutMode = MapLayoutMode.FULL_SCREEN,
     val ttsEnabled: Boolean = false,

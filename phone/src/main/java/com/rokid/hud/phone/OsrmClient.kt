@@ -1,10 +1,20 @@
 package com.rokid.hud.phone
 
+import com.rokid.hud.shared.protocol.LaneInfo
 import com.rokid.hud.shared.protocol.SummaryPoint
 import com.rokid.hud.shared.protocol.Waypoint
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+
+/** 대중교통 승차 구간에서 경유하는 정류장/역 한 곳. index 는 승차 구간 안에서의 순서(0=승차). */
+data class TransitStop(
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    val index: Int
+)
 
 data class NavigationStep(
     val instruction: String,
@@ -21,7 +31,13 @@ data class NavigationStep(
     val departTime: String = "",
     val arriveTime: String = "",
     /** 실시간 도착 정보 (공공데이터 TAGO 버스 / 서울 열린데이터광장 지하철) */
-    val realtime: String = ""
+    val realtime: String = "",
+    /** 대중교통 승차 구간의 경유 정류장/역 (승차역 → 하차역 순서) */
+    val transitStops: List<TransitStop> = emptyList(),
+    /** 회전 지점 주변의 대표 상점/건물 이름 (예: "스타벅스 강남역점") */
+    val landmark: String = "",
+    /** 차선 안내 (OSRM intersections.lanes 또는 OSM turn:lanes) */
+    val lanes: List<LaneInfo> = emptyList()
 )
 
 data class RouteResult(
@@ -143,12 +159,55 @@ object OsrmClient {
                     distance = s.getDouble("distance"),
                     duration = s.getDouble("duration"),
                     locationLat = loc.getDouble(1),
-                    locationLng = loc.getDouble(0)
+                    locationLng = loc.getDouble(0),
+                    lanes = parseLanes(s)
                 ))
             }
         }
 
         return RouteResult(waypoints, steps, totalDistance, totalDuration, mode.key)
+    }
+
+    /**
+     * OSRM `step.maneuver` 옆 `intersections[].lanes` 에서 차선별 허용 방향과 valid 여부를 읽는다.
+     * 차선 데이터가 없는 교차로는 빈 목록을 돌려주고, 차선 안내는 표시하지 않는다.
+     */
+    private fun parseLanes(step: JSONObject): List<LaneInfo> {
+        val intersections = step.optJSONArray("intersections") ?: return emptyList()
+        for (i in 0 until intersections.length()) {
+            val inter = intersections.optJSONObject(i) ?: continue
+            val lanes = inter.optJSONArray("lanes") ?: continue
+            if (lanes.length() == 0) continue
+            val out = ArrayList<LaneInfo>(lanes.length())
+            for (li in 0 until lanes.length()) {
+                val lane = lanes.optJSONObject(li) ?: continue
+                val ind = lane.optJSONArray("indications") ?: JSONArray()
+                val dirs = ArrayList<String>()
+                for (k in 0 until ind.length()) {
+                    val d = normalizeLaneDirection(ind.optString(k))
+                    if (d.isNotBlank()) dirs.add(d)
+                }
+                if (dirs.isEmpty()) continue
+                out.add(LaneInfo(dirs, lane.optBoolean("valid", true)))
+            }
+            if (out.isNotEmpty()) return out
+        }
+        return emptyList()
+    }
+
+    /** OSRM/OSM 차선 방향 표기를 앱 공통 키로 정규화한다. */
+    internal fun normalizeLaneDirection(raw: String): String = when (raw.trim().lowercase().replace('-', ' ')) {
+        "left" -> "left"
+        "slight left" -> "slight_left"
+        "sharp left" -> "sharp_left"
+        "right" -> "right"
+        "slight right" -> "slight_right"
+        "sharp right" -> "sharp_right"
+        "through", "straight", "none" -> "straight"
+        "uturn", "u turn", "reverse" -> "uturn"
+        "merge to left" -> "slight_left"
+        "merge to right" -> "slight_right"
+        else -> ""
     }
 
     private fun buildInstruction(type: String, modifier: String, name: String): String {
@@ -175,19 +234,33 @@ object OsrmClient {
         "left" -> "좌회전"
         "right" -> "우회전"
         "straight" -> "직진"
-        "slight left" -> "왼쪽 방향"
-        "slight right" -> "오른쪽 방향"
+        "slight left" -> "왼쪽 대각선 방향"
+        "slight right" -> "오른쪽 대각선 방향"
         "sharp left" -> "급좌회전"
         "sharp right" -> "급우회전"
         "uturn" -> "U턴"
         else -> "진행"
     }
 
+    /**
+     * OSRM modifier 를 안경 화살표가 구분할 수 있는 표준 방향 키로 정규화한다.
+     * straight | slight_left | slight_right | left | right | sharp_left | sharp_right | uturn
+     */
     private fun toManeuverKey(type: String, modifier: String): String = when {
         type == "arrive" -> "arrive"
         type == "depart" -> "depart"
         type == "roundabout" || type == "rotary" -> modifier.ifBlank { "straight" }
-        modifier.isNotBlank() -> modifier
+        else -> normalizeModifier(modifier)
+    }
+
+    internal fun normalizeModifier(modifier: String): String = when (modifier.trim().lowercase()) {
+        "left" -> "left"
+        "right" -> "right"
+        "slight left" -> "slight_left"
+        "slight right" -> "slight_right"
+        "sharp left" -> "sharp_left"
+        "sharp right" -> "sharp_right"
+        "uturn", "u-turn" -> "uturn"
         else -> "straight"
     }
 }

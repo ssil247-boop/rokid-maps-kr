@@ -25,6 +25,7 @@ import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.rokid.hud.shared.protocol.LaneInfo
 import com.rokid.hud.shared.protocol.Waypoint
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
@@ -32,6 +33,7 @@ import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Polyline
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
@@ -86,6 +88,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var navMapView: MapView
     private lateinit var navInstructionText: TextView
     private lateinit var navDistanceText: TextView
+    private lateinit var navTransitText: TextView
     private lateinit var navFullStepsPanel: LinearLayout
     private lateinit var navFullStepsList: ListView
     private lateinit var switchShowFullRouteSteps: Switch
@@ -163,6 +166,89 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * 도보 안내는 다음 안내 지점까지 남은 거리를 1m 단위로 1초마다 갱신해 화면에 보여준다.
+     */
+    private val walkDistanceHandler = Handler(Looper.getMainLooper())
+    private val walkDistanceRunnable = object : Runnable {
+        override fun run() {
+            if (!::navStatus.isInitialized || navStatus.visibility != View.VISIBLE) return
+            if (!isWalkingRoute()) return
+            val dist = service?.distanceToNextStep() ?: -1.0
+            if (dist >= 0.0) navDistanceText.text = formatPreciseDist(dist)
+            walkDistanceHandler.postDelayed(this, 1000L)
+        }
+    }
+
+    private fun startWalkDistanceTicker() {
+        walkDistanceHandler.removeCallbacks(walkDistanceRunnable)
+        if (isWalkingRoute()) walkDistanceHandler.postDelayed(walkDistanceRunnable, 1000L)
+    }
+
+    private fun stopWalkDistanceTicker() {
+        walkDistanceHandler.removeCallbacks(walkDistanceRunnable)
+    }
+
+    /** 현재 안내가 도보 경로인지 (음성으로 시작한 경우에도 결과 경로 기준으로 판단). */
+    private fun isWalkingRoute(): Boolean {
+        val mode = currentRouteResult?.mode
+        return if (mode != null) TravelMode.fromKey(mode) == TravelMode.WALKING
+        else travelMode == TravelMode.WALKING
+    }
+
+    private fun isRideStep(step: NavigationStep): Boolean {
+        val t = step.transitType.uppercase()
+        return t.isNotEmpty() && t != "WALK" && t != "CAR"
+    }
+
+    /** 현재 안내 문구 + 출도착 시각 + 회전 지점 상점/건물 + 차선 안내 */
+    private fun stepDisplayText(step: NavigationStep): String = buildString {
+        append(step.instruction)
+        if (step.departTime.isNotBlank() || step.arriveTime.isNotBlank()) {
+            append("\n").append(step.departTime).append(" 출발 → ").append(step.arriveTime).append(" 도착")
+        }
+        if (step.realtime.isNotBlank()) append("\n").append(step.realtime)
+        if (step.landmark.isNotBlank()) append("\n\uD83D\uDCCD ").append(step.landmark).append(" 앞")
+        val lanes = laneGuideText(step.lanes, step.maneuver)
+        if (lanes.isNotBlank()) append("\n").append(lanes)
+    }
+
+    private fun laneArrow(direction: String): String = when (direction) {
+        "left" -> "\u21B0"
+        "slight_left" -> "\u2196"
+        "sharp_left" -> "\u2199"
+        "right" -> "\u21B1"
+        "slight_right" -> "\u2197"
+        "sharp_right" -> "\u2198"
+        "uturn" -> "\u21BA"
+        else -> "\u2191"
+    }
+
+    /** 예: "차선: [1차로 ↰] [2차로 ↰↑] [3차로 ↑] · 1·2차로 좌회전 가능" */
+    private fun laneGuideText(lanes: List<LaneInfo>, maneuver: String): String {
+        if (lanes.isEmpty()) return ""
+        val cells = lanes.mapIndexed { i, lane ->
+            val arrows = lane.directions.joinToString("") { laneArrow(it) }
+            "[${i + 1}차로 $arrows]"
+        }
+        val validLanes = lanes.mapIndexedNotNull { i, lane -> if (lane.valid) i + 1 else null }
+        val cellsWithValidity = lanes.mapIndexed { i, lane ->
+            if (lane.valid) cells[i] else cells[i].replace('[', '(').replace(']', ')')
+        }
+        val label = when {
+            maneuver.contains("uturn", true) -> "U턴"
+            maneuver.contains("left", true) -> "좌회전"
+            maneuver.contains("right", true) -> "우회전"
+            else -> "진행"
+        }
+        return buildString {
+            append("차선: ").append(cellsWithValidity.joinToString(" "))
+            if (validLanes.isNotEmpty() && validLanes.size < lanes.size) {
+                append(" · ").append(validLanes.joinToString("·")).append("차로 ").append(label).append(" 가능")
+            }
+        }
+    }
+
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             service = (binder as HudStreamingService.LocalBinder).getService()
@@ -192,25 +278,33 @@ class MainActivity : AppCompatActivity() {
                 updateFullStepsList()
                 updateSummaryUi(result)
                 speakRouteSummary(result)
+                navTransitText.visibility = View.GONE
+                startWalkDistanceTicker()
             }
         }
         override fun onStepChanged(step: NavigationStep) {
             runOnUiThread {
-                navInstructionText.text = buildString {
-                    append(step.instruction)
-                    if (step.departTime.isNotBlank() || step.arriveTime.isNotBlank()) {
-                        append("\n").append(step.departTime).append(" 출발 → ").append(step.arriveTime).append(" 도착")
-                    }
-                    if (step.realtime.isNotBlank()) append("\n").append(step.realtime)
+                navInstructionText.text = stepDisplayText(step)
+                navDistanceText.text = if (isWalkingRoute()) "" else formatDist(step.distance)
+                if (!isRideStep(step)) {
+                    navTransitText.text = ""
+                    navTransitText.visibility = View.GONE
                 }
-                navDistanceText.text = formatDist(step.distance)
                 speakNavInstruction(
                     buildString {
                         append(step.instruction)
+                        if (step.landmark.isNotBlank()) append(", ").append(step.landmark).append(" 앞")
                         if (step.realtime.isNotBlank()) append(". ").append(step.realtime)
                     },
                     step.distance
                 )
+            }
+        }
+
+        /** 회전 지점 랜드마크·차선 정보가 뒤늦게 확인됨 — 같은 스텝 문구만 조용히 갱신한다. */
+        override fun onStepLandmark(step: NavigationStep) {
+            runOnUiThread {
+                navInstructionText.text = stepDisplayText(step)
             }
         }
         override fun onNavigationError(message: String) {
@@ -223,8 +317,11 @@ class MainActivity : AppCompatActivity() {
         }
         override fun onArrived() {
             runOnUiThread {
+                stopWalkDistanceTicker()
                 navInstructionText.text = "목적지에 도착했습니다"
                 navDistanceText.text = ""
+                navTransitText.text = ""
+                navTransitText.visibility = View.GONE
                 navOverspeedText.visibility = View.GONE
                 if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) {
                     btAudioRouter.speakAlert("목적지에 도착했습니다.")
@@ -236,6 +333,23 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 navInstructionText.text = "경로를 다시 계산하는 중..."
                 navDistanceText.text = ""
+            }
+        }
+        /** 대중교통 승차 중 현재 정류장/역 · 하차까지 남은 정거장 (음성 안내는 정류장당 1회) */
+        override fun onTransitProgress(info: String, announcement: String?) {
+            runOnUiThread {
+                if (info.isBlank()) {
+                    navTransitText.text = ""
+                    navTransitText.visibility = View.GONE
+                } else {
+                    navTransitText.text = "\uD83D\uDE8F $info"
+                    navTransitText.visibility = View.VISIBLE
+                }
+                if (!announcement.isNullOrBlank() &&
+                    getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)
+                ) {
+                    btAudioRouter.speakTransit(announcement)
+                }
             }
         }
         override fun onOverspeed(speedKmh: Int, limitKmh: Int) {
@@ -280,6 +394,7 @@ class MainActivity : AppCompatActivity() {
         navMapView = findViewById(R.id.navMapView)
         navInstructionText = findViewById(R.id.navInstructionText)
         navDistanceText = findViewById(R.id.navDistanceText)
+        navTransitText = findViewById(R.id.navTransitText)
         navFullStepsPanel = findViewById(R.id.navFullStepsPanel)
         navFullStepsList = findViewById(R.id.navFullStepsList)
         switchShowFullRouteSteps = findViewById(R.id.switchShowFullRouteSteps)
@@ -752,11 +867,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopNavigation() {
         navMapHandler.removeCallbacks(navMapUpdateRunnable)
+        stopWalkDistanceTicker()
         overspeedClearHandler.removeCallbacks(clearOverspeedRunnable)
         service?.stopNavigation()
         navStatus.visibility = View.GONE
         navInstructionText.text = ""
         navDistanceText.text = ""
+        navTransitText.text = ""
+        navTransitText.visibility = View.GONE
         navOverspeedText.visibility = View.GONE
         navSummaryPanel.visibility = View.GONE
         currentRouteWaypoints = emptyList()
@@ -1044,7 +1162,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun speakNavInstruction(instruction: String, distance: Double) {
         if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) return
-        btAudioRouter.speak(instruction, distance, isImperial())
+        if (isWalkingRoute()) {
+            btAudioRouter.speakWalk(instruction, distance, isImperial())
+        } else {
+            btAudioRouter.speak(instruction, distance, isImperial())
+        }
     }
 
     private fun sendCurrentSettings() {
@@ -1110,6 +1232,14 @@ class MainActivity : AppCompatActivity() {
             m >= 1000 -> String.format("%.1f km", m / 1000)
             else -> String.format("%.0f m", m)
         }
+    }
+
+    /** 도보용 1m 단위 정밀 거리 표시 (1km 미만은 반올림 없이 m 단위). */
+    private fun formatPreciseDist(m: Double): String = if (isImperial()) {
+        val miles = m / 1609.344
+        if (miles >= 0.1) String.format("%.1f mi", miles) else "${(m * 3.28084).roundToInt()} ft"
+    } else {
+        if (m >= 1000) String.format("%.1f km", m / 1000) else "${m.roundToInt()} m"
     }
 
     private fun formatDistSpoken(m: Double): String =

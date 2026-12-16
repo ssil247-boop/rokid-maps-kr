@@ -356,6 +356,20 @@
                 android:textSize="18sp"
                 android:layout_marginBottom="12dp" />
 
+            <!-- Transit: current stop/station while riding (shown only on transit rides) -->
+            <TextView
+                android:id="@+id/navTransitText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="#1B5E20"
+                android:padding="10dp"
+                android:textColor="#FFFFFF"
+                android:textSize="18sp"
+                android:textStyle="bold"
+                android:gravity="center_vertical"
+                android:layout_marginBottom="10dp"
+                android:visibility="gone" />
+
             <!-- Overspeed warning banner (shown only while speeding) -->
             <TextView
                 android:id="@+id/navOverspeedText"

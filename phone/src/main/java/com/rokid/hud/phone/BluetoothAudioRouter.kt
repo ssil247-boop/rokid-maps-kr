@@ -14,6 +14,7 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.util.Log
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @SuppressLint("MissingPermission")
 class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitListener {
@@ -139,6 +140,32 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         tts?.speak(speech, TextToSpeech.QUEUE_FLUSH, null, "nav_step")
     }
 
+    /**
+     * 도보 안내용 발화: 다음 안내 지점까지 거리를 1m 단위로 정교하게 읽는다.
+     */
+    fun speakWalk(instruction: String, distance: Double, useImperial: Boolean) {
+        if (!ttsReady) return
+        val key = "walk:$instruction@${distance.roundToInt()}"
+        if (key == lastSpokenInstruction) return
+        lastSpokenInstruction = key
+
+        val distText = if (useImperial) {
+            val miles = distance / 1609.344
+            if (miles >= 0.1) String.format("%.1f마일 후", miles)
+            else if (distance > 0) "${(distance * 3.28084).roundToInt()}피트 후" else ""
+        } else {
+            when {
+                distance >= 1000 -> String.format("%.1f킬로미터 후", distance / 1000)
+                distance >= 1 -> "${distance.roundToInt()}미터 후"
+                else -> ""
+            }
+        }
+
+        val speech = if (distText.isNotBlank()) "$instruction, $distText" else instruction
+        ensureAudioRouted()
+        tts?.speak(speech, TextToSpeech.QUEUE_FLUSH, null, "nav_step")
+    }
+
     /** Speaks an alert (e.g. overspeed warning) immediately, interrupting the previous utterance. */
     fun speakAlert(text: String) {
         if (!ttsReady) return
@@ -151,6 +178,15 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         if (!ttsReady) return
         ensureAudioRouted()
         tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "route_summary")
+    }
+
+    /**
+     * 대중교통 정류장/역 안내. 정류장당 1회만 호출되며, 지금 들리는 안내를 끊고 즉시 읽는다.
+     */
+    fun speakTransit(text: String) {
+        if (!ttsReady) return
+        ensureAudioRouted()
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "transit_stop")
     }
 
     fun release() {

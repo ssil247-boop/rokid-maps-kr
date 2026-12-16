@@ -98,8 +98,32 @@ object GoogleDirectionsClient {
                     val transitType = normalizeVehicleType(vehicleType, lineName)
                     val typeKo = SummaryBuilder.transitTypeKo(transitType)
                     val stops = transit.optInt("num_stops", 0)
-                    val board = transit.optJSONObject("departure_stop")?.optString("name", "") ?: ""
-                    val alight = transit.optJSONObject("arrival_stop")?.optString("name", "") ?: ""
+                    val boardObj = transit.optJSONObject("departure_stop")
+                    val alightObj = transit.optJSONObject("arrival_stop")
+                    val board = boardObj?.optString("name", "") ?: ""
+                    val alight = alightObj?.optString("name", "") ?: ""
+                    val transitStops = ArrayList<TransitStop>()
+                    fun addStop(stopObj: JSONObject?) {
+                        if (stopObj == null) return
+                        val name = stopObj.optString("name", "").trim()
+                        val loc = stopObj.optJSONObject("location")
+                        val sLat = loc?.optDouble("lat", Double.NaN) ?: Double.NaN
+                        val sLng = loc?.optDouble("lng", Double.NaN) ?: Double.NaN
+                        if (name.isBlank() || sLat.isNaN() || sLng.isNaN()) return
+                        if (transitStops.lastOrNull()?.name == name) return
+                        transitStops.add(TransitStop(name, sLat, sLng, transitStops.size))
+                    }
+                    addStop(boardObj)
+                    // Directions API는 경우에 따라 중간 정류장 목록(transit_details.steps)을 준다.
+                    val midSteps = transit.optJSONArray("steps")
+                    if (midSteps != null) {
+                        for (mi in 0 until midSteps.length()) {
+                            val ms = midSteps.getJSONObject(mi)
+                            val td = ms.optJSONObject("transit_details") ?: ms
+                            addStop(td.optJSONObject("arrival_stop"))
+                        }
+                    }
+                    addStop(alightObj)
                     val depT = transit.optJSONObject("departure_time")?.optString("text", "") ?: ""
                     val arrT = transit.optJSONObject("arrival_time")?.optString("text", "") ?: ""
                     val instruction = buildString {
@@ -123,7 +147,8 @@ object GoogleDirectionsClient {
                             alightStop = alight,
                             stopCount = stops,
                             departTime = depT,
-                            arriveTime = arrT
+                            arriveTime = arrT,
+                            transitStops = transitStops
                         )
                     )
                 } else if (travelMode == "WALKING" && mode == TravelMode.TRANSIT) {
@@ -218,15 +243,25 @@ object GoogleDirectionsClient {
     }
 
     private fun mapManeuver(raw: String, firstStep: Boolean): String {
-        val m = raw.lowercase()
+        val m = raw.lowercase().replace('-', ' ').replace('_', ' ').trim()
+        if (m.isBlank()) return if (firstStep) "depart" else "straight"
         return when {
-            m.contains("uturn") -> "uturn"
-            m.contains("sharp left") || m.contains("slight left") || m.contains("turn-left") || m.contains("left") -> "left"
-            m.contains("sharp right") || m.contains("slight right") || m.contains("turn-right") || m.contains("right") -> "right"
-            m.contains("roundabout") -> "roundabout"
+            m.contains("uturn") || m.contains("u turn") -> "uturn"
+            m.contains("sharp left") -> "sharp_left"
+            m.contains("sharp right") -> "sharp_right"
+            m.contains("slight left") || m.contains("keep left") -> "slight_left"
+            m.contains("slight right") || m.contains("keep right") -> "slight_right"
+            m.contains("roundabout") || m.contains("rotary") -> "roundabout"
+            m.contains("ramp left") -> "slight_left"
+            m.contains("ramp right") -> "slight_right"
+            m.contains("fork left") -> "slight_left"
+            m.contains("fork right") -> "slight_right"
             m.contains("merge") -> "merge"
             m.contains("ramp") -> "ramp"
             m.contains("fork") -> "fork"
+            m.contains("left") -> "left"
+            m.contains("right") -> "right"
+            m.contains("straight") -> "straight"
             firstStep -> "depart"
             else -> "straight"
         }

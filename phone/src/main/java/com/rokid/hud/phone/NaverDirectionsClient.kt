@@ -134,8 +134,10 @@ object NaverDirectionsClient {
     }
 
     private fun guideManeuver(type: Int): String = when (type) {
-        2, 8, 4, 11, 12, 13 -> "left"
-        3, 5, 14, 15, 16 -> "right"
+        2, 8 -> "left"
+        3 -> "right"
+        4, 11, 12, 13 -> "slight_left"
+        5, 14, 15, 16 -> "slight_right"
         6, 22, 92 -> "uturn"
         in 21..34, in 91..104 -> "roundabout"
         41 -> "fork"

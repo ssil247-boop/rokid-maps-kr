@@ -203,6 +203,13 @@ class HudStreamingService : Service() {
             override fun onRerouting() {
                 uiCallback?.onRerouting()
             }
+            override fun onTransitProgress(info: String, announcement: String?) {
+                uiCallback?.onTransitProgress(info, announcement)
+            }
+            override fun onStepLandmark(step: NavigationStep) {
+                sendStep(step)
+                uiCallback?.onStepLandmark(step)
+            }
         })
     }
 
@@ -253,6 +260,16 @@ class HudStreamingService : Service() {
     }
 
     fun getLastLocation(): Pair<Double, Double> = Pair(lastLat, lastLng)
+
+    /** 다음 안내 지점까지 남은 거리(m). 도보 안내에서 1m 단위로 표시하는 데 쓴다. */
+    fun distanceToNextStep(): Double {
+        val nav = navigationManager ?: return -1.0
+        if (lastLat == 0.0 && lastLng == 0.0) return -1.0
+        return nav.getDistanceToNextStep(lastLat, lastLng)
+    }
+
+    /** 현재 안내 중인 스텝(도보 여부·안내 문장 확인용). */
+    fun currentStep(): NavigationStep? = navigationManager?.currentStep
 
     fun sendSettings(
         ttsEnabled: Boolean, useImperial: Boolean = false,
@@ -354,7 +371,9 @@ class HudStreamingService : Service() {
             stopCount = step.stopCount,
             departTime = step.departTime,
             arriveTime = step.arriveTime,
-            realtime = step.realtime
+            realtime = step.realtime,
+            landmark = step.landmark,
+            lanes = step.lanes
         )))
     }
 
@@ -367,7 +386,7 @@ class HudStreamingService : Service() {
                 transitType = it.transitType, transitLine = it.transitLine,
                 boardStop = it.boardStop, alightStop = it.alightStop,
                 stopCount = it.stopCount, departTime = it.departTime, arriveTime = it.arriveTime,
-                realtime = it.realtime
+                realtime = it.realtime, landmark = it.landmark, lanes = it.lanes
             )
         }
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(stepInfos, nav.currentStepIndex)))
@@ -636,11 +655,13 @@ class HudStreamingService : Service() {
                 uiCallback?.onOverspeed(speedKmh.roundToInt(), speedLimit)
             }
         }
+        // 대중교통 정류장 추적을 먼저 갱신해 같은 주기의 상태 메시지에 최신 정보를 담는다.
+        navigationManager?.onLocationUpdate(loc.latitude, loc.longitude)
         broadcast(ProtocolCodec.encodeState(
             StateMessage(loc.latitude, loc.longitude, loc.bearing, loc.speed, loc.accuracy,
-                speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed)
+                speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
+                transitStopInfo = navigationManager?.transitStopInfo ?: "")
         ))
-        navigationManager?.onLocationUpdate(loc.latitude, loc.longitude)
     }
 
     private fun buildNotification(): Notification {

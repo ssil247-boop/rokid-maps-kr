@@ -112,12 +112,18 @@ object OdsayTransitClient {
                 val stopCount = sp.optInt("stationCount", 0)
                 addWp(waypoints, startLat, startLng)
                 val stations = sp.optJSONObject("passStopList")?.optJSONArray("stations")
+                val transitStops = ArrayList<TransitStop>()
                 if (stations != null) {
                     for (si in 0 until stations.length()) {
                         val st = stations.getJSONObject(si)
                         val lat = st.optString("y", "").toDoubleOrNull() ?: continue
                         val lng = st.optString("x", "").toDoubleOrNull() ?: continue
                         addWp(waypoints, lat, lng)
+                        val stationName = st.optString("stationName", "").trim()
+                        if (stationName.isNotBlank()) {
+                            val order = st.optInt("index", si + 1)
+                            transitStops.add(TransitStop(stationName, lat, lng, order - 1))
+                        }
                     }
                 }
                 addWp(waypoints, endLat, endLng)
@@ -140,7 +146,8 @@ object OdsayTransitClient {
                         transitLine = lineName,
                         boardStop = board,
                         alightStop = alight,
-                        stopCount = stopCount
+                        stopCount = stopCount,
+                        transitStops = transitStops
                     )
                 )
                 prevAlight = alight

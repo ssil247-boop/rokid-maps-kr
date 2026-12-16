@@ -186,7 +186,7 @@ object TmapClient {
                 else -> {
                     val label = turnLabel(turnType, mode)
                     instruction = if (desc.isBlank()) label else "$label — $desc"
-                    maneuver = turnManeuver(turnType)
+                    maneuver = if (mode == TravelMode.WALKING) walkingManeuver(turnType) else turnManeuver(turnType)
                 }
             }
             steps.add(
@@ -218,19 +218,38 @@ object TmapClient {
         else -> "straight"
     }
 
+    /**
+     * TMAP 보행자 안내 turnType → 안경 화살표 방향 키.
+     * 11 직진 / 12 좌 / 13 우 / 14 U턴 / 16 8시(급좌) / 17 10시(대각 좌) / 18 2시(대각 우) / 19 4시(급우),
+     * 211~217 횡단보도(방향별), 125~129·218 육교·지하보도·계단·경사로·엘리베이터는 직진으로 처리한다.
+     */
+    private fun walkingManeuver(turnType: Int): String = when (turnType) {
+        12, 212 -> "left"
+        13, 213 -> "right"
+        14, 15 -> "uturn"
+        16, 214 -> "sharp_left"
+        17, 215 -> "slight_left"
+        18, 216 -> "slight_right"
+        19, 217 -> "sharp_right"
+        else -> "straight"
+    }
+
     private fun turnLabel(turnType: Int, mode: TravelMode): String {
         if (mode == TravelMode.WALKING) {
             return when (turnType) {
-                12, 44, 75, 76 -> "좌회전"
-                13, 43, 73, 74 -> "우회전"
-                14 -> "U턴"
-                11 -> "직진"
+                12, 212 -> "좌회전"
+                13, 213 -> "우회전"
+                14, 15 -> "U턴"
+                16, 214 -> "8시 방향 급좌회전"
+                17, 215 -> "10시 방향 왼쪽"
+                18, 216 -> "2시 방향 오른쪽"
+                19, 217 -> "4시 방향 급우회전"
+                11, 211 -> "직진"
                 125 -> "육교"
                 126 -> "지하보도"
                 127 -> "계단"
                 128 -> "경사로"
                 129 -> "계단·경사로"
-                211, 212, 213, 214, 215, 216, 217 -> "횡단보도"
                 218 -> "엘리베이터"
                 else -> "직진"
             }
@@ -343,12 +362,20 @@ object TmapClient {
                 val typeKo = SummaryBuilder.transitTypeKo(transitType)
                 val stations = leg.optJSONObject("passStopList")?.optJSONArray("stations")
                 parseLineString(leg.optJSONObject("passShape")?.optString("linestring", "") ?: "", waypoints)
+                val transitStops = ArrayList<TransitStop>()
                 if (stations != null) {
                     for (si in 0 until stations.length()) {
                         val st = stations.getJSONObject(si)
                         val lat = st.optString("lat", "").toDoubleOrNull()
                         val lon = st.optString("lon", "").toDoubleOrNull()
                         if (lat != null && lon != null) addWp(waypoints, lat, lon)
+                        val stationName = st.optString("stationName", "")
+                            .ifBlank { st.optString("stationnames", "") }
+                            .trim()
+                        if (lat != null && lon != null && stationName.isNotBlank()) {
+                            val order = st.optInt("stationIndex", si + 1)
+                            transitStops.add(TransitStop(stationName, lat, lon, order - 1))
+                        }
                     }
                 }
                 addWp(waypoints, endLat, endLng)
@@ -374,7 +401,8 @@ object TmapClient {
                         alightStop = endName,
                         stopCount = stopCount,
                         departTime = depTime,
-                        arriveTime = arrTime
+                        arriveTime = arrTime,
+                        transitStops = transitStops
                     )
                 )
             }

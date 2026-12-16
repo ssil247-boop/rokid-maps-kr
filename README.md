@@ -45,6 +45,28 @@
 > - 폰 앱에서 **마이크(RECORD_AUDIO)** 권한을 허용해야 하며, 안드로이드 14+ 에서는 포그라운드 서비스가 `microphone` 타입으로 함께 동작합니다.
 > - 음성 인식은 폰에 설치된 **OS 음성 인식 서비스(예: Google 앱)** 를 사용합니다. 인식 서비스가 없거나 한국어를 지원하지 않으면 화면·터치 안내로만 동작합니다.
 >
+> ### v2.3 추가 기능 — 대중교통 현재 정거장 · 도보 정밀 안내 · 회전 지점 랜드마크 · 차선 안내
+> **① 대중교통 승차 중 현재 정거장/역 안내**
+> - 승차 구간의 경유 정류장 목록을 TMAP(`passStopList.stationList`)·ODsay(`passStopList.stations`)·Google(`transit_details`)에서 읽어, 이동하면서 GPS로 **지금 지나는 정류장/역**을 판정합니다(150m 반경 진입, 뒤로 되돌아가지 않는 커서).
+> - 폰: 안내 아래 초록 배너 `🚏 이번 역: 교대역 · 하차까지 2정거장`, 안경 HUD: 현재 안내 아래 같은 줄.
+> - TTS(음성 안내가 켜져 있을 때): 정류장마다 **1회만** — `이번 역은 교대역입니다. 하차까지 2정거장 남았습니다.` / 하차 1정거장 전 `다음 역 논현역에서 내리세요.` / 하차역 도달 `이번 역 교대역에서 하차하세요.`
+>
+> **② 도보 정밀 안내**
+> - 도보에서는 다음 안내 지점까지 거리를 **1m 단위**로 1초마다 갱신합니다(폰 화면·안경 HUD·TTS 모두 `28미터 후`처럼 정확히).
+> - 도보의 스텝 전환 반경을 **15m**로 줄여 걷는 흐름에 맞췄습니다(차량 150m, 대중교통 승차 구간 60m).
+> - 방향 화살표를 **Canvas 벡터 도형**으로 그립니다 — 직진 ↑, 좌회전 ↰, 우회전 ↱, 왼쪽 대각선 ↖, 오른쪽 대각선 ↗, 급좌회전 ↙, 급우회전 ↘, U턴 ↺, 회전교차로. 유니코드 글리프가 깨지지 않습니다.
+> - OSRM(`slight/sharp left·right`, `uturn`), TMAP 보행자(`turnType` 8시/10시/2시/4시 방향 포함), Google(`turn-slight-left` 등) maneuver를 같은 8방향 키로 정규화했습니다.
+>
+> **③ 회전 지점 대표 상점/건물**
+> - 좌회전·우회전·U턴 지점(반경 50m)의 대표 상점/건물을 백그라운드로 미리 조회해 안내에 붙입니다: `📍 스타벅스 강남역점 앞`.
+> - 데이터: **NCP Reverse Geocoding**(`addition0.value` 건물명, 네이버 키가 있을 때) + **OpenStreetMap Overpass API**(`shop`/`amenity`/`office`/`building` 중 이름이 있는 가장 가까운 지점, 키 불필요). 비공식 크롤링은 쓰지 않습니다.
+> - 조회 실패·미존재 시에는 아무것도 표시하지 않고 기존 안내만 그대로 진행합니다(안내 지연 없음).
+>
+> **④ 차선 안내**
+> - **OSRM** `step.intersections[].lanes`(indications·valid)를 그대로 사용하고, 없으면 회전 지점 30m 안 도로의 **OSM `turn:lanes`** 태그를 조회해 보강합니다. 둘 다 없으면 **차선 표시를 하지 않습니다**(차선 수를 지어내지 않음).
+> - 안경 HUD: 회전 안내 아래 차선 칸을 그리고, 이번 회전에 쓸 수 있는 차선은 밝은 녹색·아닌 차선은 흐린 녹색으로 표시하며 `1·2차로 좌회전 가능` 문구를 함께 보여 줍니다.
+> - 폰: `차선: [1차로 ↰] [2차로 ↰↑] [3차로 ↑] · 1·2차로 좌회전 가능`
+>
 > ### 네이버 지도 키 발급 (선택)
 > 1. <https://www.ncloud.com> 가입 → **Console → Services → AI·NAVER API → Maps** 에서 이용 신청
 > 2. 사용할 API(**Static Map**, **Geocoding**, **Directions 5**)를 선택하고 **Application 등록** (Android 앱이므로 인증 방식은 **ID-KEY 인증**)
@@ -57,7 +79,7 @@
 > - 두 키 모두 **본인이 발급받은 키만** 사용하며, 앱·저장소에 어떤 키도 하드코딩되어 있지 않습니다.
 >
 > ### 설치
-> - 최신 빌드(v2.2, versionCode 4): Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) 에서 폰용·안경용 APK를 내려받습니다. (자동 빌드 워크플로 원문은 `docs/github-workflow-build.yml` — 저장소 권한상 `.github/workflows/`에 직접 두지 못했습니다.)
+> - 최신 빌드(v2.3, versionCode 5): Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) 에서 폰용·안경용 APK를 내려받습니다. (자동 빌드 워크플로 원문은 `docs/github-workflow-build.yml` — 저장소 권한상 `.github/workflows/`에 직접 두지 못했습니다.)
 > - 폰: `rokid-hud-maps-phone-debug.apk` 설치
 > - 안경: `adb install -r rokid-hud-maps-glasses-debug.apk` 또는 폰 앱의 "앱 업데이트" 버튼으로 전송
 >
@@ -265,6 +287,8 @@ Use it, modify it, build on it. Map data from OpenStreetMap (ODbL). Tiles from C
 - **지도·주소·차량 경로(선택)**: **NAVER Maps API** (NAVER Cloud Platform). 지도 이미지에 포함된 네이버 지도 로고·출처 표시를 자르거나 변형하지 않고 그대로 표시합니다. 이용 조건은 [NAVER Cloud Platform Maps 이용약관](https://www.ncloud.com/policy/terms) 및 API 문서를 따릅니다.
 - **경로 안내(선택)**: TMAP(SK open API), ODsay, Google Directions API — 각 서비스 약관을 따르며 사용자가 직접 발급한 키만 사용합니다.
 - **제한속도**: [Overpass API](https://overpass-api.de/) — © OpenStreetMap contributors (ODbL).
+- **회전 지점 상점/건물·차선**: [Overpass API](https://overpass-api.de/) (`shop`/`amenity`/`office`/`building`, `turn:lanes`) 와 **NAVER Reverse Geocoding**(건물명, 선택) — © OpenStreetMap contributors (ODbL) / NAVER Cloud Platform Maps 이용약관.
+- **차선 정보(OSRM)**: OSRM `step.intersections[].lanes` (OSM 데이터 기반, ODbL).
 - **버스 실시간 도착(선택)**: 공공데이터포털 · 국토교통부 **TAGO** 오픈API (공공데이터 이용약관, 출처 표시).
 - **지하철 실시간 도착(선택)**: **서울 열린데이터광장** 서울교통공사 실시간 도착정보 (공공데이터 이용약관, 출처 표시).
 - **지도 라이브러리(폰)**: [osmdroid](https://github.com/osmdroid/osmdroid) — Apache License 2.0.

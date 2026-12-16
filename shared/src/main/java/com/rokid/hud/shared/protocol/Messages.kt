@@ -8,12 +8,24 @@ data class StateMessage(
     val accuracy: Float,
     val speedLimitKmh: Int = -1,
     val distToNextStep: Double = -1.0,
-    val overSpeed: Boolean = false
+    val overSpeed: Boolean = false,
+    /** 대중교통 승차 중 현재 통과/접근 정류장·역과 하차까지 남은 정거장 수 (없으면 빈 문자열) */
+    val transitStopInfo: String = ""
 )
 
 data class Waypoint(
     val latitude: Double,
     val longitude: Double
+)
+
+/**
+ * 차선 안내 한 칸. directions 는 그 차선에서 가도 되는 방향들
+ * (straight | left | right | slight_left | slight_right | sharp_left | sharp_right | uturn).
+ * valid=false 면 이번 회전에 쓸 수 없는 차선이다.
+ */
+data class LaneInfo(
+    val directions: List<String>,
+    val valid: Boolean = true
 )
 
 data class RouteMessage(
@@ -35,7 +47,11 @@ data class StepMessage(
     val departTime: String = "",
     val arriveTime: String = "",
     /** Real-time boarding info from public transit APIs (e.g. "실시간 3분 후 도착"). */
-    val realtime: String = ""
+    val realtime: String = "",
+    /** 회전 지점 주변 대표 상점/건물 이름 */
+    val landmark: String = "",
+    /** 차선 안내 (진입 차선 순서) */
+    val lanes: List<LaneInfo> = emptyList()
 )
 
 data class NotificationMessage(
@@ -81,7 +97,9 @@ data class StepInfo(
     val stopCount: Int = 0,
     val departTime: String = "",
     val arriveTime: String = "",
-    val realtime: String = ""
+    val realtime: String = "",
+    val landmark: String = "",
+    val lanes: List<LaneInfo> = emptyList()
 )
 
 data class StepsListMessage(

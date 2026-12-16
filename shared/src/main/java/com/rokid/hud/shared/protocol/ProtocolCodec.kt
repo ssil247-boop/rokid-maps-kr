@@ -35,6 +35,7 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_SPEED_LIMIT, msg.speedLimitKmh)
         put(ProtocolConstants.FIELD_DIST_NEXT_STEP, msg.distToNextStep)
         put(ProtocolConstants.FIELD_OVERSPEED, msg.overSpeed)
+        if (msg.transitStopInfo.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_STOP_INFO, msg.transitStopInfo)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -67,6 +68,8 @@ object ProtocolCodec {
             arriveTime = msg.arriveTime,
             realtime = msg.realtime
         )
+        if (msg.landmark.isNotEmpty()) put(ProtocolConstants.FIELD_LANDMARK, msg.landmark)
+        putLanes(msg.lanes)
     }.toString()
 
     private fun JSONObject.putTransitFields(
@@ -87,6 +90,40 @@ object ProtocolCodec {
         if (departTime.isNotEmpty()) put(ProtocolConstants.FIELD_DEPART_TIME, departTime)
         if (arriveTime.isNotEmpty()) put(ProtocolConstants.FIELD_ARRIVE_TIME, arriveTime)
         if (realtime.isNotEmpty()) put(ProtocolConstants.FIELD_REALTIME, realtime)
+    }
+
+    private fun JSONObject.putLanes(lanes: List<LaneInfo>) {
+        if (lanes.isEmpty()) return
+        put(ProtocolConstants.FIELD_LANES, JSONArray().apply {
+            for (lane in lanes) {
+                put(JSONObject().apply {
+                    put(ProtocolConstants.FIELD_LANE_DIRS, JSONArray().apply {
+                        for (d in lane.directions) put(d)
+                    })
+                    put(ProtocolConstants.FIELD_LANE_VALID, lane.valid)
+                })
+            }
+        })
+    }
+
+    private fun JSONObject.readLanes(): List<LaneInfo> {
+        val arr = optJSONArray(ProtocolConstants.FIELD_LANES) ?: return emptyList()
+        val lanes = ArrayList<LaneInfo>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val dirsArr = o.optJSONArray(ProtocolConstants.FIELD_LANE_DIRS)
+            val dirs = ArrayList<String>()
+            if (dirsArr != null) {
+                for (j in 0 until dirsArr.length()) dirs.add(dirsArr.optString(j))
+            }
+            lanes.add(
+                LaneInfo(
+                    directions = dirs,
+                    valid = o.optBoolean(ProtocolConstants.FIELD_LANE_VALID, true)
+                )
+            )
+        }
+        return lanes
     }
 
     fun encodeNotification(msg: NotificationMessage): String = JSONObject().apply {
@@ -187,6 +224,8 @@ object ProtocolCodec {
                         arriveTime = s.arriveTime,
                         realtime = s.realtime
                     )
+                    if (s.landmark.isNotEmpty()) put(ProtocolConstants.FIELD_LANDMARK, s.landmark)
+                    putLanes(s.lanes)
                 })
             }
         })
@@ -222,7 +261,8 @@ object ProtocolCodec {
                         accuracy = json.getDouble(ProtocolConstants.FIELD_ACCURACY).toFloat(),
                         speedLimitKmh = json.optInt(ProtocolConstants.FIELD_SPEED_LIMIT, -1),
                         distToNextStep = json.optDouble(ProtocolConstants.FIELD_DIST_NEXT_STEP, -1.0),
-                        overSpeed = json.optBoolean(ProtocolConstants.FIELD_OVERSPEED, false)
+                        overSpeed = json.optBoolean(ProtocolConstants.FIELD_OVERSPEED, false),
+                        transitStopInfo = json.optString(ProtocolConstants.FIELD_TRANSIT_STOP_INFO, "")
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {
@@ -255,7 +295,9 @@ object ProtocolCodec {
                         stopCount = json.optInt(ProtocolConstants.FIELD_STOP_COUNT, 0),
                         departTime = json.optString(ProtocolConstants.FIELD_DEPART_TIME, ""),
                         arriveTime = json.optString(ProtocolConstants.FIELD_ARRIVE_TIME, ""),
-                        realtime = json.optString(ProtocolConstants.FIELD_REALTIME, "")
+                        realtime = json.optString(ProtocolConstants.FIELD_REALTIME, ""),
+                        landmark = json.optString(ProtocolConstants.FIELD_LANDMARK, ""),
+                        lanes = json.readLanes()
                     )
                 )
                 ProtocolConstants.MessageType.NOTIFICATION -> ParsedMessage.Notification(
@@ -331,7 +373,9 @@ object ProtocolCodec {
                             stopCount = s.optInt(ProtocolConstants.FIELD_STOP_COUNT, 0),
                             departTime = s.optString(ProtocolConstants.FIELD_DEPART_TIME, ""),
                             arriveTime = s.optString(ProtocolConstants.FIELD_ARRIVE_TIME, ""),
-                            realtime = s.optString(ProtocolConstants.FIELD_REALTIME, "")
+                            realtime = s.optString(ProtocolConstants.FIELD_REALTIME, ""),
+                            landmark = s.optString(ProtocolConstants.FIELD_LANDMARK, ""),
+                            lanes = s.readLanes()
                         )
                     }
                     ParsedMessage.StepsList(StepsListMessage(
