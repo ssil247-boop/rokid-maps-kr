@@ -333,10 +333,10 @@ class NavigationManager(
         val name = cleanStopName(stops[index].name)
         val alightName = cleanStopName(stops.last().name)
         return when {
-            stopsLeft == 0 -> "이번 $unit $name에서 하차하세요."
-            stopsLeft == 1 -> "다음 $unit $alightName에서 내리세요."
-            subway -> "이번 역은 $name입니다. 하차까지 ${stopsLeft}정거장 남았습니다."
-            else -> "이번 정거장은 $name입니다. 하차까지 ${stopsLeft}정거장 남았습니다."
+            stopsLeft == 0 -> "이번 $unit ${name}에서 하차하세요."
+            stopsLeft == 1 -> "다음 $unit ${alightName}에서 내리세요."
+            subway -> "이번 역은 ${name}입니다. 하차까지 ${stopsLeft}정거장 남았습니다."
+            else -> "이번 정거장은 ${name}입니다. 하차까지 ${stopsLeft}정거장 남았습니다."
         }
     }
 
