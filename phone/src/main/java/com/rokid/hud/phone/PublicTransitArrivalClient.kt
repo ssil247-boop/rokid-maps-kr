@@ -43,12 +43,13 @@ object PublicTransitArrivalClient {
             val stop = nearestBusStop(lat, lng, key) ?: return null
             val arrivals = busArrivalsAt(stop.first, stop.second, key)
             if (arrivals.isEmpty()) return null
-            val wanted = routeDigits(routeName)
+            val wanted = routeDigits(routeName).trimStart('0')
             // 노선 번호가 일치하는 도착 정보만 사용한다(다른 노선 정보를 잘못 보여주지 않도록).
-            val match = arrivals
-                .filter { wanted.isNotEmpty() && routeDigits(it.first).contains(wanted) }
-                .minByOrNull { it.third }
-                ?: return null
+            val exact = arrivals.filter { wanted.isNotEmpty() && routeDigits(it.first).trimStart('0') == wanted }
+            val match = (if (exact.isNotEmpty()) exact else {
+                // "간선 402" 처럼 접두어가 붙은 경우: 3자리 이상일 때만 부분 일치 허용
+                if (wanted.length >= 3) arrivals.filter { routeDigits(it.first).contains(wanted) } else emptyList()
+            }).minByOrNull { it.third } ?: return null
             val seconds = match.third
             val stopsLeft = match.second
             val mins = Math.round(seconds / 60.0).toInt()
@@ -161,10 +162,12 @@ object PublicTransitArrivalClient {
         }
     }
 
-    /** 1002 → "2" (1~9호선), 그 외 노선은 코드 그대로 */
+    /** 서울교통공사 1~9호선 코드(1001~1009)와 노선 이름("2호선")을 비교한다. */
     private fun subwayIdMatches(subwayId: String, digits: String): Boolean {
         if (subwayId.isBlank() || digits.isBlank()) return false
-        return subwayId.endsWith(digits) || subwayId == digits
+        val n = digits.toIntOrNull() ?: return false
+        if (n !in 1..9) return false
+        return subwayId == "100$n"
     }
 
     // ── helpers ───────────────────────────────────────────────────────────
