@@ -19,14 +19,14 @@ class HudView @JvmOverloads constructor(
         private const val MAP_ZOOM = 16
         private const val GPS_BAD = "GPS:수신불량"
         private const val GPS_OK = "GPS:양호"
-        /** 상태줄 기본선 y — 안경 디스플레이 상단과 겹치지 않도록 내린 위치(14 → 32). */
-        private const val STATUS_BAR_Y = 32f
-        /** 상태줄을 내린 만큼(18) 그 아래 내용(지도·지시·요약)도 같은 양만큼 내린다. */
+        /** 상태줄 기본선 y — 안경 상단 시스템 바/엣지 아래로 내린 위치(14 → 32 → 60). */
+        private const val STATUS_BAR_Y = 60f
+        /** 상태줄을 내린 만큼(46) 그 아래 내용(지도·지시·요약)도 같은 양만큼 내린다. */
         private const val STATUS_BAR_SHIFT = STATUS_BAR_Y - 14f
-        /** 상태줄 글자 아래쪽 끝(≈35)보다 내려 잡은 내용 시작 y — 상태줄과 지도·지시가 겹치지 않는다. */
-        private const val CONTENT_TOP = STATUS_BAR_Y + 4f
+        /** 상태줄 글자 아래쪽 끝(≈63)보다 내려 잡은 내용 시작 y — 상태줄과 지도·지시가 겹치지 않는다. */
+        private const val CONTENT_TOP = STATUS_BAR_Y + 6f
         /** 과속 배지 상단 y — 상태줄 아래에 오도록 내림. */
-        private const val OVERSPEED_BADGE_TOP = 46f
+        private const val OVERSPEED_BADGE_TOP = 74f
         private const val OVERSPEED_BADGE_HEIGHT = 30f
         /** 과속 배지 아래쪽 끝 — 배지가 뜨면 글자 내용은 이 아래에서 시작해 겹치지 않는다. */
         private const val OVERSPEED_BADGE_BOTTOM = OVERSPEED_BADGE_TOP + OVERSPEED_BADGE_HEIGHT
@@ -308,8 +308,9 @@ class HudView @JvmOverloads constructor(
         val maxDist = if (isWalking()) 40.0 else 200.0
         if (dist < 1.0 || dist > maxDist) return
 
-        // Draw semi-transparent overlay
-        canvas.drawRect(0f, h * 0.15f, w, h * 0.85f, turnAlertBgPaint)
+        // Draw semi-transparent overlay (상태줄 아래에서 시작해 상태줄을 가리지 않는다)
+        val overlayTop = maxOf(h * 0.15f, CONTENT_TOP + 6f)
+        canvas.drawRect(0f, overlayTop, w, h * 0.85f, turnAlertBgPaint)
 
         val cx = w / 2f
         val cy = h / 2f
@@ -336,7 +337,8 @@ class HudView @JvmOverloads constructor(
         drawLiveMap(canvas, pad, mapTop, w - 2 * pad, mapH - pad - mapTop)
         canvas.drawRect(pad, mapTop, w - pad, mapH - pad, mapBorderPaint)
         // 과속 배지가 뜰 때는 나침반도 배지 아래로 내려 겹치지 않게 한다.
-        val compassCy = maxOf(50f + STATUS_BAR_SHIFT + 4f, if (isOverspeed()) OVERSPEED_BADGE_BOTTOM + 36f + 2f else 0f)
+        // 나침반 원 위쪽이 내용 시작선(CONTENT_TOP) 아래에 오도록 중심을 잡는다.
+        val compassCy = maxOf(CONTENT_TOP + 36f, if (isOverspeed()) OVERSPEED_BADGE_BOTTOM + 36f + 2f else 0f)
         drawCompass(canvas, w - 50f, compassCy, 36f)
 
         val textTop = mapH + 4f
