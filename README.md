@@ -240,7 +240,7 @@
 - **⑤ 타일 소스 정리**
   - 2026-12-16 확인: `basemaps.cartocdn.com/dark_all/...` 는 키 없이 요청하면 **HTTP 200 + "API KEY REQUIRED" 안내 이미지**를 돌려줍니다(서브도메인 a~d 동일). 윤곽선 모드에서는 대비가 큰 밝은 타일이 유리하므로 **OSM 타일을 1순위**로 올리고 CartoDB 를 뒤로 내렸습니다.
   - 타일 디스크 캐시 폴더를 `map_tiles_outline` 으로 분리해, 예전에 받아 둔 안내 이미지 캐시를 재사용하지 않습니다.
-- **검증**: `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL · aapt2 badging 폰·안경 모두 `versionCode='13' versionName='2.11'` · dex 문자열(`안전운전 모드`, `탭: 음성 목적지`, `map_tiles_outline`, `안경전송`) 확인 · 윤곽선 알고리즘을 실제 OSM 타일 5장에 동일 구현(파이썬)으로 적용해 **안쪽 채움 픽셀 0개**(전부 알파 0) 확인 · sha256 phone `bf5bd51ac612316588bfe4ac58d03a23588e8362de1c206413128de25b6e25f8` / glasses `faf804ad512e94a9229f7552a7292acded7b9f4f2aee610f8e7c0d2811be6f7a`
+- **검증**: `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL · aapt2 badging 폰·안경 모두 `versionCode='13' versionName='2.11'` · dex 문자열(`안전운전 모드`, `탭: 음성 목적지`, `map_tiles_outline`, `안경전송`) 확인 · 윤곽선 알고리즘을 실제 OSM 타일 5장에 동일 구현(파이썬)으로 적용해 **안쪽 채움 픽셀 0개**(전부 알파 0) 확인 · sha256 phone `bf5bd51ac612316588bfe4ac58d03a23588e8362de1c206413128de25b6e25f8` / glasses `80339c40893f1fc0ab51c4aeeebdd77a49fc796d418ca4dea90824bdc4a06f3e`
 
 ### v2.0 — 한국어 개조판 시작 (versionCode 2)
 

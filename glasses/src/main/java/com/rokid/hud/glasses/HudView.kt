@@ -428,8 +428,11 @@ class HudView @JvmOverloads constructor(
 
         val textTop = mapH + 4f
         if (isSafeDrivingMode()) {
-            // 목적지 없음 → 아래 정보 영역을 '안전운전 모드' 패널(속도·제한속도·카메라)로
-            drawSafeDrivingPanel(canvas, pad, textTop, w - 2 * pad, h - textTop - pad)
+            // 목적지 없음 → 아래 정보 영역을 '안전운전 모드' 패널(속도·제한속도·카메라)로.
+            // 알림(문자·카톡 등)은 예전처럼 패널 아래에 이어서 보여 준다.
+            val panelH = 82f
+            drawSafeDrivingPanel(canvas, pad, textTop, w - 2 * pad, panelH)
+            drawInfoArea(canvas, pad, textTop + panelH, w - 2 * pad, h - textTop - panelH - pad)
             return
         }
         val dirH = drawDirections(canvas, pad, textTop, w - 2 * pad)

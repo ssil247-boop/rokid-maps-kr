@@ -270,7 +270,7 @@
 - `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL · aapt2 badging 폰·안경 모두 `versionCode='13' versionName='2.11'`.
 - dex 문자열 확인: 안경 `안전운전 모드`, `탭: 음성 목적지`, `전방 과속카메라`, `map_tiles_outline` / 폰 `안경전송`, `map_tiles_outline`, `좌표 없음 — 위치 수신 재등록`.
 - 윤곽선 알고리즘을 같은 규칙으로 파이썬에 옮겨 실제 OSM 타일 5장(도심·외곽·공원)에 적용: 윤곽선 밀도 2.2~6.8%, **윤곽선이 아닌 픽셀 중 색이 남은 픽셀 0개**(안쪽 완전 투명 확인). 480×640 안경 화면 크기로 안전운전 모드·도보 zoom 18 미리보기 이미지 생성.
-- sha256 phone `bf5bd51ac612316588bfe4ac58d03a23588e8362de1c206413128de25b6e25f8` (17,903,258 bytes) / glasses `faf804ad512e94a9229f7552a7292acded7b9f4f2aee610f8e7c0d2811be6f7a` (7,663,701 bytes).
+- sha256 phone `bf5bd51ac612316588bfe4ac58d03a23588e8362de1c206413128de25b6e25f8` (17,903,258 bytes) / glasses `80339c40893f1fc0ab51c4aeeebdd77a49fc796d418ca4dea90824bdc4a06f3e` (7,663,753 bytes).
 - **실기기 확인 미완**: 안경 도파관에서의 1px 윤곽선 밝기·가독성, 도보 zoom 18 체감, 안전운전 패널 겹침은 실제 기기에서 확인이 필요합니다.
 
 ---
