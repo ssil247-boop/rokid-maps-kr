@@ -25,6 +25,15 @@ interface NavigationCallback {
 
     /** 현재 스텝의 회전 지점 대표 상점/건물이 나중에(비동기) 확인됐을 때 — 같은 스텝을 다시 전달한다. */
     fun onStepLandmark(step: NavigationStep) {}
+
+    /**
+     * 대중교통 경로 안의 도보 구간을 실제 보행자 경로(턴바이턴)로 펼친 뒤 경로선·스텝 목록이 바뀌었을 때.
+     * 요약 음성은 다시 읽지 않고 지도 경로선·스텝 목록만 갱신한다.
+     */
+    fun onRouteRefined(result: RouteResult) {}
+
+    /** 음성 "경로 취소" 등으로 내비게이션이 중단됐을 때 — 폰 화면의 안내 상태를 초기화한다. */
+    fun onNavigationStopped() {}
 }
 
 class NavigationManager(
@@ -46,6 +55,20 @@ class NavigationManager(
         private const val TRANSIT_STOP_RADIUS_M = 150.0
         /** 이 거리 안에 있을 때만 지나온 정류장 건너뛰기를 허용한다. */
         private const val TRANSIT_SKIP_MAX_DISTANCE_M = 500.0
+
+        // ── 대중교통 도보 구간 자동 도보 내비 ─────────────────────────────
+        /** 이 거리(m) 이상 남은 대중교통 도보 구간이면 자동으로 턴바이턴 도보 경로를 받아 펼친다. */
+        private const val WALK_AUTO_MIN_DISTANCE_M = 30.0
+        /** 위치 정확도가 이 값(m) 이하이면 지상(GPS)으로 본다. 더 크면 실내로 보고 기다린다. */
+        private const val WALK_OUTDOOR_ACCURACY_M = 60f
+        /** 이 속도(m/s) 이하이면 도보 이동 중으로 본다 (승차 중 이동이면 아직 펼치지 않는다). */
+        private const val WALK_ON_FOOT_MAX_SPEED_MPS = 3.0f
+        /** 도보 구간에서 다음 승차 정류장/역에 이 거리 안으로 오면 다음 대중교통 승차 구간으로 전환한다. */
+        private const val WALK_TO_TRANSIT_RADIUS_M = 35.0
+        /** 도보 경로 조회 재시도 간격 */
+        private const val WALK_FETCH_COOLDOWN_MS = 30_000L
+        /** 경로선(웨이포인트) 최대 개수 */
+        private const val MAX_ROUTE_WAYPOINTS = 500
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -58,9 +81,16 @@ class NavigationManager(
     var steps: List<NavigationStep> = emptyList()
         private set
     private var routeWaypoints: List<Waypoint> = emptyList()
+    private var lastRouteResult: RouteResult? = null
     var currentStepIndex = 0
         private set
     private var lastRerouteTime = 0L
+
+    // ── 최근 위치(자동 도보 내비 판정용) ──────────────────────────────────
+    @Volatile private var lastLat = 0.0
+    @Volatile private var lastLng = 0.0
+    @Volatile private var lastAccuracy = 0f
+    @Volatile private var lastSpeed = -1f
 
     // ── 대중교통 정류장 추적 상태 ─────────────────────────────────────────
     /** 현재 승차 구간에서의 정류장 커서(뒤로 되돌아가지 않는다). */
@@ -69,6 +99,14 @@ class NavigationManager(
     private var transitAnnounced = HashSet<Int>()
     private var lastTransitInfo = ""
 
+    // ── 대중교통 도보 구간(자동 도보 내비) 상태 ───────────────────────────
+    /** 대중교통 경로 안의 도보 구간에서 도보 내비 스타일(1m·8방향·랜드마크·도보 TTS)로 안내 중인지 */
+    private var walkingSubNav = false
+    private var walkFetchInFlight = false
+    private var lastWalkFetchAttempt = 0L
+    /** 경로가 새로 계산/종료될 때마다 증가 — 늦게 도착한 도보 경로 조회 결과를 버리는 데 쓴다. */
+    private var routeGen = 0
+
     /** 스텝 순번 → 회전 지점 정보(대표 상점/건물·차선) */
     private val turnPoints = HashMap<Int, TurnPointInfo>()
     private val turnPointRequested = HashSet<Int>()
@@ -76,6 +114,14 @@ class NavigationManager(
     /** 화면·안경에 표시할 현재 정류장/역 한 줄 (없으면 빈 문자열). */
     var transitStopInfo: String = ""
         private set
+
+    /** 지금 안내에 적용할 이동 수단 — 대중교통 경로의 도보 구간이면 true(도보 내비 스타일). */
+    val isWalkingGuidance: Boolean
+        get() = travelMode == TravelMode.WALKING || walkingSubNav
+
+    /** 안경 HUD에 알려 줄 현재 안내 모드 키 (도보 구간이면 "walking"). */
+    val activeModeKey: String
+        get() = if (isWalkingGuidance) TravelMode.WALKING.key else travelMode.key
 
     val currentInstruction: String
         get() = steps.getOrNull(currentStepIndex)?.instruction ?: ""
@@ -100,26 +146,39 @@ class NavigationManager(
         this.destLng = destLng
         this.travelMode = mode
         isNavigating = true
+        walkingSubNav = false
+        walkFetchInFlight = false
+        lastWalkFetchAttempt = 0L
+        routeGen++
         resetTransitTracking()
         calculateRoute(currentLat, currentLng, destLat, destLng)
     }
 
     fun stopNavigation() {
         isNavigating = false
+        walkingSubNav = false
+        walkFetchInFlight = false
+        routeGen++
         steps = emptyList()
         routeWaypoints = emptyList()
+        lastRouteResult = null
         currentStepIndex = 0
         resetTransitTracking()
         turnPoints.clear()
         turnPointRequested.clear()
     }
 
-    fun onLocationUpdate(lat: Double, lng: Double) {
+    fun onLocationUpdate(lat: Double, lng: Double, accuracy: Float = 0f, speed: Float = -1f) {
+        lastLat = lat
+        lastLng = lng
+        lastAccuracy = accuracy
+        lastSpeed = speed
         if (!isNavigating || steps.isEmpty()) return
 
         val distToDest = haversineM(lat, lng, destLat, destLng)
         if (distToDest < ARRIVAL_RADIUS_M && currentStepIndex >= steps.size - 2) {
             isNavigating = false
+            walkingSubNav = false
             resetTransitTracking()
             mainHandler.post { callback.onArrived() }
             return
@@ -136,7 +195,12 @@ class NavigationManager(
 
         if (travelMode == TravelMode.TRANSIT) {
             // Transit routes follow fixed lines; do not reroute off the (sparse) station polyline.
-            updateTransitProgress(lat, lng)
+            val step = steps.getOrNull(currentStepIndex)
+            if (walkingSubNav || isWalkStep(step)) {
+                updateWalkLegProgress(lat, lng)
+            } else {
+                updateTransitProgress(lat, lng)
+            }
             return
         }
 
@@ -153,18 +217,31 @@ class NavigationManager(
     }
 
     /** 이동 수단·현재 스텝에 맞는 "다음 안내 지점 도달" 판정 반경. */
-    private fun stepAdvanceRadius(step: NavigationStep?): Double = when {
-        travelMode == TravelMode.WALKING -> WALK_STEP_ADVANCE_RADIUS_M
-        step != null && isRideStep(step) -> TRANSIT_STEP_ADVANCE_RADIUS_M
-        else -> STEP_ADVANCE_RADIUS_M
+    private fun stepAdvanceRadius(step: NavigationStep?): Double {
+        if (travelMode == TravelMode.WALKING) return WALK_STEP_ADVANCE_RADIUS_M
+        if (step == null) return STEP_ADVANCE_RADIUS_M
+        if (isWalkStep(step)) {
+            // 도보 구간의 마지막 스텝 다음이 승차 스텝이면 정류장/역 35m 안에서 승차 구간으로 전환한다.
+            val next = steps.getOrNull(currentStepIndex + 1)
+            return if (next != null && isRideStep(next)) WALK_TO_TRANSIT_RADIUS_M else WALK_STEP_ADVANCE_RADIUS_M
+        }
+        if (isRideStep(step)) return TRANSIT_STEP_ADVANCE_RADIUS_M
+        return STEP_ADVANCE_RADIUS_M
     }
 
     private fun advanceStep() {
+        val prev = steps.getOrNull(currentStepIndex)
         currentStepIndex++
-        resetTransitTracking()
-        Log.i(TAG, "Advanced to step $currentStepIndex: ${steps[currentStepIndex].instruction}")
+        val now = steps.getOrNull(currentStepIndex) ?: return
+        val enteringWalkLeg = isWalkStep(now) && !isWalkStep(prev)
+        resetTransitTracking(clearInfo = !isWalkStep(now))
+        refreshGuidanceMode()
+        Log.i(TAG, "Advanced to step $currentStepIndex: ${now.instruction}")
         val step = withTurnInfo(currentStepIndex)
         mainHandler.post { callback.onStepChanged(step) }
+        if (isWalkStep(now)) {
+            onWalkStepEntered(currentStepIndex, announce = enteringWalkLeg)
+        }
     }
 
     /**
@@ -210,12 +287,17 @@ class NavigationManager(
     }
 
     private fun calculateRoute(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double) {
+        routeGen++
+        val gen = routeGen
         Thread {
             try {
                 val result = RoutingEngine.getRoute(context, fromLat, fromLng, toLat, toLng, travelMode)
+                if (gen != routeGen) return@Thread
                 routeWaypoints = result.waypoints
+                lastRouteResult = result
                 steps = result.steps
                 currentStepIndex = 0
+                walkFetchInFlight = false
                 resetTransitTracking()
                 turnPoints.clear()
                 turnPointRequested.clear()
@@ -223,9 +305,14 @@ class NavigationManager(
                 TurnLandmarkClient.prefetch(context, result.steps)
 
                 mainHandler.post {
+                    if (gen != routeGen) return@post
+                    refreshGuidanceMode()
                     callback.onRouteCalculated(result)
                     if (steps.isNotEmpty()) {
                         callback.onStepChanged(withTurnInfo(0))
+                        if (isWalkStep(steps.getOrNull(0))) {
+                            onWalkStepEntered(0, announce = true)
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -244,6 +331,9 @@ class NavigationManager(
 
     // ── 대중교통 정류장 추적 ──────────────────────────────────────────────
 
+    private fun isWalkStep(step: NavigationStep?): Boolean =
+        step != null && step.transitType.equals("WALK", true)
+
     private fun isRideStep(step: NavigationStep): Boolean {
         val t = step.transitType.uppercase()
         return t.isNotEmpty() && t != "WALK" && t != "CAR"
@@ -252,11 +342,16 @@ class NavigationManager(
     private fun isSubway(step: NavigationStep): Boolean =
         step.transitType.uppercase().let { it == "SUBWAY" || it == "RAIL" || it == "TRAIN" }
 
-    private fun resetTransitTracking() {
+    /** 현재 스텝 기준으로 도보 내비 스타일 여부를 갱신한다. */
+    private fun refreshGuidanceMode() {
+        walkingSubNav = travelMode == TravelMode.TRANSIT && isWalkStep(steps.getOrNull(currentStepIndex))
+    }
+
+    private fun resetTransitTracking(clearInfo: Boolean = true) {
         transitCursor = -1
         transitAnnounced.clear()
         lastTransitInfo = ""
-        if (transitStopInfo.isNotEmpty()) {
+        if (clearInfo && transitStopInfo.isNotEmpty()) {
             transitStopInfo = ""
             mainHandler.post { callback.onTransitProgress("", null) }
         }
@@ -266,11 +361,17 @@ class NavigationManager(
      * GPS 위치로 승차 구간 안의 현재 정류장/역을 판정한다.
      * - 반경 150m 안에 들어온 정류장을 "이번 정류장"으로 삼고 커서를 전진시킨다(뒤로 가지 않음).
      * - 새 정류장에 들어올 때마다 정류장당 1회만 음성 안내를 요청한다.
+     * - 하차역에 가까워지면(정거장 1개 전 또는 하차역 150m 안) 하차 + 다음 환승/도보 안내를 함께 읽는다.
      */
     private fun updateTransitProgress(lat: Double, lng: Double) {
-        val step = steps.getOrNull(currentStepIndex)
-        if (step == null || !isRideStep(step) || step.transitStops.size < 2) {
+        val rideIdx = currentStepIndex
+        val step = steps.getOrNull(rideIdx)
+        if (step == null || !isRideStep(step)) {
             if (transitStopInfo.isNotEmpty() || lastTransitInfo.isNotEmpty()) resetTransitTracking()
+            return
+        }
+        if (step.transitStops.size < 2) {
+            updateTransitProgressApprox(rideIdx, step, lat, lng)
             return
         }
         val stops = step.transitStops
@@ -296,10 +397,10 @@ class NavigationManager(
         val atStop = distToCurrent <= TRANSIT_STOP_RADIUS_M
         val stopsLeft = (alightIndex - transitCursor).coerceAtLeast(0)
 
-        val info = buildTransitInfo(step, transitCursor, stopsLeft, atStop)
+        val info = buildTransitInfo(rideIdx, step, transitCursor, stopsLeft, atStop)
 
         if (atStop && transitAnnounced.add(transitCursor)) {
-            val announcement = buildTransitAnnouncement(step, transitCursor, stopsLeft)
+            val announcement = buildTransitAnnouncement(rideIdx, step, transitCursor, stopsLeft)
             lastTransitInfo = info
             transitStopInfo = info
             mainHandler.post { callback.onTransitProgress(info, announcement) }
@@ -313,10 +414,62 @@ class NavigationManager(
         }
     }
 
-    private fun buildTransitInfo(step: NavigationStep, index: Int, stopsLeft: Int, atStop: Boolean): String {
+    /**
+     * 경유 정류장 목록이 없는 승차 구간(일부 Google/TMAP 응답)용 근사 추적.
+     * 다음 스텝(하차 후 도보 시작점 = 하차역)의 좌표를 하차역으로 보고 150m 안에서 하차 안내를 한다.
+     */
+    private fun updateTransitProgressApprox(rideIdx: Int, step: NavigationStep, lat: Double, lng: Double) {
+        val nextStep = steps.getOrNull(rideIdx + 1)
+        val alightLat = nextStep?.locationLat ?: 0.0
+        val alightLng = nextStep?.locationLng ?: 0.0
+        if ((alightLat == 0.0 && alightLng == 0.0) || nextStep == null) {
+            if (transitStopInfo.isNotEmpty() || lastTransitInfo.isNotEmpty()) resetTransitTracking()
+            return
+        }
+        val dist = haversineM(lat, lng, alightLat, alightLng)
+        val atStop = dist <= TRANSIT_STOP_RADIUS_M
+        val unit = if (isSubway(step)) "역" else "정거장"
+        val alightName = displayStopName(cleanStopName(step.alightStop).ifBlank { "하차 $unit" })
+        val next = nextAfterRide(rideIdx)
+        val guide = next?.let { alightGuide(it) }.orEmpty()
+        val info = if (atStop) {
+            if (guide.isNotBlank()) "이번 $unit: $alightName · $guide" else "이번 $unit: $alightName · 여기서 하차"
+        } else {
+            val base = "이동 중 · $alightName 하차 예정"
+            if (guide.isNotBlank()) "$base · $guide" else base
+        }
+        if (atStop && transitAnnounced.add(-1)) {
+            val nextSpoken = next?.let { spokenNextAfterRide(it) }.orEmpty()
+            val announcement = "이번 $unit ${cleanStopName(alightName)}에서 하차하세요." +
+                if (nextSpoken.isNotBlank()) " $nextSpoken" else ""
+            lastTransitInfo = info
+            transitStopInfo = info
+            mainHandler.post { callback.onTransitProgress(info, announcement) }
+            return
+        }
+        if (info != lastTransitInfo) {
+            lastTransitInfo = info
+            transitStopInfo = info
+            mainHandler.post { callback.onTransitProgress(info, null) }
+        }
+    }
+
+    private fun buildTransitInfo(rideIdx: Int, step: NavigationStep, index: Int, stopsLeft: Int, atStop: Boolean): String {
         val stops = step.transitStops
         val unit = if (isSubway(step)) "역" else "정거장"
         val name = displayStopName(stops[index].name)
+        val next = nextAfterRide(rideIdx)
+        if (stopsLeft <= 1 && next != null) {
+            // 하차 직전(또는 하차역 도착): 하차 + 환승·도보 안내를 한 줄에 함께 보여 준다.
+            val alightName = displayStopName(stops.last().name)
+            val guide = alightGuide(next)
+            return when {
+                stopsLeft == 0 && atStop -> "이번 $unit: $alightName · $guide"
+                stopsLeft == 0 -> "다음 $unit: $alightName · $guide"
+                atStop -> "다음 $unit $alightName 하차 · ${alightGuide(next, includeAlightPrefix = false)}"
+                else -> "다음 $unit: $name · $guide"
+            }
+        }
         return when {
             stopsLeft == 0 && atStop -> "이번 $unit: $name · 여기서 하차"
             stopsLeft == 0 -> "다음 $unit: $name · 하차 정류장"
@@ -326,19 +479,89 @@ class NavigationManager(
         }
     }
 
-    private fun buildTransitAnnouncement(step: NavigationStep, index: Int, stopsLeft: Int): String {
+    private fun buildTransitAnnouncement(rideIdx: Int, step: NavigationStep, index: Int, stopsLeft: Int): String {
         val stops = step.transitStops
         val subway = isSubway(step)
         val unit = if (subway) "역" else "정거장"
         val name = cleanStopName(stops[index].name)
         val alightName = cleanStopName(stops.last().name)
+        val next = nextAfterRide(rideIdx)
+        val nextSpoken = next?.let { spokenNextAfterRide(it) }.orEmpty()
         return when {
-            stopsLeft == 0 -> "이번 $unit ${name}에서 하차하세요."
-            stopsLeft == 1 -> "다음 $unit ${alightName}에서 내리세요."
+            stopsLeft == 0 -> {
+                val base = "이번 $unit ${name}에서 하차하세요."
+                if (nextSpoken.isNotBlank()) "$base $nextSpoken" else base
+            }
+            // 하차 1정거장 전: "잠시 후 [하차역]에서 하차하세요. 다음은 [환승 노선명/목적지] 방면 도보 [거리] 이동입니다."
+            stopsLeft == 1 -> {
+                val target = next?.label ?: "목적지"
+                val walkPart = if (next != null && next.walkDistanceM >= 1.0) {
+                    " 도보 ${formatDistSpoken(next.walkDistanceM)} 이동"
+                } else ""
+                "잠시 후 ${alightName}에서 하차하세요. 다음은 ${target} 방면${walkPart}입니다."
+            }
             subway -> "이번 역은 ${name}입니다. 하차까지 ${stopsLeft}정거장 남았습니다."
             else -> "이번 정거장은 ${name}입니다. 하차까지 ${stopsLeft}정거장 남았습니다."
         }
     }
+
+    /** 승차 스텝 다음에 오는 도보 + (환승 승차 또는 목적지) 정보 */
+    private data class NextAfterRide(
+        val isTransfer: Boolean,
+        val walkDistanceM: Double,
+        val label: String
+    )
+
+    private fun nextAfterRide(rideIdx: Int): NextAfterRide? {
+        var j = rideIdx + 1
+        if (j >= steps.size) return null
+        var walkDist = 0.0
+        while (j < steps.size && isWalkStep(steps[j])) {
+            walkDist += steps[j].distance.coerceAtLeast(0.0)
+            j++
+        }
+        val after = steps.getOrNull(j) ?: return NextAfterRide(false, walkDist, "목적지")
+        if (isRideStep(after)) return NextAfterRide(true, walkDist, rideLabel(after))
+        return NextAfterRide(false, walkDist, "목적지")
+    }
+
+    /** 하차 후 안내 문구: "하차 후 환승 · 도보 240m → 72번 버스" / "하차 후 도보 320m → 목적지" */
+    private fun alightGuide(n: NextAfterRide, includeAlightPrefix: Boolean = true): String = buildString {
+        if (includeAlightPrefix) append("하차 후 ")
+        if (n.walkDistanceM >= 1.0) {
+            if (n.isTransfer) append("환승 · ")
+            append("도보 ").append(formatDistShort(n.walkDistanceM)).append(" → ").append(n.label)
+        } else {
+            if (n.isTransfer) append("환승 → ").append(n.label) else append(n.label)
+        }
+    }
+
+    /** TTS용 하차 후 안내: "도보 240미터 이동해 72번 버스 승차입니다." */
+    private fun spokenNextAfterRide(n: NextAfterRide): String {
+        return if (n.isTransfer) {
+            if (n.walkDistanceM >= 1.0) "도보 ${formatDistSpoken(n.walkDistanceM)} 이동해 ${n.label} 승차입니다."
+            else "${n.label}로 환승하세요."
+        } else {
+            if (n.walkDistanceM >= 1.0) "도보 ${formatDistSpoken(n.walkDistanceM)} 이동하면 목적지입니다."
+            else "잠시 후 목적지입니다."
+        }
+    }
+
+    /** 다음 승차 노선 이름 (예: "2호선", "72번 버스", "지하철") */
+    private fun rideLabel(step: NavigationStep): String {
+        val typeKo = SummaryBuilder.transitTypeKo(step.transitType)
+        val raw = step.transitLine.trim()
+        if (raw.isBlank()) return typeKo
+        if (raw.contains(typeKo) || raw.contains("호선")) return raw
+        val line = if (step.transitType.equals("BUS", true) && raw.all { it.isDigit() }) "${raw}번" else raw
+        return "$line $typeKo"
+    }
+
+    private fun formatDistShort(m: Double): String =
+        if (m >= 1000) String.format("%.1fkm", m / 1000.0) else "${m.roundToInt()}m"
+
+    private fun formatDistSpoken(m: Double): String =
+        if (m >= 1000) String.format("%.1f킬로미터", m / 1000.0) else "${m.roundToInt()}미터"
 
     /** 버스 정류장 이름의 부가 정보("역삼역.역삼동", "강남역(중)")를 잘라 표시를 짧게 만든다. */
     private fun cleanStopName(raw: String): String {
@@ -353,6 +576,371 @@ class NavigationManager(
     private fun displayStopName(raw: String): String {
         val s = cleanStopName(raw)
         return if (s.length > 12) s.take(11) + "…" else s
+    }
+
+    // ── 대중교통 도보 구간: 자동 도보 내비 ──────────────────────────────────
+
+    /** 도보 스텝이 현재 스텝이 됐을 때: HUD 안내 줄 설정 + 구간 진입 안내 음성. */
+    private fun onWalkStepEntered(index: Int, announce: Boolean) {
+        val step = steps.getOrNull(index) ?: return
+        if (!isWalkStep(step)) return
+        val info = walkStatusInfo(index, step)
+        val ann = if (announce) buildWalkEntryAnnouncement(index, step) else null
+        if (info != transitStopInfo || ann != null) {
+            transitStopInfo = info
+            lastTransitInfo = info
+            mainHandler.post { callback.onTransitProgress(info, ann) }
+        }
+    }
+
+    private fun buildWalkEntryAnnouncement(index: Int, step: NavigationStep): String {
+        val kind = walkKindAt(index)
+        val distSpoken = formatDistSpoken(step.distance.coerceAtLeast(0.0))
+        val label = walkNextLabel(index)
+        return when (kind) {
+            "to_dest" -> "도보로 ${distSpoken} 이동하면 목적지입니다."
+            "transfer" -> "도보로 ${distSpoken} 이동해 ${label} 승차입니다."
+            else -> "도보로 ${distSpoken} 이동해 ${label}에서 승차하세요."
+        }
+    }
+
+    /** 이 도보 구간이 경로의 어디인지: "to_board"(최초 도보) | "transfer"(환승 도보) | "to_dest"(마지막 도보) */
+    private fun walkKindAt(index: Int): String {
+        val rideBefore = (0 until index).any { isRideStep(steps[it]) }
+        val rideAfter = (index + 1 until steps.size).any { isRideStep(steps[it]) }
+        return when {
+            !rideAfter -> "to_dest"
+            rideBefore -> "transfer"
+            else -> "to_board"
+        }
+    }
+
+    private fun nextRideAfter(index: Int): NavigationStep? {
+        for (j in index + 1 until steps.size) {
+            if (isRideStep(steps[j])) return steps[j]
+        }
+        return null
+    }
+
+    private fun walkNextLabel(index: Int): String {
+        val next = nextRideAfter(index) ?: return "목적지"
+        if (walkKindAt(index) == "to_board") {
+            val board = cleanStopName(next.boardStop)
+            if (board.isNotBlank()) return board
+        }
+        return rideLabel(next)
+    }
+
+    /** 도보 스텝의 목표 좌표: 다음 승차 정류장/역, 또는 최종 목적지. */
+    private fun walkTarget(index: Int): Pair<Double, Double>? {
+        // 도보 뒤에 승차가 오면 그 승차 스텝의 승차 위치(정류장/역)가 도보 목표다.
+        nextRideAfter(index)?.let { ride ->
+            if (ride.locationLat != 0.0 || ride.locationLng != 0.0) return Pair(ride.locationLat, ride.locationLng)
+        }
+        val step = steps.getOrNull(index) ?: return null
+        if (step.walkEndLat != 0.0 || step.walkEndLng != 0.0) {
+            if (haversineM(step.locationLat, step.locationLng, step.walkEndLat, step.walkEndLng) > 1.0) {
+                return Pair(step.walkEndLat, step.walkEndLng)
+            }
+        }
+        if (destLat != 0.0 || destLng != 0.0) return Pair(destLat, destLng)
+        return null
+    }
+
+    /** 도보 구간 HUD 안내 줄: "환승 도보 240m → 72번 버스" / "도보 320m → 목적지" */
+    private fun walkStatusInfo(index: Int, step: NavigationStep): String {
+        val kind = walkKindAt(index)
+        val label = walkNextLabel(index)
+        val target = walkTarget(index)
+        val remaining = if ((lastLat != 0.0 || lastLng != 0.0) && target != null) {
+            haversineM(lastLat, lastLng, target.first, target.second)
+        } else step.distance
+        val rounded = ((remaining.coerceAtLeast(0.0) / 10.0).roundToInt() * 10).toDouble()
+        val distPart = if (rounded >= 10.0) "${formatDistShort(rounded)} " else ""
+        return when (kind) {
+            "to_dest" -> "도보 ${distPart}→ 목적지"
+            "transfer" -> "환승 도보 ${distPart}→ $label"
+            else -> "도보 ${distPart}→ $label"
+        }.replace("  ", " ")
+    }
+
+    private fun updateWalkLegProgress(lat: Double, lng: Double) {
+        val idx = currentStepIndex
+        val step = steps.getOrNull(idx) ?: return
+        if (!isWalkStep(step)) return
+        walkingSubNav = true
+        val info = walkStatusInfo(idx, step)
+        if (info != transitStopInfo) {
+            transitStopInfo = info
+            lastTransitInfo = info
+            mainHandler.post { callback.onTransitProgress(info, null) }
+        }
+        if (step.walkExpanded) return
+        val target = walkTarget(idx) ?: return
+        val remaining = haversineM(lat, lng, target.first, target.second)
+        // 지상(GPS 정확도 양호)에서 도보로 이동 중이고, 남은 거리가 30m 이상일 때 자동으로 도보 내비로 전환한다.
+        val ground = lastAccuracy <= 0f || lastAccuracy <= WALK_OUTDOOR_ACCURACY_M
+        val onFoot = lastSpeed < 0f || lastSpeed <= WALK_ON_FOOT_MAX_SPEED_MPS
+        if (!ground || !onFoot || remaining < WALK_AUTO_MIN_DISTANCE_M) return
+        requestWalkRouteExpansion(idx, lat, lng, target.first, target.second)
+    }
+
+    private fun requestWalkRouteExpansion(
+        index: Int,
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double
+    ) {
+        if (walkFetchInFlight) return
+        val now = System.currentTimeMillis()
+        if (now - lastWalkFetchAttempt < WALK_FETCH_COOLDOWN_MS) return
+        walkFetchInFlight = true
+        lastWalkFetchAttempt = now
+        val gen = routeGen
+        Log.i(TAG, "대중교통 도보 구간 자동 도보 내비: step $index ($fromLat,$fromLng) → ($toLat,$toLng)")
+        Thread {
+            var fetched: RouteResult? = null
+            try {
+                // 도보 경로: TMAP 보행자(키 있으면) → Google → 무료 OSRM foot (RoutingEngine 자동 순서)
+                fetched = RoutingEngine.getRoute(context, fromLat, fromLng, toLat, toLng, TravelMode.WALKING)
+            } catch (e: Exception) {
+                Log.w(TAG, "도보 경로 조회 실패, 기존 경로선으로 대체: ${e.message}")
+            }
+            mainHandler.post {
+                walkFetchInFlight = false
+                if (gen != routeGen || !isNavigating || travelMode != TravelMode.TRANSIT) return@post
+                if (currentStepIndex != index) return@post
+                val current = steps.getOrNull(index) ?: return@post
+                if (!isWalkStep(current) || current.walkExpanded) return@post
+                val rawSteps = fetched?.steps?.filterNot { it.maneuver.contains("arrive", true) }
+                val walkSteps: List<NavigationStep> = if (!rawSteps.isNullOrEmpty()) {
+                    rawSteps.map {
+                        it.copy(
+                            transitType = "WALK",
+                            walkExpanded = true,
+                            walkEndLat = toLat,
+                            walkEndLng = toLng
+                        )
+                    }
+                } else {
+                    // 조회 실패 시: 이미 있는 도보 폴리라인을 방향 변화 기준으로 턴바이턴 스텝으로 펼친다.
+                    expandExistingWalkPolyline(index, current, toLat, toLng)
+                }
+                if (walkSteps.isEmpty()) return@post
+                spliceWalkSteps(index, walkSteps, fetched?.waypoints ?: emptyList(), current, toLat, toLng)
+            }
+        }.start()
+    }
+
+    /** 대중교통 스텝 목록 가운데 도보 구간(연속된 WALK 스텝)을 턴바이턴 도보 스텝으로 교체한다. */
+    private fun spliceWalkSteps(
+        index: Int,
+        walkSteps: List<NavigationStep>,
+        walkWaypoints: List<Waypoint>,
+        original: NavigationStep,
+        toLat: Double,
+        toLng: Double
+    ) {
+        var end = index
+        while (end + 1 < steps.size && isWalkStep(steps[end + 1]) && !steps[end + 1].walkExpanded) end++
+        val updated = ArrayList<NavigationStep>(steps.size - (end - index) + walkSteps.size)
+        updated.addAll(steps.subList(0, index))
+        updated.addAll(walkSteps)
+        updated.addAll(steps.subList(end + 1, steps.size))
+        steps = updated
+
+        turnPoints.clear()
+        turnPointRequested.clear()
+        TurnLandmarkClient.prefetch(context, steps)
+
+        val routeChanged = walkWaypoints.isNotEmpty() &&
+            mergeWalkWaypoints(walkWaypoints, original.locationLat, original.locationLng, toLat, toLng)
+        val refined = RouteResult(
+            waypoints = routeWaypoints,
+            steps = steps,
+            totalDistance = lastRouteResult?.totalDistance ?: 0.0,
+            totalDuration = lastRouteResult?.totalDuration ?: 0.0,
+            mode = travelMode.key,
+            summaryPoints = lastRouteResult?.summaryPoints ?: emptyList()
+        )
+        lastRouteResult = refined
+
+        transitCursor = -1
+        transitAnnounced.clear()
+        lastTransitInfo = ""
+        currentStepIndex = index
+        refreshGuidanceMode()
+        callback.onStepChanged(withTurnInfo(index))
+        if (routeChanged) callback.onRouteRefined(refined)
+        onWalkStepEntered(index, announce = false)
+    }
+
+    /** 지도 경로선(웨이포인트)에서 도보 시작~끝 구간을 도보 경로선으로 바꿔 끼운다. */
+    private fun mergeWalkWaypoints(
+        walkWps: List<Waypoint>,
+        startLat: Double,
+        startLng: Double,
+        endLat: Double,
+        endLng: Double
+    ): Boolean {
+        if (routeWaypoints.isEmpty() || walkWps.isEmpty()) return false
+        var sIdx = -1
+        var sBest = 80.0
+        for (i in routeWaypoints.indices) {
+            val wp = routeWaypoints[i]
+            val d = haversineM(wp.latitude, wp.longitude, startLat, startLng)
+            if (d < sBest) { sBest = d; sIdx = i }
+        }
+        if (sIdx < 0) return false
+        var eIdx = -1
+        var eBest = 100.0
+        for (i in sIdx until routeWaypoints.size) {
+            val wp = routeWaypoints[i]
+            val d = haversineM(wp.latitude, wp.longitude, endLat, endLng)
+            if (d < eBest) { eBest = d; eIdx = i }
+        }
+        if (eIdx < 0 || eIdx < sIdx) return false
+        val merged = ArrayList<Waypoint>(routeWaypoints.size + walkWps.size)
+        merged.addAll(routeWaypoints.subList(0, sIdx))
+        merged.addAll(walkWps)
+        merged.addAll(routeWaypoints.subList(eIdx + 1, routeWaypoints.size))
+        routeWaypoints = decimateWaypoints(merged)
+        return true
+    }
+
+    private fun decimateWaypoints(points: List<Waypoint>): List<Waypoint> {
+        if (points.size <= MAX_ROUTE_WAYPOINTS) return points
+        val stride = (points.size + MAX_ROUTE_WAYPOINTS - 1) / MAX_ROUTE_WAYPOINTS
+        val out = points.filterIndexed { idx, _ -> idx % stride == 0 }.toMutableList()
+        if (out.isNotEmpty() && out.last() != points.last()) out.add(points.last())
+        return out
+    }
+
+    /** 기존 경로선 중 도보 시작~끝 사이 구간을 잘라낸다(없으면 빈 목록). */
+    private fun cropRouteWaypoints(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double): List<Waypoint> {
+        if (routeWaypoints.size < 4) return emptyList()
+        var sIdx = -1
+        var sBest = 60.0
+        for (i in routeWaypoints.indices) {
+            val d = haversineM(routeWaypoints[i].latitude, routeWaypoints[i].longitude, fromLat, fromLng)
+            if (d < sBest) { sBest = d; sIdx = i }
+        }
+        if (sIdx < 0) return emptyList()
+        var eIdx = -1
+        var eBest = 60.0
+        for (i in sIdx until routeWaypoints.size) {
+            val d = haversineM(routeWaypoints[i].latitude, routeWaypoints[i].longitude, toLat, toLng)
+            if (d < eBest) { eBest = d; eIdx = i }
+        }
+        if (eIdx < 0 || eIdx <= sIdx + 2) return emptyList()
+        val out = ArrayList<Waypoint>(routeWaypoints.subList(sIdx, eIdx + 1))
+        val last = out.last()
+        if (haversineM(last.latitude, last.longitude, toLat, toLng) > 5.0) out.add(Waypoint(toLat, toLng))
+        return out
+    }
+
+    /** 웹 요청 없이 기존 도보 폴리라인의 방향 변화를 회전 지점으로 삼아 도보 스텝을 만든다. */
+    private fun expandExistingWalkPolyline(
+        index: Int,
+        step: NavigationStep,
+        toLat: Double,
+        toLng: Double
+    ): List<NavigationStep> {
+        val hasStart = step.locationLat != 0.0 || step.locationLng != 0.0
+        val fromLat = if (hasStart) step.locationLat else lastLat
+        val fromLng = if (hasStart) step.locationLng else lastLng
+        val pts = cropRouteWaypoints(fromLat, fromLng, toLat, toLng)
+        if (pts.size < 4) return emptyList()
+        return subdivideWalkPolyline(pts, toLat, toLng)
+    }
+
+    private fun subdivideWalkPolyline(points: List<Waypoint>, toLat: Double, toLng: Double): List<NavigationStep> {
+        if (points.size < 3) return emptyList()
+        val cum = DoubleArray(points.size)
+        for (i in 1 until points.size) {
+            cum[i] = cum[i - 1] + haversineM(
+                points[i - 1].latitude, points[i - 1].longitude, points[i].latitude, points[i].longitude
+            )
+        }
+        val turns = ArrayList<Pair<Int, String>>()
+        for (i in 1 until points.size - 1) {
+            val b1 = bearingDeg(points[i - 1].latitude, points[i - 1].longitude, points[i].latitude, points[i].longitude)
+            val b2 = bearingDeg(points[i].latitude, points[i].longitude, points[i + 1].latitude, points[i + 1].longitude)
+            val delta = normalizeDelta(b2 - b1)
+            if (abs(delta) >= 25.0) {
+                val maneuver = maneuverFromDelta(delta)
+                if (maneuver != "straight") turns.add(Pair(i, maneuver))
+            }
+        }
+        // 노이즈로 회전 지점이 너무 많으면 고르게 솎아 낸다.
+        val trimmed = if (turns.size > 25) {
+            val stride = (turns.size + 24) / 25
+            turns.filterIndexed { i, _ -> i % stride == 0 }
+        } else turns
+        val anchors = ArrayList<Pair<Int, String>>()
+        anchors.add(Pair(0, "straight"))
+        anchors.addAll(trimmed)
+
+        val out = ArrayList<NavigationStep>(anchors.size)
+        for (a in anchors.indices) {
+            val anchorIdx = anchors[a].first
+            val maneuver = anchors[a].second
+            val startPt = points[anchorIdx]
+            val dist = if (a + 1 < anchors.size) {
+                (cum[anchors[a + 1].first] - cum[anchorIdx]).coerceAtLeast(0.0)
+            } else {
+                (cum[cum.size - 1] - cum[anchorIdx]).coerceAtLeast(0.0) +
+                    haversineM(points.last().latitude, points.last().longitude, toLat, toLng)
+            }
+            val instruction = when (maneuver) {
+                "left" -> "좌회전"
+                "right" -> "우회전"
+                "slight_left" -> "왼쪽 대각선 방향"
+                "slight_right" -> "오른쪽 대각선 방향"
+                "sharp_left" -> "급좌회전"
+                "sharp_right" -> "급우회전"
+                "uturn" -> "U턴"
+                else -> "도보로 ${formatDistShort(dist)} 이동"
+            }
+            out.add(
+                NavigationStep(
+                    instruction = instruction,
+                    maneuver = maneuver,
+                    distance = dist,
+                    duration = dist / 1.3,
+                    locationLat = startPt.latitude,
+                    locationLng = startPt.longitude,
+                    transitType = "WALK",
+                    walkExpanded = true,
+                    walkEndLat = toLat,
+                    walkEndLng = toLng
+                )
+            )
+        }
+        return out
+    }
+
+    private fun bearingDeg(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val phi1 = Math.toRadians(lat1)
+        val phi2 = Math.toRadians(lat2)
+        val dLng = Math.toRadians(lng2 - lng1)
+        val y = sin(dLng) * cos(phi2)
+        val x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dLng)
+        return (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
+    }
+
+    private fun normalizeDelta(deg: Double): Double = ((deg + 540.0) % 360.0) - 180.0
+
+    private fun maneuverFromDelta(delta: Double): String = when {
+        delta >= 165 || delta <= -165 -> "uturn"
+        delta >= 130 -> "sharp_right"
+        delta >= 60 -> "right"
+        delta >= 25 -> "slight_right"
+        delta <= -130 -> "sharp_left"
+        delta <= -60 -> "left"
+        delta <= -25 -> "slight_left"
+        else -> "straight"
     }
 
     private fun nearestRouteDistance(lat: Double, lng: Double): Double {

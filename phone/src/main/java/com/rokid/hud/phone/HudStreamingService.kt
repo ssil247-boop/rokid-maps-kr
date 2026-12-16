@@ -194,6 +194,7 @@ class HudStreamingService : Service() {
             override fun onStepChanged(step: NavigationStep) {
                 sendStep(step)
                 sendStepsList()
+                broadcastStateNow()
                 uiCallback?.onStepChanged(step)
             }
             override fun onNavigationError(message: String) {
@@ -212,6 +213,13 @@ class HudStreamingService : Service() {
             override fun onStepLandmark(step: NavigationStep) {
                 sendStep(step)
                 uiCallback?.onStepLandmark(step)
+            }
+            override fun onRouteRefined(result: RouteResult) {
+                sendRoute(result.waypoints, result.totalDistance, result.totalDuration, result.mode)
+                sendStepsList()
+                // 경로 메시지는 mode를 transit으로 되돌리므로, 도보 구간이면 현재 안내 모드 상태를 바로 다시 알려 준다.
+                broadcastStateNow()
+                uiCallback?.onRouteRefined(result)
             }
         })
     }
@@ -235,6 +243,10 @@ class HudStreamingService : Service() {
                 Log.i(TAG, "음성 안내 시작: ${destination.displayName} (${mode.key})")
                 startNavigation(destination.lat, destination.lng, mode)
             }
+
+            /** 내비 중 안경을 탭해 말한 "경로 취소". */
+            override fun isNavigating(): Boolean = navigationManager?.isNavigating == true
+            override fun onCancelNavigation() = stopNavigation()
         }, locationProvider = { getLastLocation() })
     }
 
@@ -250,6 +262,9 @@ class HudStreamingService : Service() {
     }
 
     fun startNavigation(destLat: Double, destLng: Double, mode: TravelMode) {
+        // 폰에서 내비를 시작하면 진행 중이던 음성 목적지 대화("목적지를 말씀하세요")를 조용히 정리하고
+        // 안경에는 idle을 보내 음성 오버레이를 바로 지운다.
+        voiceNavigator?.cancelSilent()
         navigationManager?.startNavigation(destLat, destLng, lastLat, lastLng, mode)
     }
 
@@ -260,9 +275,14 @@ class HudStreamingService : Service() {
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(emptyList(), 0)))
         cachedSummary = null
         broadcast(ProtocolCodec.encodeSummary(SummaryMessage(emptyList(), "driving", 0.0, 0.0)))
+        uiCallback?.onNavigationStopped()
     }
 
     fun getLastLocation(): Pair<Double, Double> = Pair(lastLat, lastLng)
+
+    /** 대중교통 경로의 도보 구간에서 자동 도보 내비(1m·8방향·랜드마크·도보 TTS)로 안내 중인지. */
+    val isWalkingGuidance: Boolean
+        get() = navigationManager?.isWalkingGuidance == true
 
     /** 다음 안내 지점까지 남은 거리(m). 도보 안내에서 1m 단위로 표시하는 데 쓴다. */
     fun distanceToNextStep(): Double {
@@ -447,6 +467,12 @@ class HudStreamingService : Service() {
             }
         }
         clients.removeAll(dead.toSet())
+    }
+
+    /** 현재 위치·안내 모드를 지금 바로 한 번 보낸다(스텝 변경·경로 갱신 직후 안경 표시를 동기화). */
+    private fun broadcastStateNow() {
+        val msg = currentStateMessage() ?: return
+        broadcast(ProtocolCodec.encodeState(msg))
     }
 
     private fun sendToClient(writer: BufferedWriter, json: String) {
@@ -693,7 +719,8 @@ class HudStreamingService : Service() {
         return StateMessage(
             lastLat, lastLng, lastBearing, lastSpeed, lastAccuracy,
             speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
-            transitStopInfo = navigationManager?.transitStopInfo ?: ""
+            transitStopInfo = navigationManager?.transitStopInfo ?: "",
+            travelMode = navigationManager?.activeModeKey ?: ""
         )
     }
 
@@ -715,11 +742,12 @@ class HudStreamingService : Service() {
             }
         }
         // 대중교통 정류장 추적을 먼저 갱신해 같은 주기의 상태 메시지에 최신 정보를 담는다.
-        navigationManager?.onLocationUpdate(loc.latitude, loc.longitude)
+        navigationManager?.onLocationUpdate(loc.latitude, loc.longitude, loc.accuracy, loc.speed)
         broadcast(ProtocolCodec.encodeState(
             StateMessage(loc.latitude, loc.longitude, loc.bearing, loc.speed, loc.accuracy,
                 speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
-                transitStopInfo = navigationManager?.transitStopInfo ?: "")
+                transitStopInfo = navigationManager?.transitStopInfo ?: "",
+                travelMode = navigationManager?.activeModeKey ?: "")
         ))
     }
 

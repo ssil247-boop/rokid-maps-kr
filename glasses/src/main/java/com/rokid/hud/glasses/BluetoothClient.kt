@@ -165,15 +165,19 @@ class BluetoothClient(
                     speedLimitKmh = parsed.msg.speedLimitKmh,
                     distToNextStep = parsed.msg.distToNextStep,
                     overSpeed = parsed.msg.overSpeed,
-                    transitStopInfo = parsed.msg.transitStopInfo
+                    transitStopInfo = parsed.msg.transitStopInfo,
+                    travelMode = parsed.msg.travelMode.ifBlank { currentState.travelMode }
                 )
             }
             is ParsedMessage.Route -> {
+                // 폰에서 내비가 시작/종료됐다 — 음성 목적지 오버레이("목적지를 말씀하세요")를 즉시 걷어 낸다.
                 currentState = currentState.copy(
                     waypoints = parsed.msg.waypoints,
                     totalDistance = parsed.msg.totalDistance,
                     totalDuration = parsed.msg.totalDuration,
-                    travelMode = parsed.msg.mode
+                    travelMode = parsed.msg.mode,
+                    voiceState = "idle",
+                    voiceMessage = ""
                 )
             }
             is ParsedMessage.Summary -> {
@@ -193,6 +197,10 @@ class BluetoothClient(
                 )
             }
             is ParsedMessage.Step -> {
+                // 실제 안내가 오고 있는데 앱 시작 직후의 "목적지를 말씀하세요" 오버레이가 남아 있으면 지운다.
+                // (내비 중 사용자가 탭해서 띄운 음성 명령·확인 오버레이는 그대로 둔다.)
+                val clearAutoPrompt = parsed.msg.instruction.isNotBlank() &&
+                    currentState.voiceState == "listening" && currentState.voiceMessage == "목적지를 말씀하세요"
                 currentState = currentState.copy(
                     instruction = parsed.msg.instruction,
                     maneuver = parsed.msg.maneuver,
@@ -206,7 +214,9 @@ class BluetoothClient(
                     arriveTime = parsed.msg.arriveTime,
                     realtime = parsed.msg.realtime,
                     landmark = parsed.msg.landmark,
-                    lanes = parsed.msg.lanes
+                    lanes = parsed.msg.lanes,
+                    voiceState = if (clearAutoPrompt) "idle" else currentState.voiceState,
+                    voiceMessage = if (clearAutoPrompt) "" else currentState.voiceMessage
                 )
             }
             is ParsedMessage.Notification -> {

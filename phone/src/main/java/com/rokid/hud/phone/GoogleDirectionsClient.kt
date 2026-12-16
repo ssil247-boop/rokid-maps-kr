@@ -154,7 +154,7 @@ object GoogleDirectionsClient {
                 } else if (travelMode == "WALKING" && mode == TravelMode.TRANSIT) {
                     val sub = s.optString("html_instructions", "")
                     val clean = stripHtml(sub)
-                    val mins = (dur / 60.0).toInt().coerceAtLeast(1)
+                    val endLoc = s.optJSONObject("end_location")
                     steps.add(
                         NavigationStep(
                             instruction = if (clean.isNotBlank()) clean else "도보로 ${SummaryBuilder.formatDist(dist)} 이동",
@@ -164,7 +164,9 @@ object GoogleDirectionsClient {
                             locationLat = lat,
                             locationLng = lng,
                             transitType = "WALK",
-                            stopCount = 0
+                            stopCount = 0,
+                            walkEndLat = endLoc?.optDouble("lat", 0.0) ?: 0.0,
+                            walkEndLng = endLoc?.optDouble("lng", 0.0) ?: 0.0
                         )
                     )
                 } else {

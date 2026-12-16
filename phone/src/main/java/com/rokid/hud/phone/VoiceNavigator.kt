@@ -40,6 +40,10 @@ class VoiceNavigator(
         fun onStartNavigation(destination: SearchResult, mode: TravelMode)
         /** 음성 대화가 시작/종료되었다(폰 화면 표시용). */
         fun onActiveChanged(active: Boolean) {}
+        /** 지금 내비게이션이 진행 중인지 — 음성 "경로 취소"/"재검색" 처리에 쓴다. */
+        fun isNavigating(): Boolean = false
+        /** 음성 "경로 취소" 등으로 진행 중인 내비게이션을 중단해 달라는 요청. */
+        fun onCancelNavigation() {}
     }
 
     companion object {
@@ -60,6 +64,8 @@ class VoiceNavigator(
     private var listening = false
     private var errorRetries = 0
     private var active = false
+    /** 음성 대화 세션 번호 — 취소/새 시작 뒤에 늦게 도착한 검색 결과를 버리기 위한 것. */
+    private var session = 0
 
     private var destination: SearchResult? = null
     private var selectedMode: TravelMode = TravelMode.DRIVING
@@ -111,11 +117,20 @@ class VoiceNavigator(
         }
         if (listening) return
         active = true
+        session++
         errorRetries = 0
         destination = null
         selectedMode = currentModeFromPrefs()
         listener.onActiveChanged(true)
-        listenForDestination()
+        if (listener.isNavigating()) {
+            // 내비 중 안경 탭: 새 목적지뿐 아니라 "경로 취소"·"재검색"도 말할 수 있다.
+            listenForDestination(
+                message = "경로 취소 · 재검색 · 새 목적지를 말씀하세요",
+                spoken = "경로 취소, 재검색, 또는 새 목적지를 말씀하세요."
+            )
+        } else {
+            listenForDestination()
+        }
     }
 
     /** 안경 탭/제스처 또는 폰 UI에서 온 동작. */
@@ -153,6 +168,7 @@ class VoiceNavigator(
             mainHandler.post { cancel() }
             return
         }
+        session++
         stopListening()
         listenAfterSpeech = false
         stopSco()
@@ -160,6 +176,27 @@ class VoiceNavigator(
         listener.onActiveChanged(false)
         active = false
         destination = null
+    }
+
+    /**
+     * 폰에서 내비가 시작됐을 때처럼 음성 대화를 조용히 정리한다(음성 안내 없이).
+     * 듣기·예약된 자동 듣기를 멈추고 안경 HUD에 idle을 보내 "목적지를 말씀하세요" 오버레이를 지운다.
+     */
+    fun cancelSilent() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { cancelSilent() }
+            return
+        }
+        stopListening()
+        listenAfterSpeech = false
+        stopSco()
+        try { tts?.stop() } catch (_: Exception) {}
+        session++
+        val wasActive = active
+        active = false
+        destination = null
+        if (wasActive) listener.onActiveChanged(false)
+        listener.onPrompt(VoicePromptMessage(state = "idle", message = ""))
     }
 
     fun release() {
@@ -180,7 +217,10 @@ class VoiceNavigator(
 
     // ── 1단계: 목적지 듣기 ───────────────────────────────────────────────
 
-    private fun listenForDestination() {
+    private fun listenForDestination(
+        message: String = "목적지를 말씀하세요",
+        spoken: String = "목적지를 말씀하세요."
+    ) {
         listeningStage = "dest"
         destination = null
         listener.onPrompt(
@@ -188,13 +228,50 @@ class VoiceNavigator(
                 state = "listening",
                 destination = "",
                 mode = selectedMode.key,
-                message = "목적지를 말씀하세요"
+                message = message
             )
         )
-        speakThenListen("목적지를 말씀하세요.")
+        speakThenListen(spoken)
+    }
+
+    /** "목적지 재검색" 계열 명령: 확인 단계·내비 중 어디서든 목적지 음성 검색으로 돌아간다. */
+    private fun isResearchCommand(t: String): Boolean =
+        t.contains("재검색") || t.contains("다시검색") || t.contains("목적지검색")
+
+    /** "경로 취소" 계열 명령 (경로 취소/안내 취소/경로 종료/안내 종료/네비 종료/취소 …) */
+    private fun isCancelCommand(t: String): Boolean =
+        t.contains("취소") || t.contains("종료") || t.contains("중지") || t.contains("그만")
+
+    private fun researchDestination() {
+        listenForDestination(
+            message = "새로운 목적지를 말씀해 주세요.",
+            spoken = "새로운 목적지를 말씀해 주세요."
+        )
+    }
+
+    /** 내비 중 "경로 취소" — 진행 중인 안내를 즉시 멈추고 안내했음을 음성으로 알린다. */
+    private fun cancelNavigationByVoice() {
+        stopListening()
+        listenAfterSpeech = false
+        stopSco()
+        listener.onCancelNavigation()
+        listener.onPrompt(VoicePromptMessage(state = "idle", message = ""))
+        listener.onActiveChanged(false)
+        active = false
+        destination = null
+        speak("경로 안내를 취소했습니다.")
     }
 
     private fun handleDestinationText(text: String) {
+        val cmd = text.replace(" ", "")
+        if (isResearchCommand(cmd)) {
+            researchDestination()
+            return
+        }
+        if (isCancelCommand(cmd)) {
+            if (listener.isNavigating()) cancelNavigationByVoice() else cancel()
+            return
+        }
         val query = cleanDestination(text)
         if (query.isBlank()) {
             askAgain("다시 한 번 목적지를 말씀해 주세요.")
@@ -208,6 +285,7 @@ class VoiceNavigator(
                 message = "'$query' 찾는 중..."
             )
         )
+        val mySession = session
         Thread {
             val found = try {
                 searchDestination(query)
@@ -216,6 +294,7 @@ class VoiceNavigator(
                 emptyList()
             }
             mainHandler.post {
+                if (mySession != session) return@post
                 val best = found.firstOrNull()
                 if (best == null) {
                     askAgain("'$query' 를 찾지 못했습니다. 다른 이름으로 말씀해 주세요.")
@@ -282,6 +361,7 @@ class VoiceNavigator(
     private fun confirmAndStart() {
         val dest = destination ?: return
         stopListening()
+        listenAfterSpeech = false
         listener.onPrompt(
             VoicePromptMessage(
                 state = "starting",
@@ -290,19 +370,23 @@ class VoiceNavigator(
                 message = "${modeKo(selectedMode)} 안내를 시작합니다"
             )
         )
-        speak("${modeKo(selectedMode)} 안내를 시작합니다.")
-        listener.onStartNavigation(dest, selectedMode)
         active = false
+        destination = null
         listener.onActiveChanged(false)
-        mainHandler.postDelayed({
-            listener.onPrompt(VoicePromptMessage(state = "idle"))
-        }, 2500)
+        // 서비스가 내비를 시작하면서 voiceNavigator.cancelSilent()로 안경의 음성 오버레이를 idle로 정리한다.
+        listener.onStartNavigation(dest, selectedMode)
+        // 시작 확인 음성은 오버레이를 지운 뒤에 읽는다.
+        speak("${modeKo(selectedMode)} 안내를 시작합니다.")
     }
 
     private fun handleCommandText(text: String) {
         val t = text.replace(" ", "")
         when {
-            t.contains("취소") || t.contains("그만") || t.contains("중지") || t.contains("아니") -> cancel()
+            isResearchCommand(t) -> researchDestination()
+            isCancelCommand(t) -> {
+                if (listener.isNavigating()) cancelNavigationByVoice() else cancel()
+            }
+            t.contains("아니") -> cancel()
             t.contains("다시") || t.contains("못들") || t.contains("뭐라") -> {
                 destination = null
                 listenForDestination()

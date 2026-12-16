@@ -37,7 +37,12 @@ data class NavigationStep(
     /** 회전 지점 주변의 대표 상점/건물 이름 (예: "스타벅스 강남역점") */
     val landmark: String = "",
     /** 차선 안내 (OSRM intersections.lanes 또는 OSM turn:lanes) */
-    val lanes: List<LaneInfo> = emptyList()
+    val lanes: List<LaneInfo> = emptyList(),
+    /** 도보(WALK) 구간의 끝 좌표 — 환승 시 다음 승차 정류장/역, 마지막 도보는 목적지. 0이면 미상 */
+    val walkEndLat: Double = 0.0,
+    val walkEndLng: Double = 0.0,
+    /** 대중교통 경로의 도보 구간을 자동 도보 내비로 펼친(턴바이턴) 스텝인지 */
+    val walkExpanded: Boolean = false
 )
 
 data class RouteResult(

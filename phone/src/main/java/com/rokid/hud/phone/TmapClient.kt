@@ -466,7 +466,9 @@ object TmapClient {
                         locationLng = startLng,
                         transitType = "WALK",
                         departTime = depTime,
-                        arriveTime = arrTime
+                        arriveTime = arrTime,
+                        walkEndLat = endLat,
+                        walkEndLng = endLng
                     )
                 )
             } else {

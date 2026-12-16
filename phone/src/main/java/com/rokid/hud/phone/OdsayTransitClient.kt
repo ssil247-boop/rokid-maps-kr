@@ -97,7 +97,9 @@ object OdsayTransitClient {
                             duration = sec,
                             locationLat = if (prevLat != 0.0 || prevLng != 0.0) prevLat else startLat,
                             locationLng = if (prevLat != 0.0 || prevLng != 0.0) prevLng else startLng,
-                            transitType = "WALK"
+                            transitType = "WALK",
+                            walkEndLat = endLat,
+                            walkEndLng = endLng
                         )
                     )
                 }

@@ -93,8 +93,19 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             context = this,
             onStateUpdate = { newState ->
                 runOnUiThread {
+                    // 폰에서 내비가 시작돼 경로·안내가 도착하면 음성 자동 질문 예약을 취소하고,
+                    // 앱 시작 직후의 "목적지를 말씀하세요" 오버레이가 남아 있으면 닫은 것으로 보여 준다.
+                    var displayState = newState
+                    if (newState.instruction.isNotBlank() || newState.waypoints.isNotEmpty()) {
+                        voiceAutoRequested = true
+                        if (displayState.voiceState == "listening" &&
+                            displayState.voiceMessage == "목적지를 말씀하세요"
+                        ) {
+                            displayState = displayState.copy(voiceState = "idle", voiceMessage = "")
+                        }
+                    }
                     // Preserve locally-sourced fields that BT state doesn't carry
-                    hudView.state = newState.copy(
+                    hudView.state = displayState.copy(
                         batteryLevel = hudView.state.batteryLevel,
                         wifiConnected = hudView.state.wifiConnected
                     )
@@ -231,19 +242,18 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     /** 안경 앱을 켜고 폰과 연결됐는데 아직 경로가 없으면 음성으로 목적지를 묻는다. */
     private fun maybeRequestVoice(state: HudState) {
         if (!state.btConnected) return
-        if (!voicePromptActive(state) && state.waypoints.isEmpty() && state.instruction.isBlank()) {
+        // 앱 실행 직후(음성 상태를 아직 한 번도 받기 전)에만 자동으로 묻는다.
+        // "경로 취소" 등으로 내비가 끝난 직후에 곧바로 다시 묻지 않도록 voiceState가 비어 있을 때만 동작한다.
+        if (state.voiceState.isBlank() && state.waypoints.isEmpty() && state.instruction.isBlank()) {
             if (voiceAutoRequested) return
             voiceAutoRequested = true
             mainHandler.postDelayed({
                 val s = hudView.state
-                if (s.btConnected && s.waypoints.isEmpty() && s.instruction.isBlank() && !voicePromptActive(s)) {
+                if (s.btConnected && s.voiceState.isBlank() && s.waypoints.isEmpty() && s.instruction.isBlank()) {
                     Log.i(TAG, "음성 목적지 안내 자동 시작 요청")
                     btClient.sendVoiceStart()
                 }
             }, VOICE_AUTO_REQUEST_DELAY_MS)
-        } else if (voicePromptActive(state) || state.instruction.isNotBlank()) {
-            // 새 경로가 시작되면 다음 실행에서 다시 물어볼 수 있도록 초기화
-            voiceAutoRequested = false
         }
     }
 
@@ -260,7 +270,9 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
             return
         }
-        if (s.btConnected && s.waypoints.isEmpty() && s.instruction.isBlank()) {
+        if (s.btConnected) {
+            // 연결돼 있으면 내비 중에도 한 번 탭 = 음성 명령.
+            // 경로 없음 → 목적지 말하기 / 내비 중 → "경로 취소", "재검색", 또는 새 목적지
             btClient.sendVoiceStart()
             return
         }
@@ -269,9 +281,14 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun handleLongPress() {
         val s = hudView.state
-        if (voicePromptActive(s) && (s.voiceState == "confirm" || s.voiceState == "starting")) {
-            btClient.sendVoiceAction("start", s.voiceMode)
+        if (voicePromptActive(s)) {
+            if (s.voiceState == "confirm" || s.voiceState == "starting") {
+                btClient.sendVoiceAction("start", s.voiceMode)
+            }
+            return
         }
+        // 길게 누르기 = HUD 레이아웃 전환 (전체 → 코너 → 요약)
+        toggleLayout()
     }
 
     private fun toggleLayout() {

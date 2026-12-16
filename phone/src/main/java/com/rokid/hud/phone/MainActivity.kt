@@ -170,29 +170,35 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * 도보 안내는 다음 안내 지점까지 남은 거리를 1m 단위로 1초마다 갱신해 화면에 보여준다.
+     * 대중교통 경로의 도보 구간(자동 도보 내비 전환)에서도 같은 정밀 거리 표시를 쓴다.
      */
     private val walkDistanceHandler = Handler(Looper.getMainLooper())
     private val walkDistanceRunnable = object : Runnable {
         override fun run() {
             if (!::navStatus.isInitialized || navStatus.visibility != View.VISIBLE) return
-            if (!isWalkingRoute()) return
-            val dist = service?.distanceToNextStep() ?: -1.0
-            if (dist >= 0.0) navDistanceText.text = formatPreciseDist(dist)
+            if (isWalkingRoute()) {
+                val dist = service?.distanceToNextStep() ?: -1.0
+                if (dist >= 0.0) navDistanceText.text = formatPreciseDist(dist)
+            }
             walkDistanceHandler.postDelayed(this, 1000L)
         }
     }
 
     private fun startWalkDistanceTicker() {
         walkDistanceHandler.removeCallbacks(walkDistanceRunnable)
-        if (isWalkingRoute()) walkDistanceHandler.postDelayed(walkDistanceRunnable, 1000L)
+        walkDistanceHandler.postDelayed(walkDistanceRunnable, 1000L)
     }
 
     private fun stopWalkDistanceTicker() {
         walkDistanceHandler.removeCallbacks(walkDistanceRunnable)
     }
 
-    /** 현재 안내가 도보 경로인지 (음성으로 시작한 경우에도 결과 경로 기준으로 판단). */
+    /**
+     * 현재 안내가 도보 스타일인지 — 도보 경로이거나, 대중교통 경로의 도보 구간(자동 도보 내비)이면 true.
+     * (음성으로 시작한 경우에도 결과 경로 기준으로 판단)
+     */
     private fun isWalkingRoute(): Boolean {
+        if (service?.isWalkingGuidance == true) return true
         val mode = currentRouteResult?.mode
         return if (mode != null) TravelMode.fromKey(mode) == TravelMode.WALKING
         else travelMode == TravelMode.WALKING
@@ -309,6 +315,16 @@ class MainActivity : AppCompatActivity() {
                 navInstructionText.text = stepDisplayText(step)
             }
         }
+        /** 대중교통 도보 구간이 실제 보행자 턴바이턴 스텝으로 펼쳐짐 — 지도 경로선·스텝 목록만 갱신 */
+        override fun onRouteRefined(result: RouteResult) {
+            runOnUiThread {
+                currentRouteResult = result
+                currentRouteWaypoints = result.waypoints
+                fullRouteSteps = result.steps
+                updateNavMap()
+                updateFullStepsList()
+            }
+        }
         override fun onNavigationError(message: String) {
             runOnUiThread {
                 Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
@@ -353,6 +369,10 @@ class MainActivity : AppCompatActivity() {
                     btAudioRouter.speakTransit(announcement)
                 }
             }
+        }
+        /** 음성 "경로 취소" 등으로 서비스 쪽 내비게이션이 중단됨 — 폰 화면도 초기화한다. */
+        override fun onNavigationStopped() {
+            runOnUiThread { resetNavUi() }
         }
         override fun onOverspeed(speedKmh: Int, limitKmh: Int) {
             runOnUiThread { onOverspeedWarning(speedKmh, limitKmh) }
@@ -1012,13 +1032,19 @@ class MainActivity : AppCompatActivity() {
         navFullStepsPanel.visibility = if (showFullSteps) View.VISIBLE else View.GONE
         if (showFullSteps) updateFullStepsList()
         navMapHandler.postDelayed(navMapUpdateRunnable, 500L)
+        startWalkDistanceTicker()
     }
 
     private fun stopNavigation() {
+        service?.stopNavigation()
+        resetNavUi()
+    }
+
+    /** 내비게이션 안내 화면·상태를 초기화한다(중지 버튼·음성 취소 공용). */
+    private fun resetNavUi() {
         navMapHandler.removeCallbacks(navMapUpdateRunnable)
         stopWalkDistanceTicker()
         overspeedClearHandler.removeCallbacks(clearOverspeedRunnable)
-        service?.stopNavigation()
         navStatus.visibility = View.GONE
         navInstructionText.text = ""
         navDistanceText.text = ""

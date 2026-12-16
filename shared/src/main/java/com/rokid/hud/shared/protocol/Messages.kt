@@ -10,7 +10,9 @@ data class StateMessage(
     val distToNextStep: Double = -1.0,
     val overSpeed: Boolean = false,
     /** 대중교통 승차 중 현재 통과/접근 정류장·역과 하차까지 남은 정거장 수 (없으면 빈 문자열) */
-    val transitStopInfo: String = ""
+    val transitStopInfo: String = "",
+    /** 현재 안내 모드 — 대중교통 경로의 도보 구간에서는 "walking" (빈 문자열이면 안경의 이전 값 유지) */
+    val travelMode: String = ""
 )
 
 data class Waypoint(

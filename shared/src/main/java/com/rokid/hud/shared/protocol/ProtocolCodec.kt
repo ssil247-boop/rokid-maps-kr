@@ -36,6 +36,7 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_DIST_NEXT_STEP, msg.distToNextStep)
         put(ProtocolConstants.FIELD_OVERSPEED, msg.overSpeed)
         if (msg.transitStopInfo.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_STOP_INFO, msg.transitStopInfo)
+        if (msg.travelMode.isNotEmpty()) put(ProtocolConstants.FIELD_TRAVEL_MODE, msg.travelMode)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -262,7 +263,8 @@ object ProtocolCodec {
                         speedLimitKmh = json.optInt(ProtocolConstants.FIELD_SPEED_LIMIT, -1),
                         distToNextStep = json.optDouble(ProtocolConstants.FIELD_DIST_NEXT_STEP, -1.0),
                         overSpeed = json.optBoolean(ProtocolConstants.FIELD_OVERSPEED, false),
-                        transitStopInfo = json.optString(ProtocolConstants.FIELD_TRANSIT_STOP_INFO, "")
+                        transitStopInfo = json.optString(ProtocolConstants.FIELD_TRANSIT_STOP_INFO, ""),
+                        travelMode = json.optString(ProtocolConstants.FIELD_TRAVEL_MODE, "")
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {
