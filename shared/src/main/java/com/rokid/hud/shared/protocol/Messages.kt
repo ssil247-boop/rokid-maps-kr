@@ -7,7 +7,8 @@ data class StateMessage(
     val speed: Float,
     val accuracy: Float,
     val speedLimitKmh: Int = -1,
-    val distToNextStep: Double = -1.0
+    val distToNextStep: Double = -1.0,
+    val overSpeed: Boolean = false
 )
 
 data class Waypoint(
@@ -18,13 +19,21 @@ data class Waypoint(
 data class RouteMessage(
     val waypoints: List<Waypoint>,
     val totalDistance: Double,
-    val totalDuration: Double
+    val totalDuration: Double,
+    val mode: String = "driving"
 )
 
 data class StepMessage(
     val instruction: String,
     val maneuver: String,
-    val distance: Double
+    val distance: Double,
+    val transitType: String = "",
+    val transitLine: String = "",
+    val boardStop: String = "",
+    val alightStop: String = "",
+    val stopCount: Int = 0,
+    val departTime: String = "",
+    val arriveTime: String = ""
 )
 
 data class NotificationMessage(
@@ -44,7 +53,9 @@ data class SettingsMessage(
     val showTurnAlert: Boolean = false,
     val tileCacheSizeMb: Int = 100,
     val showSpeed: Boolean = true,
-    val showSpeedLimit: Boolean = true
+    val showSpeedLimit: Boolean = true,
+    val travelMode: String = "driving",
+    val overspeedAlert: Boolean = true
 )
 
 data class WifiCredsMessage(
@@ -60,12 +71,34 @@ data class TileResponseMessage(val id: String, val data: String?)
 data class StepInfo(
     val instruction: String,
     val maneuver: String,
-    val distance: Double
+    val distance: Double,
+    val transitType: String = "",
+    val transitLine: String = "",
+    val boardStop: String = "",
+    val alightStop: String = "",
+    val stopCount: Int = 0,
+    val departTime: String = "",
+    val arriveTime: String = ""
 )
 
 data class StepsListMessage(
     val steps: List<StepInfo>,
     val currentIndex: Int
+)
+
+/** One key point on the route summary (depart, major turn, transfer, arrival, ...). */
+data class SummaryPoint(
+    val kind: String,
+    val title: String,
+    val detail: String,
+    val distance: Double = 0.0
+)
+
+data class SummaryMessage(
+    val points: List<SummaryPoint>,
+    val mode: String = "driving",
+    val totalDistance: Double = 0.0,
+    val totalDuration: Double = 0.0
 )
 
 data class ApkStartMessage(val totalSize: Long, val totalChunks: Int)

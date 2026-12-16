@@ -35,6 +35,7 @@ import java.util.UUID
 import com.rokid.hud.shared.cache.DiskTileCache
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 class HudStreamingService : Service() {
 
@@ -45,6 +46,8 @@ class HudStreamingService : Service() {
         private const val NOTIFICATION_ID = 1
         private const val LOCATION_INTERVAL_MS = 1000L
         private const val MAX_TILE_BYTES = 512 * 1024 // 512KB cap to avoid OOM on bad/corrupt responses
+        private const val OVERSPEED_COOLDOWN_MS = 12_000L
+        private const val OVERSPEED_TOLERANCE_KMH = 3
     }
 
     inner class LocalBinder : Binder() {
@@ -72,7 +75,9 @@ class HudStreamingService : Service() {
     private var lastLng = 0.0
 
     private var cachedSettings: SettingsMessage? = null
+    private var cachedSummary: SummaryMessage? = null
     private var cachedWifiCreds: WifiCredsMessage? = null
+    private var lastOverspeedWarnTime = 0L
     private val speedLimitClient = OverpassSpeedLimitClient()
     private var diskTileCache: DiskTileCache? = null
 
@@ -140,22 +145,23 @@ class HudStreamingService : Service() {
     }
 
     private fun initNavigation() {
-        navigationManager = NavigationManager(object : NavigationCallback {
-            override fun onRouteCalculated(waypoints: List<Waypoint>, totalDistance: Double, totalDuration: Double, steps: List<NavigationStep>) {
-                sendRoute(waypoints, totalDistance, totalDuration)
+        navigationManager = NavigationManager(this, object : NavigationCallback {
+            override fun onRouteCalculated(result: RouteResult) {
+                sendRoute(result.waypoints, result.totalDistance, result.totalDuration, result.mode)
                 sendStepsList()
-                uiCallback?.onRouteCalculated(waypoints, totalDistance, totalDuration, steps)
+                sendSummary(result)
+                uiCallback?.onRouteCalculated(result)
             }
-            override fun onStepChanged(instruction: String, maneuver: String, distance: Double) {
-                sendStep(instruction, maneuver, distance)
+            override fun onStepChanged(step: NavigationStep) {
+                sendStep(step)
                 sendStepsList()
-                uiCallback?.onStepChanged(instruction, maneuver, distance)
+                uiCallback?.onStepChanged(step)
             }
             override fun onNavigationError(message: String) {
                 uiCallback?.onNavigationError(message)
             }
             override fun onArrived() {
-                sendStep("You have arrived!", "arrive", 0.0)
+                sendStep(NavigationStep("목적지에 도착했습니다", "arrive", 0.0, 0.0, lastLat, lastLng))
                 uiCallback?.onArrived()
             }
             override fun onRerouting() {
@@ -164,15 +170,17 @@ class HudStreamingService : Service() {
         })
     }
 
-    fun startNavigation(destLat: Double, destLng: Double) {
-        navigationManager?.startNavigation(destLat, destLng, lastLat, lastLng)
+    fun startNavigation(destLat: Double, destLng: Double, mode: TravelMode) {
+        navigationManager?.startNavigation(destLat, destLng, lastLat, lastLng, mode)
     }
 
     fun stopNavigation() {
         navigationManager?.stopNavigation()
-        sendStep("", "", 0.0)
-        sendRoute(emptyList(), 0.0, 0.0)
+        sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))
+        sendRoute(emptyList(), 0.0, 0.0, "driving")
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(emptyList(), 0)))
+        cachedSummary = null
+        broadcast(ProtocolCodec.encodeSummary(SummaryMessage(emptyList(), "driving", 0.0, 0.0)))
     }
 
     fun getLastLocation(): Pair<Double, Double> = Pair(lastLat, lastLng)
@@ -182,9 +190,14 @@ class HudStreamingService : Service() {
         useMiniMap: Boolean = false, miniMapStyle: String = "strip",
         streamNotifications: Boolean = true, showUpcomingSteps: Boolean = false,
         showTurnAlert: Boolean = false, tileCacheSizeMb: Int = 100,
-        showSpeed: Boolean = true, showSpeedLimit: Boolean = true
+        showSpeed: Boolean = true, showSpeedLimit: Boolean = true,
+        travelMode: String = "driving", overspeedAlert: Boolean = true
     ) {
-        val msg = SettingsMessage(ttsEnabled, useImperial, useMiniMap, miniMapStyle, streamNotifications, showUpcomingSteps, showTurnAlert, tileCacheSizeMb, showSpeed, showSpeedLimit)
+        val msg = SettingsMessage(
+            ttsEnabled, useImperial, useMiniMap, miniMapStyle, streamNotifications,
+            showUpcomingSteps, showTurnAlert, tileCacheSizeMb, showSpeed, showSpeedLimit,
+            travelMode, overspeedAlert
+        )
         cachedSettings = msg
         broadcast(ProtocolCodec.encodeSettings(msg))
     }
@@ -260,19 +273,48 @@ class HudStreamingService : Service() {
         ))
     }
 
-    fun sendStep(instruction: String, maneuver: String, distance: Double) {
-        broadcast(ProtocolCodec.encodeStep(StepMessage(instruction, maneuver, distance)))
+    fun sendStep(step: NavigationStep) {
+        broadcast(ProtocolCodec.encodeStep(StepMessage(
+            instruction = step.instruction,
+            maneuver = step.maneuver,
+            distance = step.distance,
+            transitType = step.transitType,
+            transitLine = step.transitLine,
+            boardStop = step.boardStop,
+            alightStop = step.alightStop,
+            stopCount = step.stopCount,
+            departTime = step.departTime,
+            arriveTime = step.arriveTime
+        )))
     }
 
     fun sendStepsList() {
         val nav = navigationManager ?: return
         if (nav.steps.isEmpty()) return
-        val stepInfos = nav.steps.map { StepInfo(it.instruction, it.maneuver, it.distance) }
+        val stepInfos = nav.steps.map {
+            StepInfo(
+                it.instruction, it.maneuver, it.distance,
+                transitType = it.transitType, transitLine = it.transitLine,
+                boardStop = it.boardStop, alightStop = it.alightStop,
+                stopCount = it.stopCount, departTime = it.departTime, arriveTime = it.arriveTime
+            )
+        }
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(stepInfos, nav.currentStepIndex)))
     }
 
-    fun sendRoute(waypoints: List<Waypoint>, totalDistance: Double, totalDuration: Double) {
-        broadcast(ProtocolCodec.encodeRoute(RouteMessage(waypoints, totalDistance, totalDuration)))
+    fun sendRoute(waypoints: List<Waypoint>, totalDistance: Double, totalDuration: Double, mode: String = "driving") {
+        broadcast(ProtocolCodec.encodeRoute(RouteMessage(waypoints, totalDistance, totalDuration, mode)))
+    }
+
+    fun sendSummary(result: RouteResult) {
+        val msg = SummaryMessage(
+            points = result.summaryPoints,
+            mode = result.mode,
+            totalDistance = result.totalDistance,
+            totalDuration = result.totalDuration
+        )
+        cachedSummary = msg
+        broadcast(ProtocolCodec.encodeSummary(msg))
     }
 
     private fun resendCachedState(writer: BufferedWriter) {
@@ -284,6 +326,10 @@ class HudStreamingService : Service() {
             cachedWifiCreds?.let {
                 writer.write(ProtocolCodec.encodeWifiCreds(it)); writer.newLine(); writer.flush()
                 Log.i(TAG, "Re-sent wifi creds to new client")
+            }
+            cachedSummary?.let {
+                writer.write(ProtocolCodec.encodeSummary(it)); writer.newLine(); writer.flush()
+                Log.i(TAG, "Re-sent summary to new client")
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to re-send cached state: ${e.message}")
@@ -474,9 +520,18 @@ class HudStreamingService : Service() {
         lastLng = loc.longitude
         val distToNext = navigationManager?.getDistanceToNextStep(loc.latitude, loc.longitude) ?: -1.0
         val speedLimit = speedLimitClient.getCachedSpeedLimit(loc.latitude, loc.longitude)
+        val speedKmh = loc.speed.coerceAtLeast(0f) * 3.6f
+        val overSpeed = speedLimit > 0 && speedKmh > speedLimit + OVERSPEED_TOLERANCE_KMH
+        if (overSpeed) {
+            val now = System.currentTimeMillis()
+            if (now - lastOverspeedWarnTime >= OVERSPEED_COOLDOWN_MS) {
+                lastOverspeedWarnTime = now
+                uiCallback?.onOverspeed(speedKmh.roundToInt(), speedLimit)
+            }
+        }
         broadcast(ProtocolCodec.encodeState(
             StateMessage(loc.latitude, loc.longitude, loc.bearing, loc.speed, loc.accuracy,
-                speedLimitKmh = speedLimit, distToNextStep = distToNext)
+                speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed)
         ))
         navigationManager?.onLocationUpdate(loc.latitude, loc.longitude)
     }

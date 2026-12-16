@@ -75,6 +75,13 @@ class HudView @JvmOverloads constructor(
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = hudGreen; style = Paint.Style.FILL
     }
+    // Overspeed badge (inverted monochrome green: bright fill, black text)
+    private val overspeedBgPaint = Paint().apply {
+        color = hudBrightGreen; style = Paint.Style.FILL
+    }
+    private val overspeedBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 3f
+    }
 
     // Turn alert overlay paints (pre-allocated, all green)
     private val turnAlertBgPaint = Paint().apply {
@@ -128,12 +135,14 @@ class HudView @JvmOverloads constructor(
         when (state.layoutMode) {
             MapLayoutMode.FULL_SCREEN -> drawFullScreenLayout(canvas, w, h)
             MapLayoutMode.SMALL_CORNER -> drawSmallCornerLayout(canvas, w, h)
+            MapLayoutMode.SUMMARY -> drawSummaryLayout(canvas, w, h)
             MapLayoutMode.MINI_BOTTOM -> drawMiniBottomLayout(canvas, w, h)
             MapLayoutMode.MINI_SPLIT -> drawMiniSplitLayout(canvas, w, h)
         }
         drawStatusBar(canvas, w)
         drawModeIndicator(canvas, w)
         drawTurnAlertOverlay(canvas, w, h)
+        drawOverspeedBadge(canvas, w, h)
         state.closingMessage?.let { drawClosingMessage(canvas, w, h, it) }
     }
 
@@ -229,7 +238,7 @@ class HudView @JvmOverloads constructor(
 
         if (state.instruction.isBlank()) {
             val p = Paint(textPaint).apply { textSize = 16f }
-            canvas.drawText("Waiting for nav...", textLeft, centerY + 6f, p)
+            canvas.drawText("내비 대기 중...", textLeft, centerY + 6f, p)
         } else {
             val isArrived = state.maneuver.contains("arrive", true) && state.stepDistance <= 0.0
             if (isArrived) {
@@ -240,7 +249,7 @@ class HudView @JvmOverloads constructor(
                     color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 16f
                 }
                 canvas.drawText("\u2713", textLeft, centerY - 4f, checkPaint)
-                canvas.drawText("Arrived!", textLeft + 28f, centerY - 4f, arrivedPaint)
+                canvas.drawText("도착!", textLeft + 28f, centerY - 4f, arrivedPaint)
             } else {
                 val sym = maneuverToArrow(state.maneuver)
                 val dist = formatDistance(effectiveStepDistance())
@@ -278,6 +287,130 @@ class HudView @JvmOverloads constructor(
         drawInfoArea(canvas, pad, pad + dirH, textW, h - dirH - 2 * pad)
     }
 
+    // ── Summary layout: key points of the whole route ────────────────────
+
+    private fun summaryModeKo(mode: String): String = when (mode) {
+        "walking" -> "도보"
+        "transit" -> "대중교통"
+        else -> "차량"
+    }
+
+    private fun summaryIcon(kind: String): String = when (kind) {
+        "depart" -> "▶"
+        "arrive" -> "●"
+        "transfer" -> "⇄"
+        "ride" -> "▶"
+        "turn" -> "↱"
+        else -> "·"
+    }
+
+    private fun drawSummaryLayout(canvas: Canvas, w: Float, h: Float) {
+        val pad = 10f
+        val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 20f
+        }
+        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 14f
+        }
+        var y = 38f
+        canvas.drawText("주요 지점 요약", pad, y, headerPaint)
+        y += 18f
+        val summary = "${summaryModeKo(state.summaryMode)} · ${formatDistance(state.summaryTotalDistance)} · 약 ${formatDurationKo(state.summaryTotalDuration)}"
+        canvas.drawText(truncateText(summary, subPaint, w - 2 * pad), pad, y, subPaint)
+        y += 8f
+        canvas.drawLine(pad, y, w - pad, y, separatorPaint)
+        y += 20f
+
+        if (state.summaryPoints.isEmpty()) {
+            canvas.drawText("경로를 계산하면 주요 지점이 표시됩니다", pad, y, textPaint)
+            return
+        }
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen; typeface = Typeface.MONOSPACE; textSize = 15f
+        }
+        val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 13f
+        }
+        val distPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudDimGreen; typeface = Typeface.MONOSPACE; textSize = 12f; textAlign = Paint.Align.RIGHT
+        }
+        val rowH = 42f
+        val maxY = h - 12f
+        val points = state.summaryPoints
+        // Keep the list readable on the small display: show up to 8 rows
+        for (i in points.indices) {
+            if (i >= 8) break
+            if (y + rowH > maxY) break
+            val p = points[i]
+            val title = "${summaryIcon(p.kind)} ${i + 1}. ${p.title}"
+            canvas.drawText(truncateText(title, titlePaint, w - 2 * pad - 70f), pad, y, titlePaint)
+            if (p.distance > 0) {
+                canvas.drawText(formatDistance(p.distance), w - pad, y, distPaint)
+            }
+            if (p.detail.isNotBlank()) {
+                canvas.drawText(truncateText(p.detail, detailPaint, w - 2 * pad), pad + 16f, y + 17f, detailPaint)
+            }
+            y += rowH
+            canvas.drawLine(pad, y - 12f, w - pad, y - 12f, separatorPaint)
+        }
+    }
+
+    private fun formatDurationKo(seconds: Double): String {
+        val mins = (seconds / 60).toInt().coerceAtLeast(1)
+        return if (mins >= 60) "${mins / 60}시간 ${mins % 60}분" else "${mins}분"
+    }
+
+    // ── Overspeed badge (blinking, high contrast) ─────────────────────────
+
+    private fun isOverspeed(): Boolean {
+        if (state.overSpeed) return true
+        if (!state.showSpeedLimit || state.speedLimitKmh <= 0) return false
+        val currentKmh = state.speed * 3.6f
+        return currentKmh > state.speedLimitKmh + 2
+    }
+
+    private fun drawOverspeedBadge(canvas: Canvas, w: Float, h: Float) {
+        if (!isOverspeed()) return
+        val currentVal: Int
+        val limitVal: Int
+        val unit: String
+        if (state.useImperial) {
+            currentVal = (state.speed * 2.23694f).toInt()
+            limitVal = (state.speedLimitKmh / 1.60934).toInt()
+            unit = "mph"
+        } else {
+            currentVal = (state.speed * 3.6f).toInt()
+            limitVal = state.speedLimitKmh
+            unit = "km/h"
+        }
+        val text = "! 과속 ! ${currentVal}${unit} / 제한 ${limitVal}${unit}"
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 20f
+            textAlign = Paint.Align.CENTER
+        }
+        val tw = p.measureText(text)
+        val bw = tw + 26f
+        val bh = 30f
+        val left = (w - bw) / 2f
+        val top = 20f
+        val blinkOn = (System.currentTimeMillis() / 450L) % 2L == 0L
+        if (blinkOn) {
+            canvas.drawRect(left, top, left + bw, top + bh, overspeedBgPaint)
+            p.color = Color.BLACK
+        } else {
+            canvas.drawRect(left, top, left + bw, top + bh, overspeedBorderPaint)
+            p.color = hudBrightGreen
+        }
+        val baseline = top + bh / 2f - (p.descent() + p.ascent()) / 2f
+        canvas.drawText(text, w / 2f, baseline, p)
+        // Keep animating the blink while overspeeding
+        postInvalidateDelayed(450L)
+    }
+
     // ── Live tile map with bearing rotation ───────────────────────────────
 
     private fun drawLiveMap(canvas: Canvas, left: Float, top: Float, w: Float, h: Float) {
@@ -289,7 +422,7 @@ class HudView @JvmOverloads constructor(
 
         if (state.latitude == 0.0 && state.longitude == 0.0) {
             val p = Paint(smallTextPaint).apply { textAlign = Paint.Align.CENTER }
-            canvas.drawText("Waiting for GPS...", cx, cy, p)
+            canvas.drawText("GPS 대기 중...", cx, cy, p)
             canvas.restore()
             return
         }
@@ -405,7 +538,7 @@ class HudView @JvmOverloads constructor(
     private fun drawDirections(canvas: Canvas, left: Float, top: Float, maxWidth: Float) {
         if (state.instruction.isBlank()) {
             val p = Paint(textPaint).apply { textSize = 18f }
-            canvas.drawText("Waiting for navigation...", left, top + 20f, p)
+            canvas.drawText("내비게이션 대기 중...", left, top + 20f, p)
             return
         }
 
@@ -422,7 +555,7 @@ class HudView @JvmOverloads constructor(
             }
             val cx = left + maxWidth / 2
             canvas.drawText("\u2713", cx, top + 24f, checkPaint)
-            canvas.drawText("You have arrived!", cx, top + 52f, arrivedPaint)
+            canvas.drawText("목적지에 도착했습니다!", cx, top + 52f, arrivedPaint)
             return
         }
 
@@ -453,7 +586,7 @@ class HudView @JvmOverloads constructor(
         val lineHeight = 30f
         for (notif in state.notifications) {
             if (y + lineHeight > top + maxHeight) break
-            val title = notif.title ?: "Notification"
+            val title = notif.title ?: "알림"
             val body = notif.text ?: ""
             canvas.drawText(truncateText(title, notifTitlePaint, maxWidth - 10f), left + 2f, y + 14f, notifTitlePaint)
             if (body.isNotBlank()) {
@@ -503,12 +636,12 @@ class HudView @JvmOverloads constructor(
         var x = 8f
 
         p.color = if (state.btConnected) hudGreen else hudDimGreen
-        val btLabel = if (state.btConnected) "BT:ON" else "BT:--"
+        val btLabel = if (state.btConnected) "BT:연결" else "BT:--"
         canvas.drawText(btLabel, x, y, p)
         x += p.measureText(btLabel) + 10f
 
         p.color = if (state.wifiConnected) hudGreen else hudDimGreen
-        val wifiLabel = if (state.wifiConnected) "WiFi:ON" else "WiFi:--"
+        val wifiLabel = if (state.wifiConnected) "WiFi:연결" else "WiFi:--"
         canvas.drawText(wifiLabel, x, y, p)
         x += p.measureText(wifiLabel) + 10f
 
@@ -531,13 +664,10 @@ class HudView @JvmOverloads constructor(
                 speedUnit = "km/h"
             }
 
-            // Check if over speed limit (only highlight red when limit display is also on)
-            val overLimit = if (state.showSpeedLimit && state.speedLimitKmh > 0) {
-                val currentKmh = (state.speed * 3.6f).toInt()
-                currentKmh > state.speedLimitKmh
-            } else false
+            // Over speed limit (badge also blinks separately on the HUD)
+            val overLimit = isOverspeed()
 
-            p.color = hudGreen
+            p.color = if (overLimit) hudBrightGreen else hudGreen
             val speedPrefix = if (overLimit) "! " else ""
             val speedLabel = "$speedPrefix$speedVal $speedUnit"
             canvas.drawText(speedLabel, x, y, p)
@@ -550,7 +680,7 @@ class HudView @JvmOverloads constructor(
                 } else state.speedLimitKmh
                 val limitUnit = if (state.useImperial) "mph" else "km/h"
                 p.color = hudDimGreen
-                val limitLabel = "lim:$limitVal$limitUnit"
+                val limitLabel = "제한:$limitVal$limitUnit"
                 canvas.drawText(limitLabel, x, y, p)
             }
         }
@@ -560,10 +690,11 @@ class HudView @JvmOverloads constructor(
 
     private fun drawModeIndicator(canvas: Canvas, w: Float) {
         val label = when (state.layoutMode) {
-            MapLayoutMode.FULL_SCREEN -> "[ FULL ]"
-            MapLayoutMode.SMALL_CORNER -> "[ CORNER ]"
-            MapLayoutMode.MINI_BOTTOM -> "[ STRIP ]"
-            MapLayoutMode.MINI_SPLIT -> "[ SPLIT ]"
+            MapLayoutMode.FULL_SCREEN -> "[ 전체 ]"
+            MapLayoutMode.SMALL_CORNER -> "[ 코너 ]"
+            MapLayoutMode.SUMMARY -> "[ 요약 ]"
+            MapLayoutMode.MINI_BOTTOM -> "[ 스트립 ]"
+            MapLayoutMode.MINI_SPLIT -> "[ 스플릿 ]"
         }
         val p = Paint(smallTextPaint).apply { textSize = 11f; textAlign = Paint.Align.RIGHT }
         canvas.drawText(label, w - 8f, 14f, p)

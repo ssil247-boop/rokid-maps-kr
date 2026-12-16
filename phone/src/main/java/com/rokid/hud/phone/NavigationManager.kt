@@ -1,5 +1,6 @@
 package com.rokid.hud.phone
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -7,14 +8,19 @@ import com.rokid.hud.shared.protocol.Waypoint
 import kotlin.math.*
 
 interface NavigationCallback {
-    fun onRouteCalculated(waypoints: List<Waypoint>, totalDistance: Double, totalDuration: Double, steps: List<NavigationStep>)
-    fun onStepChanged(instruction: String, maneuver: String, distance: Double)
+    fun onRouteCalculated(result: RouteResult)
+    fun onStepChanged(step: NavigationStep)
     fun onNavigationError(message: String)
     fun onArrived()
     fun onRerouting()
+    /** Called when the current speed exceeds the road speed limit (with cooldown handled by the service). */
+    fun onOverspeed(speedKmh: Int, limitKmh: Int) {}
 }
 
-class NavigationManager(private val callback: NavigationCallback) {
+class NavigationManager(
+    private val context: Context,
+    private val callback: NavigationCallback
+) {
 
     companion object {
         private const val TAG = "NavManager"
@@ -29,6 +35,8 @@ class NavigationManager(private val callback: NavigationCallback) {
 
     private var destLat = 0.0
     private var destLng = 0.0
+    var travelMode: TravelMode = TravelMode.DRIVING
+        private set
     var steps: List<NavigationStep> = emptyList()
         private set
     private var routeWaypoints: List<Waypoint> = emptyList()
@@ -45,9 +53,19 @@ class NavigationManager(private val callback: NavigationCallback) {
     val currentStepDistance: Double
         get() = steps.getOrNull(currentStepIndex)?.distance ?: 0.0
 
-    fun startNavigation(destLat: Double, destLng: Double, currentLat: Double, currentLng: Double) {
+    val currentStep: NavigationStep?
+        get() = steps.getOrNull(currentStepIndex)
+
+    fun startNavigation(
+        destLat: Double,
+        destLng: Double,
+        currentLat: Double,
+        currentLng: Double,
+        mode: TravelMode = TravelMode.DRIVING
+    ) {
         this.destLat = destLat
         this.destLng = destLng
+        this.travelMode = mode
         isNavigating = true
         calculateRoute(currentLat, currentLng, destLat, destLng)
     }
@@ -73,33 +91,13 @@ class NavigationManager(private val callback: NavigationCallback) {
             val next = steps[currentStepIndex + 1]
             val distToNext = haversineM(lat, lng, next.locationLat, next.locationLng)
             if (distToNext < STEP_ADVANCE_RADIUS_M) {
-                currentStepIndex++
-                Log.i(TAG, "Advanced to step $currentStepIndex: ${steps[currentStepIndex].instruction}")
-                mainHandler.post {
-                    callback.onStepChanged(
-                        steps[currentStepIndex].instruction,
-                        steps[currentStepIndex].maneuver,
-                        steps[currentStepIndex].distance
-                    )
-                }
-
-                if (currentStepIndex < steps.size - 1) {
-                    val afterNext = steps[currentStepIndex + 1]
-                    val distAfter = haversineM(lat, lng, afterNext.locationLat, afterNext.locationLng)
-                    if (distAfter < STEP_ADVANCE_RADIUS_M) {
-                        currentStepIndex++
-                        mainHandler.post {
-                            callback.onStepChanged(
-                                steps[currentStepIndex].instruction,
-                                steps[currentStepIndex].maneuver,
-                                steps[currentStepIndex].distance
-                            )
-                        }
-                    }
-                }
+                advanceStep()
                 return
             }
         }
+
+        // Transit routes follow fixed lines; do not reroute off the (sparse) station polyline.
+        if (travelMode == TravelMode.TRANSIT) return
 
         val nearestDist = nearestRouteDistance(lat, lng)
         if (nearestDist > OFF_ROUTE_RADIUS_M) {
@@ -113,23 +111,30 @@ class NavigationManager(private val callback: NavigationCallback) {
         }
     }
 
+    private fun advanceStep() {
+        currentStepIndex++
+        Log.i(TAG, "Advanced to step $currentStepIndex: ${steps[currentStepIndex].instruction}")
+        val step = steps[currentStepIndex]
+        mainHandler.post { callback.onStepChanged(step) }
+    }
+
     private fun calculateRoute(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double) {
         Thread {
             try {
-                val result = OsrmClient.getRoute(fromLat, fromLng, toLat, toLng)
+                val result = RoutingEngine.getRoute(context, fromLat, fromLng, toLat, toLng, travelMode)
                 routeWaypoints = result.waypoints
                 steps = result.steps
                 currentStepIndex = 0
 
                 mainHandler.post {
-                    callback.onRouteCalculated(result.waypoints, result.totalDistance, result.totalDuration, result.steps)
+                    callback.onRouteCalculated(result)
                     if (steps.isNotEmpty()) {
-                        callback.onStepChanged(steps[0].instruction, steps[0].maneuver, steps[0].distance)
+                        callback.onStepChanged(steps[0])
                     }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Route calculation failed", e)
-                mainHandler.post { callback.onNavigationError(e.message ?: "Route failed") }
+                mainHandler.post { callback.onNavigationError(e.message ?: "경로를 계산하지 못했습니다.") }
             }
         }.start()
     }

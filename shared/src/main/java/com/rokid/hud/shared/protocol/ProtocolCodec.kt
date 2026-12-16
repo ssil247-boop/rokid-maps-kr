@@ -16,6 +16,7 @@ sealed class ParsedMessage {
     data class ApkChunk(val msg: ApkChunkMessage) : ParsedMessage()
     data class ApkEnd(val msg: ApkEndMessage) : ParsedMessage()
     data class StepsList(val msg: StepsListMessage) : ParsedMessage()
+    data class Summary(val msg: SummaryMessage) : ParsedMessage()
     data class Unknown(val raw: String) : ParsedMessage()
 }
 
@@ -30,6 +31,7 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_ACCURACY, msg.accuracy.toDouble())
         put(ProtocolConstants.FIELD_SPEED_LIMIT, msg.speedLimitKmh)
         put(ProtocolConstants.FIELD_DIST_NEXT_STEP, msg.distToNextStep)
+        put(ProtocolConstants.FIELD_OVERSPEED, msg.overSpeed)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -44,6 +46,7 @@ object ProtocolCodec {
         })
         put(ProtocolConstants.FIELD_DISTANCE, msg.totalDistance)
         put(ProtocolConstants.FIELD_DURATION, msg.totalDuration)
+        put(ProtocolConstants.FIELD_MODE, msg.mode)
     }.toString()
 
     fun encodeStep(msg: StepMessage): String = JSONObject().apply {
@@ -51,7 +54,34 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_INSTRUCTION, msg.instruction)
         put(ProtocolConstants.FIELD_MANEUVER, msg.maneuver)
         put(ProtocolConstants.FIELD_STEP_DISTANCE, msg.distance)
+        putTransitFields(
+            transitType = msg.transitType,
+            transitLine = msg.transitLine,
+            boardStop = msg.boardStop,
+            alightStop = msg.alightStop,
+            stopCount = msg.stopCount,
+            departTime = msg.departTime,
+            arriveTime = msg.arriveTime
+        )
     }.toString()
+
+    private fun JSONObject.putTransitFields(
+        transitType: String,
+        transitLine: String,
+        boardStop: String,
+        alightStop: String,
+        stopCount: Int,
+        departTime: String,
+        arriveTime: String
+    ) {
+        if (transitType.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_TYPE, transitType)
+        if (transitLine.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_LINE, transitLine)
+        if (boardStop.isNotEmpty()) put(ProtocolConstants.FIELD_BOARD_STOP, boardStop)
+        if (alightStop.isNotEmpty()) put(ProtocolConstants.FIELD_ALIGHT_STOP, alightStop)
+        if (stopCount > 0) put(ProtocolConstants.FIELD_STOP_COUNT, stopCount)
+        if (departTime.isNotEmpty()) put(ProtocolConstants.FIELD_DEPART_TIME, departTime)
+        if (arriveTime.isNotEmpty()) put(ProtocolConstants.FIELD_ARRIVE_TIME, arriveTime)
+    }
 
     fun encodeNotification(msg: NotificationMessage): String = JSONObject().apply {
         put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.NOTIFICATION)
@@ -73,6 +103,8 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_TILE_CACHE_SIZE_MB, msg.tileCacheSizeMb)
         put(ProtocolConstants.FIELD_SHOW_SPEED, msg.showSpeed)
         put(ProtocolConstants.FIELD_SHOW_SPEED_LIMIT, msg.showSpeedLimit)
+        put(ProtocolConstants.FIELD_TRAVEL_MODE, msg.travelMode)
+        put(ProtocolConstants.FIELD_OVERSPEED_ALERT, msg.overspeedAlert)
     }.toString()
 
     fun encodeWifiCreds(msg: WifiCredsMessage): String = JSONObject().apply {
@@ -121,6 +153,32 @@ object ProtocolCodec {
                     put(ProtocolConstants.FIELD_INSTRUCTION, s.instruction)
                     put(ProtocolConstants.FIELD_MANEUVER, s.maneuver)
                     put(ProtocolConstants.FIELD_STEP_DISTANCE, s.distance)
+                    putTransitFields(
+                        transitType = s.transitType,
+                        transitLine = s.transitLine,
+                        boardStop = s.boardStop,
+                        alightStop = s.alightStop,
+                        stopCount = s.stopCount,
+                        departTime = s.departTime,
+                        arriveTime = s.arriveTime
+                    )
+                })
+            }
+        })
+    }.toString()
+
+    fun encodeSummary(msg: SummaryMessage): String = JSONObject().apply {
+        put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.SUMMARY)
+        put(ProtocolConstants.FIELD_MODE, msg.mode)
+        put(ProtocolConstants.FIELD_DISTANCE, msg.totalDistance)
+        put(ProtocolConstants.FIELD_DURATION, msg.totalDuration)
+        put(ProtocolConstants.FIELD_SUMMARY_POINTS, JSONArray().apply {
+            for (p in msg.points) {
+                put(JSONObject().apply {
+                    put(ProtocolConstants.FIELD_SUMMARY_KIND, p.kind)
+                    put(ProtocolConstants.FIELD_SUMMARY_TITLE, p.title)
+                    put(ProtocolConstants.FIELD_SUMMARY_DETAIL, p.detail)
+                    put(ProtocolConstants.FIELD_SUMMARY_DIST, p.distance)
                 })
             }
         })
@@ -138,7 +196,8 @@ object ProtocolCodec {
                         speed = json.getDouble(ProtocolConstants.FIELD_SPEED).toFloat(),
                         accuracy = json.getDouble(ProtocolConstants.FIELD_ACCURACY).toFloat(),
                         speedLimitKmh = json.optInt(ProtocolConstants.FIELD_SPEED_LIMIT, -1),
-                        distToNextStep = json.optDouble(ProtocolConstants.FIELD_DIST_NEXT_STEP, -1.0)
+                        distToNextStep = json.optDouble(ProtocolConstants.FIELD_DIST_NEXT_STEP, -1.0),
+                        overSpeed = json.optBoolean(ProtocolConstants.FIELD_OVERSPEED, false)
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {
@@ -154,7 +213,8 @@ object ProtocolCodec {
                         RouteMessage(
                             waypoints = waypoints,
                             totalDistance = json.getDouble(ProtocolConstants.FIELD_DISTANCE),
-                            totalDuration = json.getDouble(ProtocolConstants.FIELD_DURATION)
+                            totalDuration = json.getDouble(ProtocolConstants.FIELD_DURATION),
+                            mode = json.optString(ProtocolConstants.FIELD_MODE, "driving")
                         )
                     )
                 }
@@ -162,7 +222,14 @@ object ProtocolCodec {
                     StepMessage(
                         instruction = json.getString(ProtocolConstants.FIELD_INSTRUCTION),
                         maneuver = json.getString(ProtocolConstants.FIELD_MANEUVER),
-                        distance = json.getDouble(ProtocolConstants.FIELD_STEP_DISTANCE)
+                        distance = json.getDouble(ProtocolConstants.FIELD_STEP_DISTANCE),
+                        transitType = json.optString(ProtocolConstants.FIELD_TRANSIT_TYPE, ""),
+                        transitLine = json.optString(ProtocolConstants.FIELD_TRANSIT_LINE, ""),
+                        boardStop = json.optString(ProtocolConstants.FIELD_BOARD_STOP, ""),
+                        alightStop = json.optString(ProtocolConstants.FIELD_ALIGHT_STOP, ""),
+                        stopCount = json.optInt(ProtocolConstants.FIELD_STOP_COUNT, 0),
+                        departTime = json.optString(ProtocolConstants.FIELD_DEPART_TIME, ""),
+                        arriveTime = json.optString(ProtocolConstants.FIELD_ARRIVE_TIME, "")
                     )
                 )
                 ProtocolConstants.MessageType.NOTIFICATION -> ParsedMessage.Notification(
@@ -184,7 +251,9 @@ object ProtocolCodec {
                         showTurnAlert = json.optBoolean(ProtocolConstants.FIELD_SHOW_TURN_ALERT, false),
                         tileCacheSizeMb = json.optInt(ProtocolConstants.FIELD_TILE_CACHE_SIZE_MB, 100),
                         showSpeed = json.optBoolean(ProtocolConstants.FIELD_SHOW_SPEED, true),
-                        showSpeedLimit = json.optBoolean(ProtocolConstants.FIELD_SHOW_SPEED_LIMIT, true)
+                        showSpeedLimit = json.optBoolean(ProtocolConstants.FIELD_SHOW_SPEED_LIMIT, true),
+                        travelMode = json.optString(ProtocolConstants.FIELD_TRAVEL_MODE, "driving"),
+                        overspeedAlert = json.optBoolean(ProtocolConstants.FIELD_OVERSPEED_ALERT, true)
                     )
                 )
                 ProtocolConstants.MessageType.WIFI_CREDS -> ParsedMessage.WifiCreds(
@@ -228,13 +297,40 @@ object ProtocolCodec {
                         StepInfo(
                             instruction = s.getString(ProtocolConstants.FIELD_INSTRUCTION),
                             maneuver = s.getString(ProtocolConstants.FIELD_MANEUVER),
-                            distance = s.getDouble(ProtocolConstants.FIELD_STEP_DISTANCE)
+                            distance = s.getDouble(ProtocolConstants.FIELD_STEP_DISTANCE),
+                            transitType = s.optString(ProtocolConstants.FIELD_TRANSIT_TYPE, ""),
+                            transitLine = s.optString(ProtocolConstants.FIELD_TRANSIT_LINE, ""),
+                            boardStop = s.optString(ProtocolConstants.FIELD_BOARD_STOP, ""),
+                            alightStop = s.optString(ProtocolConstants.FIELD_ALIGHT_STOP, ""),
+                            stopCount = s.optInt(ProtocolConstants.FIELD_STOP_COUNT, 0),
+                            departTime = s.optString(ProtocolConstants.FIELD_DEPART_TIME, ""),
+                            arriveTime = s.optString(ProtocolConstants.FIELD_ARRIVE_TIME, "")
                         )
                     }
                     ParsedMessage.StepsList(StepsListMessage(
                         steps = steps,
                         currentIndex = json.getInt(ProtocolConstants.FIELD_CURRENT_INDEX)
                     ))
+                }
+                ProtocolConstants.MessageType.SUMMARY -> {
+                    val arr = json.optJSONArray(ProtocolConstants.FIELD_SUMMARY_POINTS) ?: JSONArray()
+                    val points = (0 until arr.length()).map { i ->
+                        val p = arr.getJSONObject(i)
+                        SummaryPoint(
+                            kind = p.optString(ProtocolConstants.FIELD_SUMMARY_KIND, ""),
+                            title = p.optString(ProtocolConstants.FIELD_SUMMARY_TITLE, ""),
+                            detail = p.optString(ProtocolConstants.FIELD_SUMMARY_DETAIL, ""),
+                            distance = p.optDouble(ProtocolConstants.FIELD_SUMMARY_DIST, 0.0)
+                        )
+                    }
+                    ParsedMessage.Summary(
+                        SummaryMessage(
+                            points = points,
+                            mode = json.optString(ProtocolConstants.FIELD_MODE, "driving"),
+                            totalDistance = json.optDouble(ProtocolConstants.FIELD_DISTANCE, 0.0),
+                            totalDuration = json.optDouble(ProtocolConstants.FIELD_DURATION, 0.0)
+                        )
+                    )
                 }
                 else -> ParsedMessage.Unknown(line)
             }

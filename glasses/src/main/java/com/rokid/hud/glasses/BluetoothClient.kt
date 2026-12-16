@@ -163,21 +163,38 @@ class BluetoothClient(
                     speed = parsed.msg.speed,
                     accuracy = parsed.msg.accuracy,
                     speedLimitKmh = parsed.msg.speedLimitKmh,
-                    distToNextStep = parsed.msg.distToNextStep
+                    distToNextStep = parsed.msg.distToNextStep,
+                    overSpeed = parsed.msg.overSpeed
                 )
             }
             is ParsedMessage.Route -> {
                 currentState = currentState.copy(
                     waypoints = parsed.msg.waypoints,
                     totalDistance = parsed.msg.totalDistance,
-                    totalDuration = parsed.msg.totalDuration
+                    totalDuration = parsed.msg.totalDuration,
+                    travelMode = parsed.msg.mode
+                )
+            }
+            is ParsedMessage.Summary -> {
+                currentState = currentState.copy(
+                    summaryPoints = parsed.msg.points,
+                    summaryMode = parsed.msg.mode,
+                    summaryTotalDistance = parsed.msg.totalDistance,
+                    summaryTotalDuration = parsed.msg.totalDuration
                 )
             }
             is ParsedMessage.Step -> {
                 currentState = currentState.copy(
                     instruction = parsed.msg.instruction,
                     maneuver = parsed.msg.maneuver,
-                    stepDistance = parsed.msg.distance
+                    stepDistance = parsed.msg.distance,
+                    transitType = parsed.msg.transitType,
+                    transitLine = parsed.msg.transitLine,
+                    boardStop = parsed.msg.boardStop,
+                    alightStop = parsed.msg.alightStop,
+                    stopCount = parsed.msg.stopCount,
+                    departTime = parsed.msg.departTime,
+                    arriveTime = parsed.msg.arriveTime
                 )
             }
             is ParsedMessage.Notification -> {
@@ -198,7 +215,13 @@ class BluetoothClient(
                         "split" -> MapLayoutMode.MINI_SPLIT
                         else -> MapLayoutMode.MINI_BOTTOM
                     }
-                } else MapLayoutMode.FULL_SCREEN
+                } else if (currentState.layoutMode == MapLayoutMode.MINI_SPLIT ||
+                    currentState.layoutMode == MapLayoutMode.MINI_BOTTOM
+                ) {
+                    MapLayoutMode.FULL_SCREEN
+                } else {
+                    currentState.layoutMode // keep the layout the wearer cycled to (FULL/CORNER/SUMMARY)
+                }
                 currentState = currentState.copy(
                     ttsEnabled = parsed.msg.ttsEnabled,
                     useImperial = parsed.msg.useImperial,
@@ -209,7 +232,9 @@ class BluetoothClient(
                     showTurnAlert = parsed.msg.showTurnAlert,
                     tileCacheSizeMb = parsed.msg.tileCacheSizeMb,
                     showSpeed = parsed.msg.showSpeed,
-                    showSpeedLimit = parsed.msg.showSpeedLimit
+                    showSpeedLimit = parsed.msg.showSpeedLimit,
+                    travelMode = parsed.msg.travelMode,
+                    overspeedAlert = parsed.msg.overspeedAlert
                 )
             }
             is ParsedMessage.StepsList -> {

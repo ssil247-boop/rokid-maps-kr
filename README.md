@@ -1,3 +1,39 @@
+
+> ## 한국어 개조판 (Rokid HUD Maps KR)
+>
+> 로키드 AI 글래스용 내비게이션 앱을 **차량 · 도보 · 대중교통** 3가지 이동 수단, **과속 경고**, **주요 지점 요약**이 되도록 확장한 개조판입니다.
+>
+> ### 추가된 기능
+> - **이동 수단 선택 (차량 / 도보 / 대중교통)**: 폰의 목적지 카드에서 고르고 `내비 시작`을 누르면 해당 모드로 경로를 계산합니다. 폰과 안경 HUD에 모두 표시됩니다.
+> - **경로 엔진**
+>   - 키 없이 무료 동작: 차량·도보는 OSRM(OpenStreetMap, FOSSGIS `routed-car`/`routed-foot`)을 기본으로 사용합니다.
+>   - 한국 정확도용 API 키 입력 (폰의 `경로 API 설정`, 이 휴대폰에만 저장):
+>     - **TMAP appKey**: 한국 차량·도보·대중교통 (우선 사용)
+>     - **ODsay API 키**: 한국 대중교통(지하철·버스)
+>     - **Google Directions API 키**: 차량·도보·대중교통 (해외 포함)
+>   - 자동 우선순위: 차량·도보 `TMAP → Google → 무료 OSRM`, 대중교통 `TMAP → ODsay → Google`.
+>     대중교통은 무료(키 없는) 경로 소스가 없어 **TMAP·ODsay·Google 중 하나의 키가 필요**합니다. 키가 없으면 앱이 안내 문구를 보여 줍니다.
+>   - 대중교통 모드에서는 노선명·승차/하차 정류장·정거장 수가 폰과 안경 HUD에 함께 표시됩니다.
+> - **과속(속도위반) 안내**: 현재 속도가 제한속도(OpenStreetMap Overpass 자동 조회)를 초과하면
+>   - 안경 HUD: 상단에 깜빡이는 `! 과속 ! 62km/h / 제한 50km/h` 배지 + 속도 표시 강조
+>   - 폰: 빨간 배너 + TTS 음성 경고 "제한속도 초과입니다. 제한속도 50킬로미터, 현재 속도 62킬로미터입니다. 속도를 줄이세요." (12초 간격, 설정에서 끄기 가능)
+> - **주요 지점 요약**: 경로 계산 직후 출발·주요 회전·환승(노선/승하차/정거장 수)·목적지 도착을 요약합니다.
+>   - 폰: 실시간 안내 아래 `주요 지점 요약` 카드
+>   - 안경: 화면을 한 번 탭하면 `전체 → 코너 → 요약` 순서로 바뀌며 요약 HUD가 표시됩니다.
+>   - TTS가 켜져 있으면 경로 요약을 음성으로 안내합니다.
+> - **한국어 UI**: 폰 화면과 안경 HUD 문구·안내 음성(TTS)을 한국어로 정리했습니다.
+>
+> ### 설치
+> - 최신 빌드: GitHub Actions가 `main` push마다 폰용·안경용 APK를 빌드해 Artifacts와 Release(`apk-latest`)에 올립니다.
+> - 폰: `rokid-hud-maps-phone-debug.apk` 설치
+> - 안경: `adb install -r rokid-hud-maps-glasses-debug.apk` 또는 폰 앱의 "앱 업데이트" 버튼으로 전송
+>
+> ### 로컬 빌드
+> ```bash
+> ./gradlew :phone:assembleDebug :glasses:assembleDebug
+> ```
+> 결과: `phone/build/outputs/apk/debug/phone-debug.apk`, `glasses/build/outputs/apk/debug/glasses-debug.apk`
+
 # Rokid HUD Maps
 
 **[🌐 Live Demo & Landing Page](https://chartmann1590.github.io/Rokid-Maps/)**

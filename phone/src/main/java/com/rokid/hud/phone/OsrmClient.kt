@@ -1,5 +1,6 @@
 package com.rokid.hud.phone
 
+import com.rokid.hud.shared.protocol.SummaryPoint
 import com.rokid.hud.shared.protocol.Waypoint
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -11,40 +12,98 @@ data class NavigationStep(
     val distance: Double,
     val duration: Double,
     val locationLat: Double,
-    val locationLng: Double
+    val locationLng: Double,
+    val transitType: String = "",
+    val transitLine: String = "",
+    val boardStop: String = "",
+    val alightStop: String = "",
+    val stopCount: Int = 0,
+    val departTime: String = "",
+    val arriveTime: String = ""
 )
 
 data class RouteResult(
     val waypoints: List<Waypoint>,
     val steps: List<NavigationStep>,
     val totalDistance: Double,
-    val totalDuration: Double
+    val totalDuration: Double,
+    val mode: String = "driving",
+    val summaryPoints: List<SummaryPoint> = emptyList()
 )
 
+/**
+ * Free, key-less routing via OSRM (FOSSGIS instances, OpenStreetMap data).
+ * Supported profiles: driving (routed-car) and walking (routed-foot).
+ * Transit is not available without an API key (TMAP / ODsay / Google).
+ */
 object OsrmClient {
 
-    private const val BASE_URL = "https://router.project-osrm.org/route/v1/driving"
-    private const val USER_AGENT = "RokidHudMaps/1.0"
+    private const val USER_AGENT = "RokidHudMaps-KR/2.0"
 
-    fun getRoute(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double): RouteResult {
-        val url = URL("$BASE_URL/$fromLng,$fromLat;$toLng,$toLat?overview=full&geometries=geojson&steps=true")
+    private fun baseUrls(mode: TravelMode): List<String> = when (mode) {
+        TravelMode.DRIVING -> listOf(
+            "https://routing.openstreetmap.de/routed-car/route/v1/driving",
+            "https://router.project-osrm.org/route/v1/driving"
+        )
+        TravelMode.WALKING -> listOf(
+            "https://routing.openstreetmap.de/routed-foot/route/v1/foot",
+            "https://routing.openstreetmap.de/routed-foot/route/v1/driving",
+            "https://router.project-osrm.org/route/v1/driving"
+        )
+        TravelMode.TRANSIT -> emptyList()
+    }
+
+    fun getRoute(
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double,
+        mode: TravelMode = TravelMode.DRIVING
+    ): RouteResult {
+        if (mode == TravelMode.TRANSIT) {
+            throw RouteApiKeyRequiredException(
+                "대중교통 경로는 API 키가 필요합니다. 아래 '경로 API 설정'에서 TMAP·ODsay·Google 키를 입력해 주세요."
+            )
+        }
+        var lastError: Exception? = null
+        for (base in baseUrls(mode)) {
+            try {
+                return requestRoute(base, fromLat, fromLng, toLat, toLng, mode)
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw RuntimeException("무료 경로 서버에 연결하지 못했습니다: ${lastError?.message ?: "알 수 없는 오류"}")
+    }
+
+    private fun requestRoute(
+        baseUrl: String,
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double,
+        mode: TravelMode
+    ): RouteResult {
+        val url = URL("$baseUrl/$fromLng,$fromLat;$toLng,$toLat?overview=full&geometries=geojson&steps=true")
         val conn = url.openConnection() as HttpURLConnection
         conn.setRequestProperty("User-Agent", USER_AGENT)
         conn.connectTimeout = 10000
         conn.readTimeout = 10000
 
         return try {
+            val code = conn.responseCode
+            if (code != 200) throw RuntimeException("OSRM HTTP $code")
             val body = conn.inputStream.bufferedReader().readText()
-            parseRouteResponse(body)
+            parseRouteResponse(body, mode)
         } finally {
             conn.disconnect()
         }
     }
 
-    private fun parseRouteResponse(body: String): RouteResult {
+    private fun parseRouteResponse(body: String, mode: TravelMode): RouteResult {
         val json = JSONObject(body)
         if (json.getString("code") != "Ok") {
-            throw RuntimeException("OSRM error: ${json.optString("message", json.getString("code"))}")
+            throw RuntimeException("경로를 찾지 못했습니다 (${json.optString("message", json.getString("code"))})")
         }
 
         val route = json.getJSONArray("routes").getJSONObject(0)
@@ -87,39 +146,39 @@ object OsrmClient {
             }
         }
 
-        return RouteResult(waypoints, steps, totalDistance, totalDuration)
+        return RouteResult(waypoints, steps, totalDistance, totalDuration, mode.key)
     }
 
     private fun buildInstruction(type: String, modifier: String, name: String): String {
-        val street = if (name.isBlank()) "" else " onto $name"
+        val road = if (name.isBlank()) "" else " — $name"
         return when (type) {
-            "depart" -> "Head${street.ifEmpty { " out" }}"
-            "arrive" -> "Arrive at destination"
-            "turn" -> "${modifierLabel(modifier)}$street"
-            "new name" -> "Continue$street"
-            "merge" -> "Merge$street"
-            "on ramp" -> "Take ramp$street"
-            "off ramp" -> "Exit$street"
-            "fork" -> "${modifierLabel(modifier)} at fork$street"
-            "end of road" -> "${modifierLabel(modifier)}$street"
-            "continue" -> "Continue$street"
-            "roundabout", "rotary" -> "Enter roundabout, exit$street"
-            "roundabout turn" -> "${modifierLabel(modifier)} at roundabout$street"
-            "notification" -> name.ifBlank { "Continue" }
-            else -> "Continue$street"
+            "depart" -> if (name.isBlank()) "출발" else "출발 — $name"
+            "arrive" -> "목적지 도착"
+            "turn" -> "${modifierLabel(modifier)}$road"
+            "new name" -> "직진$road"
+            "merge" -> "합류$road"
+            "on ramp" -> "진입로$road"
+            "off ramp" -> "출구$road"
+            "fork" -> "갈림길 ${modifierLabel(modifier)}$road"
+            "end of road" -> "도로 끝 ${modifierLabel(modifier)}$road"
+            "continue" -> "계속 진행$road"
+            "roundabout", "rotary" -> "회전교차로 진입$road"
+            "roundabout turn" -> "회전교차로 ${modifierLabel(modifier)}$road"
+            "notification" -> name.ifBlank { "계속 진행" }
+            else -> "계속 진행$road"
         }
     }
 
     private fun modifierLabel(modifier: String): String = when (modifier) {
-        "left" -> "Turn left"
-        "right" -> "Turn right"
-        "straight" -> "Continue straight"
-        "slight left" -> "Slight left"
-        "slight right" -> "Slight right"
-        "sharp left" -> "Sharp left"
-        "sharp right" -> "Sharp right"
-        "uturn" -> "Make a U-turn"
-        else -> "Continue"
+        "left" -> "좌회전"
+        "right" -> "우회전"
+        "straight" -> "직진"
+        "slight left" -> "왼쪽 방향"
+        "slight right" -> "오른쪽 방향"
+        "sharp left" -> "급좌회전"
+        "sharp right" -> "급우회전"
+        "uturn" -> "U턴"
+        else -> "진행"
     }
 
     private fun toManeuverKey(type: String, modifier: String): String = when {

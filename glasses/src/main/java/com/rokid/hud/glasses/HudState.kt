@@ -1,11 +1,14 @@
 package com.rokid.hud.glasses
 
 import com.rokid.hud.shared.protocol.StepInfo
+import com.rokid.hud.shared.protocol.SummaryPoint
 import com.rokid.hud.shared.protocol.Waypoint
 
 enum class MapLayoutMode {
     FULL_SCREEN,
     SMALL_CORNER,
+    /** Key points summary screen (departure, turns, transfers, arrival) */
+    SUMMARY,
     /** Phone-controlled: 25% map strip at bottom, direction+distance text, no notifications */
     MINI_BOTTOM,
     /** Phone-controlled: bottom 25% split — map on left, directions on right, no notifications */
@@ -31,6 +34,13 @@ data class HudState(
     val instruction: String = "",
     val maneuver: String = "",
     val stepDistance: Double = 0.0,
+    val transitType: String = "",
+    val transitLine: String = "",
+    val boardStop: String = "",
+    val alightStop: String = "",
+    val stopCount: Int = 0,
+    val departTime: String = "",
+    val arriveTime: String = "",
     val notifications: List<NotificationItem> = emptyList(),
     val layoutMode: MapLayoutMode = MapLayoutMode.FULL_SCREEN,
     val ttsEnabled: Boolean = false,
@@ -44,10 +54,18 @@ data class HudState(
     val wifiConnected: Boolean = false,
     val speedLimitKmh: Int = -1,
     val distToNextStep: Double = -1.0,
+    val overSpeed: Boolean = false,
     val showTurnAlert: Boolean = false,
     val tileCacheSizeMb: Int = 100,
     val showSpeed: Boolean = true,
     val showSpeedLimit: Boolean = true,
+    val travelMode: String = "driving",
+    val overspeedAlert: Boolean = true,
+    /** Route summary: key points for the glasses summary screen */
+    val summaryPoints: List<SummaryPoint> = emptyList(),
+    val summaryMode: String = "driving",
+    val summaryTotalDistance: Double = 0.0,
+    val summaryTotalDuration: Double = 0.0,
     /** When set, shown prominently (e.g. "Rokid Maps is closing") before app exits. */
     val closingMessage: String? = null
 ) {
@@ -63,7 +81,8 @@ data class HudState(
     fun toggleLayout(): HudState = copy(
         layoutMode = when (layoutMode) {
             MapLayoutMode.FULL_SCREEN -> MapLayoutMode.SMALL_CORNER
-            MapLayoutMode.SMALL_CORNER -> MapLayoutMode.FULL_SCREEN
+            MapLayoutMode.SMALL_CORNER -> MapLayoutMode.SUMMARY
+            MapLayoutMode.SUMMARY -> MapLayoutMode.FULL_SCREEN
             MapLayoutMode.MINI_BOTTOM -> MapLayoutMode.FULL_SCREEN
             MapLayoutMode.MINI_SPLIT -> MapLayoutMode.FULL_SCREEN
         }

@@ -42,6 +42,26 @@ object ProtocolConstants {
     const val FIELD_TILE_CACHE_SIZE_MB = "tileCacheMb"
     const val FIELD_SHOW_SPEED = "showSpd"
     const val FIELD_SHOW_SPEED_LIMIT = "showSpdLim"
+    const val FIELD_OVERSPEED = "overSpeed"
+    const val FIELD_TRAVEL_MODE = "travelMode"
+    const val FIELD_OVERSPEED_ALERT = "overspeedAlert"
+    const val FIELD_MODE = "mode"
+
+    // Transit step details
+    const val FIELD_TRANSIT_TYPE = "tType"
+    const val FIELD_TRANSIT_LINE = "line"
+    const val FIELD_BOARD_STOP = "board"
+    const val FIELD_ALIGHT_STOP = "alight"
+    const val FIELD_STOP_COUNT = "stops"
+    const val FIELD_DEPART_TIME = "depT"
+    const val FIELD_ARRIVE_TIME = "arrT"
+
+    // Route summary
+    const val FIELD_SUMMARY_POINTS = "sp"
+    const val FIELD_SUMMARY_KIND = "kind"
+    const val FIELD_SUMMARY_TITLE = "sTitle"
+    const val FIELD_SUMMARY_DETAIL = "sDetail"
+    const val FIELD_SUMMARY_DIST = "sDist"
 
     object MessageType {
         const val STATE = "state"
@@ -56,5 +76,6 @@ object ProtocolConstants {
         const val APK_CHUNK = "apk_chunk"
         const val APK_END = "apk_end"
         const val STEPS_LIST = "steps_list"
+        const val SUMMARY = "summary"
     }
 }

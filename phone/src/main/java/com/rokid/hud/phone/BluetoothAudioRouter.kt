@@ -71,9 +71,15 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val result = tts?.setLanguage(Locale.US)
-            ttsReady = result != TextToSpeech.LANG_MISSING_DATA
-                    && result != TextToSpeech.LANG_NOT_SUPPORTED
+            // Korean voice first (navigation instructions and overspeed warnings are Korean);
+            // fall back to English if the phone has no Korean TTS voice installed.
+            val ko = tts?.setLanguage(Locale.KOREAN)
+            var ok = ko != TextToSpeech.LANG_MISSING_DATA && ko != TextToSpeech.LANG_NOT_SUPPORTED
+            if (!ok) {
+                val en = tts?.setLanguage(Locale.US)
+                ok = en != TextToSpeech.LANG_MISSING_DATA && en != TextToSpeech.LANG_NOT_SUPPORTED
+            }
+            ttsReady = ok
             Log.i(TAG, "TTS ready=$ttsReady")
 
             tts?.setAudioAttributes(AudioAttributes.Builder()
@@ -113,16 +119,16 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
             val feet = distance * 3.28084
             val miles = distance / 1609.344
             when {
-                miles >= 0.1 -> String.format("in %.1f miles", miles)
-                feet >= 50 -> "in ${feet.toInt()} feet"
-                distance > 0 -> "now"
+                miles >= 0.1 -> String.format("%.1f마일 후", miles)
+                feet >= 50 -> "${feet.toInt()}피트 후"
+                distance > 0 -> "잠시 후"
                 else -> ""
             }
         } else {
             when {
-                distance >= 1000 -> String.format("in %.1f kilometers", distance / 1000)
-                distance >= 50 -> "in ${distance.toInt()} meters"
-                distance > 0 -> "now"
+                distance >= 1000 -> String.format("%.1f킬로미터 후", distance / 1000)
+                distance >= 50 -> "${distance.toInt()}미터 후"
+                distance > 0 -> "잠시 후"
                 else -> ""
             }
         }
@@ -131,6 +137,20 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
         ensureAudioRouted()
         tts?.speak(speech, TextToSpeech.QUEUE_FLUSH, null, "nav_step")
+    }
+
+    /** Speaks an alert (e.g. overspeed warning) immediately, interrupting the previous utterance. */
+    fun speakAlert(text: String) {
+        if (!ttsReady) return
+        ensureAudioRouted()
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "overspeed_alert")
+    }
+
+    /** Queues a summary announcement after the current instruction. */
+    fun speakSummary(text: String) {
+        if (!ttsReady) return
+        ensureAudioRouted()
+        tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "route_summary")
     }
 
     fun release() {

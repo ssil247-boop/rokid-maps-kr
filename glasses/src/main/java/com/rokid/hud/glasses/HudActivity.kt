@@ -34,7 +34,7 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         private const val ROKID_DOUBLE_BACK_ACTION = "com.rokid.glass.homekey.doubleback"
         private const val EXIT_ON_STOP_DELAY_MS = 400L
         private const val CLOSING_MESSAGE_DURATION_MS = 1800L
-        private const val CLOSING_MESSAGE = "Rokid Maps is closing"
+        private const val CLOSING_MESSAGE = "Rokid Maps를 종료합니다"
     }
 
     private lateinit var hudView: HudView
@@ -180,9 +180,13 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val result = tts?.setLanguage(Locale.US)
-            ttsReady = result != TextToSpeech.LANG_MISSING_DATA
-                    && result != TextToSpeech.LANG_NOT_SUPPORTED
+            val ko = tts?.setLanguage(Locale.KOREAN)
+            var ok = ko != TextToSpeech.LANG_MISSING_DATA && ko != TextToSpeech.LANG_NOT_SUPPORTED
+            if (!ok) {
+                val en = tts?.setLanguage(Locale.US)
+                ok = en != TextToSpeech.LANG_MISSING_DATA && en != TextToSpeech.LANG_NOT_SUPPORTED
+            }
+            ttsReady = ok
             if (ttsReady) {
                 Log.i(TAG, "TTS initialized successfully")
             } else {
@@ -199,16 +203,16 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val feet = distance * 3.28084
             val miles = distance / 1609.344
             when {
-                miles >= 0.1 -> String.format("in %.1f miles", miles)
-                feet >= 50 -> "in ${feet.toInt()} feet"
-                distance > 0 -> "now"
+                miles >= 0.1 -> String.format("%.1f마일 후", miles)
+                feet >= 50 -> "${feet.toInt()}피트 후"
+                distance > 0 -> "잠시 후"
                 else -> ""
             }
         } else {
             when {
-                distance >= 1000 -> String.format("in %.1f kilometers", distance / 1000)
-                distance >= 50 -> "in ${distance.toInt()} meters"
-                distance > 0 -> "now"
+                distance >= 1000 -> String.format("%.1f킬로미터 후", distance / 1000)
+                distance >= 50 -> "${distance.toInt()}미터 후"
+                distance > 0 -> "잠시 후"
                 else -> ""
             }
         }

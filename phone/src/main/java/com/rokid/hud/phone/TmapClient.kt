@@ -1,0 +1,405 @@
+package com.rokid.hud.phone
+
+import com.rokid.hud.shared.protocol.Waypoint
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * TMAP (SK open API) client — one appKey covers Korean driving, walking and transit.
+ * - driving:  POST https://apis.openapi.sk.com/tmap/routes?version=1&format=json
+ * - walking:  POST https://apis.openapi.sk.com/tmap/routes/pedestrian?version=1&format=json
+ * - transit:  POST https://apis.openapi.sk.com/transit/routes
+ */
+object TmapClient {
+
+    private const val USER_AGENT = "RokidHudMaps-KR/2.0"
+
+    fun getRoute(
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double,
+        mode: TravelMode,
+        appKey: String
+    ): RouteResult {
+        val key = appKey.trim()
+        if (key.isBlank()) {
+            throw RouteApiKeyRequiredException("TMAP appKey가 없습니다. '경로 API 설정'에서 입력해 주세요.")
+        }
+        return when (mode) {
+            TravelMode.DRIVING -> {
+                val body = JSONObject().apply {
+                    put("startX", fromLng); put("startY", fromLat)
+                    put("endX", toLng); put("endY", toLat)
+                    put("reqCoordType", "WGS84GEO"); put("resCoordType", "WGS84GEO")
+                    put("searchOption", "0"); put("sort", "index")
+                    put("trafficInfo", "0")
+                }.toString()
+                val resp = postJson("https://apis.openapi.sk.com/tmap/routes?version=1&format=json", key, body)
+                parseGeoJson(resp, mode)
+            }
+            TravelMode.WALKING -> {
+                val body = JSONObject().apply {
+                    put("startX", fromLng); put("startY", fromLat)
+                    put("endX", toLng); put("endY", toLat)
+                    put("reqCoordType", "WGS84GEO"); put("resCoordType", "WGS84GEO")
+                    put("startName", "%EC%B6%9C%EB%B0%9C")
+                    put("endName", "%EB%8F%84%EC%B0%A9")
+                    put("searchOption", "0"); put("sort", "index")
+                }.toString()
+                val resp = postJson("https://apis.openapi.sk.com/tmap/routes/pedestrian?version=1&format=json", key, body)
+                parseGeoJson(resp, mode)
+            }
+            TravelMode.TRANSIT -> {
+                val body = JSONObject().apply {
+                    put("startX", fromLng.toString()); put("startY", fromLat.toString())
+                    put("endX", toLng.toString()); put("endY", toLat.toString())
+                    put("count", 1); put("lang", 0); put("format", "json")
+                }.toString()
+                val resp = postJson("https://apis.openapi.sk.com/transit/routes", key, body)
+                parseTransit(resp, toLat, toLng)
+            }
+        }
+    }
+
+    private fun postJson(urlStr: String, appKey: String, body: String): String {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("appKey", appKey)
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("User-Agent", USER_AGENT)
+            connectTimeout = 12000
+            readTimeout = 15000
+            doOutput = true
+        }
+        return try {
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+            val code = conn.responseCode
+            val resp = if (code in 200..299) conn.inputStream.bufferedReader().readText()
+            else conn.errorStream?.bufferedReader()?.readText() ?: ""
+            if (code != 200) throw RuntimeException("TMAP HTTP $code: ${extractTmapError(resp).take(160)}")
+            resp
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun extractTmapError(resp: String): String {
+        return try {
+            val j = JSONObject(resp)
+            j.optString("errorMessage").ifBlank { j.optString("message", resp) }
+        } catch (_: Exception) { resp }
+    }
+
+    // ── Driving / Walking (GeoJSON FeatureCollection) ─────────────────────
+
+    private data class PointFeature(
+        val featureIndex: Int,
+        val lat: Double,
+        val lng: Double,
+        val props: JSONObject
+    )
+
+    private fun parseGeoJson(body: String, mode: TravelMode): RouteResult {
+        val json = JSONObject(body)
+        val features: JSONArray = json.optJSONArray("features")
+            ?: throw RuntimeException("TMAP 응답을 해석하지 못했습니다.")
+        if (features.length() == 0) throw RuntimeException("경로를 찾지 못했습니다.")
+
+        val waypoints = ArrayList<Waypoint>()
+        val points = ArrayList<PointFeature>()
+        val lineDist = DoubleArray(features.length())
+        val lineTime = DoubleArray(features.length())
+        var totalDistance = 0.0
+        var totalDuration = 0.0
+        var hasTotalDistance = false
+        var hasTotalTime = false
+
+        for (i in 0 until features.length()) {
+            val f = features.getJSONObject(i)
+            val geom = f.optJSONObject("geometry") ?: continue
+            val props = f.optJSONObject("properties") ?: JSONObject()
+            when (geom.optString("type")) {
+                "Point" -> {
+                    val c = geom.optJSONArray("coordinates") ?: continue
+                    if (c.length() < 2) continue
+                    points.add(PointFeature(i, c.getDouble(1), c.getDouble(0), props))
+                    val pt = props.optString("pointType")
+                    if (pt == "S" || pt == "SP" || i == 0) {
+                        if (props.has("totalDistance")) {
+                            totalDistance = props.optDouble("totalDistance", 0.0)
+                            hasTotalDistance = true
+                        }
+                        if (props.has("totalTime")) {
+                            totalDuration = props.optDouble("totalTime", 0.0)
+                            hasTotalTime = true
+                        }
+                    }
+                }
+                "LineString" -> {
+                    val c = geom.optJSONArray("coordinates") ?: continue
+                    for (k in 0 until c.length()) {
+                        val cc = c.optJSONArray(k) ?: continue
+                        if (cc.length() < 2) continue
+                        val wp = Waypoint(cc.getDouble(1), cc.getDouble(0))
+                        if (waypoints.isEmpty() || waypoints.last() != wp) waypoints.add(wp)
+                    }
+                    lineDist[i] = props.optDouble("distance", 0.0)
+                    lineTime[i] = props.optDouble("time", 0.0)
+                }
+            }
+        }
+
+        if (!hasTotalDistance) totalDistance = lineDist.sum()
+        if (!hasTotalTime) totalDuration = lineTime.sum()
+
+        val steps = ArrayList<NavigationStep>()
+        for (pi in points.indices) {
+            val p = points[pi]
+            val nextIdx = if (pi + 1 < points.size) points[pi + 1].featureIndex else features.length()
+            var segDist = 0.0
+            var segTime = 0.0
+            for (fi in p.featureIndex + 1 until nextIdx) {
+                segDist += lineDist[fi]
+                segTime += lineTime[fi]
+            }
+            val pointType = p.props.optString("pointType", "")
+            val turnType = p.props.optInt("turnType", 0)
+            val desc = p.props.optString("description", "").ifBlank { p.props.optString("name", "") }
+            val isStart = pointType == "S" || pointType == "SP" || turnType == 200
+            val isEnd = pointType == "E" || pointType == "EP" || turnType == 201 || turnType == 203
+            val instruction: String
+            val maneuver: String
+            when {
+                isStart -> {
+                    instruction = if (desc.isBlank()) "출발" else "출발 — $desc"
+                    maneuver = "depart"
+                }
+                isEnd -> {
+                    instruction = "목적지 도착"
+                    maneuver = "arrive"
+                }
+                else -> {
+                    val label = turnLabel(turnType, mode)
+                    instruction = if (desc.isBlank()) label else "$label — $desc"
+                    maneuver = turnManeuver(turnType)
+                }
+            }
+            steps.add(
+                NavigationStep(
+                    instruction = instruction,
+                    maneuver = maneuver,
+                    distance = if (isEnd) 0.0 else segDist,
+                    duration = if (isEnd) 0.0 else segTime,
+                    locationLat = p.lat,
+                    locationLng = p.lng
+                )
+            )
+        }
+
+        if (steps.none { it.maneuver == "arrive" } && points.isNotEmpty()) {
+            val last = points.last()
+            steps.add(NavigationStep("목적지 도착", "arrive", 0.0, 0.0, last.lat, last.lng))
+        }
+
+        return RouteResult(decimate(waypoints), steps, totalDistance, totalDuration, mode.key)
+    }
+
+    private fun turnManeuver(turnType: Int): String = when (turnType) {
+        14, 15 -> "uturn"
+        in 101..106, in 111..116 -> "ramp"
+        71, 72 -> "fork"
+        12, 16, 17, 44, 75, 76, 118, 138, 139, 140 -> "left"
+        13, 18, 19, 43, 73, 74, 117, 131, 132, 133, 134, 135, 136, 137, 141, 142 -> "right"
+        else -> "straight"
+    }
+
+    private fun turnLabel(turnType: Int, mode: TravelMode): String {
+        if (mode == TravelMode.WALKING) {
+            return when (turnType) {
+                12, 44, 75, 76 -> "좌회전"
+                13, 43, 73, 74 -> "우회전"
+                14 -> "U턴"
+                11 -> "직진"
+                125 -> "육교"
+                126 -> "지하보도"
+                127 -> "계단"
+                128 -> "경사로"
+                129 -> "계단·경사로"
+                211, 212, 213, 214, 215, 216, 217 -> "횡단보도"
+                218 -> "엘리베이터"
+                else -> "직진"
+            }
+        }
+        return when (turnType) {
+            11, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63 -> "직진"
+            12, 16, 17 -> "좌회전"
+            13, 18, 19 -> "우회전"
+            14, 15 -> "U턴"
+            43, 117 -> "오른쪽"
+            44, 118 -> "왼쪽"
+            101, 102, 103, 111, 112, 113 -> "고속도로 진입"
+            104, 105, 106, 114, 115, 116 -> "고속도로 출구"
+            71, 72 -> "출구"
+            73, 74 -> "오른쪽 길"
+            75, 76 -> "왼쪽 길"
+            119 -> "지하차도"
+            120 -> "고가도로"
+            121 -> "터널"
+            122 -> "교량"
+            130 -> "터널 진입"
+            191 -> "제한속도 구간"
+            192 -> "사고다발 구간"
+            193 -> "급커브"
+            194 -> "낙석주의"
+            131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142 -> "방향 안내"
+            else -> "직진"
+        }
+    }
+
+    // ── Transit ───────────────────────────────────────────────────────────
+
+    private fun parseTransit(body: String, destLat: Double, destLng: Double): RouteResult {
+        val json = JSONObject(body)
+        val itineraries = json.optJSONObject("metaData")
+            ?.optJSONObject("plan")
+            ?.optJSONArray("itineraries")
+        if (itineraries == null || itineraries.length() == 0) {
+            throw RuntimeException("대중교통 경로를 찾지 못했습니다.")
+        }
+        val it = itineraries.getJSONObject(0)
+        val totalTime = it.optDouble("totalTime", 0.0)
+        val totalDistance = it.optDouble("totalDistance", 0.0)
+        val legs = it.optJSONArray("legs") ?: JSONArray()
+
+        val waypoints = ArrayList<Waypoint>()
+        val steps = ArrayList<NavigationStep>()
+        var lastLat = destLat
+        var lastLng = destLng
+
+        for (li in 0 until legs.length()) {
+            val leg = legs.getJSONObject(li)
+            val mode = leg.optString("mode", "WALK").uppercase()
+            val dist = leg.optDouble("distance", 0.0)
+            val sec = leg.optDouble("sectionTime", 0.0)
+            val start = leg.optJSONObject("start")
+            val end = leg.optJSONObject("end")
+            val startLat = start?.optDouble("lat", 0.0) ?: 0.0
+            val startLng = start?.optDouble("lon", 0.0) ?: 0.0
+            val endLat = end?.optDouble("lat", destLat) ?: destLat
+            val endLng = end?.optDouble("lon", destLng) ?: destLng
+            val startName = start?.optString("name", "") ?: ""
+            val endName = end?.optString("name", "") ?: ""
+            if (startLat != 0.0 || startLng != 0.0) addWp(waypoints, startLat, startLng)
+
+            if (mode == "WALK") {
+                val subSteps = leg.optJSONArray("steps")
+                if (subSteps != null) {
+                    for (si in 0 until subSteps.length()) {
+                        val st = subSteps.getJSONObject(si)
+                        parseLineString(st.optString("linestring", ""), waypoints)
+                    }
+                }
+                addWp(waypoints, endLat, endLng)
+                val mins = (sec / 60.0).toInt().coerceAtLeast(1)
+                val instruction = if (endName.isNotBlank() && endName != "도착지" && endName != "출발지") {
+                    "도보로 ${endName}까지 ${SummaryBuilder.formatDist(dist)} (${mins}분)"
+                } else {
+                    "도보로 ${SummaryBuilder.formatDist(dist)} 이동 (${mins}분)"
+                }
+                steps.add(
+                    NavigationStep(
+                        instruction = instruction,
+                        maneuver = "straight",
+                        distance = dist,
+                        duration = sec,
+                        locationLat = startLat,
+                        locationLng = startLng,
+                        transitType = "WALK"
+                    )
+                )
+            } else {
+                val route = leg.optString("route", "").ifBlank { "대중교통" }
+                val transitType = normalizeTransitMode(mode)
+                val typeKo = SummaryBuilder.transitTypeKo(transitType)
+                val stations = leg.optJSONObject("passStopList")?.optJSONArray("stations")
+                parseLineString(leg.optJSONObject("passShape")?.optString("linestring", "") ?: "", waypoints)
+                if (stations != null) {
+                    for (si in 0 until stations.length()) {
+                        val st = stations.getJSONObject(si)
+                        val lat = st.optString("lat", "").toDoubleOrNull()
+                        val lon = st.optString("lon", "").toDoubleOrNull()
+                        if (lat != null && lon != null) addWp(waypoints, lat, lon)
+                    }
+                }
+                addWp(waypoints, endLat, endLng)
+                val stopCount = if (stations != null && stations.length() > 1) stations.length() - 1 else 0
+                val instruction = buildString {
+                    append(typeKo).append(" ").append(route).append(" 승차")
+                    if (startName.isNotBlank() || endName.isNotBlank()) {
+                        append(" — ").append(startName).append(" → ").append(endName)
+                    }
+                    if (stopCount > 0) append(" (").append(stopCount).append("정거장)")
+                }
+                steps.add(
+                    NavigationStep(
+                        instruction = instruction,
+                        maneuver = "straight",
+                        distance = dist,
+                        duration = sec,
+                        locationLat = startLat,
+                        locationLng = startLng,
+                        transitType = transitType,
+                        transitLine = route,
+                        boardStop = startName,
+                        alightStop = endName,
+                        stopCount = stopCount
+                    )
+                )
+            }
+            lastLat = endLat
+            lastLng = endLng
+        }
+
+        steps.add(NavigationStep("목적지 도착", "arrive", 0.0, 0.0, lastLat, lastLng))
+        return RouteResult(decimate(waypoints), steps, totalDistance, totalTime, TravelMode.TRANSIT.key)
+    }
+
+    private fun normalizeTransitMode(mode: String): String = when (mode.uppercase()) {
+        "SUBWAY" -> "SUBWAY"
+        "BUS", "EXPRESSBUS" -> "BUS"
+        "TRAIN" -> "TRAIN"
+        "AIRPLANE" -> "AIRPLANE"
+        "FERRY" -> "FERRY"
+        else -> mode.uppercase()
+    }
+
+    private fun parseLineString(linestring: String, out: MutableList<Waypoint>) {
+        if (linestring.isBlank()) return
+        for (pair in linestring.trim().split(Regex("\\s+"))) {
+            val parts = pair.split(",")
+            if (parts.size < 2) continue
+            val lng = parts[0].toDoubleOrNull() ?: continue
+            val lat = parts[1].toDoubleOrNull() ?: continue
+            addWp(out, lat, lng)
+        }
+    }
+
+    private fun addWp(out: MutableList<Waypoint>, lat: Double, lng: Double) {
+        if (lat == 0.0 && lng == 0.0) return
+        val wp = Waypoint(lat, lng)
+        if (out.isEmpty() || out.last() != wp) out.add(wp)
+    }
+
+    private fun decimate(points: List<Waypoint>): List<Waypoint> {
+        if (points.size <= 500) return points
+        val stride = (points.size + 499) / 500
+        val out = points.filterIndexed { idx, _ -> idx % stride == 0 }.toMutableList()
+        if (out.last() != points.last()) out.add(points.last())
+        return out
+    }
+}

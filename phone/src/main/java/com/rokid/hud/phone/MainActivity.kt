@@ -50,6 +50,8 @@ class MainActivity : AppCompatActivity() {
         private const val PREF_TILE_CACHE_SIZE_MB = "tile_cache_size_mb"
         private const val PREF_SHOW_SPEED = "show_speed"
         private const val PREF_SHOW_SPEED_LIMIT = "show_speed_limit"
+        private const val PREF_TRAVEL_MODE = "travel_mode"
+        private const val PREF_OVERSPEED_ALERT = "overspeed_alert"
         private const val PREFS_GLASSES = "rokid_glasses"
         private const val PREFS_HUD = "rokid_hud_prefs"
     }
@@ -74,6 +76,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var routeInfoText: TextView
     private lateinit var btnNavigate: Button
     private lateinit var btnSavePlace: Button
+    private lateinit var travelModeGroup: RadioGroup
+    private lateinit var radioModeDriving: RadioButton
+    private lateinit var radioModeWalking: RadioButton
+    private lateinit var radioModeTransit: RadioButton
 
     // Live directions + map (shown only when navigating)
     private lateinit var navStatus: LinearLayout
@@ -84,6 +90,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var navFullStepsList: ListView
     private lateinit var switchShowFullRouteSteps: Switch
     private lateinit var btnStopNav: Button
+    private lateinit var navOverspeedText: TextView
+    private lateinit var navSummaryPanel: LinearLayout
+    private lateinit var navSummaryText: TextView
 
     // Settings
     private lateinit var switchUnits: Switch
@@ -107,6 +116,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchTurnAlert: Switch
     private lateinit var switchShowSpeed: Switch
     private lateinit var switchShowSpeedLimit: Switch
+    private lateinit var switchOverspeedAlert: Switch
+
+    // Route API settings
+    private lateinit var spinnerRoutingProvider: Spinner
+    private lateinit var etTmapKey: EditText
+    private lateinit var etOdsayKey: EditText
+    private lateinit var etGoogleKey: EditText
+    private lateinit var btnSaveApiKeys: Button
+
     private lateinit var spinnerCacheSize: Spinner
     private lateinit var btnClearCache: Button
     private lateinit var cacheSizeText: TextView
@@ -125,6 +143,10 @@ class MainActivity : AppCompatActivity() {
     private var showingSaved = false
     private var currentRouteWaypoints: List<Waypoint> = emptyList()
     private var fullRouteSteps: List<NavigationStep> = emptyList()
+    private var currentRouteResult: RouteResult? = null
+    private var travelMode: TravelMode = TravelMode.DRIVING
+    private val overspeedClearHandler = Handler(Looper.getMainLooper())
+    private val clearOverspeedRunnable = Runnable { navOverspeedText.visibility = View.GONE }
 
     private val navMapHandler = Handler(Looper.getMainLooper())
     private val navMapUpdateRunnable = object : Runnable {
@@ -154,43 +176,54 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val navCallback = object : NavigationCallback {
-        override fun onRouteCalculated(waypoints: List<Waypoint>, totalDistance: Double, totalDuration: Double, steps: List<NavigationStep>) {
+        override fun onRouteCalculated(result: RouteResult) {
             runOnUiThread {
-                currentRouteWaypoints = waypoints
-                fullRouteSteps = steps
-                routeInfoText.text = "${formatDist(totalDistance)}  ·  ${formatTime(totalDuration)}"
+                currentRouteResult = result
+                currentRouteWaypoints = result.waypoints
+                fullRouteSteps = result.steps
+                val mode = TravelMode.fromKey(result.mode)
+                routeInfoText.text = "${mode.labelKo} · ${formatDist(result.totalDistance)} · ${formatTime(result.totalDuration)}"
                 showNavStatus()
                 updateNavMap()
                 updateFullStepsList()
+                updateSummaryUi(result)
+                speakRouteSummary(result)
             }
         }
-        override fun onStepChanged(instruction: String, maneuver: String, distance: Double) {
+        override fun onStepChanged(step: NavigationStep) {
             runOnUiThread {
-                navInstructionText.text = instruction
-                navDistanceText.text = formatDist(distance)
-                speakNavInstruction(instruction, distance)
+                navInstructionText.text = step.instruction
+                navDistanceText.text = formatDist(step.distance)
+                speakNavInstruction(step.instruction, step.distance)
             }
         }
         override fun onNavigationError(message: String) {
             runOnUiThread {
-                Toast.makeText(this@MainActivity, "Navigation error: $message", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
                 btnNavigate.isEnabled = true
-                routeInfoText.text = "Route failed — try again"
+                routeInfoText.text = message
+                navStatus.visibility = View.GONE
             }
         }
         override fun onArrived() {
             runOnUiThread {
-                navInstructionText.text = "You have arrived!"
+                navInstructionText.text = "목적지에 도착했습니다"
                 navDistanceText.text = ""
-                speakNavInstruction("You have arrived!", 0.0)
-                Toast.makeText(this@MainActivity, "Arrived at destination!", Toast.LENGTH_SHORT).show()
+                navOverspeedText.visibility = View.GONE
+                if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) {
+                    btAudioRouter.speakAlert("목적지에 도착했습니다.")
+                }
+                Toast.makeText(this@MainActivity, "목적지에 도착했습니다!", Toast.LENGTH_SHORT).show()
             }
         }
         override fun onRerouting() {
             runOnUiThread {
-                navInstructionText.text = "Recalculating route..."
+                navInstructionText.text = "경로를 다시 계산하는 중..."
                 navDistanceText.text = ""
             }
+        }
+        override fun onOverspeed(speedKmh: Int, limitKmh: Int) {
+            runOnUiThread { onOverspeedWarning(speedKmh, limitKmh) }
         }
     }
 
@@ -235,6 +268,13 @@ class MainActivity : AppCompatActivity() {
         navFullStepsList = findViewById(R.id.navFullStepsList)
         switchShowFullRouteSteps = findViewById(R.id.switchShowFullRouteSteps)
         btnStopNav = findViewById(R.id.btnStopNav)
+        navOverspeedText = findViewById(R.id.navOverspeedText)
+        navSummaryPanel = findViewById(R.id.navSummaryPanel)
+        navSummaryText = findViewById(R.id.navSummaryText)
+        travelModeGroup = findViewById(R.id.travelModeGroup)
+        radioModeDriving = findViewById(R.id.radioModeDriving)
+        radioModeWalking = findViewById(R.id.radioModeWalking)
+        radioModeTransit = findViewById(R.id.radioModeTransit)
         initNavMap()
 
         switchUnits = findViewById(R.id.switchUnits)
@@ -272,6 +312,23 @@ class MainActivity : AppCompatActivity() {
 
         switchShowSpeedLimit = findViewById(R.id.switchShowSpeedLimit)
         switchShowSpeedLimit.isChecked = getSharedPreferences(PREFS_HUD, MODE_PRIVATE).getBoolean(PREF_SHOW_SPEED_LIMIT, true)
+
+        switchOverspeedAlert = findViewById(R.id.switchOverspeedAlert)
+        switchOverspeedAlert.isChecked = getSharedPreferences(PREFS_HUD, MODE_PRIVATE).getBoolean(PREF_OVERSPEED_ALERT, true)
+
+        spinnerRoutingProvider = findViewById(R.id.spinnerRoutingProvider)
+        etTmapKey = findViewById(R.id.etTmapKey)
+        etOdsayKey = findViewById(R.id.etOdsayKey)
+        etGoogleKey = findViewById(R.id.etGoogleKey)
+        btnSaveApiKeys = findViewById(R.id.btnSaveApiKeys)
+        setupApiSettingsUi()
+
+        travelMode = TravelMode.fromKey(getSharedPreferences(PREFS_HUD, MODE_PRIVATE).getString(PREF_TRAVEL_MODE, TravelMode.DRIVING.key))
+        when (travelMode) {
+            TravelMode.DRIVING -> radioModeDriving.isChecked = true
+            TravelMode.WALKING -> radioModeWalking.isChecked = true
+            TravelMode.TRANSIT -> radioModeTransit.isChecked = true
+        }
 
         spinnerCacheSize = findViewById(R.id.spinnerCacheSize)
         btnClearCache = findViewById(R.id.btnClearCache)
@@ -360,6 +417,24 @@ class MainActivity : AppCompatActivity() {
             sendCurrentSettings()
         }
 
+        switchOverspeedAlert.setOnCheckedChangeListener { _, isChecked ->
+            getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit().putBoolean(PREF_OVERSPEED_ALERT, isChecked).apply()
+            sendCurrentSettings()
+        }
+
+        travelModeGroup.setOnCheckedChangeListener { _, checkedId ->
+            travelMode = when (checkedId) {
+                R.id.radioModeWalking -> TravelMode.WALKING
+                R.id.radioModeTransit -> TravelMode.TRANSIT
+                else -> TravelMode.DRIVING
+            }
+            getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit().putString(PREF_TRAVEL_MODE, travelMode.key).apply()
+            if (selectedDest != null && navStatus.visibility != View.VISIBLE) {
+                routeInfoText.text = "이동 수단: ${travelMode.labelKo} — 내비 시작을 눌러 경로를 계산하세요"
+            }
+            sendCurrentSettings()
+        }
+
         switchWifiShare.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked) checkWifiPermissionsAndStart() else wifiShareManager.stopSharing()
         }
@@ -368,12 +443,12 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnBuyMeACoffee).setOnClickListener {
             AlertDialog.Builder(this)
-                .setTitle("Support Rokid Maps")
-                .setMessage("If you enjoy using Rokid Maps, consider buying me a coffee! Your support helps keep development going.")
-                .setPositiveButton("Open Link") { _, _ ->
+                .setTitle("Rokid Maps 후원")
+                .setMessage("Rokid Maps가 도움이 되었다면 커피 한 잔으로 개발을 후원해 주세요!")
+                .setPositiveButton("열기") { _, _ ->
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://buymeacoffee.com/charleshartmann")))
                 }
-                .setNegativeButton("Maybe Later", null)
+                .setNegativeButton("나중에", null)
                 .show()
         }
     }
@@ -382,7 +457,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openApkPicker() {
         if (!bound || service == null) {
-            Toast.makeText(this, "Start streaming and connect glasses first", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "먼저 스트리밍을 시작하고 안경을 연결하세요", Toast.LENGTH_SHORT).show()
             return
         }
         val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
@@ -391,7 +466,7 @@ class MainActivity : AppCompatActivity() {
             putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/vnd.android.package-archive", "application/apk"))
         }
         try {
-            startActivityForResult(Intent.createChooser(intent, "Select glasses APK"), RC_PICK_APK)
+            startActivityForResult(Intent.createChooser(intent, "안경용 APK 선택"), RC_PICK_APK)
         } catch (e: Exception) {
             startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), RC_PICK_APK)
         }
@@ -406,25 +481,25 @@ class MainActivity : AppCompatActivity() {
 
     private fun sendApkToGlasses(uri: Uri) {
         apkProgressDialog = AlertDialog.Builder(this)
-            .setTitle("Update glasses app")
-            .setMessage("Sending APK... 0%")
+            .setTitle("안경 앱 업데이트")
+            .setMessage("APK 전송 중... 0%")
             .setCancelable(false)
             .show()
         service!!.sendApkToGlasses(
             uri,
             onProgress = { sent, total ->
                 val pct = if (total > 0) (100 * sent / total) else 0
-                apkProgressDialog?.setMessage("Sending APK... $pct%")
+                apkProgressDialog?.setMessage("APK 전송 중... $pct%")
             },
             onDone = {
                 apkProgressDialog?.dismiss()
                 apkProgressDialog = null
-                Toast.makeText(this, "APK sent. Open the glasses and confirm install when prompted.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "APK를 보냈습니다. 안경에서 설치를 확인해 주세요.", Toast.LENGTH_LONG).show()
             },
             onError = { msg ->
                 apkProgressDialog?.dismiss()
                 apkProgressDialog = null
-                Toast.makeText(this, "Failed: $msg", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "실패: $msg", Toast.LENGTH_LONG).show()
             }
         )
     }
@@ -433,15 +508,15 @@ class MainActivity : AppCompatActivity() {
         val ssid = hotspotSsidInput.text.toString().trim()
         val pass = hotspotPassInput.text.toString()
         if (ssid.isBlank()) {
-            Toast.makeText(this, "Enter your hotspot name (SSID)", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "핫스팟 이름(SSID)을 입력하세요", Toast.LENGTH_SHORT).show()
             return
         }
         if (!bound || service == null) {
-            Toast.makeText(this, "Start streaming first so glasses are connected", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "먼저 스트리밍을 시작해 안경을 연결하세요", Toast.LENGTH_SHORT).show()
             return
         }
         service!!.sendWifiCreds(ssid, pass, true)
-        Toast.makeText(this, "Sent to glasses — they will enable Wi‑Fi and connect for internet", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "안경으로 보냈습니다. 안경이 Wi‑Fi에 연결합니다.", Toast.LENGTH_LONG).show()
     }
 
     override fun onResume() {
@@ -472,27 +547,27 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences(PREFS_GLASSES, MODE_PRIVATE)
         val savedName = prefs.getString("glasses_name", null)
         if (savedName != null) {
-            glassesStatusText.text = "Paired: $savedName"
+            glassesStatusText.text = "연결됨: $savedName"
             glassesStatusDot.setBackgroundResource(R.drawable.bg_status_dot_connected)
-            btnScanGlasses.text = "Change"
+            btnScanGlasses.text = "변경"
         } else {
-            glassesStatusText.text = "No glasses paired"
+            glassesStatusText.text = "안경 미연결"
             glassesStatusDot.setBackgroundResource(R.drawable.bg_status_dot_disconnected)
-            btnScanGlasses.text = "Pair Glasses"
+            btnScanGlasses.text = "안경 페어링"
         }
     }
 
     private fun updateStreamingUi() {
         if (streaming) {
-            btnStart.text = "Streaming"
+            btnStart.text = "스트리밍 중"
             btnStart.isEnabled = false
             btnStart.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF2E7D32.toInt())
-            statusText.text = "Streaming to glasses — search a destination"
+            statusText.text = "안경으로 스트리밍 중 — 목적지를 검색하세요"
         } else {
-            btnStart.text = "Start Streaming"
+            btnStart.text = "스트리밍 시작"
             btnStart.isEnabled = true
             btnStart.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF00E676.toInt())
-            statusText.text = "Tap Start Streaming to begin"
+            statusText.text = "스트리밍 시작을 눌러 주세요"
         }
     }
 
@@ -504,7 +579,7 @@ class MainActivity : AppCompatActivity() {
         hideKeyboard()
         showingSaved = false
         btnSearch.isEnabled = false
-        statusText.text = "Searching..."
+        statusText.text = "검색 중..."
 
         Thread {
             try {
@@ -512,19 +587,19 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     searchResultsList = results
                     if (results.isEmpty()) {
-                        statusText.text = "No results found"
+                        statusText.text = "검색 결과가 없습니다"
                         searchResults.visibility = View.GONE
                     } else {
                         setResultsList(results.map { it.displayName }, false)
                         searchResults.visibility = View.VISIBLE
                         adjustListHeight()
-                        statusText.text = "${results.size} results"
+                        statusText.text = "검색 결과 ${results.size}개"
                     }
                     btnSearch.isEnabled = true
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    statusText.text = "Search error: ${e.message}"
+                    statusText.text = "검색 오류: ${e.message}"
                     btnSearch.isEnabled = true
                 }
             }
@@ -537,27 +612,27 @@ class MainActivity : AppCompatActivity() {
         if (showingSaved && searchResults.visibility == View.VISIBLE) {
             searchResults.visibility = View.GONE
             showingSaved = false
-            btnShowSaved.text = "Saved Places"
+            btnShowSaved.text = "저장된 장소"
             return
         }
         showingSaved = true
         savedPlacesList = savedPlacesManager.getAll()
         if (savedPlacesList.isEmpty()) {
-            Toast.makeText(this, "No saved places yet", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "저장된 장소가 없습니다", Toast.LENGTH_SHORT).show()
             searchResults.visibility = View.GONE
             return
         }
         setResultsList(savedPlacesList.map { it.name }, true)
         searchResults.visibility = View.VISIBLE
         adjustListHeight()
-        btnShowSaved.text = "Hide Saved"
-        statusText.text = "${savedPlacesList.size} saved place(s)"
+        btnShowSaved.text = "저장된 장소 숨기기"
+        statusText.text = "저장된 장소 ${savedPlacesList.size}개"
 
         searchResults.setOnItemLongClickListener { _, _, pos, _ ->
             if (showingSaved && pos < savedPlacesList.size) {
                 val place = savedPlacesList[pos]
                 savedPlacesManager.delete(place)
-                Toast.makeText(this, "Removed: ${place.name}", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "삭제됨: ${place.name}", Toast.LENGTH_SHORT).show()
                 toggleSavedPlaces()
                 true
             } else false
@@ -569,8 +644,8 @@ class MainActivity : AppCompatActivity() {
         val parts = dest.displayName.split(",").map { it.trim() }
         val shortName = if (parts.size >= 2) parts.take(3).joinToString(", ") else dest.displayName
         savedPlacesManager.save(SavedPlace(shortName, dest.lat, dest.lng))
-        Toast.makeText(this, "Saved: $shortName", Toast.LENGTH_SHORT).show()
-        btnSavePlace.text = "Saved!"
+        Toast.makeText(this, "저장됨: $shortName", Toast.LENGTH_SHORT).show()
+        btnSavePlace.text = "저장됨"
         btnSavePlace.isEnabled = false
     }
 
@@ -587,11 +662,11 @@ class MainActivity : AppCompatActivity() {
 
         val dest = selectedDest!!
         routeDestText.text = dest.displayName
-        routeInfoText.text = "Tap Start Navigation to calculate route"
+        routeInfoText.text = "이동 수단을 고르고 '내비 시작'을 누르세요"
         routeCard.visibility = View.VISIBLE
         navStatus.visibility = View.GONE
         btnNavigate.isEnabled = true
-        btnSavePlace.text = "Save"
+        btnSavePlace.text = "저장"
         btnSavePlace.isEnabled = true
     }
 
@@ -623,12 +698,14 @@ class MainActivity : AppCompatActivity() {
     private fun startNavigation() {
         val dest = selectedDest ?: return
         if (!bound || service == null) {
-            Toast.makeText(this, "Start streaming first", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "먼저 스트리밍을 시작하세요", Toast.LENGTH_SHORT).show()
             return
         }
-        routeInfoText.text = "Calculating route..."
+        routeInfoText.text = "${travelMode.labelKo} 경로 계산 중..."
         btnNavigate.isEnabled = false
-        service!!.startNavigation(dest.lat, dest.lng)
+        navSummaryPanel.visibility = View.GONE
+        navOverspeedText.visibility = View.GONE
+        service!!.startNavigation(dest.lat, dest.lng, travelMode)
     }
 
     private fun showNavStatus() {
@@ -643,12 +720,90 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopNavigation() {
         navMapHandler.removeCallbacks(navMapUpdateRunnable)
+        overspeedClearHandler.removeCallbacks(clearOverspeedRunnable)
         service?.stopNavigation()
         navStatus.visibility = View.GONE
         navInstructionText.text = ""
         navDistanceText.text = ""
+        navOverspeedText.visibility = View.GONE
+        navSummaryPanel.visibility = View.GONE
         currentRouteWaypoints = emptyList()
         fullRouteSteps = emptyList()
+        currentRouteResult = null
+    }
+
+    private fun updateSummaryUi(result: RouteResult) {
+        val pts = result.summaryPoints
+        if (pts.isEmpty()) {
+            navSummaryPanel.visibility = View.GONE
+            return
+        }
+        val mode = TravelMode.fromKey(result.mode)
+        val sb = StringBuilder()
+        sb.append("${mode.labelKo} · ${formatDist(result.totalDistance)} · 약 ${formatTime(result.totalDuration)}")
+        pts.forEachIndexed { i, p ->
+            val distStr = if (p.distance > 0) " (${formatDist(p.distance)} 지점)" else ""
+            sb.append("\n${i + 1}. ${p.title}")
+            if (p.detail.isNotBlank()) sb.append(" — ${p.detail}")
+            sb.append(distStr)
+        }
+        navSummaryText.text = sb.toString()
+        navSummaryPanel.visibility = View.VISIBLE
+    }
+
+    private fun speakRouteSummary(result: RouteResult) {
+        if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) return
+        val pts = result.summaryPoints
+        if (pts.isEmpty()) return
+        val mode = TravelMode.fromKey(result.mode)
+        val sb = StringBuilder()
+        sb.append("경로 요약. ${mode.labelKo} 경로, 총 ${formatDistSpoken(result.totalDistance)}, 약 ${formatTime(result.totalDuration)}. ")
+        val keyPoints = pts.filter { it.kind != "depart" && it.kind != "arrive" }.take(4)
+        for (p in keyPoints) {
+            sb.append(p.title)
+            if (p.detail.isNotBlank()) sb.append(", ${p.detail}")
+            sb.append(". ")
+        }
+        btAudioRouter.speakSummary(sb.toString())
+    }
+
+    private fun onOverspeedWarning(speedKmh: Int, limitKmh: Int) {
+        navOverspeedText.text = "⚠ 과속 주의! 현재 ${speedKmh} km/h · 제한 ${limitKmh} km/h"
+        navOverspeedText.visibility = View.VISIBLE
+        overspeedClearHandler.removeCallbacks(clearOverspeedRunnable)
+        overspeedClearHandler.postDelayed(clearOverspeedRunnable, 8000L)
+        val alertOn = getSharedPreferences(PREFS_HUD, MODE_PRIVATE).getBoolean(PREF_OVERSPEED_ALERT, true)
+        if (alertOn) {
+            btAudioRouter.speakAlert("제한속도 초과입니다. 제한속도 ${limitKmh}킬로미터, 현재 속도 ${speedKmh}킬로미터입니다. 속도를 줄이세요.")
+        }
+    }
+
+    private fun setupApiSettingsUi() {
+        val providers = RoutingProvider.entries
+        spinnerRoutingProvider.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            providers.map { it.labelKo }
+        )
+        val keys = RouteApiSettings.load(this)
+        spinnerRoutingProvider.setSelection(keys.provider.ordinal.coerceIn(0, providers.size - 1))
+        etTmapKey.setText(keys.tmapKey)
+        etOdsayKey.setText(keys.odsayKey)
+        etGoogleKey.setText(keys.googleKey)
+        btnSaveApiKeys.setOnClickListener {
+            val provider = providers.getOrElse(spinnerRoutingProvider.selectedItemPosition) { RoutingProvider.AUTO }
+            RouteApiSettings.save(
+                this,
+                RouteApiKeys(
+                    provider = provider,
+                    tmapKey = etTmapKey.text.toString(),
+                    odsayKey = etOdsayKey.text.toString(),
+                    googleKey = etGoogleKey.text.toString()
+                )
+            )
+            hideKeyboard()
+            Toast.makeText(this, "API 키를 저장했습니다", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun updateFullStepsList() {
@@ -691,27 +846,27 @@ class MainActivity : AppCompatActivity() {
     private fun updateWifiUi(state: WifiShareManager.State) {
         when (state) {
             WifiShareManager.State.OFF -> {
-                wifiShareStatus.text = "Create Wi-Fi Direct hotspot for glasses"
+                wifiShareStatus.text = "안경용 Wi-Fi 다이렉트 핫스팟 만들기"
                 wifiInfoCard.visibility = View.GONE
                 switchWifiShare.isChecked = false
                 service?.sendWifiCreds("", "", false)
             }
             WifiShareManager.State.CREATING -> {
-                wifiShareStatus.text = "Creating hotspot..."
+                wifiShareStatus.text = "핫스팟 만드는 중..."
                 wifiInfoCard.visibility = View.GONE
             }
             WifiShareManager.State.ACTIVE -> {
-                wifiShareStatus.text = "Hotspot active"
+                wifiShareStatus.text = "핫스팟 활성"
                 wifiInfoCard.visibility = View.VISIBLE
                 wifiSsidText.text = wifiShareManager.groupSsid
                 wifiPassText.text = wifiShareManager.groupPassphrase
                 val n = wifiShareManager.connectedClients
-                wifiClientsText.text = if (n == 0) "Sending credentials to glasses..." else "$n device(s) connected"
+                wifiClientsText.text = if (n == 0) "안경으로 접속 정보를 보내는 중..." else "${n}개 기기 연결됨"
                 switchWifiShare.isChecked = true
                 service?.sendWifiCreds(wifiShareManager.groupSsid, wifiShareManager.groupPassphrase, true)
             }
             WifiShareManager.State.FAILED -> {
-                wifiShareStatus.text = "Failed: ${wifiShareManager.lastError}"
+                wifiShareStatus.text = "실패: ${wifiShareManager.lastError}"
                 wifiInfoCard.visibility = View.GONE
             }
         }
@@ -737,14 +892,14 @@ class MainActivity : AppCompatActivity() {
     private fun updateNotifStatus() {
         val enabled = isNotificationListenerEnabled()
         if (enabled) {
-            notifStatusText.text = "Notifications forwarding to glasses"
+            notifStatusText.text = "알림이 안경으로 전달됩니다"
             notifStatusText.setTextColor(0xFF66BB6A.toInt())
-            btnNotifAccess.text = "Granted"
+            btnNotifAccess.text = "허용됨"
             btnNotifAccess.isEnabled = false
         } else {
-            notifStatusText.text = "Show phone notifications on glasses"
+            notifStatusText.text = "휴대폰 알림을 안경에 표시"
             notifStatusText.setTextColor(0xFF757575.toInt())
-            btnNotifAccess.text = "Grant"
+            btnNotifAccess.text = "허용"
             btnNotifAccess.isEnabled = true
         }
     }
@@ -783,7 +938,7 @@ class MainActivity : AppCompatActivity() {
                     wifiShareManager.startSharing()
                 } else {
                     switchWifiShare.isChecked = false
-                    Toast.makeText(this, "Wi-Fi permissions required", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Wi-Fi 권한이 필요합니다", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -795,7 +950,7 @@ class MainActivity : AppCompatActivity() {
         bindService(intent, connection, Context.BIND_AUTO_CREATE)
         streaming = true
         updateStreamingUi()
-        statusText.text = "Streaming started — search a destination"
+        statusText.text = "스트리밍 시작됨 — 목적지를 검색하세요"
         btAudioRouter.connectAudio()
         promptBatteryOptimizationIfNeeded()
     }
@@ -805,9 +960,9 @@ class MainActivity : AppCompatActivity() {
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
         if (pm.isIgnoringBatteryOptimizations(packageName)) return
         AlertDialog.Builder(this)
-            .setTitle("Keep running when screen is off")
-            .setMessage("To keep maps and directions updating on your glasses when the phone screen turns off, allow this app to run in the background. Tap \"Allow\" below and turn off battery optimization for this app.")
-            .setPositiveButton("Allow") { _, _ ->
+            .setTitle("화면이 꺼져도 계속 실행")
+            .setMessage("화면이 꺼져도 안경의 지도와 안내가 계속 업데이트되도록 이 앱이 백그라운드에서 실행되게 허용해 주세요. 아래 \"허용\"을 누르고 배터리 최적화를 꺼 주세요.")
+            .setPositiveButton("허용") { _, _ ->
                 try {
                     val i = Intent().apply {
                         action = Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
@@ -816,7 +971,7 @@ class MainActivity : AppCompatActivity() {
                     startActivity(i)
                 } catch (_: Exception) {}
             }
-            .setNegativeButton("Not now", null)
+            .setNegativeButton("지금은 안 함", null)
             .show()
     }
 
@@ -855,7 +1010,9 @@ class MainActivity : AppCompatActivity() {
             showTurnAlert = hudPrefs.getBoolean(PREF_TURN_ALERT, false),
             tileCacheSizeMb = hudPrefs.getInt(PREF_TILE_CACHE_SIZE_MB, 100),
             showSpeed = hudPrefs.getBoolean(PREF_SHOW_SPEED, true),
-            showSpeedLimit = hudPrefs.getBoolean(PREF_SHOW_SPEED_LIMIT, true)
+            showSpeedLimit = hudPrefs.getBoolean(PREF_SHOW_SPEED_LIMIT, true),
+            travelMode = travelMode.key,
+            overspeedAlert = hudPrefs.getBoolean(PREF_OVERSPEED_ALERT, true)
         )
     }
 
@@ -877,7 +1034,7 @@ class MainActivity : AppCompatActivity() {
         }
         btnClearCache.setOnClickListener {
             service?.clearTileCache()
-            Toast.makeText(this, "Map cache cleared", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "지도 캐시를 지웠습니다", Toast.LENGTH_SHORT).show()
             updateCacheSizeText()
         }
         updateCacheSizeText()
@@ -886,7 +1043,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateCacheSizeText() {
         val bytes = service?.tileCacheSizeBytes() ?: 0L
         val mb = bytes / (1024.0 * 1024.0)
-        cacheSizeText.text = String.format("Used: %.1f MB", mb)
+        cacheSizeText.text = String.format("사용량: %.1f MB", mb)
     }
 
     private fun isImperial(): Boolean = getPreferences(MODE_PRIVATE).getBoolean(PREF_IMPERIAL, false)
@@ -905,8 +1062,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun formatDistSpoken(m: Double): String =
+        if (m >= 1000) String.format("%.1f킬로미터", m / 1000) else "${m.toInt()}미터"
+
     private fun formatTime(s: Double): String {
-        val mins = (s / 60).toInt()
-        return if (mins >= 60) "${mins / 60}h ${mins % 60}m" else "${mins} min"
+        val mins = (s / 60).toInt().coerceAtLeast(1)
+        return if (mins >= 60) "${mins / 60}시간 ${mins % 60}분" else "${mins}분"
     }
 }
