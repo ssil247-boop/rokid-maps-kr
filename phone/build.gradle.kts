@@ -18,8 +18,8 @@ android {
         applicationId = "com.rokid.hud.phone"
         minSdk = 28
         targetSdk = 36
-        versionCode = 16
-        versionName = "2.14"
+        versionCode = 17
+        versionName = "2.15"
 
         buildConfigField("String", "ROKID_CLIENT_ID",
             "\"${localProps.getProperty("rokid.client.id", "")}\"")
@@ -40,6 +40,10 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     packaging {
@@ -65,4 +69,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
     implementation("com.google.code.gson:gson:2.10.1")
+
+    testImplementation("junit:junit:4.13.2")
 }

@@ -23,6 +23,8 @@ class HudView @JvmOverloads constructor(
         private const val WALK_AHEAD_FRACTION = 0.18f
         private const val GPS_BAD = "GPS:수신불량"
         private const val GPS_OK = "GPS:양호"
+        /** v2.15: 앱 실행·대기 화면 브랜드 제목 (사용자 닉네임 Balni) */
+        private const val BRAND_TITLE = "Balni의 HUD 내비게이션"
         /** 상태줄 기본선 y — 안경 상단 시스템 바/엣지 아래로 내린 위치(14 → 32 → 60). */
         private const val STATUS_BAR_Y = 60f
         /** 상태줄을 내린 만큼(46) 그 아래 내용(지도·지시·요약)도 같은 양만큼 내린다. */
@@ -269,7 +271,8 @@ class HudView @JvmOverloads constructor(
             textSize = 15f
         }
         val titleY = top + 14f
-        canvas.drawText("안전운전 모드", left, titleY, titlePaint)
+        // v2.15: 실행·대기(안전운전) 화면 상단 제목을 사용자 닉네임 브랜드로 표시한다.
+        canvas.drawText(BRAND_TITLE, left, titleY, titlePaint)
 
         val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = hudDimGreen; typeface = Typeface.MONOSPACE; textSize = 12f
@@ -311,7 +314,13 @@ class HudView @JvmOverloads constructor(
             textSize = 15f
         }
         val noteY = speedBaseline + 22f
-        if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) {
+        if (state.sectionRemainingM >= 0) {
+            // v2.15: 구간단속 구간 안 — 시점 통과 후 종점까지 남은 거리와 구간 제한속도를 유지 표시.
+            val lim = if (state.cameraLimitKmh > 0) " · 제한 ${state.cameraLimitKmh}" else
+                if (state.speedLimitKmh > 0) " · 제한 ${state.speedLimitKmh}" else ""
+            val secText = "! 구간단속 " + formatDistance(state.sectionRemainingM.toDouble()) + " 남음" + lim
+            canvas.drawText(truncateText(secText, camPaint, w), left, noteY, camPaint)
+        } else if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) {
             val camText = if (state.cameraLimitKmh > 0) {
                 "! ${state.cameraDistM}m 전방 과속카메라 · 제한 ${state.cameraLimitKmh}"
             } else "! ${state.cameraDistM}m 전방 과속카메라"
@@ -536,8 +545,8 @@ class HudView @JvmOverloads constructor(
         val centerY = stripTop + stripH / 2f
 
         if (state.instruction.isBlank()) {
-            val p = Paint(textPaint).apply { textSize = 16f }
-            canvas.drawText("내비 대기 중...", textLeft, centerY + 6f, p)
+            val p = Paint(textPaint).apply { textSize = 15f; color = hudBrightGreen }
+            canvas.drawText(truncateText(BRAND_TITLE, p, textW), textLeft, centerY + 6f, p)
         } else {
             val isArrived = state.maneuver.contains("arrive", true) && state.stepDistance <= 0.0
             if (isArrived) {
@@ -571,7 +580,8 @@ class HudView @JvmOverloads constructor(
                 val extra = listOfNotNull(
                     state.landmark.takeIf { it.isNotBlank() }?.let { "$it 앞" },
                     state.transitStopInfo.takeIf { it.isNotBlank() },
-                    if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) "카메라 ${state.cameraDistM}m" else null
+                    if (state.sectionRemainingM >= 0) "구간단속 ${formatDistance(state.sectionRemainingM.toDouble())}"
+                    else if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) "카메라 ${state.cameraDistM}m" else null
                 ).joinToString(" · ")
                 if (extra.isNotBlank()) {
                     val extraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -892,13 +902,15 @@ class HudView @JvmOverloads constructor(
 
     private fun drawDirections(canvas: Canvas, left: Float, top: Float, maxWidth: Float, compact: Boolean = false): Float {
         if (state.instruction.isBlank()) {
-            val p = Paint(textPaint).apply { textSize = 18f }
-            canvas.drawText("내비게이션 대기 중...", left, top + 20f, p)
+            val p = Paint(textPaint).apply { textSize = 18f; color = hudBrightGreen }
+            canvas.drawText(truncateText(BRAND_TITLE, p, maxWidth), left, top + 20f, p)
+            val wait = Paint(smallTextPaint).apply { textSize = 13f }
+            canvas.drawText("내비게이션 대기 중...", left, top + 38f, wait)
             if (state.btConnected) {
                 val hint = Paint(smallTextPaint).apply { textSize = 13f; color = hudGreen }
-                canvas.drawText("탭 하여 음성으로 목적지 말하기", left, top + 38f, hint)
+                canvas.drawText("탭 하여 음성으로 목적지 말하기", left, top + 54f, hint)
             }
-            return 26f
+            return 46f
         }
 
         val isArrived = state.maneuver.contains("arrive", true) && state.stepDistance <= 0.0
@@ -959,8 +971,8 @@ class HudView @JvmOverloads constructor(
             canvas.drawText(truncateText(stopLine, stopPaint, maxWidth), left, y, stopPaint)
             y += 16f
         }
-        // 전방 과속 단속 카메라 한 줄 (예: "! 320m 전방 과속카메라 · 제한 50km/h")
-        if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) {
+        // 전방 과속 단속 카메라 / 구간단속 한 줄 (예: "! 320m 전방 과속카메라 · 제한 50km/h")
+        if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M || state.sectionRemainingM >= 0) {
             val camText = cameraAlertText()
             val camPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 14f
@@ -1101,6 +1113,11 @@ class HudView @JvmOverloads constructor(
 
     /** 안경 HUD용 과속 단속 카메라 한 줄 (모노크롬 안경이라 이모지 대신 '!' 사용). */
     private fun cameraAlertText(): String {
+        if (state.sectionRemainingM >= 0) {
+            val limKmh = if (state.cameraLimitKmh > 0) state.cameraLimitKmh else state.speedLimitKmh
+            val lim = if (limKmh > 0) " · 제한 ${limKmh}km/h" else ""
+            return "! 구간단속 ${formatDistance(state.sectionRemainingM.toDouble())} 남음$lim"
+        }
         if (state.cameraDistM !in 1..CAMERA_ALERT_RANGE_M) return ""
         val lim = if (state.cameraLimitKmh > 0) " · 제한 ${state.cameraLimitKmh}km/h" else ""
         return "! ${state.cameraDistM}m 전방 과속카메라$lim"

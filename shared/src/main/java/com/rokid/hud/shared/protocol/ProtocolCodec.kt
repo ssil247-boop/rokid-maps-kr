@@ -40,6 +40,7 @@ object ProtocolCodec {
         if (msg.gpsQuality.isNotEmpty()) put(ProtocolConstants.FIELD_GPS_QUALITY, msg.gpsQuality)
         if (msg.cameraDistM >= 0) put(ProtocolConstants.FIELD_CAMERA_DIST, msg.cameraDistM)
         if (msg.cameraLimitKmh > 0) put(ProtocolConstants.FIELD_CAMERA_LIMIT, msg.cameraLimitKmh)
+        if (msg.sectionRemainingM >= 0) put(ProtocolConstants.FIELD_SECTION_REM, msg.sectionRemainingM)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -273,7 +274,8 @@ object ProtocolCodec {
                         travelMode = json.optString(ProtocolConstants.FIELD_TRAVEL_MODE, ""),
                         gpsQuality = json.optString(ProtocolConstants.FIELD_GPS_QUALITY, ""),
                         cameraDistM = json.optInt(ProtocolConstants.FIELD_CAMERA_DIST, -1),
-                        cameraLimitKmh = json.optInt(ProtocolConstants.FIELD_CAMERA_LIMIT, -1)
+                        cameraLimitKmh = json.optInt(ProtocolConstants.FIELD_CAMERA_LIMIT, -1),
+                        sectionRemainingM = json.optInt(ProtocolConstants.FIELD_SECTION_REM, -1)
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {

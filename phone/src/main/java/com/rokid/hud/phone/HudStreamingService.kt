@@ -70,6 +70,10 @@ class HudStreamingService : Service() {
         private const val CAMERA_ALERT_RANGE_M = 500.0
         /** 차량 진행 방위 대미 이 각도(도) 안이면 "전방"으로 본다. */
         private const val CAMERA_AHEAD_HALF_ANGLE_DEG = 60.0
+        /** 전방 판정 좌우 여유(m) — 가까운 카메라의 옆 도로·반대 차선 오탐을 줄인다(v2.15). */
+        private const val CAMERA_LATERAL_BASE_M = 18.0
+        /** 거리에 비례하는 좌우 허용 폭(전방거리 × 이 값) */
+        private const val CAMERA_LATERAL_SLOPE = 0.28
         /** 이 거리 안에서 접근하다 거리가 다시 멀어지면 지나간 카메라로 본다. */
         private const val CAMERA_PASSED_DIST_M = 60.0
         /** 과속 카메라 '띠링띠링' 알림음 간격(ms) */
@@ -134,6 +138,9 @@ class HudStreamingService : Service() {
     private var cachedWifiCreds: WifiCredsMessage? = null
     private var lastOverspeedWarnTime = 0L
     private val speedLimitClient = OverpassSpeedLimitClient()
+    /** 경찰청 공식 「전국무인교통단속카메라표준데이터」 내장 DB(v2.15) — 지하·터널·오프라인 즉시 조회 */
+    private val cameraDb: KoreaSpeedCameraDb by lazy { KoreaSpeedCameraDb.getInstance(applicationContext) }
+    private val cameraApiExecutor = Executors.newSingleThreadExecutor()
     private var diskTileCache: DiskTileCache? = null
     /** Separate cache for NAVER static-map tiles so OSM/CARTO tiles never mix with them. */
     private var naverTileCache: DiskTileCache? = null
@@ -147,7 +154,17 @@ class HudStreamingService : Service() {
     @Volatile private var tmapLimitLng: Double = 0.0
     @Volatile private var tmapLimitQuerying: Boolean = false
     @Volatile private var lastTmapLimitQueryMs: Long = 0L
+    /** TMAP '가까운 도로 찾기'가 알려 준 현재 도로명 해시 — 교차 도로 카메라 오탐 필터에 쓴다(v2.15) */
+    @Volatile private var tmapRoadHash: Int = 0
     private val tmapSpeedExecutor = Executors.newSingleThreadExecutor()
+
+    // ── 구간단속(경찰청 DB 단속구간위치구분·과속단속구간길이) 상태(v2.15) ──
+    @Volatile private var sectionRemainingM: Int = -1
+    private var sectionLimitKmh: Int = -1
+    private var sectionLenM: Int = 0
+    private var sectionStartLat: Double = 0.0
+    private var sectionStartLng: Double = 0.0
+    private var sectionStartMs: Long = 0L
 
     // ── 전방 과속 단속 카메라 ──
     @Volatile private var cameraDistM: Int = -1
@@ -181,6 +198,11 @@ class HudStreamingService : Service() {
             acquireWakeLock()
             initNavigation()
             initVoiceNavigator()
+            // v2.15: 공공데이터 오픈API 키가 있고 활용신청이 되어 있으면 최신 단속카메라를 보완 병합한다.
+            // 실패하면 조용히 내장 경찰청 공식 DB 를 계속 쓴다.
+            cameraApiExecutor.execute {
+                try { KoreaTrafficCameraApiClient.syncIfNeeded(applicationContext, cameraDb) } catch (_: Exception) {}
+            }
             startBluetoothServer()
             startLocationUpdates()
             startStateTicker()
@@ -259,6 +281,7 @@ class HudStreamingService : Service() {
         try { toneGenerator?.release() } catch (_: Exception) {}
         toneGenerator = null
         tmapSpeedExecutor.shutdownNow()
+        cameraApiExecutor.shutdownNow()
         locationCallback?.let { fusedLocationClient?.removeLocationUpdates(it) }
         systemLocationListener?.let { l ->
             try { systemLocationManager?.removeUpdates(l) } catch (_: Exception) {}
@@ -1060,10 +1083,12 @@ class HudStreamingService : Service() {
         } else {
             nav?.timeBasedRemainingDistanceM() ?: -1.0
         }
-        val speedLimit = if (hasFix) effectiveSpeedLimitKmh(lastLat, lastLng) else -1
+        val driving = isDrivingGuidance()
+        var speedLimit = if (hasFix) effectiveSpeedLimitKmh(lastLat, lastLng) else -1
+        // 도로 제한속도를 모를 때는 전방 카메라 제한속도로 보완한다(모순 방지: 도로 값이 있으면 그대로).
+        if (speedLimit <= 0 && driving && cameraLimitKmh > 0) speedLimit = cameraLimitKmh
         val speedKmh = lastSpeed.coerceAtLeast(0f) * 3.6f
         val overSpeed = speedLimit > 0 && speedKmh > speedLimit + OVERSPEED_TOLERANCE_KMH
-        val driving = isDrivingGuidance()
         val camDist = if (driving) cameraDistM else -1
         val camLimit = if (driving) cameraLimitKmh else -1
         return StateMessage(
@@ -1073,7 +1098,8 @@ class HudStreamingService : Service() {
             travelMode = nav?.activeModeKey ?: "",
             gpsQuality = gpsQualityKey(),
             cameraDistM = camDist,
-            cameraLimitKmh = camLimit
+            cameraLimitKmh = camLimit,
+            sectionRemainingM = if (driving) sectionRemainingM else -1
         )
     }
 
@@ -1084,10 +1110,21 @@ class HudStreamingService : Service() {
         lastSpeed = loc.speed
         lastAccuracy = loc.accuracy
         if (loc.time > 0) lastFixTimeMs = loc.time
-        val speedLimit = effectiveSpeedLimitKmh(loc.latitude, loc.longitude)
+        lastFixWallMs = System.currentTimeMillis()
+        // 대중교통 정류장 추적을 먼저 갱신해 같은 주기의 상태 메시지에 최신 정보를 담는다.
+        // GPS 품질이 GOOD일 때만 GPS 기반 정류장 매칭을 하고, POOR/NONE이면 시간 기반 추정이 우선한다.
+        navigationManager?.onLocationUpdate(
+            loc.latitude, loc.longitude, loc.accuracy, loc.speed,
+            gpsGood = gpsQuality() == GpsQuality.GOOD
+        )
+        // 전방 과속 단속 카메라·구간단속·과속 알림음은 상태 메시지보다 먼저 갱신한다.
+        updateSpeedCameraState(loc)
+        val driving = isDrivingGuidance()
+        var speedLimit = effectiveSpeedLimitKmh(loc.latitude, loc.longitude)
+        // 도로 제한속도를 모를 때(-1)는 전방 카메라 제한속도로 보완한다(v2.15).
+        if (speedLimit <= 0 && driving && cameraLimitKmh > 0) speedLimit = cameraLimitKmh
         val speedKmh = loc.speed.coerceAtLeast(0f) * 3.6f
         val overSpeed = speedLimit > 0 && speedKmh > speedLimit + OVERSPEED_TOLERANCE_KMH
-        lastFixWallMs = System.currentTimeMillis()
         if (overSpeed) {
             val now = System.currentTimeMillis()
             if (now - lastOverspeedWarnTime >= OVERSPEED_COOLDOWN_MS) {
@@ -1097,15 +1134,6 @@ class HudStreamingService : Service() {
                 uiCallback?.onOverspeed(speedKmh.roundToInt(), speedLimit)
             }
         }
-        // 대중교통 정류장 추적을 먼저 갱신해 같은 주기의 상태 메시지에 최신 정보를 담는다.
-        // GPS 품질이 GOOD일 때만 GPS 기반 정류장 매칭을 하고, POOR/NONE이면 시간 기반 추정이 우선한다.
-        navigationManager?.onLocationUpdate(
-            loc.latitude, loc.longitude, loc.accuracy, loc.speed,
-            gpsGood = gpsQuality() == GpsQuality.GOOD
-        )
-        // 전방 과속 단속 카메라·과속 알림음은 상태 메시지보다 먼저 갱신한다.
-        updateSpeedCameraState(loc)
-        val driving = isDrivingGuidance()
         // 네비게이션 갱신 후의 최신 거리(시간 추정 포함)를 상태 메시지에 담는다.
         val distToNext = navigationManager?.getDisplayDistanceToNextStep(loc.latitude, loc.longitude) ?: -1.0
         broadcast(ProtocolCodec.encodeState(
@@ -1115,7 +1143,8 @@ class HudStreamingService : Service() {
                 travelMode = navigationManager?.activeModeKey ?: "",
                 gpsQuality = gpsQualityKey(),
                 cameraDistM = if (driving) cameraDistM else -1,
-                cameraLimitKmh = if (driving) cameraLimitKmh else -1)
+                cameraLimitKmh = if (driving) cameraLimitKmh else -1,
+                sectionRemainingM = if (driving) sectionRemainingM else -1)
         )).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }
@@ -1130,6 +1159,8 @@ class HudStreamingService : Service() {
      * (TMAP 경로안내 응답 자체에는 제한속도가 없고, TMAP Open API에는 단속카메라 조회 API가 없어 카메라는 OSM을 쓴다)
      */
     private fun effectiveSpeedLimitKmh(lat: Double, lng: Double): Int {
+        // 구간단속 구간 안에서는 그 구간의 제한속도를 우선한다(v2.15).
+        if (sectionRemainingM >= 0 && sectionLimitKmh > 0) return sectionLimitKmh
         val tmap = cachedTmapSpeedLimit(lat, lng)
         if (tmap > 0) return tmap
         return speedLimitClient.getCachedSpeedLimit(lat, lng)
@@ -1150,6 +1181,7 @@ class HudStreamingService : Service() {
                 tmapSpeedExecutor.execute {
                     val info = try { TmapClient.getNearbyRoadSpeed(lat, lng, key) } catch (_: Exception) { null }
                     tmapLimitKmh = info?.speedKmh ?: -1
+                    tmapRoadHash = KoreaSpeedCameraDb.roadNameHash(info?.roadName)
                     tmapLimitLat = lat
                     tmapLimitLng = lng
                     tmapLimitAtMs = System.currentTimeMillis()
@@ -1177,6 +1209,45 @@ class HudStreamingService : Service() {
         prevFixLng = 0.0
         lastHeadingDeg = null
         cameraLastDist.clear()
+        clearActiveSection()
+    }
+
+    private fun clearActiveSection() {
+        sectionRemainingM = -1
+        sectionLimitKmh = -1
+        sectionLenM = 0
+        sectionStartLat = 0.0
+        sectionStartLng = 0.0
+        sectionStartMs = 0L
+    }
+
+    /** 구간단속 시점을 통과했을 때 구간 추적을 시작한다(종점까지 제한속도·남은 거리 유지). */
+    private fun startActiveSection(cam: SpeedCamera, lat: Double, lng: Double, now: Long) {
+        if (cam.sectionLenM <= 0) return
+        val limit = if (cam.maxspeedKmh > 0) cam.maxspeedKmh else {
+            val t = cachedTmapSpeedLimit(lat, lng)
+            if (t > 0) t else speedLimitClient.getCachedSpeedLimit(lat, lng)
+        }
+        sectionLimitKmh = limit
+        sectionLenM = cam.sectionLenM
+        sectionStartLat = cam.lat
+        sectionStartLng = cam.lng
+        sectionStartMs = now
+        sectionRemainingM = cam.sectionLenM
+    }
+
+    /** 구간단속 구간 안이면 시점에서 이동한 직선거리로 종점까지 남은 거리를 갱신한다. */
+    private fun updateActiveSection(lat: Double, lng: Double, now: Long) {
+        if (sectionRemainingM < 0) return
+        val travelled = haversineM(sectionStartLat, sectionStartLng, lat, lng)
+        val rem = sectionLenM - travelled
+        // 18km/h 기준의 3배 시간 안에 끝나지 않거나 구간을 한참 벗어나면 해제한다.
+        val timeLimitMs = maxOf(120_000L, ((sectionLenM / 5.0) * 3000.0).toLong())
+        if (sectionLenM <= 0 || rem < -250.0 || now - sectionStartMs > timeLimitMs) {
+            clearActiveSection()
+        } else {
+            sectionRemainingM = rem.roundToInt().coerceAtLeast(0)
+        }
     }
 
     /**
@@ -1206,7 +1277,13 @@ class HudStreamingService : Service() {
         prevFixLng = lng
         val speedMps = if (loc.hasSpeed()) loc.speed else 0f
 
-        val cameras = speedLimitClient.getNearbySpeedCameras(lat, lng)
+        val cameras = if (cameraDb.count > 0) {
+            cameraDb.getCamerasNear(lat, lng, CAMERA_ALERT_RANGE_M + 100.0)
+        } else {
+            // 내장 DB 가 비어 있을 때만 OSM 비상 조회를 쓴다.
+            speedLimitClient.getNearbySpeedCameras(lat, lng)
+        }
+        updateActiveSection(lat, lng, now)
         if (cameras.isNotEmpty()) {
             val keys = cameras.map { it.key }.toHashSet()
             // 2km 밖으로 멀어진 카메라의 1회 안내 기록은 지워 재접근 시 다시 안내한다.
@@ -1233,12 +1310,22 @@ class HudStreamingService : Service() {
             if (prevD != null && prevD <= CAMERA_PASSED_DIST_M && d > prevD + 12.0) {
                 cameraPassedAt[key] = now
                 cameraLastDist.remove(key)
+                // 구간단속 시점을 지나면 종점까지 구간 추적을 시작하고, 종점을 지나면 해제한다.
+                if (cam.isSectionStart) startActiveSection(cam, lat, lng, now)
+                else if (cam.isSectionEnd && sectionRemainingM >= 0) clearActiveSection()
                 continue
             }
             cameraLastDist[key] = d
             val ahead = if (heading != null) {
                 val camBearing = bearingDeg(lat, lng, cam.lat, cam.lng).toFloat()
-                angleDelta(camBearing, heading).toDouble() <= CAMERA_AHEAD_HALF_ANGLE_DEG
+                val angle = angleDelta(camBearing, heading)
+                val forward = d * kotlin.math.cos(Math.toRadians(angle.toDouble()))
+                val lateral = d * kotlin.math.sin(Math.toRadians(angle.toDouble()))
+                angle <= CAMERA_AHEAD_HALF_ANGLE_DEG && forward > 0.0 &&
+                    lateral <= CAMERA_LATERAL_BASE_M + forward * CAMERA_LATERAL_SLOPE &&
+                    // 현재 도로명과 카메라 도로명이 다르면(교차 도로) 가까울 때만 인정한다.
+                    !(cam.roadNameHash != 0 && tmapRoadHash != 0 && cam.roadNameHash != tmapRoadHash &&
+                        d > 70.0 && lateral > CAMERA_LATERAL_BASE_M)
             } else {
                 // 방위를 모르면 거리가 줄어드는 카메라만 전방으로 본다.
                 prevD != null && d < prevD - 0.5
@@ -1257,7 +1344,11 @@ class HudStreamingService : Service() {
             lastCameraChimeMs = 0L
             return
         }
-        val limit = if (best.maxspeedKmh > 0) best.maxspeedKmh else effectiveSpeedLimitKmh(lat, lng)
+        val limit = when {
+            best.maxspeedKmh > 0 -> best.maxspeedKmh
+            sectionRemainingM >= 0 && sectionLimitKmh > 0 -> sectionLimitKmh
+            else -> effectiveSpeedLimitKmh(lat, lng)
+        }
         nearestCameraKey = best.key
         cameraDistM = bestDist.roundToInt()
         cameraLimitKmh = limit
@@ -1323,7 +1414,7 @@ class HudStreamingService : Service() {
         val pi = PendingIntent.getActivity(this, 0,
             Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, HudApplication.CHANNEL_ID)
-            .setContentTitle("Rokid HUD Active")
+            .setContentTitle("Balni 내비 실행 중")
             .setContentText("Streaming to glasses")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentIntent(pi).setOngoing(true).build()

@@ -33,15 +33,15 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Rokid HUD"
+                    android:text="Balni의 HUD 내비게이션"
                     android:textColor="#FFFFFF"
-                    android:textSize="26sp"
+                    android:textSize="22sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="지도 &amp; 내비게이션"
+                    android:text="Balni 내비 · 지도 &amp; 내비게이션"
                     android:textColor="#00E676"
                     android:textSize="14sp"
                     android:layout_marginTop="-2dp" />

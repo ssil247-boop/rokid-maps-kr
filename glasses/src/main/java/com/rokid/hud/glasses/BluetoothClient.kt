@@ -174,6 +174,7 @@ class BluetoothClient(
                     gpsQuality = parsed.msg.gpsQuality.ifBlank { currentState.gpsQuality },
                     cameraDistM = parsed.msg.cameraDistM,
                     cameraLimitKmh = parsed.msg.cameraLimitKmh,
+                    sectionRemainingM = parsed.msg.sectionRemainingM,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }

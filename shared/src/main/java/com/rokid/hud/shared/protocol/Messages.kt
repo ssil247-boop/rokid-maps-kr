@@ -18,7 +18,9 @@ data class StateMessage(
     /** 전방 과속 단속 카메라까지 거리(m) — 500m 안에 없으면 -1 */
     val cameraDistM: Int = -1,
     /** 전방 카메라/도로의 제한속도(km/h) — 모르면 -1 */
-    val cameraLimitKmh: Int = -1
+    val cameraLimitKmh: Int = -1,
+    /** v2.15: 구간단속 구간 안에 있을 때 종점까지 남은 거리(m) — 구간 밖이면 -1 */
+    val sectionRemainingM: Int = -1
 )
 
 data class Waypoint(

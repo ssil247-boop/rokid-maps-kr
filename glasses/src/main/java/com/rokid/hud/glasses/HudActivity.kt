@@ -34,7 +34,7 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         private const val ROKID_DOUBLE_BACK_ACTION = "com.rokid.glass.homekey.doubleback"
         private const val EXIT_ON_STOP_DELAY_MS = 400L
         private const val CLOSING_MESSAGE_DURATION_MS = 1800L
-        private const val CLOSING_MESSAGE = "Rokid Maps를 종료합니다"
+        private const val CLOSING_MESSAGE = "Balni 내비를 종료합니다"
     }
 
     private lateinit var hudView: HudView

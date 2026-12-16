@@ -49,6 +49,8 @@ object ProtocolConstants {
     /** 전방 과속 단속 카메라까지 거리(m), 제한속도(km/h) */
     const val FIELD_CAMERA_DIST = "camDist"
     const val FIELD_CAMERA_LIMIT = "camLim"
+    /** v2.15: 구간단속 구간 안 남은 거리(m) */
+    const val FIELD_SECTION_REM = "sectionRem"
     const val FIELD_OVERSPEED_ALERT = "overspeedAlert"
     /** v2.14: 과속 시 상세 음성 없이 경고음(띠링띠링)만 */
     const val FIELD_OVERSPEED_CHIME_ONLY = "overspeedChimeOnly"

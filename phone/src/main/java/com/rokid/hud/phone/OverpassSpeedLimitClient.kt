@@ -10,19 +10,18 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.math.*
 
-/** 과속 단속 카메라 한 곳 (Overpass `highway=speed_camera` 노드). maxspeedKmh 는 태그에 있을 때만 > 0. */
-data class SpeedCamera(
-    val lat: Double,
-    val lng: Double,
-    val maxspeedKmh: Int
-) {
-    val key: String get() = String.format("%.5f,%.5f", lat, lng)
-}
-
 /**
- * OSM Overpass 로 도로 제한속도와 과속 단속 카메라를 조회한다.
- * 결과는 격자(grid) 셀 단위로 캐시하며, **30분 TTL** 이 지나면 자동으로 만료돼 다시 조회한다
- * (정차 중이거나 같은 구간을 오래 달려도 도로 정보가 현행화되도록).
+ * OSM Overpass 로 도로 제한속도와 (내장 DB 가 없을 때의 비상용) 과속 단속 카메라를 조회한다.
+ * 결과는 격자(grid) 셀 단위로 캐시하며, **30분 TTL** 이 지나면 자동으로 만료돼 다시 조회한다.
+ *
+ * v2.15 변경:
+ *  - 제한속도 조회 시 반경 40m 안의 `[highway][maxspeed]` 도로를 **모두** 받아, 현재 위치에서의
+ *    최단 거리 + 도로 등급(highway) 우선순위로 하나를 고른다. 기존처럼 `elements[0]` 만 채택해
+ *    옆 이면도로(30km/h)·고가도로·보도 속도를 잘못 잡던 문제를 수정했다.
+ *  - `parseMaxspeed` 가 `KR:urban`(50), `KR:rural`(60), `KR:expressway`(100), `mph`/`kn`, `50;60`
+ *    같은 예외 값을 처리한다.
+ *  - 단속카메라의 1차 소스는 내장 경찰청 공식 DB([KoreaSpeedCameraDb])이고, 이 클래스의 OSM
+ *    카메라 조회는 내장 DB 가 비어 있을 때만 쓰인다.
  */
 class OverpassSpeedLimitClient {
 
@@ -39,6 +38,8 @@ class OverpassSpeedLimitClient {
         private const val GRID_DEG = 0.0015
         /** 현재 셀이 없거나 만료됐을 때 주변 이 거리 안의 유효 셀을 재사용한다. */
         private const val CACHE_SEARCH_RADIUS_M = 200.0
+        /** 도로 제한속도 조회 반경(m) */
+        private const val WAY_QUERY_RADIUS_M = 40
         /** 과속 카메라 조회 반경(m) */
         const val CAMERA_QUERY_RADIUS_M = 2000.0
         /** 카메라 캐시를 다시 받아오기 전에 이동해도 되는 거리(m) — 2km 결과를 최대한 재사용 */
@@ -73,7 +74,7 @@ class OverpassSpeedLimitClient {
         val cell = bestSpeedCell(lat, lng, now)
         val movedFar = lastQueryLat == 0.0 && lastQueryLng == 0.0 ||
             haversineM(lat, lng, lastQueryLat, lastQueryLng) > QUERY_DISTANCE_M
-        if (!querying && now - lastQueryTime > QUERY_INTERVAL_MS && (cell == null || movedFar)) {
+        if (!querying && now - lastQueryTime > QUERY_INTERVAL_MS && (cell == null || movedFar || cell.limitKmh <= 0)) {
             querying = true
             lastQueryTime = now
             lastQueryLat = lat
@@ -85,17 +86,11 @@ class OverpassSpeedLimitClient {
 
     private fun querySpeedLimit(lat: Double, lng: Double) {
         try {
-            val query = "[out:json];way(around:30,$lat,$lng)[maxspeed];out tags;"
+            val query = "[out:json][timeout:8];way(around:$WAY_QUERY_RADIUS_M,$lat,$lng)" +
+                "[highway][maxspeed];out tags geom;"
             val body = postOverpass(query)
             if (body != null) {
-                val json = JSONObject(body)
-                val elements = json.getJSONArray("elements")
-                val limit = if (elements.length() > 0) {
-                    val tags = elements.getJSONObject(0).optJSONObject("tags")
-                    parseMaxspeed(tags?.optString("maxspeed", "") ?: "")
-                } else {
-                    -1
-                }
+                val limit = parseOverpassSpeedLimit(body, lat, lng)
                 speedCells[cellKey(lat, lng)] = SpeedCell(lat, lng, limit, System.currentTimeMillis())
             }
         } catch (e: Exception) {
@@ -106,8 +101,8 @@ class OverpassSpeedLimitClient {
     }
 
     /**
-     * 현재 위치 반경 2km 안의 과속 단속 카메라 목록(캐시). 캐시가 없거나 오래됐거나 충분히 이동하면 백그라운드로 갱신한다.
-     * 결과는 30분 TTL 이 지나면 만료된다.
+     * 내장 경찰청 DB 가 비어 있을 때만 쓰는 비상용 OSM 단속카메라 목록(캐시).
+     * (평소에는 [KoreaSpeedCameraDb] 가 공식 DB 를 즉시 돌려준다.)
      */
     fun getNearbySpeedCameras(lat: Double, lng: Double): List<SpeedCamera> {
         if (lat == 0.0 && lng == 0.0) return emptyList()
@@ -134,7 +129,7 @@ class OverpassSpeedLimitClient {
 
     private fun querySpeedCameras(lat: Double, lng: Double) {
         try {
-            val query = "[out:json];node[\"highway\"=\"speed_camera\"](around:${CAMERA_QUERY_RADIUS_M.toInt()},$lat,$lng);out body;"
+            val query = "[out:json][timeout:10];node[\"highway\"=\"speed_camera\"](around:${CAMERA_QUERY_RADIUS_M.toInt()},$lat,$lng);out body;"
             val body = postOverpass(query)
             if (body != null) {
                 val json = JSONObject(body)
@@ -151,7 +146,7 @@ class OverpassSpeedLimitClient {
                     cameras.add(SpeedCamera(cLat, cLng, maxspeed))
                 }
                 cameraCells[cellKey(lat, lng)] = CameraCell(lat, lng, cameras, System.currentTimeMillis())
-                Log.i(TAG, "과속 카메라 ${cameras.size}곳 캐시 (반경 ${CAMERA_QUERY_RADIUS_M.toInt()}m)")
+                Log.i(TAG, "OSM 과속 카메라 ${cameras.size}곳 캐시 (비상용)")
             }
         } catch (e: Exception) {
             Log.w(TAG, "Overpass speed camera query failed: ${e.message}")
@@ -166,7 +161,7 @@ class OverpassSpeedLimitClient {
         try {
             conn.requestMethod = "POST"
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            conn.setRequestProperty("User-Agent", "RokidHudMaps/1.0")
+            conn.setRequestProperty("User-Agent", "BalniHudMaps/2.15")
             conn.connectTimeout = 10000
             conn.readTimeout = 10000
             conn.doOutput = true
@@ -196,22 +191,6 @@ class OverpassSpeedLimitClient {
         return (gLat shl 32) xor (gLng and 0xffffffffL)
     }
 
-    private fun parseMaxspeed(value: String): Int {
-        if (value.isBlank()) return -1
-        // Handles: "50", "30 mph", "60 km/h", "none"
-        val trimmed = value.trim()
-        if (trimmed.equals("none", true) || trimmed.equals("walk", true)) return -1
-
-        val numMatch = Regex("(\\d+)").find(trimmed) ?: return -1
-        val num = numMatch.groupValues[1].toIntOrNull() ?: return -1
-
-        return if (trimmed.contains("mph", true)) {
-            (num * 1.60934).toInt() // Convert mph to km/h
-        } else {
-            num // Already km/h or just a number (assumed km/h)
-        }
-    }
-
     private fun haversineM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
         val r = 6371000.0
         val dLat = Math.toRadians(lat2 - lat1)
@@ -220,4 +199,109 @@ class OverpassSpeedLimitClient {
                 cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLng / 2).pow(2)
         return r * 2 * asin(sqrt(a))
     }
+
+    /** Overpass 응답(way + geometry)에서 가장 알맞은 도로 제한속도를 고른다. */
+    internal fun parseOverpassSpeedLimit(body: String, lat: Double, lng: Double): Int {
+        val json = JSONObject(body)
+        val elements = json.optJSONArray("elements") ?: return -1
+        val candidates = ArrayList<WaySpeedCandidate>()
+        for (i in 0 until elements.length()) {
+            val el = elements.optJSONObject(i) ?: continue
+            val tags = el.optJSONObject("tags") ?: continue
+            val highway = tags.optString("highway", "").trim()
+            if (!isDrivableHighway(highway)) continue
+            val access = tags.optString("access", "").lowercase()
+            val motor = tags.optString("motor_vehicle", "").lowercase()
+            if (access == "no" || access == "private" || motor == "no") continue
+            val rawSpeed = tags.optString("maxspeed", "").ifBlank {
+                tags.optString("maxspeed:forward", "").ifBlank { tags.optString("maxspeed:backward", "") }
+            }
+            val speedKmh = parseMaxspeed(rawSpeed)
+            if (speedKmh <= 0) continue
+            val geometry = el.optJSONArray("geometry") ?: continue
+            var minDist = Double.MAX_VALUE
+            for (g in 0 until geometry.length()) {
+                val pt = geometry.optJSONObject(g) ?: continue
+                val pLat = pt.optDouble("lat", Double.NaN)
+                val pLng = pt.optDouble("lon", Double.NaN)
+                if (pLat.isNaN() || pLng.isNaN()) continue
+                val d = haversineM(lat, lng, pLat, pLng)
+                if (d < minDist) minDist = d
+            }
+            if (minDist > WAY_QUERY_RADIUS_M) continue
+            candidates.add(WaySpeedCandidate(minDist, highway, speedKmh))
+        }
+        return chooseBestWay(candidates)?.speedKmh ?: -1
+    }
+}
+
+/** Overpass 도로 후보 한 개. */
+internal data class WaySpeedCandidate(val distanceM: Double, val highway: String, val speedKmh: Int)
+
+/** 운전에 쓰는 도로 등급인지(보도·자전거도로·계단 등 제외). */
+internal fun isDrivableHighway(highway: String): Boolean = when (highway.lowercase()) {
+    "footway", "pedestrian", "path", "steps", "cycleway", "bridleway", "corridor",
+    "platform", "construction", "proposed", "abandoned", "razed", "raceway", "bus_guideway" -> false
+    "" -> false
+    else -> true
+}
+
+/**
+ * 도로 등급 우선순위(작을수록 우선). 같은 거리면 간선도로 > 이면도로 순으로 고르고,
+ * 실제 거리(m)에 이 가중치를 더해 점수가 가장 낮은 후보를 채택한다.
+ */
+internal fun highwayPenalty(highway: String): Double = when (highway.lowercase()) {
+    "motorway", "motorway_link" -> 0.0
+    "trunk", "trunk_link" -> 0.5
+    "primary", "primary_link" -> 1.0
+    "secondary", "secondary_link" -> 2.0
+    "tertiary", "tertiary_link" -> 4.0
+    "unclassified", "residential" -> 8.0
+    "living_street" -> 10.0
+    "service" -> 12.0
+    else -> 15.0
+}
+
+/** 후보 중 `거리 + 도로 등급 가중치` 가 가장 낮은 도로를 고른다. */
+internal fun chooseBestWay(candidates: List<WaySpeedCandidate>): WaySpeedCandidate? {
+    return candidates
+        .filter { it.distanceM <= 40.0 && it.speedKmh > 0 && highwayPenalty(it.highway) < 100.0 }
+        .minByOrNull { it.distanceM + highwayPenalty(it.highway) }
+}
+
+/**
+ * OSM `maxspeed` 문자열 → km/h. 모르면 -1.
+ *  - "50", "50 km/h", "60 kph" → 그대로
+ *  - "30 mph" → 48, "10 kn" → 19
+ *  - "KR:urban" → 50, "KR:rural" → 60, "KR:expressway"/"KR:motorway" → 100
+ *  - "50;60"(복수 표기) → 더 낮은 제한 50
+ *  - "none", "signals", "variable", "walk" → -1
+ */
+internal fun parseMaxspeed(value: String): Int {
+    val trimmed = value.trim().lowercase()
+    if (trimmed.isEmpty()) return -1
+    when (trimmed) {
+        "none", "signals", "variable", "implicit", "walk" -> return -1
+        "kr:urban", "kr:urban_zone", "kr:zone30" -> return 50
+        "kr:rural" -> return 60
+        "kr:expressway", "kr:motorway", "kr:highway" -> return 100
+        "kr:living_street" -> return 20
+    }
+    val mph = Regex("(\\d+(?:\\.\\d+)?)\\s*mph").find(trimmed)
+    if (mph != null) {
+        val kmh = (mph.groupValues[1].toDouble() * 1.60934).roundToInt()
+        return if (kmh in 5..160) kmh else -1
+    }
+    val knots = Regex("(\\d+(?:\\.\\d+)?)\\s*(?:kn|knots?)").find(trimmed)
+    if (knots != null) {
+        val kmh = (knots.groupValues[1].toDouble() * 1.852).roundToInt()
+        return if (kmh in 5..160) kmh else -1
+    }
+    val nums = Regex("\\d+(?:\\.\\d+)?").findAll(trimmed)
+        .mapNotNull { it.value.toDoubleOrNull() }
+        .filter { it > 0.0 }
+        .toList()
+    if (nums.isEmpty()) return -1
+    val kmh = nums.min().roundToInt()
+    return if (kmh in 5..160) kmh else -1
 }

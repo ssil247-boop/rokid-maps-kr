@@ -19,8 +19,18 @@ object TmapClient {
 
     private const val USER_AGENT = "RokidHudMaps-KR/2.0"
 
-    /** TMAP Road API '가까운 도로 찾기' 결과 — 가장 가까운 도로 링크의 제한속도(km/h)와 도로명. */
-    data class RoadSpeedInfo(val speedKmh: Int, val roadName: String)
+    /**
+     * TMAP Road API '가까운 도로 찾기' 결과 — 가장 가까운 도로 링크의 제한속도(km/h)와 도로명.
+     * roadCategory(0 고속국도 ~ 12 이면도로 2), linkFacil(0 일반, 2 터널, 3 고가도로, 4 지하도로),
+     * totalDistance(m)는 제한속도 해석·검증에 함께 쓴다(v2.15).
+     */
+    data class RoadSpeedInfo(
+        val speedKmh: Int,
+        val roadName: String,
+        val roadCategory: Int = -1,
+        val linkFacil: Int = -1,
+        val totalDistance: Int = -1
+    )
 
     /**
      * TMAP Road API '가까운 도로 찾기' — 현재 좌표에서 가장 가까운 TMAP 도로 링크의 제한속도를 돌려준다.
@@ -37,9 +47,18 @@ object TmapClient {
         return try {
             val header = JSONObject(getJson(url, key))
                 .optJSONObject("resultData")?.optJSONObject("header") ?: return null
-            val speed = header.optInt("speed", -1)
-            if (speed <= 0) null
-            else RoadSpeedInfo(speed, header.optString("roadName", "").trim())
+            // 응답의 speed 는 매칭된 링크의 제한속도(km/h)다. 문자열로 오는 경우도 방어적으로 읽고,
+            // 0·음수·비정상 값(>160)은 미조회로 본다. (v2.15 점검: 단위는 km/h 로 확인)
+            val speed = header.optString("speed", "").toIntOrNull()
+                ?: header.optInt("speed", -1)
+            if (speed !in 5..160) return null
+            RoadSpeedInfo(
+                speedKmh = speed,
+                roadName = header.optString("roadName", "").trim(),
+                roadCategory = header.optInt("roadCategory", -1),
+                linkFacil = header.optInt("linkFacil", -1),
+                totalDistance = header.optInt("totalDistance", -1)
+            )
         } catch (e: Exception) {
             android.util.Log.w("TmapClient", "nearToRoad 제한속도 조회 실패: ${e.message}")
             null
