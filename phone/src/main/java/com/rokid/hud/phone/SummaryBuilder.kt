@@ -1,6 +1,7 @@
 package com.rokid.hud.phone
 
 import com.rokid.hud.shared.protocol.SummaryPoint
+import kotlin.math.roundToInt
 
 /**
  * Builds the "key points" summary of a route: departure, major turns, transit rides /
@@ -10,6 +11,8 @@ object SummaryBuilder {
 
     private const val MAX_POINTS = 8
     private const val MIN_TURN_SPACING_M = 80.0
+    /** 여정 요약에서 이보다 짧은 도보는 눈에 거슬리지 않게 생략한다. */
+    private const val CHAIN_MIN_WALK_M = 20.0
 
     fun build(steps: List<NavigationStep>, mode: TravelMode): List<SummaryPoint> {
         if (steps.isEmpty()) return emptyList()
@@ -108,6 +111,90 @@ object SummaryBuilder {
         return if (points.size <= MAX_POINTS) points
         else points.take(MAX_POINTS - 1) + points.last()
     }
+
+    // ── 대중교통 여정 한 줄 요약 ────────────────────────────────────────
+
+    /**
+     * 대중교통 경로 스텝을 "도보 240m → 72번 버스(5정거장) → 도보 120m → 15번 버스(3정거장) → 도보 180m"
+     * 처럼 한 줄 여정 사슬로 만든다. 20m 미만의 짧은 도보는 생략하고, 정거장 수가 있으면
+     * 버스는 `(N정거장)`, 지하철은 `(N역)`을 붙인다.
+     */
+    fun buildTransitChainSummary(steps: List<NavigationStep>): String {
+        if (steps.isEmpty()) return ""
+        val parts = mutableListOf<String>()
+        var walkAcc = 0.0
+        fun flushWalk() {
+            if (walkAcc >= CHAIN_MIN_WALK_M) {
+                parts.add("도보 ${formatChainDist(walkAcc)}")
+            } else if (walkAcc >= 1.0 && parts.isEmpty()) {
+                // 출발 직후의 아주 짧은 도보라도 여정의 시작은 보여 준다.
+                parts.add("도보 ${formatChainDist(walkAcc)}")
+            }
+            walkAcc = 0.0
+        }
+        for (s in steps) {
+            if (isWalk(s)) {
+                walkAcc += s.distance.coerceAtLeast(0.0)
+                continue
+            }
+            if (!isRide(s)) continue
+            flushWalk()
+            val stops = if (s.stopCount > 0) {
+                "(" + s.stopCount + (if (isSubwayLantern(s)) "역" else "정거장") + ")"
+            } else ""
+            parts.add(rideLabel(s) + stops)
+        }
+        flushWalk()
+        return parts.joinToString(" → ")
+    }
+
+    /** 여정 요약을 음성으로 읽는 문장 (예: "도보 240미터, 72번 버스 5정거장, 환승 후 15번 버스 3정거장 순으로 안내합니다.") */
+    fun buildTransitChainSpeech(steps: List<NavigationStep>): String {
+        if (steps.isEmpty()) return ""
+        val parts = mutableListOf<String>()
+        var walkAcc = 0.0
+        var ridesSoFar = 0
+        fun flushWalk() {
+            if (walkAcc >= CHAIN_MIN_WALK_M) parts.add("도보 ${formatChainDistSpoken(walkAcc)}")
+            walkAcc = 0.0
+        }
+        for (s in steps) {
+            if (isWalk(s)) {
+                walkAcc += s.distance.coerceAtLeast(0.0)
+                continue
+            }
+            if (!isRide(s)) continue
+            flushWalk()
+            val label = rideLabel(s)
+            val stops = if (s.stopCount > 0) " ${s.stopCount}" + (if (isSubwayLantern(s)) "역" else "정거장") else ""
+            parts.add(if (ridesSoFar == 0) "$label$stops" else "환승 후 $label$stops")
+            ridesSoFar++
+        }
+        flushWalk()
+        if (parts.isEmpty()) return ""
+        return parts.joinToString(", ") + " 순으로 안내합니다."
+    }
+
+    /** 다음 승차 노선 이름 (예: "2호선", "72번 버스", "지하철") */
+    fun rideLabel(step: NavigationStep): String {
+        val typeKo = transitTypeKo(step.transitType)
+        val raw = step.transitLine.trim()
+        if (raw.isBlank()) return typeKo
+        if (raw.contains(typeKo) || raw.contains("호선")) return raw
+        val line = if (step.transitType.equals("BUS", true) && raw.all { it.isDigit() }) "${raw}번" else raw
+        return "$line $typeKo"
+    }
+
+    private fun isSubwayLantern(step: NavigationStep): Boolean =
+        step.transitType.uppercase().let { it == "SUBWAY" || it == "RAIL" || it == "TRAIN" }
+
+    private fun isWalk(s: NavigationStep): Boolean = s.transitType.equals("WALK", true)
+
+    private fun formatChainDist(m: Double): String =
+        if (m >= 1000) String.format("%.1fkm", m / 1000.0) else "${m.roundToInt()}m"
+
+    private fun formatChainDistSpoken(m: Double): String =
+        if (m >= 1000) String.format("%.1f킬로미터", m / 1000.0) else "${m.roundToInt()}미터"
 
     private fun isRide(s: NavigationStep): Boolean {
         val t = s.transitType.uppercase()

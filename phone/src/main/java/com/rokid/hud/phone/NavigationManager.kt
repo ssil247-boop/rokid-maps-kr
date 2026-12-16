@@ -67,6 +67,10 @@ class NavigationManager(
         private const val WALK_TO_TRANSIT_RADIUS_M = 35.0
         /** 도보 경로 조회 재시도 간격 */
         private const val WALK_FETCH_COOLDOWN_MS = 30_000L
+        /** 출발 직후 첫 승차 정류장/역까지 이보다 멉니다면 바로 도보 안내를 시작한다. */
+        private const val WALK_INITIAL_MIN_DISTANCE_M = 20.0
+        /** 경로에 최초 도보 구간이 없어도 첫 승차 정류장/역이 이만큼 떨어져 있으면 도보 구간을 만들어 끼운다. */
+        private const val WALK_PREPEND_MIN_DISTANCE_M = 30.0
         /** 경로선(웨이포인트) 최대 개수 */
         private const val MAX_ROUTE_WAYPOINTS = 500
     }
@@ -118,6 +122,13 @@ class NavigationManager(
     /** 지금 안내에 적용할 이동 수단 — 대중교통 경로의 도보 구간이면 true(도보 내비 스타일). */
     val isWalkingGuidance: Boolean
         get() = travelMode == TravelMode.WALKING || walkingSubNav
+
+    /**
+     * 대중교통 여정 한 줄 요약 — "도보 240m → 72번 버스(5정거장) → 도보 120m → …".
+     * 차량·도보 경로에서는 빈 문자열.
+     */
+    val transitChain: String
+        get() = if (travelMode == TravelMode.TRANSIT) SummaryBuilder.buildTransitChainSummary(steps) else ""
 
     /** 안경 HUD에 알려 줄 현재 안내 모드 키 (도보 구간이면 "walking"). */
     val activeModeKey: String
@@ -291,8 +302,11 @@ class NavigationManager(
         val gen = routeGen
         Thread {
             try {
-                val result = RoutingEngine.getRoute(context, fromLat, fromLng, toLat, toLng, travelMode)
+                var result = RoutingEngine.getRoute(context, fromLat, fromLng, toLat, toLng, travelMode)
                 if (gen != routeGen) return@Thread
+                // 대중교통 경로의 맨 앞에 도보 구간이 없어도 첫 승차 정류장/역이 30m 넘게 떨어져 있으면
+                // 현재 위치 → 첫 승차 정류장 도보 구간을 끼워 넣어 출발부터 자동 도보 안내가 돌게 한다.
+                prependInitialWalkStep(result, fromLat, fromLng)?.let { result = it }
                 routeWaypoints = result.waypoints
                 lastRouteResult = result
                 steps = result.steps
@@ -307,10 +321,12 @@ class NavigationManager(
                 mainHandler.post {
                     if (gen != routeGen) return@post
                     refreshGuidanceMode()
+                    // 대중교통 경로가 첫 승차 정류장/역으로 가는 도보로 시작하면 즉시 도보 안내 모드로 들어간다.
+                    val startedWithWalk = beginInitialWalkGuidance()
                     callback.onRouteCalculated(result)
                     if (steps.isNotEmpty()) {
                         callback.onStepChanged(withTurnInfo(0))
-                        if (isWalkStep(steps.getOrNull(0))) {
+                        if (startedWithWalk || isWalkStep(steps.getOrNull(0))) {
                             onWalkStepEntered(0, announce = true)
                         }
                     }
@@ -320,6 +336,78 @@ class NavigationManager(
                 mainHandler.post { callback.onNavigationError(e.message ?: "경로를 계산하지 못했습니다.") }
             }
         }.start()
+    }
+
+    /**
+     * 대중교통 경로에 최초 도보 구간이 없는데 첫 승차 정류장/역이 현재 위치에서 30m 넘게 떨어져 있으면
+     * "현재 위치 → 첫 승차 정류장" 도보 스텝을 경로 맨 앞에 넣는다(원본 경로는 건드리지 않고 복사본을 돌려준다).
+     */
+    private fun prependInitialWalkStep(result: RouteResult, fromLat: Double, fromLng: Double): RouteResult? {
+        if (travelMode != TravelMode.TRANSIT) return null
+        val original = result.steps
+        if (original.isEmpty() || isWalkStep(original[0])) return null
+        if (fromLat == 0.0 && fromLng == 0.0) return null
+        val firstRide = original.firstOrNull { isRideStep(it) } ?: return null
+        val boardLat = firstRide.locationLat
+        val boardLng = firstRide.locationLng
+        if (boardLat == 0.0 && boardLng == 0.0) return null
+        val dist = haversineM(fromLat, fromLng, boardLat, boardLng)
+        if (dist < WALK_PREPEND_MIN_DISTANCE_M) return null
+        val boardName = cleanStopName(firstRide.boardStop).ifBlank { "첫 승차 정류장" }
+        val walk = NavigationStep(
+            instruction = "도보로 ${formatDistShort(dist)} 이동해 $boardName 승차",
+            maneuver = "depart",
+            distance = dist,
+            duration = dist / 1.3,
+            locationLat = fromLat,
+            locationLng = fromLng,
+            transitType = "WALK",
+            walkEndLat = boardLat,
+            walkEndLng = boardLng
+        )
+        val newSteps = ArrayList<NavigationStep>(original.size + 1)
+        newSteps.add(walk)
+        newSteps.addAll(original)
+        val newWps = ArrayList<Waypoint>(result.waypoints.size + 1)
+        val firstWp = result.waypoints.firstOrNull()
+        if (firstWp != null && haversineM(fromLat, fromLng, firstWp.latitude, firstWp.longitude) > 40.0) {
+            newWps.add(Waypoint(fromLat, fromLng))
+        }
+        newWps.addAll(result.waypoints)
+        Log.i(TAG, "최초 도보 구간 없음 → 현재 위치에서 첫 승차 정류장($boardName)까지 도보 ${dist.roundToInt()}m 스텝 추가")
+        return result.copy(
+            waypoints = newWps,
+            steps = newSteps,
+            totalDistance = result.totalDistance + dist,
+            totalDuration = result.totalDuration + dist / 1.3,
+            summaryPoints = SummaryBuilder.build(newSteps, TravelMode.TRANSIT)
+        )
+    }
+
+    /**
+     * 대중교통 경로의 첫 스텝이 도보(첫 승차 정류장/역까지 걷기)이면, 30초 쿨다운을 기다리지 않고
+     * 곧바로 도보 안내 모드로 전환하고 보행자 경로를 조회해 턴바이턴 도보 안내를 시작한다.
+     * @return 도보 안내 모드로 들어갔는지
+     */
+    private fun beginInitialWalkGuidance(): Boolean {
+        if (travelMode != TravelMode.TRANSIT) return false
+        val step = steps.getOrNull(0) ?: return false
+        if (!isWalkStep(step)) return false
+        val target = walkTarget(0)
+        val hasFix = lastLat != 0.0 || lastLng != 0.0
+        val remaining = if (target != null && hasFix) {
+            haversineM(lastLat, lastLng, target.first, target.second)
+        } else step.distance
+        walkingSubNav = true
+        Log.i(TAG, "출발 도보 안내 시작 — 첫 승차 정류장까지 ${remaining.roundToInt()}m")
+        if (target != null && remaining >= WALK_INITIAL_MIN_DISTANCE_M) {
+            val fromLat = if (hasFix) lastLat else step.locationLat
+            val fromLng = if (hasFix) lastLng else step.locationLng
+            if (fromLat != 0.0 || fromLng != 0.0) {
+                requestWalkRouteExpansion(0, fromLat, fromLng, target.first, target.second, force = true)
+            }
+        }
+        return true
     }
 
     fun getDistanceToNextStep(lat: Double, lng: Double): Double {
@@ -548,14 +636,7 @@ class NavigationManager(
     }
 
     /** 다음 승차 노선 이름 (예: "2호선", "72번 버스", "지하철") */
-    private fun rideLabel(step: NavigationStep): String {
-        val typeKo = SummaryBuilder.transitTypeKo(step.transitType)
-        val raw = step.transitLine.trim()
-        if (raw.isBlank()) return typeKo
-        if (raw.contains(typeKo) || raw.contains("호선")) return raw
-        val line = if (step.transitType.equals("BUS", true) && raw.all { it.isDigit() }) "${raw}번" else raw
-        return "$line $typeKo"
-    }
+    private fun rideLabel(step: NavigationStep): String = SummaryBuilder.rideLabel(step)
 
     private fun formatDistShort(m: Double): String =
         if (m >= 1000) String.format("%.1fkm", m / 1000.0) else "${m.roundToInt()}m"
@@ -690,11 +771,12 @@ class NavigationManager(
         fromLat: Double,
         fromLng: Double,
         toLat: Double,
-        toLng: Double
+        toLng: Double,
+        force: Boolean = false
     ) {
         if (walkFetchInFlight) return
         val now = System.currentTimeMillis()
-        if (now - lastWalkFetchAttempt < WALK_FETCH_COOLDOWN_MS) return
+        if (!force && now - lastWalkFetchAttempt < WALK_FETCH_COOLDOWN_MS) return
         walkFetchInFlight = true
         lastWalkFetchAttempt = now
         val gen = routeGen

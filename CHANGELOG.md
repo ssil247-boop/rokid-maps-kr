@@ -12,7 +12,7 @@
 `ssil247-boop/rokid-maps-kr` — [chartmann1590/Rokid-Maps](https://github.com/chartmann1590/Rokid-Maps)(업스트림 v1.0)를 기반으로 개조한 로키드 AI 글래스용 내비게이션 앱의 개발·버전별 이력입니다. 각 버전에서 발견·수정한 오류도 함께 기록합니다.
 
 - 저장소: <https://github.com/ssil247-boop/rokid-maps-kr>
-- 최신 테스트 빌드: v2.6 (`versionCode 8`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest)
+- 최신 테스트 빌드: v2.7 (`versionCode 9`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest)
 - **이 저장소와 APK는 개인 개발·테스트용이며 일반 사용자는 다운로드·설치하지 마세요.**
 
 ## 버전 요약
@@ -26,6 +26,7 @@
 | v2.4 | 6 | 2026-12-16 | TMAP POI 검색, 실내 GPS, 기본 엔진 TMAP, 후원 링크 설정 | 실기기 테스트에서 나온 오류 4건 수정(아래 참고) |
 | v2.5 | 7 | 2026-12-16 | 안경 음성 검색에 TMAP POI 검색 연결(현재 위치 중심) | 음성 검색이 여전히 Nominatim을 쓰던 버그 수정 |
 | v2.6 | 8 | 2026-12-16 | 대중교통 하차·환승 도보 안내, 지상 도보 구간 자동 도보 내비 전환, 음성 명령 "경로 취소·재검색" | 폰에서 내비 시작 시 안경 음성 질문이 다시 뜨던 문제 수정 |
+| v2.7 | 9 | 2026-12-16 | 출발 도보 내비 즉시 시작, 대중교통 여정 요약(도보 240m → 72번 버스(5정거장) → …), "경로 취소" 버튼 상단 고정, LocationManager 대체 위치 + GPS 수신불량 표시 | 초기 도보 구간이 30초 쿨다운까지 펼쳐지지 않던 문제, 실내에서 위치가 0으로 남던 문제 |
 
 ---
 
@@ -120,7 +121,7 @@
 - 안경 음성 목적지 검색(`VoiceNavigator.searchDestination`)이 여전히 `Nominatim`만 사용해, 폰 검색에서는 되던 장소가 음성 검색에서는 실패하던 문제 → `TmapClient.searchPoi`(최대 5건)를 먼저 호출하고 현재 위치(`lastLat`/`lastLng`)를 `centerLat`/`centerLon`으로 넘겨 가까운 장소가 먼저 나오게 수정. TMAP 결과가 없거나 키가 없으면 네이버 주소 검색 → Nominatim 순으로 대체.
 - `lastLat`/`lastLng`를 `@Volatile`로 만들고 `locationProvider`로 `VoiceNavigator`에 전달.
 
-## v2.6 — 하차·환승 도보 안내 · 자동 도보 내비 · 음성 명령 (versionCode 8, 2026-12-16, 최신)
+## v2.6 — 하차·환승 도보 안내 · 자동 도보 내비 · 음성 명령 (versionCode 8, 2026-12-16)
 
 **커밋**: `51d8412` v2.6: transit alight/transfer guidance, automatic walking navigation on transit walk legs, voice cancel/research commands, suppress glasses voice prompt on phone-started navigation
 
@@ -147,9 +148,35 @@
 
 ---
 
+## v2.7 — 출발 도보 내비 즉시 시작 · 여정 요약 · 경로 취소 · GPS 보강 (versionCode 9, 2026-12-16, 최신)
+
+**커밋**: `fa26039` v2.7: immediate walk guidance to first boarding stop, transit journey chain summary, top-positioned cancel button, LocationManager location fallback + GPS reception warning
+
+### 추가
+- **① 출발 도보 내비 즉시 시작** — 대중교통 경로가 첫 승차 정류장/역까지 도보로 시작하면, 30초 쿨다운을 기다리지 않고 곧바로 도보 안내 모드(`travelMode="walking"`, 1m 카운트다운·8방향 화살표·랜드마크·도보 TTS)로 들어가 `RoutingEngine(WALKING)`(TMAP 보행자 → Google → OSRM foot)으로 보행자 턴바이턴 경로를 조회해 첫 스텝을 펼침. 첫 승차 정류장 35m 안에서 자동으로 승차 구간으로 전환.
+  - 대중교통 응답에 최초 도보 구간이 없어도 첫 승차 정류장/역이 현재 위치에서 **30m 넘게** 떨어져 있으면 “현재 위치 → 첫 승차 정류장” 도보 스텝을 만들어 끼워 넣음(경로선·총거리·요약도 함께 갱신).
+- **② 대중교통 여정 한 줄 요약** — `도보 240m → 72번 버스(5정거장) → 도보 120m → 15번 버스(3정거장) → 도보 180m` 형식(20m 미만 도보 생략, 버스 `(N정거장)`/지하철 `(N역)`).
+  - 폰: 목적지 `routeCard`와 내비 중 안내 카드(`navStatus`) 최상단에 표시.
+  - 안경: 요약 HUD(`주요 지점 요약`) 상단에 여정 사슬 표시(`SummaryMessage.chain` → `sChain`).
+  - 시작 TTS: `"도보 240미터, 72번 버스 5정거장, 환승 후 15번 버스 3정거장 순으로 안내합니다."`
+- **③ `경로 취소` 버튼 상단 고정** — 내비 안내 카드 맨 위(제목 옆)로 옮겨 전체 단계 목록을 스크롤하지 않아도 바로 누를 수 있음(문구 `내비 종료` → `경로 취소`).
+- **④ 실내 위치 수신 보강 + GPS 상태 표시**
+  - `FusedLocationProviderClient` 외에 Android `LocationManager`의 `GPS/NETWORK/PASSIVE getLastKnownLocation`으로 위치를 즉시 채우고 `GPS_PROVIDER`·`NETWORK_PROVIDER` 위치 업데이트도 함께 등록(오래된·부정확한 fix가 Fused 결과를 덮어쓰지 않도록 시각·정확도 필터).
+  - 폰 상단 상태 카드: `위치 수신 중 (정확도 12m)` / `📍 GPS 수신불량 (실내/신호 약함, 정확도 120m)` / `📍 GPS 수신불량 (실내/신호 약함 · 폰 GPS 켜짐 확인)` — 2초마다 갱신.
+  - 안경 상태줄: `GPS:수신불량` / `GPS:양호` — 정확도 80m 초과·15초 이상 새 fix 없음·좌표 없음이면 수신불량. 좌표가 남아 있으면 지도는 마지막/네트워크 위치를 그대로 표시.
+  - GPS 품질은 상태 메시지 `gpsQuality`(good | poor | none)로 전달하고, fix가 끊겨도 5초마다 상태를 다시 보내 안경 표시가 늦지 않게 함.
+
+### 오류 발견·수정
+- 대중교통 경로의 최초 도보 구간이 `onLocationUpdate` 조건을 만족할 때까지(최대 30초 쿨다운) 펼쳐지지 않아 출발 직후 도보 안내가 비어 있던 문제 → 경로 계산 직후 즉시 도보 모드 진입 + 강제 조회.
+- 첫 승차 정류장이 30m 넘게 떨어져 있는데도 대중교통 응답에 도보 구간이 없어 승차 구간부터 안내되던 문제 → 최초 도보 스텝을 만들어 삽입.
+- 실내에서 Fused fix가 없을 때 위치가 0으로 남고 사용자는 그 이유를 알 수 없던 문제 → LocationManager 대체 수신 + 폰/안경 GPS 수신불량 표시.
+- 내비 종료 버튼이 전체 단계 목록 아래에 있어 스크롤해야 보이던 문제 → 안내 카드 최상단으로 이동.
+
+---
+
 ## 알려진 제한·주의사항 (Known Limitations & Unverified Items)
 
-- **실사용 검증 미완**: v2.4~v2.6 변경은 빌드·패키징·문자열 포함 여부까지만 확인됐고, 실제 폰·안경에서의 주행·대중교통·도보·음성 인식·TTS·하차 알림·자동 도보 전환 동작은 실기기 테스트가 진행 중입니다. 모든 기기·환경에서 검증되지 않았습니다.
+- **실사용 검증 미완**: v2.4~v2.7 변경은 빌드·패키징·문자열 포함 여부까지만 확인됐고, 실제 폰·안경에서의 주행·대중교통·도보·음성 인식·TTS·하차 알림·자동 도보 전환·출발 도보 내비 동작은 실기기 테스트가 진행 중입니다. 모든 기기·환경에서 검증되지 않았습니다.
 - **API 키는 사용자가 직접 발급**: 어떤 키도 앱·저장소에 포함되지 않으며 폰에만 저장됩니다. 네이버 지도(Client ID/Secret), TMAP appKey, 공공데이터포털(TAGO), 서울 열린데이터광장, Google Directions 키가 없으면 무료 경로(OSRM·Nominatim·Overpass)로 대체되거나, 대중교통은 TMAP·ODsay·Google 키 중 하나가 없으면 안내 문구만 표시됩니다.
 - **무료 경로의 한계**: OSM/Nominatim/OSRM/Overpass 기반은 한국 주소·상호·실시간 대중교통 정확도가 제한됩니다.
 - **외부 API 한도·약관**: 네이버 지도 호출 한도·요금은 NCP 정책을 따르고, 공공데이터 API의 가용성·한도는 제공 기관 정책에 따라 달라질 수 있습니다. 비공식 엔드포인트 크롤링은 사용하지 않습니다.

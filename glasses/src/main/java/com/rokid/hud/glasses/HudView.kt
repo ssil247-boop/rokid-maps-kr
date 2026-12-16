@@ -17,6 +17,8 @@ class HudView @JvmOverloads constructor(
     companion object {
         private const val TILE_SIZE = 256
         private const val MAP_ZOOM = 16
+        private const val GPS_BAD = "GPS:수신불량"
+        private const val GPS_OK = "GPS:양호"
     }
 
     // Monochrome green palette — these glasses only display green
@@ -451,6 +453,18 @@ class HudView @JvmOverloads constructor(
         canvas.drawLine(pad, y, w - pad, y, separatorPaint)
         y += 20f
 
+        // 대중교통 여정 사슬: "도보 240m → 72번 버스(5정거장) → 도보 120m → …"
+        val chain = state.summaryChain.trim()
+        if (chain.isNotEmpty()) {
+            val chainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 14f
+            }
+            canvas.drawText(truncateText(chain, chainPaint, w - 2 * pad), pad, y + 10f, chainPaint)
+            y += 26f
+            canvas.drawLine(pad, y, w - pad, y, separatorPaint)
+            y += 14f
+        }
+
         if (state.summaryPoints.isEmpty()) {
             canvas.drawText("경로를 계산하면 주요 지점이 표시됩니다", pad, y, textPaint)
             return
@@ -863,6 +877,22 @@ class HudView @JvmOverloads constructor(
 
     // ── Status bar (BT + WiFi) ────────────────────────────────────────────
 
+    /** 안경 상태줄 GPS 표시 문구. 실내·음영이거나 위치가 없으면 수신불량. */
+    private fun gpsStatusLabel(): String {
+        val stale = state.lastStateAtMs > 0 &&
+            System.currentTimeMillis() - state.lastStateAtMs > 15_000L
+        if (stale) return GPS_BAD
+        return when (state.gpsQuality) {
+            "poor", "none" -> GPS_BAD
+            "good" -> GPS_OK
+            else -> when {
+                state.latitude == 0.0 && state.longitude == 0.0 -> GPS_BAD
+                state.accuracy > 80f -> GPS_BAD
+                else -> GPS_OK
+            }
+        }
+    }
+
     private fun drawStatusBar(canvas: Canvas, w: Float) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.MONOSPACE; textSize = 11f; textAlign = Paint.Align.LEFT
@@ -886,6 +916,13 @@ class HudView @JvmOverloads constructor(
             canvas.drawText(batLabel, x, y, p)
             x += p.measureText(batLabel) + 10f
         }
+
+        // GPS 수신 상태: 실내에서 위치를 못 잡으면 상태줄에 "GPS:수신불량"을 켜서 보여 준다.
+        // (좌표가 남아 있으면 지도는 마지막/네트워크 위치를 그대로 보여 준다)
+        val gpsLabel = gpsStatusLabel()
+        p.color = if (gpsLabel == GPS_BAD) hudBrightGreen else hudDimGreen
+        canvas.drawText(gpsLabel, x, y, p)
+        x += p.measureText(gpsLabel) + 10f
 
         // Speed display (always show when enabled)
         if (state.showSpeed) {

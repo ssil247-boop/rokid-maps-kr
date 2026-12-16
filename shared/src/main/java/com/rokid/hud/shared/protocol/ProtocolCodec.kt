@@ -37,6 +37,7 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_OVERSPEED, msg.overSpeed)
         if (msg.transitStopInfo.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_STOP_INFO, msg.transitStopInfo)
         if (msg.travelMode.isNotEmpty()) put(ProtocolConstants.FIELD_TRAVEL_MODE, msg.travelMode)
+        if (msg.gpsQuality.isNotEmpty()) put(ProtocolConstants.FIELD_GPS_QUALITY, msg.gpsQuality)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -237,6 +238,7 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_MODE, msg.mode)
         put(ProtocolConstants.FIELD_DISTANCE, msg.totalDistance)
         put(ProtocolConstants.FIELD_DURATION, msg.totalDuration)
+        if (msg.chain.isNotEmpty()) put(ProtocolConstants.FIELD_SUMMARY_CHAIN, msg.chain)
         put(ProtocolConstants.FIELD_SUMMARY_POINTS, JSONArray().apply {
             for (p in msg.points) {
                 put(JSONObject().apply {
@@ -264,7 +266,8 @@ object ProtocolCodec {
                         distToNextStep = json.optDouble(ProtocolConstants.FIELD_DIST_NEXT_STEP, -1.0),
                         overSpeed = json.optBoolean(ProtocolConstants.FIELD_OVERSPEED, false),
                         transitStopInfo = json.optString(ProtocolConstants.FIELD_TRANSIT_STOP_INFO, ""),
-                        travelMode = json.optString(ProtocolConstants.FIELD_TRAVEL_MODE, "")
+                        travelMode = json.optString(ProtocolConstants.FIELD_TRAVEL_MODE, ""),
+                        gpsQuality = json.optString(ProtocolConstants.FIELD_GPS_QUALITY, "")
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {
@@ -416,7 +419,8 @@ object ProtocolCodec {
                             points = points,
                             mode = json.optString(ProtocolConstants.FIELD_MODE, "driving"),
                             totalDistance = json.optDouble(ProtocolConstants.FIELD_DISTANCE, 0.0),
-                            totalDuration = json.optDouble(ProtocolConstants.FIELD_DURATION, 0.0)
+                            totalDuration = json.optDouble(ProtocolConstants.FIELD_DURATION, 0.0),
+                            chain = json.optString(ProtocolConstants.FIELD_SUMMARY_CHAIN, "")
                         )
                     )
                 }

@@ -44,6 +44,8 @@ object ProtocolConstants {
     const val FIELD_SHOW_SPEED_LIMIT = "showSpdLim"
     const val FIELD_OVERSPEED = "overSpeed"
     const val FIELD_TRAVEL_MODE = "travelMode"
+    /** GPS 수신 품질 (good | poor | none) */
+    const val FIELD_GPS_QUALITY = "gpsQ"
     const val FIELD_OVERSPEED_ALERT = "overspeedAlert"
     const val FIELD_MODE = "mode"
 
@@ -78,6 +80,8 @@ object ProtocolConstants {
     const val FIELD_SUMMARY_TITLE = "sTitle"
     const val FIELD_SUMMARY_DETAIL = "sDetail"
     const val FIELD_SUMMARY_DIST = "sDist"
+    /** 대중교통 여정 한 줄 요약 (예: "도보 240m → 72번 버스(5정거장) → 도보 120m → 15번 버스(3정거장)") */
+    const val FIELD_SUMMARY_CHAIN = "sChain"
 
     object MessageType {
         const val STATE = "state"

@@ -75,6 +75,12 @@ data class HudState(
     val summaryMode: String = "driving",
     val summaryTotalDistance: Double = 0.0,
     val summaryTotalDuration: Double = 0.0,
+    /** 대중교통 여정 한 줄 요약 (예: "도보 240m → 72번 버스(5정거장) → …") */
+    val summaryChain: String = "",
+    /** GPS 수신 품질 — good | poor | none (빈 값이면 좌표·정확도로 판단) */
+    val gpsQuality: String = "",
+    /** 마지막으로 위치 상태를 받은 시각 — 오래되면 GPS 수신불량으로 본다. */
+    val lastStateAtMs: Long = 0L,
     /** When set, shown prominently (e.g. "Rokid Maps is closing") before app exits. */
     val closingMessage: String? = null,
     /** 음성 목적지 안내 상태: blank/idle | listening | searching | confirm | starting | error */

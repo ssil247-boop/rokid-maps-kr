@@ -12,7 +12,9 @@ data class StateMessage(
     /** 대중교통 승차 중 현재 통과/접근 정류장·역과 하차까지 남은 정거장 수 (없으면 빈 문자열) */
     val transitStopInfo: String = "",
     /** 현재 안내 모드 — 대중교통 경로의 도보 구간에서는 "walking" (빈 문자열이면 안경의 이전 값 유지) */
-    val travelMode: String = ""
+    val travelMode: String = "",
+    /** GPS 수신 품질 — good | poor(실내·음영) | none(위치 없음). 안경 상태줄 "GPS:수신불량" 표시용 */
+    val gpsQuality: String = ""
 )
 
 data class Waypoint(
@@ -121,7 +123,13 @@ data class SummaryMessage(
     val points: List<SummaryPoint>,
     val mode: String = "driving",
     val totalDistance: Double = 0.0,
-    val totalDuration: Double = 0.0
+    val totalDuration: Double = 0.0,
+    /**
+     * 대중교통 여정 한 줄 요약 — 안경 요약 화면 상단에 표시한다.
+     * 예: "도보 240m → 72번 버스(5정거장) → 도보 120m → 15번 버스(3정거장) → 도보 180m"
+     * (차량·도보 경로에서는 빈 문자열)
+     */
+    val chain: String = ""
 )
 
 /** 음성 목적지 안내: 폰 → 안경 상태 표시 */

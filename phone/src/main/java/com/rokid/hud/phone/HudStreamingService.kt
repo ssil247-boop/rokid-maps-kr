@@ -51,6 +51,12 @@ class HudStreamingService : Service() {
         private const val MAX_TILE_BYTES = 512 * 1024 // 512KB cap to avoid OOM on bad/corrupt responses
         private const val OVERSPEED_COOLDOWN_MS = 12_000L
         private const val OVERSPEED_TOLERANCE_KMH = 3
+        /** 이 정확도(m)보다 나쁘면 실내·음영으로 보고 "GPS 수신불량"으로 표시한다. */
+        private const val GPS_POOR_ACCURACY_M = 80f
+        /** 마지막 fix 후 이 시간(ms)이 지나도 새 위치가 없으면 수신불량으로 본다. */
+        private const val GPS_STALE_MS = 15_000L
+        /** 안경 상태줄(GPS 품질 포함)을 다시 보내는 간격 */
+        private const val STATE_RESEND_INTERVAL_MS = 5_000L
     }
 
     inner class LocalBinder : Binder() {
@@ -72,6 +78,11 @@ class HudStreamingService : Service() {
     private data class ClientSession(val socket: BluetoothSocket, val writer: BufferedWriter)
     private var fusedLocationClient: FusedLocationProviderClient? = null
     private var locationCallback: LocationCallback? = null
+    /** Fused 가 fix 를 주지 못할 때 쓰는 Android 기본 LocationManager 대체 수신 */
+    private var systemLocationManager: android.location.LocationManager? = null
+    private var systemLocationListener: android.location.LocationListener? = null
+    /** 마지막으로 반영한 fix 의 시각 (오래된 lastKnownLocation 을 걸러내는 데 쓴다) */
+    @Volatile private var lastFixTimeMs = 0L
     @Volatile private var running = false
 
     @Volatile private var lastLat = 0.0
@@ -79,6 +90,8 @@ class HudStreamingService : Service() {
     private var lastBearing = 0f
     private var lastSpeed = 0f
     private var lastAccuracy = 0f
+    /** 마지막 fix 를 받은 벽시계 시각 — 오래된 fix 면 GPS 수신불량으로 표시한다. */
+    @Volatile private var lastFixWallMs = 0L
 
     private var cachedSettings: SettingsMessage? = null
     private var cachedSummary: SummaryMessage? = null
@@ -108,6 +121,7 @@ class HudStreamingService : Service() {
             initVoiceNavigator()
             startBluetoothServer()
             startLocationUpdates()
+            startStateTicker()
         }
         return START_STICKY
     }
@@ -162,6 +176,7 @@ class HudStreamingService : Service() {
 
     override fun onDestroy() {
         running = false
+        stateTickerHandler.removeCallbacksAndMessages(null)
         try {
             wakeLock?.let { if (it.isHeld) it.release() }
         } catch (_: Exception) {}
@@ -170,6 +185,11 @@ class HudStreamingService : Service() {
         voiceNavigator = null
         navigationManager?.stopNavigation()
         locationCallback?.let { fusedLocationClient?.removeLocationUpdates(it) }
+        systemLocationListener?.let { l ->
+            try { systemLocationManager?.removeUpdates(l) } catch (_: Exception) {}
+        }
+        systemLocationListener = null
+        systemLocationManager = null
         try { serverSocket?.close() } catch (_: Exception) {}
         for (s in clientSessions) {
             try { s.socket.close() } catch (_: Exception) {}
@@ -279,6 +299,47 @@ class HudStreamingService : Service() {
     }
 
     fun getLastLocation(): Pair<Double, Double> = Pair(lastLat, lastLng)
+
+    /** 위치를 아직 한 번도 받지 못했는지(폰 화면 "위치 대기 중" 표시용). */
+    val hasLocationFix: Boolean
+        get() = lastLat != 0.0 || lastLng != 0.0
+
+    /** GPS 수신 품질 — 안경 상태줄의 "GPS:수신불량" 표시에 쓴다. */
+    enum class GpsQuality { NONE, POOR, GOOD }
+
+    /**
+     * 지금 GPS 상태. 위치가 아예 없으면 NONE, 정확도가 80m 보다 나쁘거나 15초 넘게 새 fix 가 없으면
+     * POOR(실내·음영으로 추정), 그 외에는 GOOD.
+     */
+    fun gpsQuality(): GpsQuality {
+        if (!hasLocationFix) return GpsQuality.NONE
+        val stale = lastFixWallMs > 0 && System.currentTimeMillis() - lastFixWallMs > GPS_STALE_MS
+        if (stale) return GpsQuality.POOR
+        if (lastAccuracy > GPS_POOR_ACCURACY_M) return GpsQuality.POOR
+        return GpsQuality.GOOD
+    }
+
+    /** 안경 State 메시지에 실어 보내는 GPS 품질 키 (good | poor | none) */
+    fun gpsQualityKey(): String = when (gpsQuality()) {
+        GpsQuality.NONE -> "none"
+        GpsQuality.POOR -> "poor"
+        GpsQuality.GOOD -> "good"
+    }
+
+    /**
+     * 폰 화면 상단에 보여 주는 위치/GPS 상태 한 줄.
+     *  - 수신불량(없음) : "📍 GPS 수신불량 (실내/신호 약함 · 폰 GPS 켜짐 확인)"
+     *  - 수신불량(약함) : "📍 GPS 수신불량 (실내/신호 약함, 정확도 120m)"
+     *  - 양호         : "위치 수신 중 (정확도 12m)"
+     */
+    fun locationStatusLabel(): String {
+        val acc = lastAccuracy.roundToInt()
+        return when (gpsQuality()) {
+            GpsQuality.NONE -> "\uD83D\uDCCD GPS 수신불량 (실내/신호 약함 · 폰 GPS 켜짐 확인)"
+            GpsQuality.POOR -> "\uD83D\uDCCD GPS 수신불량 (실내/신호 약함, 정확도 ${acc}m)"
+            GpsQuality.GOOD -> if (lastAccuracy <= 0f) "위치 수신 중" else "위치 수신 중 (정확도 ${acc}m)"
+        }
+    }
 
     /** 대중교통 경로의 도보 구간에서 자동 도보 내비(1m·8방향·랜드마크·도보 TTS)로 안내 중인지. */
     val isWalkingGuidance: Boolean
@@ -424,7 +485,9 @@ class HudStreamingService : Service() {
             points = result.summaryPoints,
             mode = result.mode,
             totalDistance = result.totalDistance,
-            totalDuration = result.totalDuration
+            totalDuration = result.totalDuration,
+            // 대중교통 경로는 여정 사슬 한 줄(도보 → 버스 → 도보 → 버스 …)을 안경 요약 화면에 함께 보낸다.
+            chain = navigationManager?.transitChain.orEmpty()
         )
         cachedSummary = msg
         broadcast(ProtocolCodec.encodeSummary(msg))
@@ -473,6 +536,28 @@ class HudStreamingService : Service() {
     private fun broadcastStateNow() {
         val msg = currentStateMessage() ?: return
         broadcast(ProtocolCodec.encodeState(msg))
+    }
+
+    /**
+     * GPS 가 잠시 끊겨도(실내) 안경 상태줄이 "GPS:수신불량"으로 바뀌도록 5초마다 현재 상태를 다시 보낸다.
+     * 마지막으로 알려진 좌표는 그대로 유지된다.
+     */
+    private val stateTickerHandler = Handler(android.os.Looper.getMainLooper())
+    private val stateTicker = object : Runnable {
+        override fun run() {
+            if (!running) return
+            try {
+                currentStateMessage()?.let { broadcast(ProtocolCodec.encodeState(it)) }
+            } catch (e: Exception) {
+                Log.d(TAG, "상태 재전송 실패: ${e.message}")
+            }
+            stateTickerHandler.postDelayed(this, STATE_RESEND_INTERVAL_MS)
+        }
+    }
+
+    private fun startStateTicker() {
+        stateTickerHandler.removeCallbacks(stateTicker)
+        stateTickerHandler.postDelayed(stateTicker, STATE_RESEND_INTERVAL_MS)
     }
 
     private fun sendToClient(writer: BufferedWriter, json: String) {
@@ -707,10 +792,76 @@ class HudStreamingService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "위치 업데이트 요청 실패: ${e.message}")
         }
+
+        // 3) Fused 가 아직 fix 를 주지 못할 때(특히 실내·전원 절약 모드)를 대비해
+        //    Android 기본 LocationManager 의 마지막 위치와 NETWORK/GPS 업데이트를 함께 받는다.
+        startSystemLocationFallback(fine, coarse)
     }
 
-    /** 현재 stored 위치·속도·제한속도로 안경 State 메시지를 만든다. 위치를 아직 모르면 null. */
-    private fun currentStateMessage(): StateMessage? {
+    /**
+     * FusedLocationProvider 의 즉시 대체 경로 — `LocationManager` 의 마지막 위치(GPS/NETWORK/PASSIVE)로
+     * 바로 채우고, NETWORK_PROVIDER(실내 Wi‑Fi·기지국 기반) 업데이트도 함께 등록한다.
+     * 위치가 이미 있으면 더 새·더 정확한 fix 만 반영해 Fused 결과를 덮어쓰지 않는다.
+     */
+    @SuppressLint("MissingPermission")
+    private fun startSystemLocationFallback(fine: Boolean, coarse: Boolean) {
+        if (!fine && !coarse) return
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager ?: return
+            systemLocationManager = lm
+
+            if (!hasLocationFix) {
+                for (provider in listOf(
+                    android.location.LocationManager.GPS_PROVIDER,
+                    android.location.LocationManager.NETWORK_PROVIDER,
+                    android.location.LocationManager.PASSIVE_PROVIDER
+                )) {
+                    val loc = try { lm.getLastKnownLocation(provider) } catch (_: Exception) { null } ?: continue
+                    if (hasLocationFix) break
+                    Log.i(TAG, "LocationManager($provider) 마지막 위치 사용: ${loc.latitude}, ${loc.longitude} (${loc.accuracy}m)")
+                    onLocationUpdate(loc)
+                }
+            }
+
+            val listener = object : android.location.LocationListener {
+                override fun onLocationChanged(loc: Location) {
+                    // Fused 가 더 최신·정확한 위치를 이미 주고 있으면 건너뛴다.
+                    if (loc.time > 0 && lastFixTimeMs > 0 && loc.time < lastFixTimeMs - 2000) return
+                    if (hasLocationFix && loc.accuracy > lastAccuracy + 25f) return
+                    Log.i(TAG, "LocationManager 위치 사용: ${loc.latitude}, ${loc.longitude} (${loc.accuracy}m)")
+                    onLocationUpdate(loc)
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+            }
+            systemLocationListener = listener
+            if (fine) {
+                try {
+                    lm.requestLocationUpdates(
+                        android.location.LocationManager.GPS_PROVIDER,
+                        LOCATION_INTERVAL_MS, 0f, listener, android.os.Looper.getMainLooper()
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "GPS_PROVIDER 위치 요청 실패: ${e.message}")
+                }
+            }
+            try {
+                lm.requestLocationUpdates(
+                    android.location.LocationManager.NETWORK_PROVIDER,
+                    LOCATION_INTERVAL_MS * 2, 0f, listener, android.os.Looper.getMainLooper()
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "NETWORK_PROVIDER 위치 요청 실패: ${e.message}")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "LocationManager 대체 위치 수신 실패: ${e.message}")
+        }
+    }
+
+    /** 현재 stored 위치·속도·제한속도로 안경 State 메시지를 만든다. 위치를 아직 모르면 null. */    private fun currentStateMessage(): StateMessage? {
         if (lastLat == 0.0 && lastLng == 0.0) return null
         val distToNext = navigationManager?.getDistanceToNextStep(lastLat, lastLng) ?: -1.0
         val speedLimit = speedLimitClient.getCachedSpeedLimit(lastLat, lastLng)
@@ -720,7 +871,8 @@ class HudStreamingService : Service() {
             lastLat, lastLng, lastBearing, lastSpeed, lastAccuracy,
             speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
             transitStopInfo = navigationManager?.transitStopInfo ?: "",
-            travelMode = navigationManager?.activeModeKey ?: ""
+            travelMode = navigationManager?.activeModeKey ?: "",
+            gpsQuality = gpsQualityKey()
         )
     }
 
@@ -730,10 +882,12 @@ class HudStreamingService : Service() {
         lastBearing = loc.bearing
         lastSpeed = loc.speed
         lastAccuracy = loc.accuracy
+        if (loc.time > 0) lastFixTimeMs = loc.time
         val distToNext = navigationManager?.getDistanceToNextStep(loc.latitude, loc.longitude) ?: -1.0
         val speedLimit = speedLimitClient.getCachedSpeedLimit(loc.latitude, loc.longitude)
         val speedKmh = loc.speed.coerceAtLeast(0f) * 3.6f
         val overSpeed = speedLimit > 0 && speedKmh > speedLimit + OVERSPEED_TOLERANCE_KMH
+        lastFixWallMs = System.currentTimeMillis()
         if (overSpeed) {
             val now = System.currentTimeMillis()
             if (now - lastOverspeedWarnTime >= OVERSPEED_COOLDOWN_MS) {
@@ -747,7 +901,8 @@ class HudStreamingService : Service() {
             StateMessage(loc.latitude, loc.longitude, loc.bearing, loc.speed, loc.accuracy,
                 speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
                 transitStopInfo = navigationManager?.transitStopInfo ?: "",
-                travelMode = navigationManager?.activeModeKey ?: "")
+                travelMode = navigationManager?.activeModeKey ?: "",
+                gpsQuality = gpsQualityKey())
         ))
     }
 

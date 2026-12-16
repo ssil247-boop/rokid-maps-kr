@@ -166,7 +166,9 @@ class BluetoothClient(
                     distToNextStep = parsed.msg.distToNextStep,
                     overSpeed = parsed.msg.overSpeed,
                     transitStopInfo = parsed.msg.transitStopInfo,
-                    travelMode = parsed.msg.travelMode.ifBlank { currentState.travelMode }
+                    travelMode = parsed.msg.travelMode.ifBlank { currentState.travelMode },
+                    gpsQuality = parsed.msg.gpsQuality.ifBlank { currentState.gpsQuality },
+                    lastStateAtMs = System.currentTimeMillis()
                 )
             }
             is ParsedMessage.Route -> {
@@ -185,7 +187,8 @@ class BluetoothClient(
                     summaryPoints = parsed.msg.points,
                     summaryMode = parsed.msg.mode,
                     summaryTotalDistance = parsed.msg.totalDistance,
-                    summaryTotalDuration = parsed.msg.totalDuration
+                    summaryTotalDuration = parsed.msg.totalDuration,
+                    summaryChain = parsed.msg.chain
                 )
             }
             is ParsedMessage.VoicePrompt -> {

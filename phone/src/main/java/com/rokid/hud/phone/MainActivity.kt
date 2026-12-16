@@ -62,6 +62,8 @@ class MainActivity : AppCompatActivity() {
 
     // Header & status
     private lateinit var btnStart: Button
+    private lateinit var locationStatusDot: View
+    private lateinit var locationStatusText: TextView
     private lateinit var glassesStatusDot: View
     private lateinit var glassesStatusText: TextView
     private lateinit var btnScanGlasses: Button
@@ -77,6 +79,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var routeCard: LinearLayout
     private lateinit var routeDestText: TextView
     private lateinit var routeInfoText: TextView
+    private lateinit var routeChainText: TextView
     private lateinit var btnNavigate: Button
     private lateinit var btnSavePlace: Button
     private lateinit var travelModeGroup: RadioGroup
@@ -87,6 +90,7 @@ class MainActivity : AppCompatActivity() {
     // Live directions + map (shown only when navigating)
     private lateinit var navStatus: LinearLayout
     private lateinit var navMapView: MapView
+    private lateinit var navChainText: TextView
     private lateinit var navInstructionText: TextView
     private lateinit var navDistanceText: TextView
     private lateinit var navTransitText: TextView
@@ -153,6 +157,8 @@ class MainActivity : AppCompatActivity() {
     private var currentRouteWaypoints: List<Waypoint> = emptyList()
     private var fullRouteSteps: List<NavigationStep> = emptyList()
     private var currentRouteResult: RouteResult? = null
+    /** 대중교통 여정 한 줄 요약 (예: "도보 240m → 72번 버스(5정거장) → …") */
+    private var transitChain: String = ""
     private var travelMode: TravelMode = TravelMode.DRIVING
     private val overspeedClearHandler = Handler(Looper.getMainLooper())
     private val clearOverspeedRunnable = Runnable { navOverspeedText.visibility = View.GONE }
@@ -191,6 +197,69 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopWalkDistanceTicker() {
         walkDistanceHandler.removeCallbacks(walkDistanceRunnable)
+    }
+
+    /**
+     * 폰 화면 상단의 위치(GPS) 상태를 2초마다 갱신한다.
+     * "위치 수신 중 (정확도 12m)" / "위치 대기 중 (폰 GPS 켜짐 확인 필요)" — 실내에서 위치를 못 잡는지 바로 보인다.
+     */
+    private val locationStatusHandler = Handler(Looper.getMainLooper())
+    private val locationStatusRunnable = object : Runnable {
+        override fun run() {
+            if (::locationStatusText.isInitialized) updateLocationStatusUi()
+            locationStatusHandler.postDelayed(this, 2000L)
+        }
+    }
+
+    private fun startLocationStatusTicker() {
+        locationStatusHandler.removeCallbacks(locationStatusRunnable)
+        locationStatusHandler.post(locationStatusRunnable)
+    }
+
+    private fun stopLocationStatusTicker() {
+        locationStatusHandler.removeCallbacks(locationStatusRunnable)
+    }
+
+    private fun updateLocationStatusUi() {
+        val svc = service
+        if (svc == null) {
+            locationStatusText.text = if (streaming) "위치 대기 중 (서비스 연결 중…)" else "위치 대기 중 (스트리밍 시작 필요)"
+            locationStatusText.setTextColor(0xFFFFB74D.toInt())
+            locationStatusDot.setBackgroundResource(R.drawable.bg_status_dot_disconnected)
+            return
+        }
+        locationStatusText.text = svc.locationStatusLabel()
+        val good = svc.gpsQuality() == HudStreamingService.GpsQuality.GOOD
+        locationStatusText.setTextColor(if (good) 0xFF66BB6A.toInt() else 0xFFFFB74D.toInt())
+        locationStatusDot.setBackgroundResource(
+            if (good) R.drawable.bg_status_dot_connected else R.drawable.bg_status_dot_disconnected
+        )
+    }
+
+    /**
+     * 대중교통 여정 사슬 요약을 경로 카드(시작 전)와 실시간 안내 카드(내비 중) 상단에 보여준다.
+     * 차량·도보 경로에서는 숨긴다.
+     */
+    private fun updateTransitChain(result: RouteResult) {
+        val chain = if (TravelMode.fromKey(result.mode) == TravelMode.TRANSIT) {
+            SummaryBuilder.buildTransitChainSummary(result.steps)
+        } else ""
+        transitChain = chain
+        if (chain.isBlank()) {
+            routeChainText.visibility = View.GONE
+            navChainText.visibility = View.GONE
+            return
+        }
+        routeChainText.text = "\uD83D\uDE8C $chain"
+        routeChainText.visibility = View.VISIBLE
+        navChainText.text = chain
+        navChainText.visibility = View.VISIBLE
+    }
+
+    private fun clearTransitChain() {
+        transitChain = ""
+        routeChainText.visibility = View.GONE
+        navChainText.visibility = View.GONE
     }
 
     /**
@@ -266,6 +335,7 @@ class MainActivity : AppCompatActivity() {
             sendCurrentSettings()
             updateStreamingUi()
             updateCacheSizeText()
+            updateLocationStatusUi()
         }
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null; bound = false; streaming = false
@@ -285,6 +355,7 @@ class MainActivity : AppCompatActivity() {
                 updateNavMap()
                 updateFullStepsList()
                 updateSummaryUi(result)
+                updateTransitChain(result)
                 speakRouteSummary(result)
                 navTransitText.visibility = View.GONE
                 startWalkDistanceTicker()
@@ -323,6 +394,7 @@ class MainActivity : AppCompatActivity() {
                 fullRouteSteps = result.steps
                 updateNavMap()
                 updateFullStepsList()
+                updateTransitChain(result)
             }
         }
         override fun onNavigationError(message: String) {
@@ -392,10 +464,13 @@ class MainActivity : AppCompatActivity() {
         setupListeners()
         updateGlassesStatus()
         updateNotifStatus()
+        updateLocationStatusUi()
     }
 
     private fun bindViews() {
         btnStart = findViewById(R.id.btnStart)
+        locationStatusDot = findViewById(R.id.locationStatusDot)
+        locationStatusText = findViewById(R.id.locationStatusText)
         glassesStatusDot = findViewById(R.id.glassesStatusDot)
         glassesStatusText = findViewById(R.id.glassesStatusText)
         btnScanGlasses = findViewById(R.id.btnScanGlasses)
@@ -410,11 +485,13 @@ class MainActivity : AppCompatActivity() {
         routeCard = findViewById(R.id.routeCard)
         routeDestText = findViewById(R.id.routeDestText)
         routeInfoText = findViewById(R.id.routeInfoText)
+        routeChainText = findViewById(R.id.routeChainText)
         btnNavigate = findViewById(R.id.btnNavigate)
         btnSavePlace = findViewById(R.id.btnSavePlace)
 
         navStatus = findViewById(R.id.navStatus)
         navMapView = findViewById(R.id.navMapView)
+        navChainText = findViewById(R.id.navChainText)
         navInstructionText = findViewById(R.id.navInstructionText)
         navDistanceText = findViewById(R.id.navDistanceText)
         navTransitText = findViewById(R.id.navTransitText)
@@ -751,6 +828,7 @@ class MainActivity : AppCompatActivity() {
         navMapView.onResume()
         updateGlassesStatus()
         updateNotifStatus()
+        startLocationStatusTicker()
         if (bound) service?.uiCallback = navCallback
         if (streaming) btAudioRouter.connectAudio()
         if (bound) updateCacheSizeText()
@@ -758,10 +836,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        stopLocationStatusTicker()
         navMapView.onPause()
     }
 
     override fun onDestroy() {
+        stopLocationStatusTicker()
         btAudioRouter.release()
         wifiShareManager.release()
         if (bound) { unbindService(connection); bound = false }
@@ -979,6 +1059,7 @@ class MainActivity : AppCompatActivity() {
         val dest = selectedDest!!
         routeDestText.text = dest.displayName
         routeInfoText.text = "이동 수단을 고르고 '내비 시작'을 누르세요"
+        clearTransitChain()
         routeCard.visibility = View.VISIBLE
         navStatus.visibility = View.GONE
         btnNavigate.isEnabled = true
@@ -1052,6 +1133,7 @@ class MainActivity : AppCompatActivity() {
         navTransitText.visibility = View.GONE
         navOverspeedText.visibility = View.GONE
         navSummaryPanel.visibility = View.GONE
+        navChainText.visibility = View.GONE
         currentRouteWaypoints = emptyList()
         fullRouteSteps = emptyList()
         currentRouteResult = null
@@ -1079,10 +1161,15 @@ class MainActivity : AppCompatActivity() {
     private fun speakRouteSummary(result: RouteResult) {
         if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) return
         val pts = result.summaryPoints
-        if (pts.isEmpty()) return
         val mode = TravelMode.fromKey(result.mode)
+        // 대중교통은 "도보 240미터, 72번 버스 5정거장, 환승 후 15번 버스 3정거장 순으로 안내합니다."를 먼저 읽는다.
+        val chainSpeech = if (mode == TravelMode.TRANSIT) {
+            SummaryBuilder.buildTransitChainSpeech(result.steps)
+        } else ""
+        if (pts.isEmpty() && chainSpeech.isBlank()) return
         val sb = StringBuilder()
         sb.append("경로 요약. ${mode.labelKo} 경로, 총 ${formatDistSpoken(result.totalDistance)}, 약 ${formatTime(result.totalDuration)}. ")
+        if (chainSpeech.isNotBlank()) sb.append(chainSpeech).append(" ")
         val keyPoints = pts.filter { it.kind != "depart" && it.kind != "arrive" }.take(4)
         for (p in keyPoints) {
             sb.append(p.title)
