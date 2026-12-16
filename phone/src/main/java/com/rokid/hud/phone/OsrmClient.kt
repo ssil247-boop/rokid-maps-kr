@@ -51,7 +51,9 @@ data class RouteResult(
     val totalDistance: Double,
     val totalDuration: Double,
     val mode: String = "driving",
-    val summaryPoints: List<SummaryPoint> = emptyList()
+    val summaryPoints: List<SummaryPoint> = emptyList(),
+    /** 대중교통 요금(원). API가 요금을 주지 않으면 0. */
+    val fareWon: Int = 0
 )
 
 /**

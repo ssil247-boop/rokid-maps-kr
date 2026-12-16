@@ -16,11 +16,16 @@ object TransitScheduleHelper {
 
     private const val MAX_REALTIME_STEPS = 2
 
-    fun enrich(result: RouteResult, keys: RouteApiKeys): RouteResult {
+    /**
+     * @param includeRealtime true 면 실시간 도착(TAGO·서울 지하철) 조회까지 채운다.
+     *   여러 대중교통 후보를 한 번에 나열할 때는 false 로 두어(KST 시각만 계산) 목록이 빨리 뜨게 하고,
+     *   각 후보의 첫 승차 정류장 실시간 도착은 화면에서 후보별로 따로 조회한다.
+     */
+    fun enrich(result: RouteResult, keys: RouteApiKeys, includeRealtime: Boolean = true): RouteResult {
         if (result.steps.none { isRide(it) }) return result
 
         var processed = withClockTimes(result, System.currentTimeMillis())
-        if (keys.hasTransitRealtime) {
+        if (includeRealtime && keys.hasTransitRealtime) {
             processed = withRealtime(processed, keys)
         }
         return processed

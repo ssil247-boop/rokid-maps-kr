@@ -23,6 +23,21 @@ object OdsayTransitClient {
         toLng: Double,
         apiKey: String
     ): RouteResult {
+        // 단일 경로 API 호환: 다중 후보 중 첫 번째(가장 빠른) 경로를 돌려준다.
+        return getTransitRoutes(fromLat, fromLng, toLat, toLng, apiKey).first()
+    }
+
+    /**
+     * ODsay 대중교통 다중 경로 — 응답 `result.path[]` 의 지하철/버스/버스+지하철(pathType 1·2·3)
+     * 후보를 모두 파싱한다. 각 경로에 `info.payment`(원) 요금을 함께 싣는다.
+     */
+    fun getTransitRoutes(
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double,
+        apiKey: String
+    ): List<RouteResult> {
         val key = apiKey.trim()
         if (key.isBlank()) {
             throw RouteApiKeyRequiredException("ODsay API 키가 없습니다. '경로 API 설정'에서 입력해 주세요.")
@@ -43,10 +58,10 @@ object OdsayTransitClient {
         } finally {
             conn.disconnect()
         }
-        return parse(body, toLat, toLng)
+        return parseRoutes(body, toLat, toLng)
     }
 
-    private fun parse(body: String, destLat: Double, destLng: Double): RouteResult {
+    private fun parseRoutes(body: String, destLat: Double, destLng: Double): List<RouteResult> {
         val json = JSONObject(body)
         json.optJSONObject("error")?.let { err ->
             throw RuntimeException("ODsay 오류: ${err.optString("message", err.optString("code", "알 수 없음"))}")
@@ -55,10 +70,24 @@ object OdsayTransitClient {
         val paths: JSONArray = result.optJSONArray("path")
             ?: throw RuntimeException("대중교통 경로를 찾지 못했습니다.")
         if (paths.length() == 0) throw RuntimeException("대중교통 경로를 찾지 못했습니다.")
-        val path = paths.getJSONObject(0)
+        val out = ArrayList<RouteResult>()
+        for (i in 0 until paths.length()) {
+            val path = paths.optJSONObject(i) ?: continue
+            try {
+                out.add(parsePath(path, destLat, destLng))
+            } catch (e: Exception) {
+                android.util.Log.w("OdsayTransitClient", "대중교통 경로 $i 파싱 실패: ${e.message}")
+            }
+        }
+        if (out.isEmpty()) throw RuntimeException("대중교통 경로를 찾지 못했습니다.")
+        return out
+    }
+
+    private fun parsePath(path: JSONObject, destLat: Double, destLng: Double): RouteResult {
         val info = path.optJSONObject("info") ?: JSONObject()
         val totalDistance = info.optDouble("totalDistance", 0.0)
         val totalDuration = info.optDouble("totalTime", 0.0) * 60.0 // minutes -> seconds
+        val fareWon = info.optInt("payment", 0)
         val subPaths = path.optJSONArray("subPath") ?: JSONArray()
 
         val waypoints = ArrayList<Waypoint>()
@@ -164,7 +193,7 @@ object OdsayTransitClient {
         }
 
         steps.add(NavigationStep("목적지 도착", "arrive", 0.0, 0.0, lastLat, lastLng))
-        return RouteResult(decimate(waypoints), steps, totalDistance, totalDuration, TravelMode.TRANSIT.key)
+        return RouteResult(decimate(waypoints), steps, totalDistance, totalDuration, TravelMode.TRANSIT.key, fareWon = fareWon)
     }
 
     private fun nextRideBoardName(subPaths: JSONArray, from: Int): String {

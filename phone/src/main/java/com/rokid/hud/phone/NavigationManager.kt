@@ -178,6 +178,46 @@ class NavigationManager(
         calculateRoute(currentLat, currentLng, destLat, destLng)
     }
 
+    /**
+     * 폰의 "대중교통 경로 선택" 목록에서 사용자가 고른 경로(또는 로딩 전 최단 경로)로 안내를 바로 시작한다.
+     * 경로를 다시 계산하지 않고, 실시간 도착 정보와 비어 있는 시각만 최신으로 보강한 뒤 안내를 시작한다.
+     */
+    fun startNavigationWithResult(
+        destLat: Double,
+        destLng: Double,
+        mode: TravelMode,
+        chosen: RouteResult
+    ) {
+        this.destLat = destLat
+        this.destLng = destLng
+        this.travelMode = mode
+        isNavigating = true
+        walkingSubNav = false
+        walkFetchInFlight = false
+        lastWalkFetchAttempt = 0L
+        routeGen++
+        val gen = routeGen
+        resetTransitTracking()
+        val fromLat = lastLat
+        val fromLng = lastLng
+        Thread {
+            try {
+                var result = chosen
+                if (mode == TravelMode.TRANSIT) {
+                    // 목록을 불러온 뒤 시간이 지났을 수 있으므로 실시간 도착 정보를 다시 조회한다.
+                    result = RoutingEngine.refreshTransitSchedule(context, result)
+                }
+                if (gen != routeGen) return@Thread
+                applyRouteCalculationResult(result, gen, fromLat, fromLng)
+            } catch (e: Exception) {
+                Log.e(TAG, "선택한 경로 적용 실패", e)
+                mainHandler.post {
+                    if (gen == routeGen) callback.onNavigationError(e.message ?: "경로를 계산하지 못했습니다.")
+                }
+            }
+        }.start()
+    }
+
     fun stopNavigation() {
         isNavigating = false
         walkingSubNav = false
@@ -328,44 +368,51 @@ class NavigationManager(
         val gen = routeGen
         Thread {
             try {
-                var result = RoutingEngine.getRoute(context, fromLat, fromLng, toLat, toLng, travelMode)
+                val result = RoutingEngine.getRoute(context, fromLat, fromLng, toLat, toLng, travelMode)
                 if (gen != routeGen) return@Thread
-                // 대중교통 경로의 맨 앞에 도보 구간이 없어도 첫 승차 정류장/역이 30m 넘게 떨어져 있으면
-                // 현재 위치 → 첫 승차 정류장 도보 구간을 끼워 넣어 출발부터 자동 도보 안내가 돌게 한다.
-                prependInitialWalkStep(result, fromLat, fromLng)?.let { result = it }
-                routeWaypoints = result.waypoints
-                lastRouteResult = result
-                steps = result.steps
-                currentStepIndex = 0
-                walkFetchInFlight = false
-                resetTransitTracking()
-                turnPoints.clear()
-                turnPointRequested.clear()
-                // 회전 지점 랜드마크·차선 정보를 미리 받아 두면 스텝이 바뀔 때 바로 안내할 수 있다.
-                TurnLandmarkClient.prefetch(context, result.steps)
-
-                mainHandler.post {
-                    if (gen != routeGen) return@post
-                    refreshGuidanceMode()
-                    // 첫 스텝부터 승차 구간이면 승차 시작 시각을 지금으로 잡는다.
-                    if (steps.isNotEmpty() && isRideStep(steps[0])) {
-                        rideStartWallMs = System.currentTimeMillis()
-                    }
-                    // 대중교통 경로가 첫 승차 정류장/역으로 가는 도보로 시작하면 즉시 도보 안내 모드로 들어간다.
-                    val startedWithWalk = beginInitialWalkGuidance()
-                    callback.onRouteCalculated(result)
-                    if (steps.isNotEmpty()) {
-                        callback.onStepChanged(withTurnInfo(0))
-                        if (startedWithWalk || isWalkStep(steps.getOrNull(0))) {
-                            onWalkStepEntered(0, announce = true)
-                        }
-                    }
-                }
+                applyRouteCalculationResult(result, gen, fromLat, fromLng)
             } catch (e: Exception) {
                 Log.e(TAG, "Route calculation failed", e)
                 mainHandler.post { callback.onNavigationError(e.message ?: "경로를 계산하지 못했습니다.") }
             }
         }.start()
+    }
+
+    /** 계산되었거나 사용자가 고른 경로를 내비게이션 상태에 반영하고 콜백으로 알린다 (백그라운드 스레드에서 호출). */
+    private fun applyRouteCalculationResult(result0: RouteResult, gen: Int, fromLat: Double, fromLng: Double) {
+        if (gen != routeGen) return
+        var result = result0
+        // 대중교통 경로의 맨 앞에 도보 구간이 없어도 첫 승차 정류장/역이 30m 넘게 떨어져 있으면
+        // 현재 위치 → 첫 승차 정류장 도보 구간을 끼워 넣어 출발부터 자동 도보 안내가 돌게 한다.
+        prependInitialWalkStep(result, fromLat, fromLng)?.let { result = it }
+        routeWaypoints = result.waypoints
+        lastRouteResult = result
+        steps = result.steps
+        currentStepIndex = 0
+        walkFetchInFlight = false
+        resetTransitTracking()
+        turnPoints.clear()
+        turnPointRequested.clear()
+        // 회전 지점 랜드마크·차선 정보를 미리 받아 두면 스텝이 바뀔 때 바로 안내할 수 있다.
+        TurnLandmarkClient.prefetch(context, result.steps)
+
+        mainHandler.post {
+            if (gen != routeGen) return@post
+            refreshGuidanceMode()
+            // 첫 스텝부터 승차 구간이면 승차 시작 시각을 지금으로 잡는다.
+            if (steps.isNotEmpty() && isRideStep(steps[0])) {
+                rideStartWallMs = System.currentTimeMillis()
+            }
+            // 대중교통 경로가 첫 승차 정류장/역으로 가는 도보로 시작하면 즉시 도보 안내 모드로 들어간다.
+            val startedWithWalk = beginInitialWalkGuidance()
+            callback.onRouteCalculated(result)
+            if (steps.isNotEmpty()) {
+                callback.onStepChanged(withTurnInfo(0))
+                if (startedWithWalk || isWalkStep(steps.getOrNull(0))) {
+                    onWalkStepEntered(0, announce = true)
+                }
+            }
+        }
     }
 
     /**

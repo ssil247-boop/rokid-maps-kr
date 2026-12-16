@@ -343,6 +343,12 @@ class HudStreamingService : Service() {
         navigationManager?.startNavigation(destLat, destLng, lastLat, lastLng, mode)
     }
 
+    /** 폰의 "대중교통 경로 선택" 목록에서 사용자가 고른 경로로 바로 안내를 시작한다. */
+    fun startNavigationWithRoute(destLat: Double, destLng: Double, mode: TravelMode, chosen: RouteResult) {
+        voiceNavigator?.cancelSilent()
+        navigationManager?.startNavigationWithResult(destLat, destLng, mode, chosen)
+    }
+
     fun stopNavigation() {
         navigationManager?.stopNavigation()
         sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))

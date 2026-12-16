@@ -12,7 +12,7 @@
 `ssil247-boop/rokid-maps-kr` — [chartmann1590/Rokid-Maps](https://github.com/chartmann1590/Rokid-Maps)(업스트림 v1.0)를 기반으로 개조한 로키드 AI 글래스용 내비게이션 앱의 개발·버전별 이력입니다. 각 버전에서 발견·수정한 오류도 함께 기록합니다.
 
 - 저장소: <https://github.com/ssil247-boop/rokid-maps-kr>
-- 최신 테스트 빌드: v2.8 (`versionCode 10`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest)
+- 최신 테스트 빌드: v2.9 (`versionCode 11`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest)
 - **이 저장소와 APK는 개인 개발·테스트용이며 일반 사용자는 다운로드·설치하지 마세요.**
 
 ## 버전 요약
@@ -28,6 +28,7 @@
 | v2.6 | 8 | 2026-12-16 | 대중교통 하차·환승 도보 안내, 지상 도보 구간 자동 도보 내비 전환, 음성 명령 "경로 취소·재검색" | 폰에서 내비 시작 시 안경 음성 질문이 다시 뜨던 문제 수정 |
 | v2.7 | 9 | 2026-12-16 | 출발 도보 내비 즉시 시작, 대중교통 여정 요약(도보 240m → 72번 버스(5정거장) → …), "경로 취소" 버튼 상단 고정, LocationManager 대체 위치 + GPS 수신불량 표시 | 초기 도보 구간이 30초 쿨다운까지 펼쳐지지 않던 문제, 실내에서 위치가 0으로 남던 문제 |
 | v2.8 | 10 | 2026-12-16 | 지하철 GPS 음영 시간기반 안내(시간추정·하차 임박 TTS), GPS 수신불량 기준 완화(200m·60초), 안경 상태줄 y=32 조정, 과속 단속 카메라 전방 안내 + 과속 시 띠링띠링, TMAP 제한속도 우선, 타일 7일·제한속도 30분 TTL 자동 현행화 | 하차 안내 조건 정리, 카메라 정지·방위 없음/통과 판정 보강, TMAP 제한속도 실패 시 Overpass 대체 |
+| v2.9 | 11 | 2026-12-16 | 대중교통 다중 경로 선택(버스/지하철/버스+지하철, ⚡ 최단시간·🔄 최소환승, 요금·환승 수, 중복 제거 최대 5개), 폰 경로 선택 목록 + 선택 경로로 안내 시작, 후보별 첫 승차 정류장/역 실시간 도착 시간 | 후보 일괄 보강에서 실시간 조회를 분리해 목록 지연 방지, 중지 후 목록 재조회 중복 정리 |
 
 ---
 
@@ -173,7 +174,7 @@
 - 실내에서 Fused fix가 없을 때 위치가 0으로 남고 사용자는 그 이유를 알 수 없던 문제 → LocationManager 대체 수신 + 폰/안경 GPS 수신불량 표시.
 - 내비 종료 버튼이 전체 단계 목록 아래에 있어 스크롤해야 보이던 문제 → 안내 카드 최상단으로 이동.
 
-## v2.8 — 지하철 시간추정 안내 · GPS 기준 완화 · 과속카메라 · 맵데이터 현행화 (versionCode 10, 2026-12-16, 최신)
+## v2.8 — 지하철 시간추정 안내 · GPS 기준 완화 · 과속카메라 · 맵데이터 현행화 (versionCode 10, 2026-12-16)
 
 **커밋**: `f0c8b4f` v2.8: time-based transit guidance in GPS shadows, relaxed GPS quality thresholds, glasses status bar shift, speed camera ahead + overspeed chime, TMAP road speed limit priority, 7-day tile/30-min road cache TTL refresh
 
@@ -206,11 +207,38 @@
 - 정지·저속에서 `loc.bearing`이 없을 때 카메라가 앞에 있어도 사라지던 문제 → 이동 궤적으로 방위를 계산하고 정지 중에는 마지막 방위를 유지.
 - `HudStreamingService` 과속카메라 상태 메시지 거리 계산 순서(내비 갱신 전) → 내비·카메라 갱신 후 계산으로 정리.
 
+## v2.9 — 대중교통 다중 경로 선택 · 첫 승차 정류장 실시간 도착 (versionCode 11, 2026-12-16, 최신)
+
+**커밋**: `__COMMIT__` v2.9: multiple transit route options with badges/fare/dedupe, phone transit route chooser, realtime first-boarding-stop arrival, selected-route navigation start
+
+### 추가
+- **① 대중교통 다중 경로 API** (`TmapClient.kt`, `OdsayTransitClient.kt`, `GoogleDirectionsClient.kt`, `RoutingEngine.kt`, `TransitRouteOptions.kt`, `OsrmClient.kt`, `TransitScheduleHelper.kt`)
+  - `TmapClient.getTransitRoutes` — `/transit/routes`를 `count=10`으로 요청해 `metaData.plan.itineraries[]`의 여러 경로를 모두 파싱하고 `fare.regular.totalFare`(원) 요금을 싣는다.
+  - `OdsayTransitClient.getTransitRoutes` — `result.path[]`의 지하철/버스/버스+지하철(pathType 1·2·3) 후보를 모두 파싱하고 `info.payment`(원) 요금을 싣는다.
+  - `GoogleDirectionsClient.getTransitRoutes` — 대중교통 요청에 `alternatives=true`를 붙여 `routes[]` 후보를 모두 파싱하고 `fare.value` 요금을 싣는다.
+  - 기존 단일 `getRoute()`는 첫 번째(가장 빠른) 경로로 위임해 호환 유지. `RoutingEngine.getRoute(TRANSIT)`은 후보 중 첫 경로를 실시간 도착까지 보강해 돌려준다.
+  - `RoutingEngine.getTransitRoutes` — 명시 선택(키 있는 TMAP·ODsay·Google) → 자동 우선순위(TMAP → ODsay → Google) 순으로 첫 성공 엔진의 경로 후보 목록을 돌려준다.
+  - `TransitRouteOptionBuilder` — 같은 여정 사슬·같은 소요시간(분) 후보 중복 제거, 소요시간 짧은 순 정렬, 최대 5개, 모드 분류(`🚌 버스` / `🚇 지하철` / `🚌🚇 버스+지하철`), 뱃지 `⚡ 최단시간`·`🔄 최소환승`(환승 수가 다른 후보가 있을 때만), 요금·소요시간·환승 횟수·`SummaryBuilder.buildTransitChainSummary` 여정 사슬.
+- **② 폰 대중교통 경로 선택 UI** (`MainActivity.kt`, `activity_main.xml`, `NavigationManager.kt`, `HudStreamingService.kt`)
+  - 목적지 선택 후 대중교통 모드이거나 라디오를 `대중교통`으로 바꾸면 `routeCard` 안에 **대중교통 경로 선택** 목록 표시: `⚡ 최단시간 · 🚌 버스 · 32분 · 1,500원 · 환승 0회` + `도보 240m → 72번 버스(5정거장) → 도보 120m`.
+  - `⚡ 최단시간` 후보를 기본 선택해 바로 `내비 시작` 가능. 다른 후보를 탭하면 선택 표시가 옮겨가고 `routeChainText`·요약을 바로 미리 보여 준다.
+  - `내비 시작`은 선택한 후보의 `RouteResult`로 바로 안내 시작(`NavigationManager.startNavigationWithResult`) — 경로를 다시 계산하지 않고 실시간 도착 정보를 다시 조회해 반영. 목록 로딩 전에 누르거나 안경 음성으로 시작하면 `RoutingEngine.getRoute(TRANSIT)`가 가장 빠른 경로로 계산.
+  - 현재 위치가 아직 없으면 `현재 위치 확인 중...`으로 두었다가 위치가 들어오면 자동으로 목록을 불러온다. 안내 종료 후 대중교통 모드면 목록을 다시 불러온다.
+- **③ 후보별 첫 승차 정류장/역 실시간 도착 시간** (`MainActivity.kt` — `PublicTransitArrivalClient`)
+  - 각 후보 행 아래에 첫 승차 정류장/역의 실시간 도착을 비동기로 조회해 표시: `🟢 72번 버스 · 3분 후 도착 (2정거장 전)` / `🚇 2호선 · 4분 후 도착 · 성수행` (버스 TAGO `busArrival`, 지하철 서울 열린데이터광장 `subwayArrival`).
+  - 키가 없거나 조회 실패 시 `도착정보 없음 · 예정 HH:mm`으로 대체해, 어느 노선이 먼저 오는지 보고 고를 수 있다.
+  - 목록을 빠르게 띄우기 위해 후보 일괄 보강(`TransitScheduleHelper.enrich(includeRealtime=false)`) 때는 시각(로컬 계산)만 채우고, 실시간 도착 조회는 화면에서 후보별로 따로 한다.
+
+### 오류 발견·수정 (v2.9 작업 중)
+- 후보를 한꺼번에 보강할 때 `TransitScheduleHelper.enrich`가 후보마다 실시간 도착 API를 최대 2회씩 순차 호출해 목록이 늦게 뜰 수 있던 문제 → 목록 단계에서는 `includeRealtime=false`(시각만), 안내 시작 시 선택 경로만 실시간까지 보강하도록 분리.
+- 중지 버튼에서 서비스 콜백과 화면이 각각 `resetNavUi()`를 불러 대중교통 목록을 두 번 요청하던 흐름 → `onNavigationStopped` 콜백 한 곳에서만 초기화·재조회하도록 정리.
+
 ---
 
 ## 알려진 제한·주의사항 (Known Limitations & Unverified Items)
 
-- **실사용 검증 미완**: v2.4~v2.8 변경은 빌드·패키징·문자열 포함 여부까지만 확인됐고, 실제 폰·안경에서의 주행·대중교통·도보·음성 인식·TTS·하차 알림·자동 도보 전환·출발 도보 내비·시간추정 안내·과속카메라 알림음 동작은 실기기 테스트가 진행 중입니다. 모든 기기·환경에서 검증되지 않았습니다.
+- **실사용 검증 미완**: v2.4~v2.9 변경은 빌드·패키징·문자열 포함 여부까지만 확인됐고, 실제 폰·안경에서의 주행·대중교통·도보·음성 인식·TTS·하차 알림·자동 도보 전환·출발 도보 내비·시간추정 안내·과속카메라 알림음·대중교통 다중 경로 선택·후보별 실시간 도착 표시 동작은 실기기 테스트가 진행 중입니다. 모든 기기·환경에서 검증되지 않았습니다.
+- **대중교통 후보·실시간 도착 출처**: 후보 목록은 첫 성공 엔진(TMAP·ODsay·Google 중 우선순위)의 응답만 사용하며, 첫 승차 정류장 실시간 도착은 버스 TAGO(data.go.kr)·지하철 서울 열린데이터광장 키가 있을 때만 표시됩니다(없으면 `도착정보 없음 · 예정 HH:mm`). 지하철 실시간은 서울 열린데이터광장이 제공하는 역만 조회됩니다.
 - **API 키는 사용자가 직접 발급**: 어떤 키도 앱·저장소에 포함되지 않으며 폰에만 저장됩니다. 네이버 지도(Client ID/Secret), TMAP appKey, 공공데이터포털(TAGO), 서울 열린데이터광장, Google Directions 키가 없으면 무료 경로(OSRM·Nominatim·Overpass)로 대체되거나, 대중교통은 TMAP·ODsay·Google 키 중 하나가 없으면 안내 문구만 표시됩니다.
 - **무료 경로의 한계**: OSM/Nominatim/OSRM/Overpass 기반은 한국 주소·상호·실시간 대중교통 정확도가 제한됩니다.
 - **과속카메라·제한속도 출처**: 과속 단속 카메라는 TMAP Open API에 조회 API/응답 필드가 없어 OSM `highway=speed_camera`만 사용합니다(누락·위치 오차 가능). 제한속도는 TMAP appKey가 있으면 TMAP Road API `nearToRoad`의 `resultData.header.speed`를 우선하고(30분 메모리 캐시), 값이 없거나 실패하면 OSM `maxspeed`를 씁니다. TMAP 경로안내 응답의 `traffic`은 통행 속도(혼잡도)이지 제한속도가 아닙니다.

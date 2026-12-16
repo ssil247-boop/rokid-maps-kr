@@ -14,7 +14,9 @@ import android.util.Log
  * A provider the user explicitly chose in settings is tried first; if its key is missing or the
  * request fails, the auto order is used as fallback.
  *
- * 대중교통 경로는 계산 직후 [TransitScheduleHelper]로 출발·도착 시각과 실시간 도착 정보를 채운다.
+ * 대중교통은 [getTransitRoutes]로 여러 경로 후보(최대 5개, 빠른 순)를 돌려주고, 단일 경로 API인
+ * [getRoute]는 그중 가장 빠른 첫 후보를 돌려준다. 대중교통 경로는 [TransitScheduleHelper]로
+ * 출발·도착 시각과 실시간 도착 정보를 채운다.
  */
 object RoutingEngine {
 
@@ -28,18 +30,124 @@ object RoutingEngine {
         toLng: Double,
         mode: TravelMode
     ): RouteResult {
-        val keys = RouteApiSettings.load(context)
-        var result = route(keys, mode, fromLat, fromLng, toLat, toLng)
         if (mode == TravelMode.TRANSIT) {
-            result = try {
-                TransitScheduleHelper.enrich(result, keys)
-            } catch (e: Exception) {
-                Log.w(TAG, "대중교통 시각·실시간 보강 실패: ${e.message}")
-                result
-            }
+            // 단일 경로 API 호환: 다중 후보 중 가장 빠른(첫) 경로.
+            // 안내에 쓸 단일 경로이므로 실시간 도착 정보까지 보강한다.
+            return refreshTransitSchedule(context, getTransitRoutes(context, fromLat, fromLng, toLat, toLng).first().result)
         }
+        val keys = RouteApiSettings.load(context)
+        val result = route(keys, mode, fromLat, fromLng, toLat, toLng)
         val summary = SummaryBuilder.build(result.steps, mode)
         return result.copy(mode = mode.key, summaryPoints = summary)
+    }
+
+    /**
+     * 대중교통 다중 경로 후보를 돌려준다.
+     * - 사용자가 고른 엔진(대중교통 가능한 TMAP·ODsay·Google 중 키가 있는 것)을 먼저 시도하고,
+     *   실패하면 자동 우선순위 TMAP → ODsay → Google 순으로 넘어간다.
+     * - 첫 성공 엔진의 경로들을 출발·도착 시각/실시간 도착 정보로 보강하고,
+     *   [TransitRouteOptionBuilder]로 중복 제거·최단시간 순 정렬·최대 5개·뱃지(⚡ 최단시간 / 🔄 최소환승)를 붙인다.
+     */
+    fun getTransitRoutes(
+        context: Context,
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double
+    ): List<TransitRouteOption> {
+        val keys = RouteApiSettings.load(context)
+        val attempts = transitAttempts(keys, fromLat, fromLng, toLat, toLng)
+        if (attempts.isEmpty()) {
+            throw RouteApiKeyRequiredException(
+                "대중교통 경로는 API 키가 필요합니다. '경로 API 설정'에서 TMAP·ODsay·Google 중 하나의 키를 입력해 주세요. (네이버 지도는 차량 경로만 제공합니다. 키 없이 차량·도보는 무료 OSRM으로 동작합니다.)"
+            )
+        }
+        var lastError: Exception? = null
+        for (attempt in attempts) {
+            try {
+                val raw = attempt()
+                if (raw.isEmpty()) continue
+                val enriched = raw.map { r ->
+                    val e = try {
+                        // 여러 후보를 빠르게 나열하기 위해 여기서는 시각(로컬 계산)만 채우고,
+                        // 첫 승차 정류장 실시간 도착은 화면에서 후보별로 비동기 조회한다.
+                        TransitScheduleHelper.enrich(r, keys, includeRealtime = false)
+                    } catch (ex: Exception) {
+                        Log.w(TAG, "대중교통 시각 보강 실패: ${ex.message}")
+                        r
+                    }
+                    e.copy(
+                        mode = TravelMode.TRANSIT.key,
+                        summaryPoints = SummaryBuilder.build(e.steps, TravelMode.TRANSIT)
+                    )
+                }
+                val options = TransitRouteOptionBuilder.build(enriched)
+                if (options.isNotEmpty()) return options
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(TAG, "대중교통 경로 엔진 실패: ${e.message}")
+            }
+        }
+        throw lastError ?: RuntimeException("대중교통 경로를 찾지 못했습니다.")
+    }
+
+    /**
+     * 사용자가 고른 대중교통 후보를 안내 시작 직전에 다시 보강한다.
+     * 경로 목록을 불러온 뒤 시간이 지났을 수 있으므로 실시간 도착 정보를 다시 조회하고
+     * 비어 있는 출발·도착 시각을 채운다.
+     */
+    fun refreshTransitSchedule(context: Context, result: RouteResult): RouteResult {
+        val keys = RouteApiSettings.load(context)
+        val enriched = try {
+            TransitScheduleHelper.enrich(result, keys)
+        } catch (e: Exception) {
+            Log.w(TAG, "대중교통 시각·실시간 보강 실패: ${e.message}")
+            result
+        }
+        return enriched.copy(
+            mode = TravelMode.TRANSIT.key,
+            summaryPoints = SummaryBuilder.build(enriched.steps, TravelMode.TRANSIT)
+        )
+    }
+
+    /** 대중교통 시도 순서 — 명시 선택(키 있는 경우) 먼저, 이어서 자동 우선순위(중복 제외). */
+    private fun transitAttempts(
+        keys: RouteApiKeys,
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double
+    ): List<() -> List<RouteResult>> {
+        val attempts = ArrayList<() -> List<RouteResult>>()
+        val added = HashSet<RoutingProvider>()
+
+        fun addTmap() {
+            if (keys.hasTmap && added.add(RoutingProvider.TMAP)) {
+                attempts.add { TmapClient.getTransitRoutes(fromLat, fromLng, toLat, toLng, keys.tmapKey) }
+            }
+        }
+        fun addOdsay() {
+            if (keys.hasOdsay && added.add(RoutingProvider.ODSAY)) {
+                attempts.add { OdsayTransitClient.getTransitRoutes(fromLat, fromLng, toLat, toLng, keys.odsayKey) }
+            }
+        }
+        fun addGoogle() {
+            if (keys.hasGoogle && added.add(RoutingProvider.GOOGLE)) {
+                attempts.add { GoogleDirectionsClient.getTransitRoutes(fromLat, fromLng, toLat, toLng, keys.googleKey) }
+            }
+        }
+
+        when (keys.effectiveProvider) {
+            RoutingProvider.TMAP -> addTmap()
+            RoutingProvider.ODSAY -> addOdsay()
+            RoutingProvider.GOOGLE -> addGoogle()
+            else -> {}
+        }
+        // 자동 우선순위: TMAP → ODsay → Google
+        addTmap()
+        addOdsay()
+        addGoogle()
+        return attempts
     }
 
     private fun route(

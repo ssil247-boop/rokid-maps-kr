@@ -22,7 +22,30 @@ object GoogleDirectionsClient {
         toLng: Double,
         mode: TravelMode,
         apiKey: String
-    ): RouteResult {
+    ): RouteResult = getRoutes(fromLat, fromLng, toLat, toLng, mode, apiKey, alternatives = false).first()
+
+    /**
+     * Google Directions 대중교통 다중 경로 — `alternatives=true` 로 요청해 응답 `routes[]` 의
+     * 여러 대중교통 경로를 모두 파싱한다(Google 은 보통 최대 3개).
+     * 각 경로에 최상위 `fare.value`(원) 요금을 함께 싣는다.
+     */
+    fun getTransitRoutes(
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double,
+        apiKey: String
+    ): List<RouteResult> = getRoutes(fromLat, fromLng, toLat, toLng, TravelMode.TRANSIT, apiKey, alternatives = true)
+
+    private fun getRoutes(
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double,
+        mode: TravelMode,
+        apiKey: String,
+        alternatives: Boolean
+    ): List<RouteResult> {
         val key = apiKey.trim()
         if (key.isBlank()) {
             throw RouteApiKeyRequiredException("Google Directions API 키가 없습니다. '경로 API 설정'에서 입력해 주세요.")
@@ -37,7 +60,7 @@ object GoogleDirectionsClient {
             append("&destination=").append(toLat).append(",").append(toLng)
             append("&mode=").append(modeParam)
             append("&language=ko")
-            append("&alternatives=false")
+            append("&alternatives=").append(if (alternatives) "true" else "false")
             if (mode == TravelMode.TRANSIT) append("&departure_time=now")
             append("&key=").append(URLEncoder.encode(key, "UTF-8"))
         }
@@ -51,13 +74,13 @@ object GoogleDirectionsClient {
             val body = if (code in 200..299) conn.inputStream.bufferedReader().readText()
             else conn.errorStream?.bufferedReader()?.readText() ?: ""
             if (code != 200) throw RuntimeException("Google Directions HTTP $code ${body.take(120)}")
-            parse(body, mode)
+            parseRoutes(body, mode)
         } finally {
             conn.disconnect()
         }
     }
 
-    private fun parse(body: String, mode: TravelMode): RouteResult {
+    private fun parseRoutes(body: String, mode: TravelMode): List<RouteResult> {
         val json = JSONObject(body)
         val status = json.optString("status", "")
         if (status != "OK") {
@@ -69,7 +92,21 @@ object GoogleDirectionsClient {
         }
         val routes = json.getJSONArray("routes")
         if (routes.length() == 0) throw RuntimeException("경로를 찾지 못했습니다.")
-        val route = routes.getJSONObject(0)
+        val out = ArrayList<RouteResult>()
+        for (i in 0 until routes.length()) {
+            val route = routes.optJSONObject(i) ?: continue
+            try {
+                out.add(parseRoute(route, mode))
+            } catch (e: Exception) {
+                android.util.Log.w("GoogleDirections", "경로 $i 파싱 실패: ${e.message}")
+            }
+        }
+        if (out.isEmpty()) throw RuntimeException("경로를 찾지 못했습니다.")
+        return out
+    }
+
+    private fun parseRoute(route: JSONObject, mode: TravelMode): RouteResult {
+        val fareWon = route.optJSONObject("fare")?.optDouble("value", 0.0)?.toInt() ?: 0
 
         var totalDistance = 0.0
         var totalDuration = 0.0
@@ -216,9 +253,9 @@ object GoogleDirectionsClient {
             val stride = (waypoints.size + 499) / 500
             val decimated = waypoints.filterIndexed { idx, _ -> idx % stride == 0 }.toMutableList()
             if (decimated.last() != waypoints.last()) decimated.add(waypoints.last())
-            return RouteResult(decimated, steps, totalDistance, totalDuration, mode.key)
+            return RouteResult(decimated, steps, totalDistance, totalDuration, mode.key, fareWon = fareWon)
         }
-        return RouteResult(waypoints, steps, totalDistance, totalDuration, mode.key)
+        return RouteResult(waypoints, steps, totalDistance, totalDuration, mode.key, fareWon = fareWon)
     }
 
     private fun toLatFallback(route: JSONObject): Double {

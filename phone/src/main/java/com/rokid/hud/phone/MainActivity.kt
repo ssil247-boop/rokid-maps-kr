@@ -80,6 +80,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var routeDestText: TextView
     private lateinit var routeInfoText: TextView
     private lateinit var routeChainText: TextView
+    private lateinit var transitOptionsContainer: LinearLayout
+    private lateinit var transitOptionsTitle: TextView
+    private lateinit var transitOptionsList: LinearLayout
     private lateinit var btnNavigate: Button
     private lateinit var btnSavePlace: Button
     private lateinit var travelModeGroup: RadioGroup
@@ -159,6 +162,17 @@ class MainActivity : AppCompatActivity() {
     private var currentRouteResult: RouteResult? = null
     /** 대중교통 여정 한 줄 요약 (예: "도보 240m → 72번 버스(5정거장) → …") */
     private var transitChain: String = ""
+    /** 대중교통 경로 선택 후보 목록 (최단시간 순, 최대 5개) */
+    private var transitOptions: List<TransitRouteOption> = emptyList()
+    private var selectedTransitIndex: Int = 0
+    /** 늦게 도착한 경로/도착정보 조회 결과를 버리기 위한 요청 번호 */
+    private var transitOptionsRequestId: Int = 0
+    private var transitOptionsForDest: SearchResult? = null
+    /** 후보별 첫 승차 정류장/역 실시간 도착 문구 (조회 전에는 빈 문자열) */
+    private var transitArrivalTexts: MutableList<String> = mutableListOf()
+    private val transitArrivalViews = HashMap<Int, TextView>()
+    /** 현재 위치가 아직 없어 대중교통 경로 선택을 못 불러온 상태 — 위치가 들어오면 자동으로 다시 불러온다. */
+    private var transitOptionsWaitingForLocation = false
     private var travelMode: TravelMode = TravelMode.DRIVING
     private val overspeedClearHandler = Handler(Looper.getMainLooper())
     private val clearOverspeedRunnable = Runnable { navOverspeedText.visibility = View.GONE }
@@ -234,6 +248,12 @@ class MainActivity : AppCompatActivity() {
         locationStatusDot.setBackgroundResource(
             if (good) R.drawable.bg_status_dot_connected else R.drawable.bg_status_dot_disconnected
         )
+        // 위치를 기다리던 대중교통 경로 선택: 위치가 들어오면 자동으로 다시 불러온다.
+        if (transitOptionsWaitingForLocation && svc.hasLocationFix && selectedDest != null &&
+            travelMode == TravelMode.TRANSIT && navStatus.visibility != View.VISIBLE) {
+            transitOptionsWaitingForLocation = false
+            loadTransitOptions()
+        }
     }
 
     /**
@@ -260,6 +280,196 @@ class MainActivity : AppCompatActivity() {
         transitChain = ""
         routeChainText.visibility = View.GONE
         navChainText.visibility = View.GONE
+    }
+
+    // ── 대중교통 경로 선택 (다중 경로 후보 + 첫 승차 정류장 실시간 도착) ──────
+
+    /** 경로 선택 목록과 진행 중인 비동기 조회를 모두 초기화한다. */
+    private fun resetTransitOptionsUi() {
+        transitOptionsRequestId++
+        transitOptions = emptyList()
+        selectedTransitIndex = 0
+        transitOptionsForDest = null
+        transitOptionsWaitingForLocation = false
+        transitArrivalTexts = mutableListOf()
+        transitArrivalViews.clear()
+        if (::transitOptionsContainer.isInitialized) {
+            transitOptionsList.removeAllViews()
+            transitOptionsContainer.visibility = View.GONE
+        }
+    }
+
+    /**
+     * 현재 위치 → 선택한 목적지의 대중교통 경로 후보(최대 5개, 최단시간 순)를 백그라운드로 불러와
+     * routeCard 안의 "대중교통 경로 선택" 목록으로 보여 준다.
+     * 목록이 뜨면 `⚡ 최단시간` 후보를 기본 선택하고, 후보별 첫 승차 정류장/역 실시간 도착 시간을 비동기로 채운다.
+     */
+    private fun loadTransitOptions() {
+        val dest = selectedDest ?: return
+        if (navStatus.visibility == View.VISIBLE) return
+        val loc = service?.getLastLocation()
+        val lat = loc?.first ?: 0.0
+        val lng = loc?.second ?: 0.0
+        transitOptionsRequestId++
+        val reqId = transitOptionsRequestId
+        transitOptions = emptyList()
+        selectedTransitIndex = 0
+        transitOptionsForDest = dest
+        transitArrivalTexts = mutableListOf()
+        transitArrivalViews.clear()
+        transitOptionsList.removeAllViews()
+        transitOptionsContainer.visibility = View.VISIBLE
+        transitOptionsTitle.text = "대중교통 경로 선택 — 경로 찾는 중..."
+        routeInfoText.text = "대중교통 경로를 찾는 중..."
+        clearTransitChain()
+        if (lat == 0.0 && lng == 0.0) {
+            // 아직 위치가 없으면 안내 시작 시 서비스가 현재 위치로 최단 경로를 계산한다.
+            transitOptionsWaitingForLocation = true
+            transitOptionsContainer.visibility = View.GONE
+            routeInfoText.text = "대중교통 · 현재 위치 확인 중... 내비 시작을 누르면 최단 경로로 안내합니다"
+            return
+        }
+        transitOptionsWaitingForLocation = false
+        Thread {
+            try {
+                val options = RoutingEngine.getTransitRoutes(applicationContext, lat, lng, dest.lat, dest.lng)
+                runOnUiThread {
+                    if (reqId != transitOptionsRequestId) return@runOnUiThread
+                    if (selectedDest != dest || travelMode != TravelMode.TRANSIT || navStatus.visibility == View.VISIBLE) return@runOnUiThread
+                    transitOptions = options
+                    selectedTransitIndex = 0 // ⚡ 최단시간 후보를 기본 선택
+                    transitArrivalTexts = MutableList(options.size) { "" }
+                    renderTransitOptions()
+                    applySelectedTransitOption()
+                    fetchTransitArrivals(reqId, options)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (reqId != transitOptionsRequestId) return@runOnUiThread
+                    transitOptionsContainer.visibility = View.GONE
+                    routeInfoText.text = e.message ?: "대중교통 경로를 찾지 못했습니다"
+                }
+            }
+        }.start()
+    }
+
+    private fun renderTransitOptions() {
+        transitOptionsList.removeAllViews()
+        transitArrivalViews.clear()
+        if (transitOptions.isEmpty()) {
+            transitOptionsContainer.visibility = View.GONE
+            return
+        }
+        transitOptionsContainer.visibility = View.VISIBLE
+        transitOptionsTitle.text = "대중교통 경로 선택 (${transitOptions.size}개 · 탭해서 선택)"
+        val density = resources.displayMetrics.density
+        transitOptions.forEachIndexed { idx, opt ->
+            val selected = idx == selectedTransitIndex
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding((10 * density).toInt(), (8 * density).toInt(), (10 * density).toInt(), (8 * density).toInt())
+                setBackgroundResource(if (selected) R.drawable.bg_card_accent else R.drawable.bg_card)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (6 * density).toInt() }
+                isClickable = true
+                isFocusable = true
+            }
+            val title = TextView(this).apply {
+                text = (if (selected) "\u2713 " else "") + opt.titleLine()
+                setTextColor(if (selected) 0xFF00E676.toInt() else 0xFFFFFFFF.toInt())
+                textSize = 14f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
+            val chain = TextView(this).apply {
+                text = opt.chainLine()
+                setTextColor(0xFFBDBDBD.toInt())
+                textSize = 12f
+                setPadding(0, (2 * density).toInt(), 0, 0)
+            }
+            // 첫 승차 정류장/역 실시간 도착 시간 — 조회 결과가 오는 대로 갱신된다.
+            val arrivalText = transitArrivalTexts.getOrNull(idx).orEmpty()
+            val arrival = TextView(this).apply {
+                text = arrivalText.ifBlank { "\u23F1 승차 정류장 도착 정보 조회 중..." }
+                setTextColor(0xFF81C784.toInt())
+                textSize = 12.5f
+                setPadding(0, (3 * density).toInt(), 0, 0)
+            }
+            transitArrivalViews[idx] = arrival
+            row.addView(title)
+            row.addView(chain)
+            row.addView(arrival)
+            row.setOnClickListener { onTransitOptionTapped(idx) }
+            transitOptionsList.addView(row)
+        }
+    }
+
+    /** 후보를 탭하면 그 경로를 선택 상태로 바꾸고 경로 카드(요약·여정 사슬)에 바로 미리 보여 준다. */
+    private fun onTransitOptionTapped(index: Int) {
+        if (index !in transitOptions.indices) return
+        selectedTransitIndex = index
+        renderTransitOptions()
+        applySelectedTransitOption()
+    }
+
+    /** 현재 선택된 후보의 요약·여정 사슬을 경로 카드에 보여 준다. */
+    private fun applySelectedTransitOption() {
+        val opt = transitOptions.getOrNull(selectedTransitIndex) ?: return
+        routeInfoText.text = "선택한 경로: ${opt.titleLine()}"
+        updateTransitChain(opt.result)
+    }
+
+    /**
+     * 후보마다 첫 승차 정류장/역의 실시간 도착 시간을 비동기로 조회한다.
+     * 응답이 오는 대로 해당 줄을 갱신해, 사용자가 더 빨리 오는 노선을 골라 탈 수 있게 한다.
+     */
+    private fun fetchTransitArrivals(reqId: Int, options: List<TransitRouteOption>) {
+        val keys = RouteApiSettings.load(applicationContext)
+        options.forEachIndexed { idx, opt ->
+            Thread {
+                val text = firstBoardingArrivalLine(opt, keys)
+                runOnUiThread {
+                    if (reqId != transitOptionsRequestId) return@runOnUiThread
+                    if (idx !in transitOptions.indices) return@runOnUiThread
+                    if (transitArrivalTexts.size > idx) transitArrivalTexts[idx] = text
+                    transitArrivalViews[idx]?.text = text
+                }
+            }.start()
+        }
+    }
+
+    /**
+     * 첫 승차 정류장/역 실시간 도착 한 줄.
+     * 예: "🟢 72번 버스 · 3분 후 도착 (2정거장 전)", "🚇 1호선 · 4분 후 도착 · 성수행",
+     * 도착정보가 없으면 "🚇 1호선 · 도착정보 없음 · 예정 14:05".
+     */
+    private fun firstBoardingArrivalLine(opt: TransitRouteOption, keys: RouteApiKeys): String {
+        val ride = opt.firstRide ?: return "\uD83D\uDEB6 대중교통 승차 구간이 없는 경로입니다"
+        val type = ride.transitType.uppercase()
+        val isBus = type == "BUS" || type == "EXPRESSBUS"
+        val isSubway = type == "SUBWAY" || type == "RAIL" || type == "TRAIN"
+        val live = try {
+            when {
+                isBus && keys.hasDataGoKr ->
+                    PublicTransitArrivalClient.busArrival(ride.locationLat, ride.locationLng, ride.transitLine, keys.dataGoKrKey)
+                isSubway && keys.hasSeoulSubway ->
+                    PublicTransitArrivalClient.subwayArrival(ride.boardStop, ride.transitLine, keys.seoulSubwayKey)
+                else -> null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "첫 승차 정류장 도착 조회 실패: ${e.message}")
+            null
+        }
+        val icon = if (isBus) "\uD83D\uDFE2" else "\uD83D\uDE87"
+        val label = SummaryBuilder.rideLabel(ride)
+        return if (!live.isNullOrBlank()) {
+            val tidy = live.replace("실시간 ", "").replace("약 ", "").trim()
+            "$icon $label · $tidy"
+        } else {
+            val planned = ride.departTime.takeIf { it.isNotBlank() }?.let { " · 예정 $it" } ?: ""
+            "$icon $label · 도착정보 없음$planned"
+        }
     }
 
     /**
@@ -358,6 +568,7 @@ class MainActivity : AppCompatActivity() {
                 updateTransitChain(result)
                 speakRouteSummary(result)
                 navTransitText.visibility = View.GONE
+                transitOptionsContainer.visibility = View.GONE
                 startWalkDistanceTicker()
             }
         }
@@ -444,7 +655,11 @@ class MainActivity : AppCompatActivity() {
         }
         /** 음성 "경로 취소" 등으로 서비스 쪽 내비게이션이 중단됨 — 폰 화면도 초기화한다. */
         override fun onNavigationStopped() {
-            runOnUiThread { resetNavUi() }
+            runOnUiThread {
+                resetNavUi()
+                // 안내를 끝낸 뒤 대중교통 모드면 경로 선택 목록을 다시 보여 준다.
+                if (selectedDest != null && travelMode == TravelMode.TRANSIT) loadTransitOptions()
+            }
         }
         override fun onOverspeed(speedKmh: Int, limitKmh: Int) {
             runOnUiThread { onOverspeedWarning(speedKmh, limitKmh) }
@@ -499,6 +714,9 @@ class MainActivity : AppCompatActivity() {
         routeDestText = findViewById(R.id.routeDestText)
         routeInfoText = findViewById(R.id.routeInfoText)
         routeChainText = findViewById(R.id.routeChainText)
+        transitOptionsContainer = findViewById(R.id.transitOptionsContainer)
+        transitOptionsTitle = findViewById(R.id.transitOptionsTitle)
+        transitOptionsList = findViewById(R.id.transitOptionsList)
         btnNavigate = findViewById(R.id.btnNavigate)
         btnSavePlace = findViewById(R.id.btnSavePlace)
 
@@ -679,7 +897,13 @@ class MainActivity : AppCompatActivity() {
             }
             getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit().putString(PREF_TRAVEL_MODE, travelMode.key).apply()
             if (selectedDest != null && navStatus.visibility != View.VISIBLE) {
-                routeInfoText.text = "이동 수단: ${travelMode.labelKo} — 내비 시작을 눌러 경로를 계산하세요"
+                if (travelMode == TravelMode.TRANSIT) {
+                    loadTransitOptions()
+                } else {
+                    resetTransitOptionsUi()
+                    clearTransitChain()
+                    routeInfoText.text = "이동 수단: ${travelMode.labelKo} — 내비 시작을 눌러 경로를 계산하세요"
+                }
             }
             sendCurrentSettings()
         }
@@ -1073,11 +1297,15 @@ class MainActivity : AppCompatActivity() {
         routeDestText.text = dest.displayName
         routeInfoText.text = "이동 수단을 고르고 '내비 시작'을 누르세요"
         clearTransitChain()
+        resetTransitOptionsUi()
         routeCard.visibility = View.VISIBLE
         navStatus.visibility = View.GONE
         btnNavigate.isEnabled = true
         btnSavePlace.text = "저장"
         btnSavePlace.isEnabled = true
+        if (travelMode == TravelMode.TRANSIT) {
+            loadTransitOptions()
+        }
     }
 
     private fun setResultsList(items: List<String>, isSaved: Boolean) {
@@ -1115,7 +1343,19 @@ class MainActivity : AppCompatActivity() {
         btnNavigate.isEnabled = false
         navSummaryPanel.visibility = View.GONE
         navOverspeedText.visibility = View.GONE
-        service!!.startNavigation(dest.lat, dest.lng, travelMode)
+        // 대중교통 경로 선택 목록에서 고른 후보가 있으면 그 경로로 바로 안내를 시작한다.
+        // 목록을 아직 못 불러왔거나(로딩 중) 다른 수단이면 서비스가 최단(가장 빠른) 경로로 계산한다.
+        val chosen = if (travelMode == TravelMode.TRANSIT && transitOptionsForDest == dest) {
+            transitOptions.getOrNull(selectedTransitIndex)
+        } else null
+        transitOptionsRequestId++ // 늦게 도착하는 목록/도착정보 콜백 무시
+        transitOptionsContainer.visibility = View.GONE
+        if (chosen != null) {
+            routeInfoText.text = "선택한 대중교통 경로로 안내를 시작합니다..."
+            service!!.startNavigationWithRoute(dest.lat, dest.lng, travelMode, chosen.result)
+        } else {
+            service!!.startNavigation(dest.lat, dest.lng, travelMode)
+        }
     }
 
     private fun showNavStatus() {
@@ -1130,8 +1370,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun stopNavigation() {
-        service?.stopNavigation()
-        resetNavUi()
+        if (service != null) {
+            // 서비스가 onNavigationStopped 콜백으로 resetNavUi()와 대중교통 목록 새로 불러오기를 처리한다.
+            service?.stopNavigation()
+        } else {
+            resetNavUi()
+        }
     }
 
     /** 내비게이션 안내 화면·상태를 초기화한다(중지 버튼·음성 취소 공용). */

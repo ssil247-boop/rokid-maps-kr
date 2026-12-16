@@ -83,15 +83,35 @@ object TmapClient {
                 parseGeoJson(resp, mode)
             }
             TravelMode.TRANSIT -> {
-                val body = JSONObject().apply {
-                    put("startX", fromLng.toString()); put("startY", fromLat.toString())
-                    put("endX", toLng.toString()); put("endY", toLat.toString())
-                    put("count", 1); put("lang", 0); put("format", "json")
-                }.toString()
-                val resp = postJson("https://apis.openapi.sk.com/transit/routes", key, body)
-                parseTransit(resp, toLat, toLng)
+                // 단일 경로 API 호환: 다중 후보 중 가장 빠른(첫) 경로를 돌려준다.
+                getTransitRoutes(fromLat, fromLng, toLat, toLng, key).first()
             }
         }
+    }
+
+    /**
+     * TMAP 대중교통 다중 경로 — 응답 `metaData.plan.itineraries` 의 여러 경로를 모두 파싱한다.
+     * `count` 최대 10까지 요청하고, 화면에서는 [TransitRouteOptionBuilder]가 중복 제거·최대 5개로 추린다.
+     * 각 경로에 `fare.regular.totalFare`(원) 요금을 함께 싣는다.
+     */
+    fun getTransitRoutes(
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double,
+        appKey: String
+    ): List<RouteResult> {
+        val key = appKey.trim()
+        if (key.isBlank()) {
+            throw RouteApiKeyRequiredException("TMAP appKey가 없습니다. '경로 API 설정'에서 입력해 주세요.")
+        }
+        val body = JSONObject().apply {
+            put("startX", fromLng.toString()); put("startY", fromLat.toString())
+            put("endX", toLng.toString()); put("endY", toLat.toString())
+            put("count", 10); put("lang", 0); put("format", "json")
+        }.toString()
+        val resp = postJson("https://apis.openapi.sk.com/transit/routes", key, body)
+        return parseTransitRoutes(resp, toLat, toLng)
     }
 
     // ── POI (장소·상호명) 검색 ───────────────────────────────────────────
@@ -422,7 +442,7 @@ object TmapClient {
 
     // ── Transit ───────────────────────────────────────────────────────────
 
-    private fun parseTransit(body: String, destLat: Double, destLng: Double): RouteResult {
+    private fun parseTransitRoutes(body: String, destLat: Double, destLng: Double): List<RouteResult> {
         val json = JSONObject(body)
         val itineraries = json.optJSONObject("metaData")
             ?.optJSONObject("plan")
@@ -430,8 +450,25 @@ object TmapClient {
         if (itineraries == null || itineraries.length() == 0) {
             throw RuntimeException("대중교통 경로를 찾지 못했습니다.")
         }
-        val it = itineraries.getJSONObject(0)
+        val out = ArrayList<RouteResult>()
+        for (i in 0 until minOf(itineraries.length(), 10)) {
+            val it = itineraries.optJSONObject(i) ?: continue
+            try {
+                out.add(parseTransitItinerary(it, destLat, destLng))
+            } catch (e: Exception) {
+                android.util.Log.w("TmapClient", "대중교통 경로 $i 파싱 실패: ${e.message}")
+            }
+        }
+        if (out.isEmpty()) throw RuntimeException("대중교통 경로를 찾지 못했습니다.")
+        return out
+    }
+
+    private fun parseTransitItinerary(it: JSONObject, destLat: Double, destLng: Double): RouteResult {
         val totalTime = it.optDouble("totalTime", 0.0)
+        // TMAP 대중교통 요금: fare.regular.totalFare (원). 응답이 없으면 0.
+        val fareWon = it.optJSONObject("fare")?.optJSONObject("regular")?.let { reg ->
+            if (reg.has("totalFare")) reg.optInt("totalFare", 0) else reg.optInt("totalAmount", 0)
+        } ?: 0
         val totalDistance = it.optDouble("totalDistance", 0.0)
         val legs = it.optJSONArray("legs") ?: JSONArray()
 
@@ -553,7 +590,7 @@ object TmapClient {
         }
 
         steps.add(NavigationStep("목적지 도착", "arrive", 0.0, 0.0, lastLat, lastLng))
-        return RouteResult(decimate(waypoints), steps, totalDistance, totalTime, TravelMode.TRANSIT.key)
+        return RouteResult(decimate(waypoints), steps, totalDistance, totalTime, TravelMode.TRANSIT.key, fareWon = fareWon)
     }
 
     private fun normalizeTransitMode(mode: String): String = when (mode.uppercase()) {
