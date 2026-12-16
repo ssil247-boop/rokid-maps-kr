@@ -36,6 +36,16 @@ class HudView @JvmOverloads constructor(
         private const val OVERSPEED_BADGE_BOTTOM = OVERSPEED_BADGE_TOP + OVERSPEED_BADGE_HEIGHT
         /** 전방 과속 단속 카메라 알림 거리 범위(m) — 폰과 동일. */
         private const val CAMERA_ALERT_RANGE_M = 500
+        /** 교차로 차선 박스 높이 — 글자 한 줄만 담는 작은 상자(v2.13). */
+        private const val LANE_BOX_HEIGHT = 20f
+        private const val LANE_BOX_STROKE = 1.5f
+        private const val LANE_BOX_RADIUS = 5f
+        /** 상자 안 글자 좌우 여백. */
+        private const val LANE_BOX_PAD_X = 6f
+        /** 미니 하단 띠에서 상자를 올리는 위치(띠 높이 52 안). */
+        private const val LANE_BOX_COMPACT_TOP = 26f
+        /** 차선 박스를 띄우는 거리 범위(m) — 회전 지점이 이보다 멀면 아직 이르므로 표시하지 않는다. */
+        private const val LANE_BOX_RANGE_M = 300.0
     }
 
     // Monochrome green palette — these glasses only display green
@@ -491,16 +501,22 @@ class HudView @JvmOverloads constructor(
                 val distPaintL = Paint(textPaint).apply { textSize = 20f }
                 canvas.drawText(dist, textLeft + 36f, centerY - 8f, distPaintL)
 
+                // v2.13: 교차로일 때만 차선 박스 하나 — 거리 줄 오른쪽 끝에 붙여 겹치지 않게 한다.
+                val laneLabel = laneBoxLabel()
+                if (laneLabel.isNotBlank()) {
+                    drawLaneBox(canvas, textLeft + textW - laneBoxWidth(laneLabel), centerY - 20f, textW, laneLabel)
+                }
+
                 // Instruction text (truncated to fit)
                 val instrPaint = Paint(smallTextPaint).apply { textSize = 14f; color = hudGreen }
                 val instrTrunc = truncateText(state.instruction, instrPaint, textW)
                 canvas.drawText(instrTrunc, textLeft, centerY + 16f, instrPaint)
 
+                // v2.13: 교차로 차선은 아래 작은 상자로 따로 띄운다(줄 안에 섞지 않는다).
                 val extra = listOfNotNull(
                     state.landmark.takeIf { it.isNotBlank() }?.let { "$it 앞" },
                     state.transitStopInfo.takeIf { it.isNotBlank() },
-                    if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) "카메라 ${state.cameraDistM}m" else null,
-                    laneText(state.lanes, state.maneuver).takeIf { it.isNotBlank() }
+                    if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) "카메라 ${state.cameraDistM}m" else null
                 ).joinToString(" · ")
                 if (extra.isNotBlank()) {
                     val extraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -850,8 +866,7 @@ class HudView @JvmOverloads constructor(
         val instrPaint = Paint(textPaint).apply { textSize = 20f }
         val distPaint = Paint(textPaint).apply { textSize = 18f; textAlign = Paint.Align.RIGHT }
         val textLeft = left + arrowSize + 6f
-        val laneSummary = laneText(state.lanes, state.maneuver)
-        val statusText = transitStatusLine(includeStopInfo = compact, extra = if (compact) laneSummary else "")
+        val statusText = transitStatusLine(includeStopInfo = compact)
         val stopLine = if (compact) "" else state.transitStopInfo
         val landmarkLine = state.landmark.takeIf { it.isNotBlank() }?.let { "$it 앞" } ?: ""
         val hasStatus = statusText.isNotBlank()
@@ -862,11 +877,20 @@ class HudView @JvmOverloads constructor(
         canvas.drawText(dist, left + maxWidth, top + 18f, distPaint)
 
         var y = top + 36f
+        var compactLaneRight = left
+        // v2.13: 미니 하단 띠는 두 줄뿐이라 차선 박스를 둘째 줄 왼쪽에 두고 상태 글자는 그 오른쪽에 쓴다.
+        if (compact) {
+            val laneLabel = laneBoxLabel()
+            if (laneLabel.isNotBlank()) {
+                compactLaneRight = drawLaneBox(canvas, left, top + LANE_BOX_COMPACT_TOP, maxWidth, laneLabel) + 6f
+            }
+        }
         if (hasStatus) {
             val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = hudBrightGreen; typeface = Typeface.MONOSPACE; textSize = 13f
             }
-            canvas.drawText(truncateText(statusText, statusPaint, maxWidth), left, y, statusPaint)
+            val statusMaxW = left + maxWidth - compactLaneRight
+            canvas.drawText(truncateText(statusText, statusPaint, statusMaxW), compactLaneRight, y, statusPaint)
             y += 16f
         }
         if (hasStop) {
@@ -895,14 +919,12 @@ class HudView @JvmOverloads constructor(
             canvas.drawText(truncateText(landmarkLine, lmPaint, maxWidth - 12f), left + 12f, y, lmPaint)
             y += 16f
         }
-        if (!compact && state.lanes.isNotEmpty()) {
-            y = drawLaneBar(canvas, left, y, maxWidth, state.lanes) + 4f
-            if (laneSummary.isNotBlank()) {
-                val lanePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 12f
-                }
-                canvas.drawText(truncateText(laneSummary, lanePaint, maxWidth), left, y + 10f, lanePaint)
-                y += 14f
+        // v2.13: 직진·일반 도로의 차선 막대는 없애고, 교차로·분기에서만 작은 차선 박스 하나를 띄운다.
+        if (!compact) {
+            val laneLabel = laneBoxLabel()
+            if (laneLabel.isNotBlank()) {
+                drawLaneBox(canvas, left, y, maxWidth, laneLabel)
+                y += LANE_BOX_HEIGHT + 4f
             }
         }
         if (y == top + 36f) {
@@ -912,43 +934,105 @@ class HudView @JvmOverloads constructor(
         return y - top + 4f
     }
 
-    /** 차선 칸: 진입 가능한 차선은 밝은 녹색, 아닌 차선은 흐린 녹색. 반환값은 다음 y. */
-    private fun drawLaneBar(canvas: Canvas, left: Float, top: Float, maxWidth: Float, lanes: List<LaneInfo>): Float {
-        val n = lanes.size
-        if (n == 0) return top
-        val gap = 3f
-        val cellW = ((maxWidth - gap * (n - 1)) / n).coerceAtMost(46f)
-        val barH = 26f
-        for (i in 0 until n) {
-            val lane = lanes[i]
-            val laneColor = if (lane.valid) hudBrightGreen else hudDarkGreen
-            val box = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = laneColor; style = Paint.Style.STROKE; strokeWidth = 1.5f
-            }
-            val x = left + i * (cellW + gap)
-            canvas.drawRect(x, top, x + cellW, top + barH, box)
-            val dirs = lane.directions.take(2)
-            if (dirs.isEmpty()) continue
-            val each = cellW / dirs.size
-            dirs.forEachIndexed { di, d ->
-                drawManeuverArrow(canvas, x + each * di + each / 2f, top + barH / 2f, 16f, d, laneColor)
-            }
-        }
-        return top + barH
+    // ── 교차로 차선 박스 (v2.13) ─────────────────────────────────────────
+    //
+    // 사용자 요청(2026-12-17): "도로를 차선 디테일하게 나누지말고 안내만작은박스로 몇차선인지
+    // 교차로에서만 만들어줘" — 차선을 1칸씩 늘어놓던 막대(drawLaneBar)는 없애고, 회전·분기
+    // 안내가 300m 안으로 들어왔을 때만 진입 가능한 차선을 작은 테두리 상자 하나로 알려 준다.
+
+    /** 주요 교차로로 보는 방향 토막 — 어느 제공자(OSRM·TMAP·네이버·구글) 키든 같은 규칙으로 읽는다. */
+    private val intersectionTurnTokens = setOf(
+        "left", "right", "uturn", "roundabout", "rotary", "fork", "ramp"
+    )
+
+    /** 주요 교차로가 아닌 신호 — 직진, 출발·도착, 완만한 꺾임(slight), 차선 유지(keep), 합류(merge). */
+    private val minorManeuverTokens = setOf(
+        "straight", "depart", "arrive", "start", "continue", "slight", "keep", "merge"
+    )
+
+    /**
+     * 주요 교차로·회전·분기 판단: 좌/우회전, 급회전(sharp), 유턴, 분기점(fork)·램프, 회전교차로만 true.
+     * "turn-left", "sharp_right", "uturn-left", "roundabout-left" 처럼 제공자마다 다른 표기를 모두 받아 준다.
+     * 직진(straight), 출발(depart), 도착(arrive), 완만한 꺾임(slight left/right), 빈 값은 false —
+     * 화면을 단순하게 두려고 자잘한 안내에는 차선 박스를 띄우지 않는다.
+     */
+    private fun isIntersectionTurn(maneuver: String): Boolean {
+        val tokens = maneuver.trim().lowercase()
+            .replace('_', '-').replace(' ', '-')
+            .split('-')
+            .filter { it.isNotBlank() }
+        if (tokens.isEmpty()) return false
+        if (tokens.any { it in minorManeuverTokens }) return false
+        return tokens.any { it in intersectionTurnTokens }
     }
 
-    /** 예: "1·2차로 좌회전 가능" (진입 가능한 차선이 일부일 때만) */
-    private fun laneText(lanes: List<LaneInfo>, maneuver: String): String {
+    /**
+     * 차선 박스 문구 — 진입 가능(valid)한 차선 번호만 짧게. 예: "1차선", "1·2차선", "3·4차선".
+     * 모든 차선이 진입 가능하면 방향 쪽 한 차선만 알려 주고, 진입 차선이 0건이면 빈 문자열(상자를 그리지 않는다).
+     */
+    private fun intersectionLaneLabel(lanes: List<LaneInfo>, maneuver: String): String {
         if (lanes.isEmpty()) return ""
         val valid = lanes.mapIndexedNotNull { i, lane -> if (lane.valid) i + 1 else null }
-        if (valid.isEmpty() || valid.size == lanes.size) return ""
-        val label = when {
-            maneuver.contains("uturn", true) -> "U턴"
-            maneuver.contains("left", true) -> "좌회전"
-            maneuver.contains("right", true) -> "우회전"
-            else -> "진행"
+        if (valid.isEmpty()) return ""
+        if (valid.size < lanes.size) return "${valid.joinToString("·")}차선"
+        val m = maneuver.lowercase()
+        return when {
+            m.contains("right") -> "${lanes.size}차선"
+            m.contains("left") || m.contains("uturn") || m.contains("u-turn") ||
+                m.contains("roundabout") || m.contains("fork") -> "1차선"
+            // 합류(merge) 등은 모든 차선이 진입 가능해 알려 줄 차선이 따로 없다.
+            else -> if (lanes.size == 1) "1차선" else ""
         }
-        return "${valid.joinToString("·")}차로 $label 가능"
+    }
+
+    /** 지금 띄울 차선 박스 문구 — 교차로·분기이고 회전 지점이 300m 안(거리 미확정 포함)일 때만. */
+    private fun laneBoxLabel(): String {
+        if (!isIntersectionTurn(state.maneuver)) return ""
+        val dist = effectiveStepDistance()
+        if (dist >= 0 && dist > LANE_BOX_RANGE_M) return ""
+        return intersectionLaneLabel(state.lanes, state.maneuver)
+    }
+
+    /** 차선 문구를 담을 상자 폭(글자 폭 + 좌우 여백). */
+    private fun laneBoxWidth(label: String): Float {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 12f
+        }
+        return laneBoxWidth(label, paint)
+    }
+
+    private fun laneBoxWidth(label: String, paint: Paint): Float = paint.measureText(label) + LANE_BOX_PAD_X * 2
+
+    /**
+     * 작은 테두리 상자 하나에 차선 문구를 그린다(안경 단색 녹색).
+     * 반환값은 상자의 오른쪽 x — 옆에 다른 글자를 이어 쓸 때 쓴다.
+     */
+    private fun drawLaneBox(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        maxWidth: Float,
+        label: String
+    ): Float {
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 12f
+        }
+        val box = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = LANE_BOX_STROKE
+        }
+        val boxW = minOf(laneBoxWidth(label, text), maxWidth)
+        val boxRight = left + boxW
+        canvas.drawRoundRect(
+            left + LANE_BOX_STROKE, top + LANE_BOX_STROKE,
+            boxRight - LANE_BOX_STROKE, top + LANE_BOX_HEIGHT - LANE_BOX_STROKE,
+            LANE_BOX_RADIUS, LANE_BOX_RADIUS, box
+        )
+        // 글자를 상자 세로 가운데에 맞춘다(모노스페이스 12f 기준 대략 상자의 0.36 지점이 기준선).
+        val baseline = top + LANE_BOX_HEIGHT / 2f + 12f * 0.36f
+        canvas.drawText(label, left + LANE_BOX_PAD_X, baseline, text)
+        return boxRight
     }
 
     private fun isWalking(): Boolean = state.travelMode.equals("walking", true)
