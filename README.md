@@ -1,3 +1,11 @@
+> [!WARNING]
+> ### ⚠️ 다운로드 주의 — 개인 개발·테스트용 저장소입니다
+>
+> **이 저장소와 APK 빌드는 개인 실험·개발 중인 테스트 빌드이며, 모든 기기·환경에서 검증되지 않았습니다. 일반 사용자는 다운로드 및 설치하지 마세요.**
+>
+> **⚠️ DO NOT DOWNLOAD / INSTALL** — This repository and its APK builds are **personal experimental, in-development test builds**, unverified across all devices and environments. **General users should NOT download or install the APKs.** Use at your own risk.
+
+---
 
 > ## 한국어 개조판 (Rokid HUD Maps KR)
 >
@@ -106,8 +114,8 @@
 > - **지하철**: <https://data.seoul.go.kr> → `서울교통공사_지하철 실시간 도착정보` 인증키 신청 → `서울 열린데이터광장 키`에 입력
 > - 두 키 모두 **본인이 발급받은 키만** 사용하며, 앱·저장소에 어떤 키도 하드코딩되어 있지 않습니다.
 >
-> ### 설치
-> - 최신 빌드(v2.6, versionCode 8): Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) 에서 폰용·안경용 APK를 내려받습니다. (자동 빌드 워크플로 원문은 `docs/github-workflow-build.yml` — 저장소 권한상 `.github/workflows/`에 직접 두지 못했습니다.)
+> ### 설치 (테스트 기기 전용)
+> - 최신 빌드(v2.6, versionCode 8): Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) 에 올라 있는 폰용·안경용 APK는 **개발자 본인의 테스트 기기 전용**입니다. **일반 사용자는 다운로드·설치하지 마세요.** (자동 빌드 워크플로 원문은 `docs/github-workflow-build.yml` — 저장소 권한상 `.github/workflows/`에 직접 두지 못했습니다.)
 > - 폰: `rokid-hud-maps-phone-debug.apk` 설치
 > - 안경: `adb install -r rokid-hud-maps-glasses-debug.apk` 또는 폰 앱의 "앱 업데이트" 버튼으로 전송
 >
@@ -116,6 +124,101 @@
 > ./gradlew :phone:assembleDebug :glasses:assembleDebug
 > ```
 > 결과: `phone/build/outputs/apk/debug/phone-debug.apk`, `glasses/build/outputs/apk/debug/glasses-debug.apk`
+
+---
+
+## 📜 개발 및 버전별 이력 (v2.0 ~ v2.6)
+
+`chartmann1590/Rokid-Maps`(업스트림 v1.0)를 기반으로 개조·개발한 이력입니다. 각 버전에서 발생한 오류와 수정 내용도 함께 기록합니다.
+
+| 버전 | versionCode | 날짜 | 핵심 변경 | 주요 오류·수정 |
+| --- | --- | --- | --- | --- |
+| v2.0 | 2 | 2026-12-16 | 한국어 개조판 시작: 차량·도보·대중교통 3모드, 과속 경고 HUD+TTS, 주요 지점 요약 HUD | OSM/Nominatim만 사용(한국 POI·대중교통 실시간 API 없음) |
+| v2.1 | 3 | 2026-12-16 | 네이버 지도(타일·주소·차량 경로) + 공공데이터(TAGO 버스·서울 지하철) 실시간 도착, 출처 표기 | 정적 지도 이미지 깨짐, 실시간 필드 미전달, 버스 노선·지하철 호선 매칭 오류 수정 |
+| v2.2 | 4 | 2026-12-16 | 안경 음성 목적지 인식·수단 선택 후 출발 | 샘플 키 안내 문구 제거(사용자 발급 키만 사용) |
+| v2.3 | 5 | 2026-12-16 | 대중교통 현재 정거장 추적·TTS, 도보 1m 카운트다운·8방향 벡터 화살표, 회전 지점 랜드마크, 차선 안내 | 한국어 템플릿 바인딩 오류, 차선 방향 토큰·OSM turn:lanes 처리 보강 |
+| v2.4 | 6 | 2026-12-16 | TMAP POI 검색, 실내 GPS, 기본 엔진 TMAP, 후원 링크 설정 | 실기기 테스트에서 나온 오류 4건 수정(아래 참고) |
+| v2.5 | 7 | 2026-12-16 | 안경 음성 검색에 TMAP POI 검색 연결(현재 위치 중심) | 음성 검색이 여전히 Nominatim을 쓰던 버그 수정 |
+| v2.6 | 8 | 2026-12-16 | 대중교통 하차·환승 도보 안내, 지상 도보 구간 자동 도보 내비 전환, 음성 명령 "경로 취소·재검색" | 폰에서 내비 시작 시 안경 음성 질문이 다시 뜨던 문제 수정 |
+
+### v2.0 — 한국어 개조판 시작 (versionCode 2)
+
+- 출처: [chartmann1590/Rokid-Maps](https://github.com/chartmann1590/Rokid-Maps)를 포크·개조.
+- 한국어 UI, **차량 · 도보 · 대중교통** 3가지 이동 수단, 과속 경고(HUD 깜빡임 배지 + TTS 12초 간격), **주요 지점 요약 HUD**(전체 → 코너 → 요약), 한국어 TTS.
+- **알려진 제한**: OSM/Nominatim만 사용 — 한국 POI 상호 검색과 대중교통 실시간 정보 API 미지원.
+- 참고: GitHub App 권한상 `.github/workflows/`에 빌드 워크플로를 직접 둘 수 없어 `docs/github-workflow-build.yml`에 원문만 보관했습니다.
+
+### v2.1 — 네이버 지도 + 공공데이터 실시간 (versionCode 3)
+
+- **NAVER Cloud Platform Maps** 연동(공식 REST API `maps.apigw.ntruss.com`만 사용):
+  - Static Map 타일 프록시(`z/x/y` → `center`+`level`+`scale=2` PNG), 실패 시 CartoDB Dark Matter로 대체.
+  - Geocoding 주소 검색(결과 없으면 Nominatim 대체).
+  - Directions 5 차량 경로를 turn-by-turn 안내로 변환.
+  - 폰 `경로 API 설정`에 Client ID / Client Secret 입력.
+- **대중교통 실시간 도착**: 버스 TAGO(data.go.kr), 지하철 서울 열린데이터광장 — 구간별 출발·도착 시각과 실시간 도착 표시, `realtime` 프로토콜 필드, 안경 HUD 상태줄. 키가 없거나 실패하면 예정 시각만 표시.
+- 저작권·데이터 출처 표기 섹션 추가, 어떤 API 키도 하드코딩하지 않음.
+- **오류 발견·수정**
+  - 네이버 Static Map 이미지를 텍스트로 읽어 PNG가 깨지던 문제 → 바이너리 안전 원시 바이트 다운로드 + API 오류 메시지 정리 (`a3676e9`).
+  - `realtime` 필드가 안경의 step/steps_list 메시지로 전달되지 않던 문제 → 전달하도록 수정 (`a3676e9`).
+  - 버스 노선번호 부분 일치로 다른 노선이 잡히고(예: `2`가 `402`에 매칭) 서울 지하철 호선 코드(1001~1009) 매핑이 틀리던 문제 → 노선번호 정확 일치(앞자리 0 제거, 3자리 이상만 부분 일치 허용)와 호선 코드 매핑 수정 (`9ec0f2a`).
+  - README가 실행되지 않는 Actions 안내를 가리키던 문제 → v2.1 릴리스 자산 링크로 수정 (`bfcfc00`).
+
+### v2.2 — 안경에서 음성으로 목적지 말하기 (versionCode 4)
+
+- 안경 앱을 켜고 폰과 연결되면 경로가 없을 때 **"목적지를 말씀하세요"** 라고 묻고 바로 안내 시작.
+- 폰이 블루투스 SCO 마이크(안경 마이크, 실패 시 폰 마이크)로 목적지를 듣고 네이버 Geocoding → Nominatim으로 검색.
+- TTS: `"○○○ 찾았습니다. 안내를 시작할까요? 차량, 대중교통, 도보 중 말씀해 주세요."` — `차량/대중교통/도보/시작/네/취소` 음성 명령 처리.
+- 안경 HUD 음성 패널(`듣는 중` → `찾는 중` → `확인`+수단 표시), 한 번 탭=수단 변경/다시 듣기, 길게 누르기=출발, 두 번 탭=앱 종료.
+- Android 14+ 포그라운드 서비스 `microphone` 타입 + `RECORD_AUDIO` 권한.
+- 문서: 샘플 키 안내 제거 — 사용자가 직접 발급한 키만 사용 (`f08ac58`).
+
+### v2.3 — 대중교통 정거장·도보 정밀·랜드마크·차선 (versionCode 5)
+
+- **① 대중교통 현재 정거장/역 안내**: TMAP(`passStopList.stationList`)·ODsay(`passStopList.stations`)·Google(`transit_details`)의 경유 정류장 목록을 읽어 GPS 150m 진입(뒤로 돌아가지 않는 커서)으로 현재 정류장 판정. 폰 초록 배너 + 안경 HUD 한 줄, 정류장마다 TTS 1회.
+- **② 도보 정밀 안내**: 다음 지점까지 1m 단위 1초 갱신, 도보 스텝 전환 반경 15m, 방향 화살표를 Canvas 벡터 도형(8방향 + 회전교차로)으로 그려 유니코드 글리프 깨짐 제거. OSRM·TMAP 보행자·Google maneuver를 8방향 키로 정규화.
+- **③ 회전 지점 대표 상점/건물**: 회전 지점 50m 내 대표 상점·건물을 NCP Reverse Geocoding + OSM Overpass(`shop/amenity/office/building`)로 백그라운드 조회. 없거나 실패하면 표시하지 않음.
+- **④ 차선 안내**: OSRM `intersections[].lanes`, 없으면 회전 지점 30m 안 도로의 OSM `turn:lanes`로 보강, 둘 다 없으면 차선 표시 숨김(지어내지 않음). 안경 HUD 차선 칸과 `1·2차로 좌회전 가능` 문구.
+- **오류 발견·수정**
+  - 대중교통 안내 TTS의 한국어 문자열 템플릿 바인딩 오류(`$name에서`가 잘못 해석됨) → `${name}에서`로 수정 (`3795139`).
+  - 차선 방향 정규화가 `_` 토큰을 처리하지 못하고 회전별 `turn:lanes` 유효성 처리가 부족하던 문제 → 보강 + Overpass 대체·백오프 추가 (`8fbaa0e`).
+  - 차량 거리 20m 미만이 10m 단위로 반올림되던 문제 → 20m 미만은 정확히 표시, Overpass 쿼리 정리 (`c011e82`).
+
+### v2.4 — 실기기 테스트 오류 4건 수정 (versionCode 6)
+
+실기기 테스트에서 보고된 문제를 수정했습니다.
+
+1. **한국 식당 검색이 0건이고 멈춘 것처럼 보임** (예: `도화갈비`) — `MainActivity.performSearch`가 네이버 Geocoding/Nominatim만 호출하던 것이 원인 → `TmapClient.searchPoi`(TMAP POI 통합검색) 추가, 네이버 주소 검색 보강(30m 내 중복 제거), 없으면 Nominatim 대체. 검색창 바로 아래 `searchStatusText`로 `검색 중...` / `검색 결과 N개 · TMAP` / `검색 결과가 없습니다` 즉시 표시.
+2. **실내에서 안경이 `GPS 대기 중...`에 멈춤** — `HudStreamingService`가 `PRIORITY_HIGH_ACCURACY`만 요청하고 `lastLocation`을 쓰지 않던 것이 원인 → 시작 시 `lastLocation` 즉시 반영, `PRIORITY_BALANCED_POWER_ACCURACY`(Wi-Fi·기지국) 함께 요청, 안경이 새로 연결되면 최신 상태를 즉시 재전송.
+3. **기본 경로 엔진이 Google Directions에 고정** — Google 키 없이 Google 엔진이 실패하던 문제 → TMAP 키가 저장돼 있으면 TMAP을 자동으로 기본 선택(`effectiveProvider`).
+4. **원작자 후원 링크(`buymeacoffee.com/charleshartmann`) 제거** — 코드·README·FUNDING.yml에서 삭제하고, `경로 API 설정`에서 바꿀 수 있는 후원 링크(기본값: 카카오페이 송금 링크)로 교체.
+
+### v2.5 — 안경 음성 검색에 TMAP POI 연결 (versionCode 7)
+
+- **오류 수정**: 안경 음성 목적지 검색(`VoiceNavigator.searchDestination`)이 여전히 `Nominatim`만 사용해, 폰 검색에서는 되던 장소가 음성 검색에서는 실패하던 문제 → `TmapClient.searchPoi`(최대 5건)를 먼저 호출하고 현재 위치(`lastLat`/`lastLng`)를 `centerLat`/`centerLon`으로 넘겨 가까운 장소가 먼저 나오게 수정. TMAP 결과가 없거나 키가 없으면 네이버 주소 검색 → Nominatim 순으로 대체.
+- `lastLat`/`lastLng`를 `@Volatile`로 만들고 `locationProvider`로 `VoiceNavigator`에 전달.
+
+### v2.6 — 하차·환승 도보 안내 · 자동 도보 내비 · 음성 명령 (versionCode 8, 최신)
+
+- **① 하차·환승 도보 안내 (TTS + HUD)**: 승차 구간마다 하차 정류장/역과 다음 수단(환승 승차 또는 도보 후 목적지)을 추적. ODsay·TMAP·Google 응답의 도보 스텝에 도착 좌표를 채움. 하차 1정거장 전 또는 하차역 150m 안에서 TTS, 하차역 도착 시 TTS. HUD `transitStopInfo`에 `하차 후 환승 · 도보 240m → 72번 버스` / `하차 후 도보 320m → 목적지` 표시. 정류장 목록이 없는 승차 구간도 다음 스텝 좌표로 안내.
+- **② 지상 도보 구간 자동 도보 내비 전환**: 대중교통 경로의 도보 구간(최초 도보·환승 도보·마지막 도보)에서 지상(GPS 정확도 60m 이하)·도보 이동(속도 3m/s 이하)·남은 거리 30m 이상이면 자동으로 보행자 경로를 받아 턴바이턴 도보 스텝으로 펼침(TMAP 보행자 → Google → 무료 OSRM foot; 실패 시 폴리라인을 방향 변화 25° 이상 기준으로 분할). 도보 내비 스타일(1m 거리·8방향 화살표·회전 지점 랜드마크·도보 TTS·지도 경로선 치환)로 안내하고, 다음 승차 정류장/역 35m 안에 도착하면 자동으로 다음 대중교통 승차 구간으로 복귀. 안경 HUD는 `travelMode`로 도보 모드 전환.
+- **③ 음성 명령 "경로 취소" · "재검색"**: 내비 중 안경을 **한 번 탭**하면 음성 명령을 듣고 `경로 취소`는 안내를 즉시 중단, `재검색`은 새 목적지를 묻는 단계로 복귀. 레이아웃 전환(전체 → 코너 → 요약)은 **길게 누르기**로 이동, 두 번 탭 앱 종료는 그대로.
+- **④ 폰에서 내비 시작 시 안경 음성 질문 제거**: 폰에서 `내비 시작`을 누르면 진행 중이던 음성 대화를 조용히 정리(`cancelSilent`)하고 안경 HUD에 `idle`을 보내 `"목적지를 말씀하세요"` 오버레이를 바로 지움. 안경은 앱 실행 직후 한 번만 자동으로 묻습니다.
+- **오류 발견·수정**
+  - 폰에서 내비를 시작해도 안경에 음성 질문 오버레이(`목적지를 말씀하세요`)가 다시 뜨던 문제 → 폰 시작 시 음성 대화 정리 + `idle` 전송으로 수정.
+  - 한 번 탭이 레이아웃 전환과 음성 명령에 겹치던 문제 → 레이아웃 전환을 길게 누르기로 이동.
+
+## ⚠️ 알려진 제한·주의사항 (Known Limitations & Unverified Items)
+
+- **실사용 검증 미완**: v2.4~v2.6 변경은 빌드·패키징·문자열 포함 여부까지만 확인됐고, 실제 폰·안경에서의 주행·대중교통·도보·음성 인식·TTS·하차 알림·자동 도보 전환 동작은 실기기 테스트가 진행 중입니다. 모든 기기·환경에서 검증되지 않았습니다.
+- **API 키는 사용자가 직접 발급**: 어떤 키도 앱·저장소에 포함되지 않으며 폰에만 저장됩니다. 네이버 지도(Client ID/Secret), TMAP appKey, 공공데이터포털(TAGO), 서울 열린데이터광장, Google Directions 키가 없으면 무료 경로(OSRM·Nominatim·Overpass)로 대체되거나, 대중교통은 TMAP·ODsay·Google 키 중 하나가 없으면 안내 문구만 표시됩니다.
+- **무료 경로의 한계**: OSM/Nominatim/OSRM/Overpass 기반은 한국 주소·상호·실시간 대중교통 정확도가 제한됩니다.
+- **외부 API 한도·약관**: 네이버 지도 호출 한도·요금은 NCP 정책을 따르고, 공공데이터 API의 가용성·한도는 제공 기관 정책에 따라 달라질 수 있습니다. 비공식 엔드포인트 크롤링은 사용하지 않습니다.
+- **일부 정보는 없으면 표시하지 않음**: 회전 지점 랜드마크(조회 실패·50m 내 없음), 차선 안내(OSRM lanes·OSM turn:lanes 둘 다 없음)는 표시되지 않습니다.
+- **음성 인식·TTS 의존성**: 음성 인식은 폰의 OS 음성 인식 서비스(예: Google 앱)의 한국어 지원이 필요하며 `RECORD_AUDIO` 권한이 필요합니다. TTS는 시스템 TTS를 사용합니다.
+- **자동 빌드 미설치**: GitHub Actions 워크플로는 저장소 권한상 설치하지 못했고 원문만 `docs/github-workflow-build.yml`에 있습니다. APK는 수동 빌드해 `apk-latest` 릴리스에 올립니다.
+- **디버그 빌드**: 배포용 릴리스 서명이 아닌 debug APK이며, 작성자 본인의 테스트 기기 전용입니다. **일반 사용자는 다운로드·설치하지 마세요.**
+
+---
 
 # Rokid HUD Maps
 
