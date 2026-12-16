@@ -20,6 +20,8 @@ sealed class ParsedMessage {
     data class VoiceStart(val msg: VoiceActionMessage) : ParsedMessage()
     data class VoiceAction(val msg: VoiceActionMessage) : ParsedMessage()
     data class VoicePrompt(val msg: VoicePromptMessage) : ParsedMessage()
+    /** v2.16: 안경 지도에 표시할 주요 지점 목록 */
+    data class Landmarks(val msg: LandmarksMessage) : ParsedMessage()
     data class Unknown(val raw: String) : ParsedMessage()
 }
 
@@ -256,6 +258,21 @@ object ProtocolCodec {
         })
     }.toString()
 
+    /** v2.16: 주요 지점 목록 — 가까운·중요한 순 최대 5개. */
+    fun encodeLandmarks(msg: LandmarksMessage): String = JSONObject().apply {
+        put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.LANDMARKS)
+        put(ProtocolConstants.FIELD_LANDMARKS, JSONArray().apply {
+            for (lm in msg.items) {
+                put(JSONObject().apply {
+                    put(ProtocolConstants.FIELD_LATITUDE, lm.lat)
+                    put(ProtocolConstants.FIELD_LONGITUDE, lm.lng)
+                    put(ProtocolConstants.FIELD_LM_NAME, lm.name)
+                    if (lm.kind.isNotEmpty()) put(ProtocolConstants.FIELD_LM_KIND, lm.kind)
+                })
+            }
+        })
+    }.toString()
+
     fun decode(line: String): ParsedMessage {
         return try {
             val json = JSONObject(line)
@@ -433,6 +450,21 @@ object ProtocolCodec {
                             fareWon = json.optInt(ProtocolConstants.FIELD_SUMMARY_FARE, 0)
                         )
                     )
+                }
+                ProtocolConstants.MessageType.LANDMARKS -> {
+                    val arr = json.optJSONArray(ProtocolConstants.FIELD_LANDMARKS) ?: JSONArray()
+                    val items = (0 until arr.length()).mapNotNull { i ->
+                        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                        val name = o.optString(ProtocolConstants.FIELD_LM_NAME, "")
+                        if (name.isBlank()) return@mapNotNull null
+                        LandmarkItem(
+                            lat = o.optDouble(ProtocolConstants.FIELD_LATITUDE, 0.0),
+                            lng = o.optDouble(ProtocolConstants.FIELD_LONGITUDE, 0.0),
+                            name = name,
+                            kind = o.optString(ProtocolConstants.FIELD_LM_KIND, "")
+                        )
+                    }
+                    ParsedMessage.Landmarks(LandmarksMessage(items))
                 }
                 else -> ParsedMessage.Unknown(line)
             }

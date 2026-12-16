@@ -1,5 +1,6 @@
 package com.rokid.hud.glasses
 
+import com.rokid.hud.shared.protocol.LandmarkItem
 import com.rokid.hud.shared.protocol.LaneInfo
 import com.rokid.hud.shared.protocol.StepInfo
 import com.rokid.hud.shared.protocol.SummaryPoint
@@ -89,6 +90,11 @@ data class HudState(
     val cameraLimitKmh: Int = -1,
     /** v2.15: 구간단속 구간 안에 있을 때 종점까지 남은 거리(m) — 구간 밖이면 -1 */
     val sectionRemainingM: Int = -1,
+    /**
+     * v2.16: 지도에 점 + 짧은 이름으로 표시할 주요 지점(관공서·역·주요 교차로·유명 지점).
+     * 폰이 현재 위치 주변에서 골라 보낸 최대 5곳이 중요도 순으로 들어온다.
+     */
+    val landmarks: List<LandmarkItem> = emptyList(),
     /** 마지막으로 위치 상태를 받은 시각 — 오래되면 GPS 수신불량으로 본다. */
     val lastStateAtMs: Long = 0L,
     /** When set, shown prominently (e.g. "Rokid Maps is closing") before app exits. */

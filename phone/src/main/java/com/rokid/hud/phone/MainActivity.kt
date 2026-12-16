@@ -77,6 +77,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var searchStatusText: TextView
     private lateinit var btnSearch: ImageButton
     private lateinit var btnShowSaved: Button
+
+    /** v2.16: 검색창 아래 원터치 우리집·회사 카드 */
+    private lateinit var cardHomeShortcut: LinearLayout
+    private lateinit var homeShortcutTitle: TextView
+    private lateinit var homeShortcutSubtitle: TextView
+    private lateinit var cardWorkShortcut: LinearLayout
+    private lateinit var workShortcutTitle: TextView
+    private lateinit var workShortcutSubtitle: TextView
     private lateinit var searchResults: ListView
     private lateinit var routeCard: LinearLayout
     private lateinit var routeDestText: TextView
@@ -161,6 +169,8 @@ class MainActivity : AppCompatActivity() {
     private var savedPlacesList: List<SavedPlace> = emptyList()
     private var selectedDest: SearchResult? = null
     private var showingSaved = false
+    /** v2.16: '장소 검색해서 저장' 모드 — 다음에 탭한 검색 결과를 우리집/회사로 저장한다. */
+    private var pendingHomeWorkSave: HomeWorkSlot? = null
     private var currentRouteWaypoints: List<Waypoint> = emptyList()
     private var fullRouteSteps: List<NavigationStep> = emptyList()
     private var currentRouteResult: RouteResult? = null
@@ -704,6 +714,7 @@ class MainActivity : AppCompatActivity() {
         updateGlassesStatus()
         updateNotifStatus()
         updateLocationStatusUi()
+        refreshHomeWorkShortcuts()
     }
 
     private fun bindViews() {
@@ -720,6 +731,12 @@ class MainActivity : AppCompatActivity() {
         searchStatusText = findViewById(R.id.searchStatusText)
         btnSearch = findViewById(R.id.btnSearch)
         btnShowSaved = findViewById(R.id.btnShowSaved)
+        cardHomeShortcut = findViewById(R.id.cardHomeShortcut)
+        homeShortcutTitle = findViewById(R.id.homeShortcutTitle)
+        homeShortcutSubtitle = findViewById(R.id.homeShortcutSubtitle)
+        cardWorkShortcut = findViewById(R.id.cardWorkShortcut)
+        workShortcutTitle = findViewById(R.id.workShortcutTitle)
+        workShortcutSubtitle = findViewById(R.id.workShortcutSubtitle)
         searchResults = findViewById(R.id.searchResults)
         routeCard = findViewById(R.id.routeCard)
         routeDestText = findViewById(R.id.routeDestText)
@@ -837,6 +854,19 @@ class MainActivity : AppCompatActivity() {
         btnSearch.setOnClickListener { performSearch() }
         searchInput.setOnEditorActionListener { _, _, _ -> performSearch(); true }
         btnShowSaved.setOnClickListener { toggleSavedPlaces() }
+        // v2.16: 한 번 탭 = 저장된 위치로 바로 안내 / 길게 누르기 = 위치 변경·삭제
+        cardHomeShortcut.setOnClickListener { onHomeWorkShortcutTapped(HomeWorkSlot.HOME) }
+        cardHomeShortcut.setOnLongClickListener {
+            pendingHomeWorkSave = null
+            showHomeWorkSheet(HomeWorkSlot.HOME)
+            true
+        }
+        cardWorkShortcut.setOnClickListener { onHomeWorkShortcutTapped(HomeWorkSlot.WORK) }
+        cardWorkShortcut.setOnLongClickListener {
+            pendingHomeWorkSave = null
+            showHomeWorkSheet(HomeWorkSlot.WORK)
+            true
+        }
         searchResults.setOnItemClickListener { _, _, pos, _ -> onItemSelected(pos) }
         btnNavigate.setOnClickListener { startNavigation() }
         btnSavePlace.setOnClickListener { saveCurrentPlace() }
@@ -1084,6 +1114,7 @@ class MainActivity : AppCompatActivity() {
         navMapView.onResume()
         updateGlassesStatus()
         updateNotifStatus()
+        refreshHomeWorkShortcuts()
         startLocationStatusTicker()
         if (bound) service?.uiCallback = navCallback
         if (streaming) btAudioRouter.connectAudio()
@@ -1141,6 +1172,22 @@ class MainActivity : AppCompatActivity() {
         if (query.isBlank()) return
         hideKeyboard()
         showingSaved = false
+        btnShowSaved.text = "저장된 장소"
+        // v2.16: "집/우리집/회사"처럼 저장된 위치 이름으로 검색하면 저장된 좌표를 바로 보여 준다.
+        val savedSlot = HomeWorkVoiceMatcher.slotForPhrase(query)
+        val savedPlace = savedSlot?.let { HomeWorkPlaces.load(this, it) }
+        if (savedSlot != null && savedPlace != null) {
+            val result = SearchResult(
+                "${savedSlot.emoji} ${savedPlace.displayName()}".trim(), savedPlace.lat, savedPlace.lng
+            )
+            searchResultsList = listOf(result)
+            setResultsList(listOf(result.displayName), false)
+            searchResults.visibility = View.VISIBLE
+            adjustListHeight()
+            setSearchStatus("저장된 ${savedSlot.emoji} ${savedSlot.defaultLabel} 위치", false)
+            statusText.text = "저장된 ${savedSlot.defaultLabel} 위치 ${savedPlace.lat}, ${savedPlace.lng}"
+            return
+        }
         btnSearch.isEnabled = false
         setSearchStatus("검색 중... \"$query\"", false)
         statusText.text = "검색 중..."
@@ -1301,7 +1348,179 @@ class MainActivity : AppCompatActivity() {
         btnSavePlace.isEnabled = false
     }
 
+    // ── 우리집 · 회사 원터치 (v2.16) ─────────────────────────────────────────
+
+    /** 저장된 위치가 있으면 카드에 주소를, 없으면 "탭해서 저장"을 보여 준다. */
+    private fun refreshHomeWorkShortcuts() {
+        updateShortcutCard(HomeWorkSlot.HOME, homeShortcutTitle, homeShortcutSubtitle)
+        updateShortcutCard(HomeWorkSlot.WORK, workShortcutTitle, workShortcutSubtitle)
+    }
+
+    private fun updateShortcutCard(slot: HomeWorkSlot, title: TextView, subtitle: TextView) {
+        val place = HomeWorkPlaces.load(this, slot)
+        title.text = "${slot.emoji} ${slot.defaultLabel}"
+        if (place == null) {
+            subtitle.text = "탭해서 저장"
+            subtitle.setTextColor(0xFF9E9E9E.toInt())
+        } else {
+            val addr = place.address.ifBlank { String.format("%.5f, %.5f", place.lat, place.lng) }
+            subtitle.text = "$addr · 길게 눌러 변경"
+            subtitle.setTextColor(0xFF81C784.toInt())
+        }
+    }
+
+    /** 한 번 탭: 저장된 위치로 **바로** 안내를 시작한다. 저장 전이면 저장 다이얼로그를 연다. */
+    private fun onHomeWorkShortcutTapped(slot: HomeWorkSlot) {
+        pendingHomeWorkSave = null
+        val place = HomeWorkPlaces.load(this, slot)
+        if (place == null) {
+            showHomeWorkSheet(slot)
+            return
+        }
+        startNavigationTo(SearchResult("${slot.emoji} ${place.displayName()}".trim(), place.lat, place.lng))
+    }
+
+    /** 목적지를 카드에 넣고 현재 이동 수단(차량/도보/대중교통)으로 바로 경로를 계산해 안내한다. */
+    private fun startNavigationTo(dest: SearchResult) {
+        selectedDest = dest
+        showingSaved = false
+        pendingHomeWorkSave = null
+        btnShowSaved.text = "저장된 장소"
+        searchResults.visibility = View.GONE
+        service?.cancelVoicePrompt()
+        routeDestText.text = dest.displayName
+        clearTransitChain()
+        resetTransitOptionsUi()
+        routeCard.visibility = View.VISIBLE
+        navStatus.visibility = View.GONE
+        btnNavigate.isEnabled = true
+        btnSavePlace.text = "저장"
+        btnSavePlace.isEnabled = true
+        if (!bound || service == null) {
+            routeInfoText.text = "이동 수단: ${travelMode.labelKo} — '스트리밍 시작'을 누르면 이 목적지로 안내합니다"
+            Toast.makeText(this, "먼저 스트리밍을 시작하세요 — 시작하면 바로 안내합니다", Toast.LENGTH_LONG).show()
+            return
+        }
+        startNavigation()
+    }
+
+    /** 저장·변경·삭제 시트 (탭: 저장 전이면 열림, 길게 누르기: 언제든 열림) */
+    private fun showHomeWorkSheet(slot: HomeWorkSlot) {
+        val saved = HomeWorkPlaces.load(this, slot)
+        if (saved == null) {
+            AlertDialog.Builder(this)
+                .setTitle("${slot.emoji} ${slot.defaultLabel} 위치 저장")
+                .setMessage("한 번 저장하면 이 버튼을 누를 때마다 ${slot.defaultLabel}(으)로 바로 안내를 시작합니다.\n지금 있는 곳을 그대로 저장하거나, 장소를 검색해서 저장할 수 있습니다.")
+                .setItems(arrayOf("\uD83D\uDCCD 현재 위치로 저장", "\uD83D\uDD0D 장소 검색해서 저장")) { _, which ->
+                    when (which) {
+                        0 -> saveCurrentLocationAs(slot)
+                        1 -> startSearchToSave(slot)
+                    }
+                }
+                .setNegativeButton("취소", null)
+                .show()
+            return
+        }
+        val addr = saved.address.ifBlank { String.format("%.5f, %.5f", saved.lat, saved.lng) }
+        AlertDialog.Builder(this)
+            .setTitle("${slot.emoji} ${slot.defaultLabel} 위치 변경")
+            .setMessage("저장된 위치: $addr\n\n버튼을 한 번 누르면 이 위치로 바로 안내합니다.")
+            .setItems(arrayOf("\uD83D\uDCCD 현재 위치로 변경", "\uD83D\uDD0D 장소 검색해서 변경", "\uD83D\uDDD1 저장된 위치 삭제")) { _, which ->
+                when (which) {
+                    0 -> saveCurrentLocationAs(slot)
+                    1 -> startSearchToSave(slot)
+                    2 -> confirmDeleteHomeWork(slot)
+                }
+            }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    /** 현재 GPS 위치를 그대로 우리집/회사로 저장한다 (주소는 역지오코딩, 실패하면 좌표 문구). */
+    private fun saveCurrentLocationAs(slot: HomeWorkSlot) {
+        val loc = service?.getLastLocation()
+        if (loc == null || (loc.first == 0.0 && loc.second == 0.0)) {
+            Toast.makeText(
+                this,
+                "아직 GPS 위치가 없습니다. 위치 상태줄이 '위치 수신 중'이 된 뒤 다시 눌러 주세요",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        val lat = loc.first
+        val lng = loc.second
+        Toast.makeText(this, "현재 위치를 ${slot.defaultLabel}(으)로 저장하는 중...", Toast.LENGTH_SHORT).show()
+        Thread {
+            val address = try { NominatimClient.reverse(lat, lng) } catch (e: Exception) { null }
+            runOnUiThread {
+                val addr = address?.takeIf { it.isNotBlank() }
+                    ?: String.format("현재 위치 (%.5f, %.5f)", lat, lng)
+                HomeWorkPlaces.save(this, slot, HomeWorkPlace(slot.defaultLabel, addr, lat, lng))
+                refreshHomeWorkShortcuts()
+                Toast.makeText(
+                    this,
+                    "${slot.emoji} ${slot.defaultLabel} 저장됨 — 버튼을 누르면 바로 안내합니다",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }.start()
+    }
+
+    /** 검색창에서 장소를 검색해 결과를 탭하면 우리집/회사로 저장하는 모드로 바꾼다. */
+    private fun startSearchToSave(slot: HomeWorkSlot) {
+        pendingHomeWorkSave = slot
+        showingSaved = false
+        searchResults.visibility = View.GONE
+        btnShowSaved.text = "저장된 장소"
+        searchInput.hint = "${slot.defaultLabel}(으)로 저장할 장소 검색..."
+        searchInput.requestFocus()
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT)
+        setSearchStatus("${slot.emoji} ${slot.defaultLabel} 으로 저장할 장소를 검색하고 결과를 탭하세요", false)
+    }
+
+    private fun clearHomeWorkPendingSave() {
+        pendingHomeWorkSave = null
+        searchInput.hint = "장소 또는 주소 검색..."
+    }
+
+    private fun confirmDeleteHomeWork(slot: HomeWorkSlot) {
+        AlertDialog.Builder(this)
+            .setTitle("${slot.emoji} ${slot.defaultLabel} 저장 삭제")
+            .setMessage("저장된 ${slot.defaultLabel} 위치를 지울까요? 버튼은 다시 '탭해서 저장' 상태가 됩니다.")
+            .setPositiveButton("삭제") { _, _ ->
+                HomeWorkPlaces.clear(this, slot)
+                refreshHomeWorkShortcuts()
+                Toast.makeText(this, "${slot.defaultLabel} 위치를 지웠습니다", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
     private fun onItemSelected(position: Int) {
+        // v2.16: '장소 검색해서 저장' 모드에서는 고른 결과를 목적지 대신 우리집/회사로 저장한다.
+        val pendingSlot = pendingHomeWorkSave
+        if (pendingSlot != null) {
+            val picked = if (showingSaved) {
+                savedPlacesList.getOrNull(position)?.let { SearchResult(it.name, it.lat, it.lng) }
+            } else {
+                searchResultsList.getOrNull(position)
+            }
+            if (picked != null) {
+                HomeWorkPlaces.save(
+                    this, pendingSlot,
+                    HomeWorkPlace(pendingSlot.defaultLabel, picked.displayName, picked.lat, picked.lng)
+                )
+                clearHomeWorkPendingSave()
+                showingSaved = false
+                btnShowSaved.text = "저장된 장소"
+                searchResults.visibility = View.GONE
+                refreshHomeWorkShortcuts()
+                setSearchStatus("${pendingSlot.emoji} ${pendingSlot.defaultLabel} 저장됨 — 버튼을 누르면 바로 안내합니다", false)
+                Toast.makeText(this, "${pendingSlot.defaultLabel} 저장됨", Toast.LENGTH_SHORT).show()
+                return
+            }
+        }
         if (showingSaved) {
             if (position >= savedPlacesList.size) return
             val place = savedPlacesList[position]

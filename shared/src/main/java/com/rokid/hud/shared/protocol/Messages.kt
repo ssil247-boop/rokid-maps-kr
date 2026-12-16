@@ -159,6 +159,21 @@ data class VoiceActionMessage(
     val mode: String = ""
 )
 
+/**
+ * v2.16: 안경 지도에 **점 + 짧은 이름**으로 표시할 주요 지점 한 곳.
+ * 관공서(경찰서·소방서·구청)·역/터미널·주요 교차로·인터넷상 유명한 지점만 담는다(최대 5개).
+ */
+data class LandmarkItem(
+    val lat: Double,
+    val lng: Double,
+    val name: String,
+    /** police | fire | townhall | station | junction | famous | hospital | government ... */
+    val kind: String = ""
+)
+
+/** 폰 → 안경: 현재 위치 주변 주요 지점 목록(가까운·중요한 순, 최대 5개) */
+data class LandmarksMessage(val items: List<LandmarkItem>)
+
 data class ApkStartMessage(val totalSize: Long, val totalChunks: Int)
 data class ApkChunkMessage(val index: Int, val data: String)
 data class ApkEndMessage(val placeholder: Boolean = true)

@@ -277,6 +277,13 @@ class VoiceNavigator(
             askAgain("다시 한 번 목적지를 말씀해 주세요.")
             return
         }
+        // v2.16: "집/우리집/집으로/회사/회사로"는 장소 검색 대신 폰에 저장된 좌표를 바로 쓴다.
+        val homeWorkSlot = HomeWorkVoiceMatcher.slotForPhrase(query)
+            ?: HomeWorkVoiceMatcher.slotForPhrase(text)
+        if (homeWorkSlot != null) {
+            handleHomeWorkSlot(homeWorkSlot)
+            return
+        }
         listener.onPrompt(
             VoicePromptMessage(
                 state = "searching",
@@ -381,6 +388,12 @@ class VoiceNavigator(
 
     private fun handleCommandText(text: String) {
         val t = text.replace(" ", "")
+        // v2.16: 확인 단계에서 "집"·"회사"를 다시 말하면 저장된 위치로 목적지를 바꾼다.
+        val homeWorkSlot = HomeWorkVoiceMatcher.slotForPhrase(t)
+        if (homeWorkSlot != null && !isResearchCommand(t) && !isCancelCommand(t)) {
+            handleHomeWorkSlot(homeWorkSlot)
+            return
+        }
         when {
             isResearchCommand(t) -> researchDestination()
             isCancelCommand(t) -> {
@@ -405,6 +418,29 @@ class VoiceNavigator(
     private fun startWithMode(mode: TravelMode) {
         selectedMode = mode
         confirmAndStart()
+    }
+
+    /**
+     * v2.16: "집"·"우리집"·"집으로"·"회사"·"회사로"를 **저장된 좌표**로 바꾼다.
+     * 저장된 위치가 없으면 지어내지 않고 폰 앱에서 먼저 저장해 달라고 안내한다.
+     */
+    private fun handleHomeWorkSlot(slot: HomeWorkSlot) {
+        val saved = HomeWorkPlaces.load(context, slot)
+        if (saved == null) {
+            listener.onPrompt(
+                VoicePromptMessage(
+                    state = "error",
+                    destination = "",
+                    mode = selectedMode.key,
+                    message = "${slot.defaultLabel} 위치가 저장되어 있지 않습니다. 폰 앱에서 먼저 저장해 주세요"
+                )
+            )
+            speakThenListen("${slot.defaultLabel} 위치가 저장되어 있지 않습니다. 폰 앱에서 먼저 저장해 주세요. 다른 목적지를 말씀해 주세요.")
+            return
+        }
+        destination = SearchResult(saved.label, saved.lat, saved.lng)
+        sendConfirmPrompt()
+        speakThenListen("${saved.label}, 저장된 위치입니다. 안내를 시작할까요? 차량, 대중교통, 도보 중 말씀해 주세요.")
     }
 
     private fun isDrivingWord(t: String) =

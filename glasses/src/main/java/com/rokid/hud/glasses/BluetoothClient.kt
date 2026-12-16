@@ -201,6 +201,10 @@ class BluetoothClient(
                     summaryFareWon = parsed.msg.fareWon
                 )
             }
+            is ParsedMessage.Landmarks -> {
+                // v2.16: 폰이 골라 보낸 주요 지점(관공서·역·주요 교차로·유명 지점) — 지도에 점+이름으로 그린다.
+                currentState = currentState.copy(landmarks = parsed.msg.items)
+            }
             is ParsedMessage.VoicePrompt -> {
                 if (parsed.msg.state.isBlank() || parsed.msg.state == "idle") {
                     userVoiceAtMs = 0L

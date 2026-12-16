@@ -84,6 +84,16 @@ class HudStreamingService : Service() {
         private const val ROAD_LIMIT_TTL_MS = 30L * 60 * 1000
         private const val ROAD_LIMIT_MOVE_M = 200.0
         private const val ROAD_LIMIT_MIN_INTERVAL_MS = 15_000L
+
+        // ── v2.16 주요 지점(관공서·역·주요 교차로·유명 지점) 안경 지도 라벨 ──
+        /** 틱 주기 — 30초마다 이동·캐시 상태를 보고 필요할 때만 조회한다. */
+        private const val LANDMARK_TICK_MS = 30_000L
+        /** 위치가 그대로여도 이 간격(60초)마다 새로 조회한다. */
+        private const val LANDMARK_RESCAN_INTERVAL_MS = 60_000L
+        /** 이 거리(m) 이상 이동하면 즉시 다시 조회한다. */
+        private const val LANDMARK_MOVE_M = 300.0
+        /** 격자 캐시 TTL — 같은 격자(약 500m)는 30분간 재사용한다. */
+        private const val LANDMARK_CACHE_TTL_MS = 30L * 60 * 1000
     }
 
     inner class LocalBinder : Binder() {
@@ -136,6 +146,17 @@ class HudStreamingService : Service() {
     private var cachedSettings: SettingsMessage? = null
     private var cachedSummary: SummaryMessage? = null
     private var cachedWifiCreds: WifiCredsMessage? = null
+
+    // ── v2.16: 안경 지도 주요 지점 (관공서·역·주요 교차로·유명 지점) ──
+    /** 마지막으로 보낸 주요 지점 — 새로 연결된 안경에도 바로 보낸다. */
+    @Volatile private var cachedLandmarks: LandmarksMessage? = null
+    private val landmarkExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var landmarkQuerying = false
+    @Volatile private var lastLandmarkAtMs = 0L
+    @Volatile private var lastLandmarkLat = 0.0
+    @Volatile private var lastLandmarkLng = 0.0
+    /** 격자 키(약 500m) → (조회 시각, 주요 지점 목록). 30분 TTL. */
+    private val landmarkCells = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<LandmarkItem>>>()
     private var lastOverspeedWarnTime = 0L
     private val speedLimitClient = OverpassSpeedLimitClient()
     /** 경찰청 공식 「전국무인교통단속카메라표준데이터」 내장 DB(v2.15) — 지하·터널·오프라인 즉시 조회 */
@@ -206,6 +227,7 @@ class HudStreamingService : Service() {
             startBluetoothServer()
             startLocationUpdates()
             startStateTicker()
+            startLandmarkTicker()
             startTransitTicker()
         } else if (lastLat == 0.0 && lastLng == 0.0) {
             // 이미 실행 중인데 아직 좌표가 한 번도 없으면, 서비스 시작 뒤에 위치 권한을 허용했을 수 있다.
@@ -267,6 +289,7 @@ class HudStreamingService : Service() {
     override fun onDestroy() {
         running = false
         stateTickerHandler.removeCallbacksAndMessages(null)
+        landmarkTickHandler.removeCallbacksAndMessages(null)
         transitTickHandler.removeCallbacksAndMessages(null)
         try {
             wakeLock?.let { if (it.isHeld) it.release() }
@@ -282,6 +305,7 @@ class HudStreamingService : Service() {
         toneGenerator = null
         tmapSpeedExecutor.shutdownNow()
         cameraApiExecutor.shutdownNow()
+        landmarkExecutor.shutdownNow()
         locationCallback?.let { fusedLocationClient?.removeLocationUpdates(it) }
         systemLocationListener?.let { l ->
             try { systemLocationManager?.removeUpdates(l) } catch (_: Exception) {}
@@ -649,6 +673,11 @@ class HudStreamingService : Service() {
                 writer.write(ProtocolCodec.encodeSummary(it)); writer.newLine(); writer.flush()
                 Log.i(TAG, "Re-sent summary to new client")
             }
+            // v2.16: 새로 연결된 안경에 주요 지점 라벨도 바로 보낸다.
+            cachedLandmarks?.let {
+                writer.write(ProtocolCodec.encodeLandmarks(it)); writer.newLine(); writer.flush()
+                Log.i(TAG, "Re-sent landmarks to new client")
+            }
             // 새로 연결된 안경에 최신 위치 상태를 즉시 보내 `GPS 대기 중...`에서 바로 벗어나게 한다.
             currentStateMessage()?.let {
                 writer.write(ProtocolCodec.encodeState(it)); writer.newLine(); writer.flush()
@@ -713,6 +742,92 @@ class HudStreamingService : Service() {
     private fun startStateTicker() {
         stateTickerHandler.removeCallbacks(stateTicker)
         stateTickerHandler.postDelayed(stateTicker, STATE_RESEND_INTERVAL_MS)
+    }
+
+    // ── v2.16: 주요 지점(관공서·역·주요 교차로·유명 지점) 안경 지도 라벨 ─────────
+
+    private val landmarkTickHandler = Handler(android.os.Looper.getMainLooper())
+    private val landmarkTicker = object : Runnable {
+        override fun run() {
+            if (!running) return
+            try {
+                refreshLandmarks()
+            } catch (e: Exception) {
+                Log.d(TAG, "주요 지점 갱신 실패: ${e.message}")
+            }
+            landmarkTickHandler.postDelayed(this, LANDMARK_TICK_MS)
+        }
+    }
+
+    private fun startLandmarkTicker() {
+        landmarkTickHandler.removeCallbacks(landmarkTicker)
+        landmarkTickHandler.post(landmarkTicker)
+    }
+
+    /**
+     * 현재 위치 주변 주요 지점을 300m 이동 또는 60초마다 다시 조회해 안경으로 보낸다.
+     * 같은 격자(약 500m)를 30분 안에 다시 지나가면 격자 캐시를 그대로 재사용한다.
+     */
+    private fun refreshLandmarks() {
+        if (!hasLocationFix || clients.isEmpty()) return
+        val lat = lastLat
+        val lng = lastLng
+        val now = System.currentTimeMillis()
+        val neverQueried = lastLandmarkLat == 0.0 && lastLandmarkLng == 0.0
+        val moved = neverQueried ||
+            MajorLandmarkRanker.haversineM(lat, lng, lastLandmarkLat, lastLandmarkLng) > LANDMARK_MOVE_M
+        if (!moved && now - lastLandmarkAtMs < LANDMARK_RESCAN_INTERVAL_MS) return
+        if (landmarkQuerying) return
+        val key = landmarkCellKey(lat, lng)
+        val cached = landmarkCells[key]
+        if (cached != null && now - cached.first < LANDMARK_CACHE_TTL_MS) {
+            lastLandmarkAtMs = now
+            lastLandmarkLat = lat
+            lastLandmarkLng = lng
+            sendLandmarks(cached.second)
+            return
+        }
+        landmarkQuerying = true
+        lastLandmarkAtMs = now
+        lastLandmarkLat = lat
+        lastLandmarkLng = lng
+        landmarkExecutor.execute {
+            val tmapKey = RouteApiSettings.load(applicationContext).tmapKey
+            val items = try {
+                MajorLandmarkClient.fetch(lat, lng, tmapKey = tmapKey)
+            } catch (e: Exception) {
+                Log.w(TAG, "주요 지점 조회 실패: ${e.message}")
+                emptyList()
+            } finally {
+                landmarkQuerying = false
+            }
+            landmarkCells[key] = now to items
+            purgeOldLandmarkCells(now)
+            mainHandler.post { sendLandmarks(items) }
+        }
+    }
+
+    /** 약 500m 격자 키 — 같은 격자 안에서는 30분간 다시 조회하지 않는다. */
+    private fun landmarkCellKey(lat: Double, lng: Double): String {
+        val grid = 0.005
+        val gLat = Math.round(lat / grid) * grid
+        val gLng = Math.round(lng / grid) * grid
+        return String.format(java.util.Locale.US, "%.3f,%.3f", gLat, gLng)
+    }
+
+    private fun purgeOldLandmarkCells(now: Long) {
+        if (landmarkCells.size < 60) return
+        val it = landmarkCells.entries.iterator()
+        while (it.hasNext()) {
+            if (now - it.next().value.first > LANDMARK_CACHE_TTL_MS) it.remove()
+        }
+    }
+
+    /** 주요 지점 목록을 안경으로 보낸다(새로 연결된 안경에도 재전송하도록 캐시). */
+    private fun sendLandmarks(items: List<LandmarkItem>) {
+        val msg = LandmarksMessage(items)
+        cachedLandmarks = msg
+        broadcast(ProtocolCodec.encodeLandmarks(msg))
     }
 
     /**
@@ -904,6 +1019,8 @@ class HudStreamingService : Service() {
                         clientSessions.add(session)
                         clients.add(writer)
                         resendCachedState(writer)
+                        // 안경이 막 연결됐으면 주요 지점을 바로 한 번 채워 준다(다음 틱을 기다리지 않게).
+                        landmarkTickHandler.post { refreshLandmarks() }
                         runClientReader(session)
                     } catch (e: Exception) {
                         if (running) Log.w(TAG, "$label accept failed: ${e.message}")

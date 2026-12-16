@@ -92,6 +92,12 @@ object ProtocolConstants {
     /** 대중교통 총 요금(원) — 모르면 0 */
     const val FIELD_SUMMARY_FARE = "sFare"
 
+    // v2.16: 안경 지도 주요 지점 (관공서·역·주요 교차로·유명 지점)
+    /** [{lat, lng, n:짧은 이름, k:종류}] — 중요한 순 최대 5개 */
+    const val FIELD_LANDMARKS = "lms"
+    const val FIELD_LM_NAME = "n"
+    const val FIELD_LM_KIND = "k"
+
     object MessageType {
         const val STATE = "state"
         const val ROUTE = "route"
@@ -109,5 +115,7 @@ object ProtocolConstants {
         const val VOICE_START = "voice_start"
         const val VOICE_ACTION = "voice_action"
         const val VOICE_PROMPT = "voice_prompt"
+        /** v2.16: 주요 지점 목록 */
+        const val LANDMARKS = "landmarks"
     }
 }

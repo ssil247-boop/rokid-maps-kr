@@ -53,6 +53,8 @@ class HudView @JvmOverloads constructor(
         private const val ARROW_BOX_STROKE = 1.5f
         private const val ARROW_BOX_RADIUS = 6f
         private const val ARROW_BOX_MARGIN = 8f
+        /** v2.16: 안경 지도에 표시하는 주요 지점(관공서·역·주요 교차로·유명 지점) 라벨 수 상한 */
+        private const val MAX_LANDMARK_LABELS = 5
     }
 
     // Monochrome green palette — these glasses only display green
@@ -110,6 +112,14 @@ class HudView @JvmOverloads constructor(
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = hudGreen; style = Paint.Style.FILL
     }
+    // v2.16: 주요 지점 라벨(작은 마름모 + 11f 이름) — 지도 회전과 무관하게 글자는 수평으로 그린다.
+    private val landmarkTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 12f
+    }
+    private val landmarkMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = hudBrightGreen; style = Paint.Style.FILL
+    }
+    private val landmarkMarkerPath = Path()
     // Overspeed badge (inverted monochrome green: bright fill, black text)
     private val overspeedBgPaint = Paint().apply {
         color = hudBrightGreen; style = Paint.Style.FILL
@@ -809,7 +819,71 @@ class HudView @JvmOverloads constructor(
         // (지도를 앞쪽으로 밀었으므로 내 위치는 중심보다 아래에 그린다)
         drawPlayerArrow(canvas, cx, cy + aheadPx)
 
+        // v2.16: 주요 지점 이름표는 글자가 기울지 않도록 회전을 풀린 화면 좌표에 그린다.
+        drawLandmarkLabels(canvas, cx, cy, gpxX, gpxY, n, left, top, w, h, aheadPx)
+
         canvas.restore() // undo clip
+    }
+
+    /**
+     * v2.16: 폰이 골라 보낸 주요 지점(경찰서·소방서·구청·역·주요 교차로·유명 지점)을
+     * 작은 마름모 + 짧은 이름으로 그린다(최대 5곳).
+     *
+     * - 사용자 요청대로 건물을 전부 그리지 않고 **지도 화면 안에 들어온 곳만** 표시한다.
+     * - 이름표끼리 겹치면 알아보기 어려우므로 **겹치는 순서는 건너뛴다**(최소 간격 검사).
+     */
+    private fun drawLandmarkLabels(
+        canvas: Canvas, cx: Float, cy: Float,
+        gpxX: Double, gpxY: Double, n: Double,
+        left: Float, top: Float, w: Float, h: Float, aheadPx: Float
+    ) {
+        val items = state.landmarks
+        if (items.isEmpty()) return
+        // 아주 작은 지도(미니 띠 등)에서는 이름표가 지도를 덮으므로 그리지 않는다.
+        if (w < 120f || h < 100f) return
+        val bearingRad = Math.toRadians(state.bearing.toDouble())
+        val cosB = cos(bearingRad).toFloat()
+        val sinB = sin(bearingRad).toFloat()
+        val occupied = ArrayList<RectF>(MAX_LANDMARK_LABELS + 1)
+        // 내 위치 화살표 자리를 먼저 차지해 라벨이 화살표를 덮지 않게 한다.
+        occupied.add(RectF(cx - 20f, cy + aheadPx - 22f, cx + 20f, cy + aheadPx + 20f))
+        val halfText = landmarkTextPaint.textSize * 0.5f
+        for (lm in items.take(MAX_LANDMARK_LABELS)) {
+            if (lm.name.isBlank()) continue
+            val fracX = (lm.lng + 180.0) / 360.0 * n
+            val latRad = Math.toRadians(lm.lat)
+            val fracY = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * n
+            val dx = (fracX * TILE_SIZE - gpxX).toFloat()
+            val dy = (fracY * TILE_SIZE - gpxY).toFloat()
+            val sx = cx + dx * cosB + dy * sinB
+            val sy = cy - dx * sinB + dy * cosB
+            if (sx < left + 6f || sx > left + w - 6f || sy < top + 6f || sy > top + h - 6f) continue
+
+            val labelW = landmarkTextPaint.measureText(lm.name)
+            // 이름은 기본으로 오른쪽에, 지도 오른쪽 끝을 넘으면 왼쪽에 붙인다.
+            val onLeftSide = sx + 7f + labelW > left + w - 3f
+            val textLeft = if (onLeftSide) sx - 7f else sx + 7f
+            val labelRect = if (onLeftSide) {
+                RectF(textLeft - labelW, sy - halfText - 2f, sx + 4f, sy + halfText + 2f)
+            } else {
+                RectF(sx - 4f, sy - halfText - 2f, textLeft + labelW, sy + halfText + 2f)
+            }
+            if (labelRect.left < left + 2f || labelRect.right > left + w - 2f) continue
+            if (labelRect.top < top + 2f || labelRect.bottom > top + h - 2f) continue
+            if (occupied.any { RectF.intersects(it, labelRect) }) continue
+            occupied.add(labelRect)
+
+            landmarkMarkerPath.reset()
+            landmarkMarkerPath.moveTo(sx, sy - 4f)
+            landmarkMarkerPath.lineTo(sx + 4f, sy)
+            landmarkMarkerPath.lineTo(sx, sy + 4f)
+            landmarkMarkerPath.lineTo(sx - 4f, sy)
+            landmarkMarkerPath.close()
+            canvas.drawPath(landmarkMarkerPath, landmarkMarkerPaint)
+
+            landmarkTextPaint.textAlign = if (onLeftSide) Paint.Align.RIGHT else Paint.Align.LEFT
+            canvas.drawText(lm.name, textLeft, sy + landmarkTextPaint.textSize * 0.36f, landmarkTextPaint)
+        }
     }
 
     private fun drawTiles(
