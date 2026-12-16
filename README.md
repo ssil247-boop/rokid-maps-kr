@@ -41,6 +41,8 @@
 > - **경찰청 공식 단속카메라 DB 내장 (v2.15)**: OSM `highway=speed_camera` 대신 경찰청·지방자치단체 **「전국무인교통단속카메라표준데이터」**(공공데이터포털 15028200, 수정일 2026-12-09)에서 **과속·신호·구간단속·기타 주행 관련 카메라만 정제**해(불법주정차·통행위반 제외) **전국 31,073곳**(인천 1,465·서울 4,233, 구간 시점/종점 916곳)을 `assets/kr_speed_cameras.bin.gz`에 내장했습니다. 지하·터널·오프라인에서도 **네트워크 0ms 조회**이며, 각 카메라에 위도·경도·제한속도(`lmttVe`)·단속구분(`regltSe`)·단속구간위치구분(`regltSctnLcSe`)·구간길이(`ovrspdRegltSctnLt`)·도로노선방향(`roadRouteDrc`)을 담았습니다. 공공데이터포털 키가 있고 이 API 활용신청이 되어 있으면 하루 1회 백그라운드에서 `tn_pubr_public_unmanned_traffic_camera_api`로 최신 행을 보완 병합하고, 실패(미신청 포함)하면 내장 DB를 그대로 씁니다.
 > - **구간단속·제한속도·방향 오탐 수정 (v2.15)**: 구간단속 시점을 지나면 종점까지 **구간 제한속도와 남은 거리**(`! 구간단속 0.8 km 남음 · 제한 100`)를 유지 표시하고, 그 구간에서는 제한속도·과속 판정도 구간 제한속도를 씁니다. 도로 제한속도는 반경 40m 안 모든 `[highway][maxspeed]` 도로를 받아 **거리 + 도로 등급 우선순위**로 고르도록 바꿔 옆 이면도로·보도·고가도로 속도를 잘못 잡던 문제를 수정했고 `KR:urban`(50)·`KR:rural`(60)·`KR:expressway`(100)·mph/kn·`50;60`을 처리합니다. 전방 카메라 판정은 **좌우 폭 제한 + 현재 도로명 비교**로 교차 도로·반대 차선 오탐을 줄였고, 도로 제한속도를 모를 때는 카메라 제한속도로 보완합니다.
 > - **Balni 브랜딩 (v2.15)**: 폰·안경 앱 이름 `app_name`을 **"Balni 내비"**로, 폰 상단 제목과 안경 실행·대기(안전운전) 화면 제목을 **"Balni의 HUD 내비게이션"**으로 표시합니다.
+> - **🏠 우리집·🏢 회사 원터치 (v2.16)**: 폰 검색창 바로 아래에 **`🏠 우리집`·`🏢 회사`** 카드 두 개를 두었습니다. 저장 전에는 탭하면 **①현재 위치로 저장(GPS 수신 중이면 바로, Nominatim 역지오코딩으로 주소를 채움) ②장소 검색해서 저장(검색 결과를 탭하면 바로 우리집/회사로 저장)** 중에서 고를 수 있고, 저장 뒤에는 카드에 주소가 보이며 **한 번 탭하면 지금 선택된 이동수단(차량/도보/대중교통)으로 바로 경로를 계산해 안내를 시작**합니다. **길게 누르면** 현재 위치로 변경·검색해서 변경·삭제. 저장은 `SharedPreferences`(`rokid_hud_prefs`)의 `home_label/address/lat/lng`, `work_*` 키에 이 폰에만 보관합니다. 안경 음성에서도 **"집/우리집/집으로/회사/회사로"**라고 말하면 장소 검색 없이 저장된 좌표로 바로 확인·안내합니다(저장 전이면 폰 앱에서 먼저 저장해 달라고 안내).
+> - **안경 지도 주요 지점 라벨 (v2.16)**: 건물을 전부 그리지 않고 **주요 지점만** 안경 지도에 **작은 마름모 + 짧은 이름**(`인천서부경찰서`, `서해구청`, `성심당본점` 등)으로 표시합니다. 폰이 현재 위치 반경 800m에서 **관공서(경찰서·소방서·구청/시청·정부기관)·역/지하철 출입구·고속도로 분기점·백화점/대형몰·관광지**를 OSM Overpass(이름이 있는 곳 + 위키데이터 태그가 붙은 유명 지점)와 **위키백과 geosearch(인터넷상 유명한 지점)** 에서 모으고, Overpass가 빈손이면 TMAP POI 키워드 검색으로 보강하며, 관공서>역/터미널>교차로>유명 지점 순으로 **최대 5곳만** 골라 300m 이동 또는 60초마다 안경으로 보냅니다(500m 격자 캐시 30분 TTL). 안경은 지도가 돌아가도 이름이 **수평으로 읽히게** 그리고, 화면 밖·내 위치 화살표·다른 이름표와 겹치는 곳은 건너뜁니다.
 > - **대중교통 경로 선택 (v2.9)**: 대중교통 모드에서 목적지를 고르면 경로 후보를 최대 5개까지 보여 줍니다 — `🚌 버스` / `🚇 지하철` / `🚌🚇 버스+지하철`, `⚡ 최단시간`·`🔄 최소환승` 뱃지, 소요시간·요금·환승 횟수·여정 한 줄 요약, 그리고 각 후보의 **첫 승차 정류장/역 실시간 도착 시간**(`🟢 72번 버스 · 3분 후 도착 (2정거장 전)`)까지. 더 빨리 오는 노선을 보고 골라 탈 수 있습니다.
 > - **주요 지점 요약**: 경로 계산 직후 출발·주요 회전·환승(노선/승하차/정거장 수)·목적지 도착을 요약합니다.
 >   - 폰: 실시간 안내 아래 `주요 지점 요약` 카드
@@ -197,7 +199,7 @@
 > - 두 키 모두 **본인이 발급받은 키만** 사용하며, 앱·저장소에 어떤 키도 하드코딩되어 있지 않습니다.
 >
 > ### 설치 (테스트 기기 전용)
-> - 최신 빌드(v2.15, versionCode 17): Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) 에 올라 있는 폰용·안경용 APK는 **개발자 본인의 테스트 기기 전용**입니다. **일반 사용자는 다운로드·설치하지 마세요.** (자동 빌드 워크플로 원문은 `docs/github-workflow-build.yml` — 저장소 권한상 `.github/workflows/`에 직접 두지 못했습니다.)
+> - 최신 빌드(v2.16, versionCode 18): Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) 에 올라 있는 폰용·안경용 APK는 **개발자 본인의 테스트 기기 전용**입니다. **일반 사용자는 다운로드·설치하지 마세요.** (자동 빌드 워크플로 원문은 `docs/github-workflow-build.yml` — 저장소 권한상 `.github/workflows/`에 직접 두지 못했습니다.)
 > - 폰: `rokid-hud-maps-phone-debug.apk` 설치
 > - 안경: `adb install -r rokid-hud-maps-glasses-debug.apk` 또는 폰 앱의 "앱 업데이트" 버튼으로 전송
 >
@@ -209,7 +211,7 @@
 
 ---
 
-## 📜 개발 및 버전별 이력 (v2.0 ~ v2.15)
+## 📜 개발 및 버전별 이력 (v2.0 ~ v2.16)
 
 `chartmann1590/Rokid-Maps`(업스트림 v1.0)를 기반으로 개조·개발한 이력입니다. 각 버전에서 발생한 오류와 수정 내용도 함께 기록합니다.
 
@@ -231,6 +233,7 @@
 | v2.13 | 15 | 2026-12-17 | 화면 단순화: 안경 **상세 차선 막대 제거**(직진·일반 도로는 차선 안내 없음), **주요 교차로에서만 작은 차선 박스** 하나(`1·2차선`, 높이 20·1.5 녹색 테두리), 완만한 꺾임·차선 유지·합류는 제외 | 차선 막대·차선 문구 줄이 지시·랜드마크·알림 영역을 밀어내 화면이 복잡하던 문제 |
 | v2.14 | 16 | 2026-12-17 | 차량 내비 **하단 작은 화살표 박스**(안내 교차로 300m 안, 화살표만), 지도 **주요 건물만**(`majorOnly`: 도로+큰 건물), 폰 **과속 시 경고음만** 설정 | 자잘한 건물·글자가 운전 시야를 가림, 상세 과속 TTS 대신 띠링띠링만 원함 |
 | v2.15 | 17 | 2026-12-17 | **경찰청 공식 무인교통단속카메라 DB 내장**(전국 31,073곳, 지하·터널·오프라인 0ms), **구간단속** 시점→종점 추적, 도로 제한속도 등급 선택·파싱 보강, 방향·교차로 오탐 필터, **Balni 브랜딩** | OSM 단속카메라 누락·제한속도 오류, 이면도로 `elements[0]` 잘못 채택, 구간단속 미표시, 앱 이름·실행 화면 표출 |
+| v2.16 | 18 | 2026-12-17 | **🏠 우리집·🏢 회사 저장·원터치 버튼**(검색창 아래, 탭=현재 이동수단으로 바로 안내·길게=변경/삭제), **안경 음성 `집/우리집/회사` → 저장 좌표 직행**, **안경 지도 주요 지점 라벨**(관공서·역·주요 교차로·유명 지점 최대 5곳, OSM Overpass+위키백과+TMAP 보강, 300m/60초 갱신·500m 격자 30분 캐시) | 우리집/회사 저장 위치를 음성·한 번 탭으로 못 쓰던 문제, 건물을 전부 그려 위치 파악이 어렵던 문제(주요 지점만·겹침 회피) |
 
 ### v2.11 — 안경 지도 윤곽선 모드 · 안전운전 모드 (versionCode 13)
 
@@ -255,7 +258,32 @@
   - 타일 디스크 캐시 폴더를 `map_tiles_outline` 으로 분리해, 예전에 받아 둔 안내 이미지 캐시를 재사용하지 않습니다.
 - **검증**: `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL · aapt2 badging 폰·안경 모두 `versionCode='13' versionName='2.11'` · dex 문자열(`안전운전 모드`, `탭: 음성 목적지`, `map_tiles_outline`, `안경전송`) 확인 · 윤곽선 알고리즘을 실제 OSM 타일 5장에 동일 구현(파이썬)으로 적용해 **안쪽 채움 픽셀 0개**(전부 알파 0) 확인 · sha256 phone `bf5bd51ac612316588bfe4ac58d03a23588e8362de1c206413128de25b6e25f8` / glasses `80339c40893f1fc0ab51c4aeeebdd77a49fc796d418ca4dea90824bdc4a06f3e`
 
-### v2.15 — 경찰청 단속카메라 DB · 구간단속 · 제한속도 오류 수정 · Balni 브랜딩 (versionCode 17, 최신)
+### v2.16 — 우리집·회사 원터치 · 안경 음성 저장 위치 · 지도 주요 지점 라벨 (versionCode 18, 최신)
+
+**커밋**: `c436b8d`
+
+- **🏠 우리집 · 🏢 회사 저장·원터치** (`activity_main.xml`, `MainActivity.kt`, `HomeWorkPlaces.kt`, `HomeWorkVoiceMatcher.kt`)
+  - 검색창 바로 아래에 `🏠 우리집` / `🏢 회사` 카드 2개(`bg_shortcut.xml`). 저장 전 서브텍스트는 `탭해서 저장`, 저장 뒤에는 `주소 · 길게 눌러 변경`.
+  - **저장 전 탭** → ①`현재 위치로 저장`(GPS 좌표 + Nominatim 역지오코딩 주소, 실패 시 `현재 위치 (37.54500, 126.67600)`) ②`장소 검색해서 저장`(검색창이 저장 모드로 바뀌고, 결과를 탭하면 그 장소가 우리집/회사로 저장).
+  - **저장 뒤 탭** → 저장된 좌표를 목적지로 넣고 **현재 선택된 이동수단(차량/도보/대중교통)으로 즉시 경로 계산·안내 시작**(대중교통이면 기존 다중 경로 선택 흐름 그대로).
+  - **길게 누르기** → `현재 위치로 변경` / `장소 검색해서 변경` / `저장된 위치 삭제`.
+  - 저장은 `SharedPreferences` `rokid_hud_prefs`의 `home_label`·`home_address`·`home_lat`·`home_lng`·`home_savedAt`, `work_*` (좌표는 float 정밀도 손실을 피해 문자열로 저장). 서버로 보내지 않습니다.
+- **안경 음성 연동** (`VoiceNavigator.kt`)
+  - 음성 목적지 인식에서 `집`·`우리집`·`집으로`·`회사`·`회사로`(음성 오타 `수리집` 포함)가 나오면 장소 검색을 건너뛰고 **저장된 좌표**로 확인 단계에 들어갑니다. 저장된 위치가 없으면 "폰 앱에서 먼저 저장해 주세요"라고 안내합니다.
+  - 기존 음성 검색을 해치지 않도록 **조사·요청 표현을 떼어 낸 뒤 정확히 일치**할 때만 인정합니다(`집현전`·`회사동`·`회사원` 같은 이름은 일반 검색으로).
+- **안경 지도 주요 지점 라벨** (`MajorLandmarkClient.kt`, `MajorLandmarkRanker.kt`, `HudStreamingService.kt`, `Messages.kt`, `ProtocolConstants.kt`, `ProtocolCodec.kt`, `HudState.kt`, `BluetoothClient.kt`, `HudView.kt`)
+  - **조회**: 현재 위치 반경 800m. ① OSM Overpass — `amenity`(police·fire_station·townhall·courthouse·hospital·university·bus_station·ferry_terminal), `office=government`, `railway`(station·subway_entrance), `highway=motorway_junction`, `shop`(department_store·mall), `tourism`(attraction·museum·viewpoint), 그리고 `wikidata` 태그가 붙은 이름 있는 지점(백과사전 등재 = 인터넷상 유명한 지점). 서버 3곳 폴백. ② 위키백과 한국어 `list=geosearch` — 주변 문서 제목을 유명 지점 이름으로 사용(지역·목록 문서 제외). ③ Overpass가 빈손이면 TMAP POI 키워드(경찰서·소방서·구청·지하철역)로 보강(무료 한도 절약을 위해 이 경우에만).
+  - **선별**: `MajorLandmarkRanker` — 관공서(경찰서 100·소방서 96·구청/시청 92·정부기관 88) > 역 86 > 터미널 80 > 법원 78 > 병원 72 > 대학 66 > 주요 교차로 62 > 유명 지점 58 > 백화점 52, 거리 100m당 −2점. 60m 안 같은 이름 계열은 하나만, **최대 5곳**. HUD 이름은 12자(`인천광역시 서구청`→`서구청`, `서해구청역[인천2호선]`→`서해구청역`).
+  - **갱신**: 300m 이동 또는 60초마다, 약 500m 격자 캐시 30분 TTL, 안경이 새로 연결되면 즉시 1회 전송. 전송은 새 메시지 `landmarks`(`lms`: `[{lat,lng,n,k}]`).
+  - **표시**: `HudView.drawLiveMap()`이 지도 회전과 무관한 화면 좌표로 투영해 **수평 글자** 12px + 4px 마름모로 그리고, 지도 경계·내 위치 화살표·이미 놓인 이름표와 겹치면 건너뜁니다(작은 미니 지도에서는 생략).
+
+### 검증 (v2.16)
+- `:phone:testDebugUnitTest` **17개 통과** — `HomeWorkVoiceMatcherTest`(4: 집/우리집/집으로/수리집/회사/회사로 인식, `집현전`·`회사동`·`회사원` 오탐 없음), `MajorLandmarkRankerTest`(5: 최대 5곳·관공서 우선·중복 병합·이름 12자·거리 감점·빈 후보), 기존 `KoreaSpeedCameraDbTest`(6)·`SpeedLimitRulesTest`(2).
+- `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL, 폰·안경 모두 `versionCode 18` / `versionName "2.16"`.
+- TMAP 보강 경로는 실제 appKey로 호출해 인천 서구 기준 `인천서부경찰서 235m`·`인천서해소방서 173m`·`서해구청 31m`·`서해구청역 151m`가 반경 안에서 정확히 걸러지고 `서해구청역`이 구청으로 오인되지 않는 것까지 확인했습니다.
+- **실기기 확인 필요**: 안경 지도 라벨 실제 표시·겹침 회피, 폰 카드 탭/길게 누르기, 안경 음성 "집/회사" 인식은 폰·안경 실기기에서 확인해야 합니다. (작업 환경 네트워크에서 Overpass 공개 서버가 502 용량 초과로 응답해 Overpass 실데이터 응답은 검증하지 못했습니다. 쿼리 문법은 다른 Overpass 서버에서 정상 파싱 확인.)
+
+### v2.15 — 경찰청 단속카메라 DB · 구간단속 · 제한속도 오류 수정 · Balni 브랜딩 (versionCode 17)
 
 **커밋**: `ba7e3aa`
 
@@ -622,6 +650,7 @@ Use it, modify it, build on it. Map data from OpenStreetMap (ODbL). Tiles from C
 - **제한속도**: [Overpass API](https://overpass-api.de/) — © OpenStreetMap contributors (ODbL).
 - **회전 지점 상점/건물·차선**: [Overpass API](https://overpass-api.de/) (`shop`/`amenity`/`office`/`building`, `turn:lanes`) 와 **NAVER Reverse Geocoding**(건물명, 선택) — © OpenStreetMap contributors (ODbL) / NAVER Cloud Platform Maps 이용약관.
 - **차선 정보(OSRM)**: OSRM `step.intersections[].lanes` (OSM 데이터 기반, ODbL).
+- **주요 지점 라벨(v2.16)**: [Overpass API](https://overpass-api.de/) — © OpenStreetMap contributors (ODbL); **위키백과 한국어 geosearch**(<https://ko.wikipedia.org/w/api.php>, CC BY-SA — 문서 제목만 지도 이름으로 사용); 보조로 **TMAP POI 검색**(SK open API, 사용자가 입력한 appKey).
 - **버스 실시간 도착(선택)**: 공공데이터포털 · 국토교통부 **TAGO** 오픈API (공공데이터 이용약관, 출처 표시).
 - **지하철 실시간 도착(선택)**: **서울 열린데이터광장** 서울교통공사 실시간 도착정보 (공공데이터 이용약관, 출처 표시).
 - **지도 라이브러리(폰)**: [osmdroid](https://github.com/osmdroid/osmdroid) — Apache License 2.0.
