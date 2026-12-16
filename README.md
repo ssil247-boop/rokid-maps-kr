@@ -35,6 +35,16 @@
 >   - **지하철**: 서울 열린데이터광장 실시간 도착(`swopenAPI.seoul.go.kr`)으로 `실시간 3분 후 도착 · 성수행`을 표시합니다.
 >   - 키가 없거나 조회에 실패하면 예정 시각만 조용히 표시합니다(안내가 끊기지 않습니다).
 >
+> ### v2.2 추가 기능 — 안경에서 음성으로 목적지 말하기
+> 안경 앱을 켜고 폰과 연결되면, 경로가 없을 때 **"목적지를 말씀하세요"** 라고 음성으로 묻고 바로 안내를 시작할 수 있습니다.
+> 1. 안경이 폰에 음성 검색을 요청하면 폰이 **블루투스 SCO 마이크(안경 마이크)** 로 목적지를 듣습니다. (SCO를 못 쓰면 폰 마이크)
+> 2. 인식된 이름을 기존 검색 엔진(**네이버 Geocoding → Nominatim**)으로 찾고, TTS로 **"○○○ 찾았습니다. 안내를 시작할까요? 차량, 대중교통, 도보 중 말씀해 주세요."** 라고 묻습니다.
+> 3. **"차량" · "자동차" · "대중교통" · "버스" · "지하철" · "도보" · "걷기"** 를 말하면 그 수단으로 즉시 출발하고, **"시작" · "네"** 는 현재 선택된 수단으로 출발, **"취소"** 는 종료합니다.
+> 4. 안경 HUD에 단계가 크게 표시됩니다: `듣는 중` → `찾는 중` → `확인`(목적지 + `[차량] [대중교통] [도보]` 선택 표시).
+> 5. 음성이 어려우면 안경 터치로도 됩니다: **한 번 탭 = 수단 변경(또는 다시 듣기)**, **길게 누르기 = 출발**, **두 번 탭 = 앱 종료**.
+> - 폰 앱에서 **마이크(RECORD_AUDIO)** 권한을 허용해야 하며, 안드로이드 14+ 에서는 포그라운드 서비스가 `microphone` 타입으로 함께 동작합니다.
+> - 음성 인식은 폰에 설치된 **OS 음성 인식 서비스(예: Google 앱)** 를 사용합니다. 인식 서비스가 없거나 한국어를 지원하지 않으면 화면·터치 안내로만 동작합니다.
+>
 > ### 네이버 지도 키 발급 (선택)
 > 1. <https://www.ncloud.com> 가입 → **Console → Services → AI·NAVER API → Maps** 에서 이용 신청
 > 2. 사용할 API(**Static Map**, **Geocoding**, **Directions 5**)를 선택하고 **Application 등록** (Android 앱이므로 인증 방식은 **ID-KEY 인증**)
@@ -47,7 +57,7 @@
 > - 두 키 모두 **본인이 발급받은 키만** 사용하며, 앱·저장소에 어떤 키도 하드코딩되어 있지 않습니다.
 >
 > ### 설치
-> - 최신 빌드(v2.1, versionCode 3): Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) 에서 폰용·안경용 APK를 내려받습니다. (자동 빌드 워크플로 원문은 `docs/github-workflow-build.yml` — 저장소 권한상 `.github/workflows/`에 직접 두지 못했습니다.)
+> - 최신 빌드(v2.2, versionCode 4): Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) 에서 폰용·안경용 APK를 내려받습니다. (자동 빌드 워크플로 원문은 `docs/github-workflow-build.yml` — 저장소 권한상 `.github/workflows/`에 직접 두지 못했습니다.)
 > - 폰: `rokid-hud-maps-phone-debug.apk` 설치
 > - 안경: `adb install -r rokid-hud-maps-glasses-debug.apk` 또는 폰 앱의 "앱 업데이트" 버튼으로 전송
 >

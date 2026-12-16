@@ -109,15 +109,23 @@ class HudView @JvmOverloads constructor(
     var tileManager: TileManager? = null
     var onLayoutToggle: (() -> Unit)? = null
     var onDoubleTap: (() -> Unit)? = null
+    /** 음성 안내 중 한 번 탭 (수단 변경 / 다시 듣기) */
+    var onSingleTap: (() -> Unit)? = null
+    /** 길게 누르기 = 안내 시작 */
+    var onLongPressAction: (() -> Unit)? = null
 
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            onLayoutToggle?.invoke()
+            val handler = onSingleTap
+            if (handler != null) handler() else onLayoutToggle?.invoke()
             return true
         }
         override fun onDoubleTap(e: MotionEvent): Boolean {
             onDoubleTap?.invoke()
             return true
+        }
+        override fun onLongPress(e: MotionEvent) {
+            onLongPressAction?.invoke()
         }
         override fun onDown(e: MotionEvent): Boolean = true
     })
@@ -144,6 +152,113 @@ class HudView @JvmOverloads constructor(
         drawTurnAlertOverlay(canvas, w, h)
         drawOverspeedBadge(canvas, w, h)
         state.closingMessage?.let { drawClosingMessage(canvas, w, h, it) }
+        drawVoiceOverlay(canvas, w, h)
+    }
+
+    // ── Voice destination flow panel ─────────────────────────────────────
+
+    private fun voiceActive(): Boolean {
+        val v = state.voiceState
+        return v.isNotBlank() && v != "idle"
+    }
+
+    private fun drawVoiceOverlay(canvas: Canvas, w: Float, h: Float) {
+        if (!voiceActive()) return
+        val pad = 12f
+        val panelLeft = pad
+        val panelRight = w - pad
+        val panelTop = h * 0.18f
+        val panelBottom = h * 0.92f
+
+        val box = Paint().apply { color = Color.argb(0xE6, 0, 0, 0) }
+        canvas.drawRect(panelLeft, panelTop, panelRight, panelBottom, box)
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 2f; color = hudBrightGreen
+        }
+        canvas.drawRect(panelLeft, panelTop, panelRight, panelBottom, border)
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 19f
+        }
+        val bigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 22f
+            textAlign = Paint.Align.CENTER
+        }
+        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 15f; textAlign = Paint.Align.CENTER
+        }
+        val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudDimGreen; typeface = Typeface.MONOSPACE; textSize = 12f; textAlign = Paint.Align.CENTER
+        }
+        val cx = w / 2f
+        var y = panelTop + 28f
+        canvas.drawText("음성 안내", pad + 10f, y, titlePaint)
+        y += 30f
+
+        val stateKo = when (state.voiceState) {
+            "listening" -> "듣는 중"
+            "searching" -> "찾는 중"
+            "confirm" -> "확인"
+            "starting" -> "출발"
+            "error" -> "다시 시도"
+            else -> state.voiceState
+        }
+
+        when (state.voiceState) {
+            "listening" -> {
+                canvas.drawText("목적지를 말씀하세요", cx, y + 14f, bigPaint)
+                y += 48f
+                canvas.drawText(truncateText(state.voiceMessage, bodyPaint, panelRight - panelLeft - 24f), cx, y, bodyPaint)
+            }
+            "searching" -> {
+                canvas.drawText("찾는 중...", cx, y + 14f, bigPaint)
+                y += 48f
+                canvas.drawText(truncateText(state.voiceDestination, bodyPaint, panelRight - panelLeft - 24f), cx, y, bodyPaint)
+            }
+            "confirm", "starting" -> {
+                val destLine = truncateText(state.voiceDestination, bodyPaint, panelRight - panelLeft - 24f)
+                canvas.drawText(destLine, cx, y, bodyPaint)
+                y += 30f
+                canvas.drawText(
+                    if (state.voiceState == "starting") "안내를 시작합니다" else "안내를 시작할까요?",
+                    cx, y, bigPaint
+                )
+                y += 40f
+                // mode row: selected mode in brackets
+                val modePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 18f
+                    textAlign = Paint.Align.CENTER
+                }
+                val modes = listOf("driving" to "차량", "transit" to "대중교통", "walking" to "도보")
+                val cellW = (panelRight - panelLeft - 20f) / 3f
+                modes.forEachIndexed { i, (key, label) ->
+                    val selected = key == state.voiceMode
+                    val mx = panelLeft + 10f + cellW * i + cellW / 2f
+                    modePaint.color = if (selected) hudBrightGreen else hudDimGreen
+                    val text = if (selected) "[ $label ]" else label
+                    if (selected) {
+                        val r = Paint().apply { color = hudDarkGreen }
+                        canvas.drawRect(mx - cellW / 2f + 4f, y - 20f, mx + cellW / 2f - 4f, y + 6f, r)
+                    }
+                    canvas.drawText(text, mx, y, modePaint)
+                }
+                y += 30f
+            }
+            else -> {
+                canvas.drawText(truncateText(state.voiceMessage.ifBlank { "음성을 듣지 못했습니다" },
+                    bodyPaint, panelRight - panelLeft - 24f), cx, y, bodyPaint)
+            }
+        }
+
+        // hints at bottom of the panel
+        val hintY = panelBottom - 36f
+        if (state.voiceState == "confirm" || state.voiceState == "starting") {
+            canvas.drawText("한 번 탭 = 수단 변경", cx, hintY, hintPaint)
+            canvas.drawText("길게 누르기 = 출발", cx, hintY + 15f, hintPaint)
+        } else {
+            canvas.drawText("한 번 탭 = 다시 듣기", cx, hintY, hintPaint)
+        }
+        canvas.drawText("두 번 탭 = 종료", cx, hintY + 15f, hintPaint)
     }
 
     private fun drawClosingMessage(canvas: Canvas, w: Float, h: Float, message: String) {
@@ -539,6 +654,10 @@ class HudView @JvmOverloads constructor(
         if (state.instruction.isBlank()) {
             val p = Paint(textPaint).apply { textSize = 18f }
             canvas.drawText("내비게이션 대기 중...", left, top + 20f, p)
+            if (state.btConnected) {
+                val hint = Paint(smallTextPaint).apply { textSize = 13f; color = hudGreen }
+                canvas.drawText("탭 하여 음성으로 목적지 말하기", left, top + 38f, hint)
+            }
             return
         }
 

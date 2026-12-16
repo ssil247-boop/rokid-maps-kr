@@ -69,7 +69,13 @@ data class HudState(
     val summaryTotalDistance: Double = 0.0,
     val summaryTotalDuration: Double = 0.0,
     /** When set, shown prominently (e.g. "Rokid Maps is closing") before app exits. */
-    val closingMessage: String? = null
+    val closingMessage: String? = null,
+    /** 음성 목적지 안내 상태: blank/idle | listening | searching | confirm | starting | error */
+    val voiceState: String = "",
+    val voiceDestination: String = "",
+    /** 차량/대중교통/도보 선택값 (driving|transit|walking) */
+    val voiceMode: String = "driving",
+    val voiceMessage: String = ""
 ) {
     companion object {
         const val MAX_NOTIFICATIONS = 8

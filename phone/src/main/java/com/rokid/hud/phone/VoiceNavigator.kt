@@ -1,0 +1,562 @@
+package com.rokid.hud.phone
+
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Log
+import com.rokid.hud.shared.protocol.VoicePromptMessage
+import java.util.Locale
+
+/**
+ * 안경에서 시작하는 **음성 목적지 안내**.
+ *
+ *   1) 안경이 `voice_start` 를 보내면 → 목적지를 듣고(ko-KR)
+ *   2) 인식된 이름을 기존 검색 엔진(네이버 주소 검색 → Nominatim)으로 찾아
+ *   3) "○○○ 찾았습니다. 안내를 시작할까요? 차량, 대중교통, 도보 중 말씀해 주세요." 라고 묻고
+ *   4) "차량/대중교통/도보/시작/취소" 를 다시 들어 해당 모드로 내비를 시작한다.
+ *
+ * 안경 마이크는 블루투스 SCO 로, 연결이 없으면 폰 마이크로 듣는다. 모든 상태는 [Listener]를 통해
+ * 안경 HUD(`voice_prompt`)와 폰 서비스로 전달된다.
+ */
+class VoiceNavigator(
+    private val context: Context,
+    private val listener: Listener
+) : TextToSpeech.OnInitListener {
+
+    interface Listener {
+        /** 안경 HUD에 표시할 상태가 바뀌었다. */
+        fun onPrompt(prompt: VoicePromptMessage)
+        /** 사용자가 목적지·수단을 확정했다. */
+        fun onStartNavigation(destination: SearchResult, mode: TravelMode)
+        /** 음성 대화가 시작/종료되었다(폰 화면 표시용). */
+        fun onActiveChanged(active: Boolean) {}
+    }
+
+    companion object {
+        private const val TAG = "VoiceNavigator"
+        private const val LISTEN_TIMEOUT_HINT_MS = 12_000L
+        private const val MAX_ERROR_RETRIES = 2
+        private val MODES = listOf(TravelMode.DRIVING, TravelMode.TRANSIT, TravelMode.WALKING)
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var recognizer: SpeechRecognizer? = null
+
+    /** 지금 무엇을 듣고 있는지: "dest" | "command" */
+    private var listeningStage = "dest"
+    private var listening = false
+    private var errorRetries = 0
+    private var active = false
+
+    private var destination: SearchResult? = null
+    private var selectedMode: TravelMode = TravelMode.DRIVING
+
+    // TTS가 끝난 뒤 이어서 들을지 여부
+    private var listenAfterSpeech = false
+
+    init {
+        tts = TextToSpeech(context.applicationContext, this)
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            val res = tts?.setLanguage(Locale.KOREAN)
+            ttsReady = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED
+            if (!ttsReady) {
+                val en = tts?.setLanguage(Locale.US)
+                ttsReady = en != TextToSpeech.LANG_MISSING_DATA && en != TextToSpeech.LANG_NOT_SUPPORTED
+            }
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    if (listenAfterSpeech) {
+                        listenAfterSpeech = false
+                        mainHandler.post { beginListening() }
+                    }
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    if (listenAfterSpeech) {
+                        listenAfterSpeech = false
+                        mainHandler.post { beginListening() }
+                    }
+                }
+            })
+            if (!ttsReady) Log.w(TAG, "한국어 TTS를 사용할 수 없습니다 — 화면 안내만 제공")
+        } else {
+            Log.w(TAG, "TTS 초기화 실패: $status")
+        }
+    }
+
+    // ── 외부 진입점 ──────────────────────────────────────────────────────
+
+    /** 안경에서 음성 검색을 요청했다(앱 실행 직후 자동 / 탭하여 다시 듣기). */
+    fun startOrRetry() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { startOrRetry() }
+            return
+        }
+        if (listening) return
+        active = true
+        errorRetries = 0
+        destination = null
+        selectedMode = currentModeFromPrefs()
+        listener.onActiveChanged(true)
+        listenForDestination()
+    }
+
+    /** 안경 탭/제스처 또는 폰 UI에서 온 동작. */
+    fun onGlassesAction(action: String, mode: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { onGlassesAction(action, mode) }
+            return
+        }
+        when (action) {
+            "cancel" -> cancel()
+            "retry" -> startOrRetry()
+            "cycle" -> {
+                if (destination == null) {
+                    startOrRetry()
+                } else {
+                    selectedMode = nextMode(mode.ifBlank { selectedMode.key })
+                    announceMode()
+                    sendConfirmPrompt()
+                }
+            }
+            "start" -> {
+                val dest = destination
+                if (dest == null) {
+                    startOrRetry()
+                } else {
+                    if (mode.isNotBlank()) selectedMode = TravelMode.fromKey(mode)
+                    confirmAndStart()
+                }
+            }
+        }
+    }
+
+    fun cancel() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { cancel() }
+            return
+        }
+        stopListening()
+        listenAfterSpeech = false
+        stopSco()
+        listener.onPrompt(VoicePromptMessage(state = "idle", message = ""))
+        listener.onActiveChanged(false)
+        active = false
+        destination = null
+    }
+
+    fun release() {
+        stopListening()
+        mainHandler.removeCallbacksAndMessages(null)
+        try {
+            recognizer?.destroy()
+        } catch (_: Exception) {}
+        recognizer = null
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {}
+        tts = null
+        ttsReady = false
+        stopSco()
+    }
+
+    // ── 1단계: 목적지 듣기 ───────────────────────────────────────────────
+
+    private fun listenForDestination() {
+        listeningStage = "dest"
+        destination = null
+        listener.onPrompt(
+            VoicePromptMessage(
+                state = "listening",
+                destination = "",
+                mode = selectedMode.key,
+                message = "목적지를 말씀하세요"
+            )
+        )
+        speakThenListen("목적지를 말씀하세요.")
+    }
+
+    private fun handleDestinationText(text: String) {
+        val query = cleanDestination(text)
+        if (query.isBlank()) {
+            askAgain("다시 한 번 목적지를 말씀해 주세요.")
+            return
+        }
+        listener.onPrompt(
+            VoicePromptMessage(
+                state = "searching",
+                destination = query,
+                mode = selectedMode.key,
+                message = "'$query' 찾는 중..."
+            )
+        )
+        Thread {
+            val found = try {
+                searchDestination(query)
+            } catch (e: Exception) {
+                Log.w(TAG, "목적지 검색 실패: ${e.message}")
+                emptyList()
+            }
+            mainHandler.post {
+                val best = found.firstOrNull()
+                if (best == null) {
+                    askAgain("'$query' 를 찾지 못했습니다. 다른 이름으로 말씀해 주세요.")
+                } else {
+                    destination = best
+                    sendConfirmPrompt()
+                    speakThenListen("${spokenName(best)} 찾았습니다. 안내를 시작할까요? 차량, 대중교통, 도보 중 말씀해 주세요.")
+                }
+            }
+        }.start()
+    }
+
+    private fun searchDestination(query: String): List<SearchResult> {
+        val keys = RouteApiSettings.load(context)
+        if (keys.hasNaver) {
+            try {
+                val naver = NaverGeocodeClient.search(query, keys.naverClientId, keys.naverClientSecret, 3)
+                if (naver.isNotEmpty()) return naver
+            } catch (e: Exception) {
+                Log.w(TAG, "네이버 주소 검색 실패: ${e.message}")
+            }
+        }
+        return NominatimClient.search(query)
+    }
+
+    // ── 2단계: 수단 확인 ─────────────────────────────────────────────────
+
+    private fun sendConfirmPrompt() {
+        val dest = destination ?: return
+        listeningStage = "command"
+        listener.onPrompt(
+            VoicePromptMessage(
+                state = "confirm",
+                destination = dest.displayName,
+                mode = selectedMode.key,
+                message = "안내를 시작할까요?"
+            )
+        )
+    }
+
+    private fun announceMode() {
+        speak(modeKo(selectedMode) + " 선택")
+    }
+
+    private fun confirmAndStart() {
+        val dest = destination ?: return
+        stopListening()
+        listener.onPrompt(
+            VoicePromptMessage(
+                state = "starting",
+                destination = dest.displayName,
+                mode = selectedMode.key,
+                message = "${modeKo(selectedMode)} 안내를 시작합니다"
+            )
+        )
+        speak("${modeKo(selectedMode)} 안내를 시작합니다.")
+        listener.onStartNavigation(dest, selectedMode)
+        active = false
+        listener.onActiveChanged(false)
+        mainHandler.postDelayed({
+            listener.onPrompt(VoicePromptMessage(state = "idle"))
+        }, 2500)
+    }
+
+    private fun handleCommandText(text: String) {
+        val t = text.replace(" ", "")
+        when {
+            t.contains("취소") || t.contains("그만") || t.contains("중지") || t.contains("아니") -> cancel()
+            t.contains("다시") || t.contains("못들") || t.contains("뭐라") -> {
+                destination = null
+                listenForDestination()
+            }
+            isTransitWord(t) -> startWithMode(TravelMode.TRANSIT)
+            isWalkingWord(t) -> startWithMode(TravelMode.WALKING)
+            isDrivingWord(t) -> startWithMode(TravelMode.DRIVING)
+            isStartWord(t) -> confirmAndStart()
+            else -> {
+                // 수단 단어가 없으면 목적지 이름을 다시 말한 것으로 보고 재검색
+                askAgain("차량, 대중교통, 도보 중 하나를 말씀하시거나 '시작'이라고 말씀해 주세요.")
+            }
+        }
+    }
+
+    private fun startWithMode(mode: TravelMode) {
+        selectedMode = mode
+        confirmAndStart()
+    }
+
+    private fun isDrivingWord(t: String) =
+        t.contains("차량") || t.contains("자동차") || t.contains("운전") || t.contains("드라이브") || t.contains("차로")
+
+    private fun isTransitWord(t: String) =
+        t.contains("대중교통") || t.contains("버스") || t.contains("지하철") || t.contains("기차") || t.contains("전철") || t.contains("대중")
+
+    private fun isWalkingWord(t: String) =
+        t.contains("도보") || t.contains("걷기") || t.contains("걸어") || t.contains("산책") || t.contains("뚜벅")
+
+    private fun isStartWord(t: String) =
+        t.contains("시작") || t.contains("출발") || t.contains("안내") || t == "네" || t.contains("네,") ||
+            t.contains("응") || t.contains("예") || t.contains("좋아") || t.contains("가자") || t.contains("오케이") ||
+            t.contains("ok")
+
+    private fun askAgain(message: String) {
+        listener.onPrompt(
+            VoicePromptMessage(
+                state = "listening",
+                destination = destination?.displayName ?: "",
+                mode = selectedMode.key,
+                message = message
+            )
+        )
+        speakThenListen(message)
+    }
+
+    // ── 음성 인식 ────────────────────────────────────────────────────────
+
+    private fun speakThenListen(text: String) {
+        if (ttsReady) {
+            listenAfterSpeech = true
+            speak(text)
+            // TTS 콜백이 오지 않는 기기를 위해 안전장치
+            mainHandler.postDelayed({
+                if (listenAfterSpeech) {
+                    listenAfterSpeech = false
+                    beginListening()
+                }
+            }, 6000)
+        } else {
+            speak(text)
+            mainHandler.postDelayed({ beginListening() }, 400)
+        }
+    }
+
+    private fun speak(text: String) {
+        if (!ttsReady) return
+        stopScoForSpeech()
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "voice_prompt")
+    }
+
+    private fun beginListening() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { beginListening() }
+            return
+        }
+        if (listening) return
+        val sr = ensureRecognizer() ?: run {
+            listener.onPrompt(
+                VoicePromptMessage(
+                    state = "error",
+                    destination = destination?.displayName ?: "",
+                    mode = selectedMode.key,
+                    message = "음성 인식을 사용할 수 없습니다 (탭하여 다시 시도)"
+                )
+            )
+            return
+        }
+        listening = true
+        startScoForRecognition()
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ko-KR")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+        }
+        try {
+            sr.startListening(intent)
+        } catch (e: Exception) {
+            listening = false
+            Log.w(TAG, "음성 인식 시작 실패: ${e.message}")
+            stopSco()
+            listener.onPrompt(
+                VoicePromptMessage(
+                    state = "error",
+                    destination = destination?.displayName ?: "",
+                    mode = selectedMode.key,
+                    message = "음성 인식을 시작하지 못했습니다 (탭하여 다시 시도)"
+                )
+            )
+        }
+        mainHandler.postDelayed(noSpeechRunnable, LISTEN_TIMEOUT_HINT_MS)
+    }
+
+    private val noSpeechRunnable = Runnable {
+        if (!listening) return@Runnable
+        stopListening()
+        if (errorRetries < MAX_ERROR_RETRIES) {
+            errorRetries++
+            askAgain("잘 듣지 못했습니다. 다시 말씀해 주세요.")
+        } else {
+            listener.onPrompt(
+                VoicePromptMessage(
+                    state = "error",
+                    destination = destination?.displayName ?: "",
+                    mode = selectedMode.key,
+                    message = "음성을 듣지 못했습니다. 탭하여 다시 말씀해 주세요"
+                )
+            )
+        }
+    }
+
+    private fun stopListening() {
+        mainHandler.removeCallbacks(noSpeechRunnable)
+        if (!listening) return
+        listening = false
+        try {
+            recognizer?.cancel()
+        } catch (_: Exception) {}
+    }
+
+    private fun ensureRecognizer(): SpeechRecognizer? {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) return null
+        if (recognizer == null) {
+            recognizer = try {
+                SpeechRecognizer.createSpeechRecognizer(context.applicationContext).also {
+                    it.setRecognitionListener(recognitionListener)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "SpeechRecognizer 생성 실패: ${e.message}")
+                null
+            }
+        }
+        return recognizer
+    }
+
+    private val recognitionListener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+
+        override fun onError(error: Int) {
+            mainHandler.post {
+                listening = false
+                mainHandler.removeCallbacks(noSpeechRunnable)
+                stopSco()
+                Log.w(TAG, "인식 오류 code=$error")
+                if (errorRetries < MAX_ERROR_RETRIES && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                    errorRetries++
+                    askAgain(if (error == SpeechRecognizer.ERROR_NO_MATCH) "다시 말씀해 주세요." else "잘 듣지 못했습니다. 다시 말씀해 주세요.")
+                } else {
+                    listener.onPrompt(
+                        VoicePromptMessage(
+                            state = "error",
+                            destination = destination?.displayName ?: "",
+                            mode = selectedMode.key,
+                            message = if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
+                                "마이크 권한이 필요합니다. 폰 앱에서 권한을 허용해 주세요"
+                            else "음성을 듣지 못했습니다. 탭하여 다시 말씀해 주세요"
+                        )
+                    )
+                }
+            }
+        }
+
+        override fun onResults(results: Bundle?) {
+            mainHandler.post {
+                listening = false
+                mainHandler.removeCallbacks(noSpeechRunnable)
+                stopSco()
+                val texts = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
+                val best = texts.firstOrNull().orEmpty()
+                if (best.isBlank()) {
+                    askAgain("다시 말씀해 주세요.")
+                    return@post
+                }
+                Log.i(TAG, "인식: $best")
+                errorRetries = 0
+                if (listeningStage == "dest") handleDestinationText(best) else handleCommandText(best)
+            }
+        }
+
+        override fun onPartialResults(partialResults: Bundle?) {}
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+    }
+
+    // ── SCO / 오디오 ─────────────────────────────────────────────────────
+
+    private fun startScoForRecognition() {
+        val am = audioManager ?: return
+        try {
+            if (am.isBluetoothScoAvailableOffCall) {
+                am.mode = AudioManager.MODE_IN_COMMUNICATION
+                am.startBluetoothSco()
+                am.isBluetoothScoOn = true
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "SCO 시작 실패: ${e.message}")
+        }
+    }
+
+    private fun stopScoForSpeech() {
+        val am = audioManager ?: return
+        try {
+            if (am.isBluetoothScoOn) {
+                am.isBluetoothScoOn = false
+                am.stopBluetoothSco()
+            }
+            am.mode = AudioManager.MODE_NORMAL
+        } catch (_: Exception) {}
+    }
+
+    private fun stopSco() = stopScoForSpeech()
+
+    // ── 유틸 ─────────────────────────────────────────────────────────────
+
+    private fun currentModeFromPrefs(): TravelMode {
+        val prefs = context.getSharedPreferences("rokid_hud_prefs", Context.MODE_PRIVATE)
+        return TravelMode.fromKey(prefs.getString("travel_mode", TravelMode.DRIVING.key))
+    }
+
+    private fun nextMode(currentKey: String): TravelMode {
+        val idx = MODES.indexOfFirst { it.key == currentKey }.let { if (it < 0) 0 else it }
+        return MODES[(idx + 1) % MODES.size]
+    }
+
+    private fun modeKo(mode: TravelMode): String = when (mode) {
+        TravelMode.DRIVING -> "차량"
+        TravelMode.TRANSIT -> "대중교통"
+        TravelMode.WALKING -> "도보"
+    }
+
+    private fun spokenName(dest: SearchResult): String {
+        val first = dest.displayName.split(",").firstOrNull()?.trim().orEmpty()
+        return first.ifBlank { dest.displayName }
+    }
+
+    /** "강남역으로 가줘" 처럼 붙은 조사/요청 표현을 떼어낸다. */
+    fun cleanDestination(raw: String): String {
+        var t = raw.trim()
+        val suffixes = listOf("으로 가줘", "로 가줘", "으로 가자", "로 가자", "까지", "으로", "로", "에", "좀")
+        for (s in suffixes) {
+            if (t.endsWith(s) && t.length > s.length + 1) {
+                t = t.dropLast(s.length).trim()
+                break
+            }
+        }
+        t = t.replace(Regex("^(내비게이션|내비|길안내)\\s*"), "").trim()
+        t = t.replace(Regex("(가줘|가자|안내해줘|찾아줘|검색해줘)$"), "").trim()
+        return t
+    }
+}

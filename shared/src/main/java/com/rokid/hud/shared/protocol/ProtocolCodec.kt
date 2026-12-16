@@ -17,6 +17,9 @@ sealed class ParsedMessage {
     data class ApkEnd(val msg: ApkEndMessage) : ParsedMessage()
     data class StepsList(val msg: StepsListMessage) : ParsedMessage()
     data class Summary(val msg: SummaryMessage) : ParsedMessage()
+    data class VoiceStart(val msg: VoiceActionMessage) : ParsedMessage()
+    data class VoiceAction(val msg: VoiceActionMessage) : ParsedMessage()
+    data class VoicePrompt(val msg: VoicePromptMessage) : ParsedMessage()
     data class Unknown(val raw: String) : ParsedMessage()
 }
 
@@ -129,6 +132,24 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.TILE_RESP)
         put(ProtocolConstants.FIELD_TILE_ID, msg.id)
         put(ProtocolConstants.FIELD_TILE_DATA, msg.data ?: "")
+    }.toString()
+
+    fun encodeVoiceStart(): String = JSONObject().apply {
+        put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.VOICE_START)
+    }.toString()
+
+    fun encodeVoiceAction(msg: VoiceActionMessage): String = JSONObject().apply {
+        put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.VOICE_ACTION)
+        put(ProtocolConstants.FIELD_VOICE_ACTION, msg.action)
+        if (msg.mode.isNotEmpty()) put(ProtocolConstants.FIELD_VOICE_MODE, msg.mode)
+    }.toString()
+
+    fun encodeVoicePrompt(msg: VoicePromptMessage): String = JSONObject().apply {
+        put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.VOICE_PROMPT)
+        put(ProtocolConstants.FIELD_VOICE_STATE, msg.state)
+        put(ProtocolConstants.FIELD_VOICE_DEST, msg.destination)
+        put(ProtocolConstants.FIELD_VOICE_MODE, msg.mode)
+        put(ProtocolConstants.FIELD_VOICE_MSG, msg.message)
     }.toString()
 
     fun encodeApkStart(msg: ApkStartMessage): String = JSONObject().apply {
@@ -318,6 +339,21 @@ object ProtocolCodec {
                         currentIndex = json.getInt(ProtocolConstants.FIELD_CURRENT_INDEX)
                     ))
                 }
+                ProtocolConstants.MessageType.VOICE_START -> ParsedMessage.VoiceStart(VoiceActionMessage("retry"))
+                ProtocolConstants.MessageType.VOICE_ACTION -> ParsedMessage.VoiceAction(
+                    VoiceActionMessage(
+                        action = json.optString(ProtocolConstants.FIELD_VOICE_ACTION, ""),
+                        mode = json.optString(ProtocolConstants.FIELD_VOICE_MODE, "")
+                    )
+                )
+                ProtocolConstants.MessageType.VOICE_PROMPT -> ParsedMessage.VoicePrompt(
+                    VoicePromptMessage(
+                        state = json.optString(ProtocolConstants.FIELD_VOICE_STATE, "idle"),
+                        destination = json.optString(ProtocolConstants.FIELD_VOICE_DEST, ""),
+                        mode = json.optString(ProtocolConstants.FIELD_VOICE_MODE, "driving"),
+                        message = json.optString(ProtocolConstants.FIELD_VOICE_MSG, "")
+                    )
+                )
                 ProtocolConstants.MessageType.SUMMARY -> {
                     val arr = json.optJSONArray(ProtocolConstants.FIELD_SUMMARY_POINTS) ?: JSONArray()
                     val points = (0 until arr.length()).map { i ->

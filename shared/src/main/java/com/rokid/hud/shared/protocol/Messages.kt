@@ -104,6 +104,23 @@ data class SummaryMessage(
     val totalDuration: Double = 0.0
 )
 
+/** 음성 목적지 안내: 폰 → 안경 상태 표시 */
+data class VoicePromptMessage(
+    /** listening | searching | confirm | starting | error | idle */
+    val state: String,
+    val destination: String = "",
+    /** driving | transit | walking */
+    val mode: String = "driving",
+    val message: String = ""
+)
+
+/** 음성 목적지 안내: 안경 → 폰 제어 (retry | cycle | start | cancel) */
+data class VoiceActionMessage(
+    val action: String,
+    /** cycle/start 시 안경이 고른 이동 수단 (없으면 폰이 유지) */
+    val mode: String = ""
+)
+
 data class ApkStartMessage(val totalSize: Long, val totalChunks: Int)
 data class ApkChunkMessage(val index: Int, val data: String)
 data class ApkEndMessage(val placeholder: Boolean = true)

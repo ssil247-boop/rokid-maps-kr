@@ -57,6 +57,13 @@ object ProtocolConstants {
     const val FIELD_ARRIVE_TIME = "arrT"
     const val FIELD_REALTIME = "rt"
 
+    // Voice destination flow
+    const val FIELD_VOICE_STATE = "vState"
+    const val FIELD_VOICE_DEST = "vDest"
+    const val FIELD_VOICE_MODE = "vMode"
+    const val FIELD_VOICE_MSG = "vMsg"
+    const val FIELD_VOICE_ACTION = "vAction"
+
     // Route summary
     const val FIELD_SUMMARY_POINTS = "sp"
     const val FIELD_SUMMARY_KIND = "kind"
@@ -78,5 +85,8 @@ object ProtocolConstants {
         const val APK_END = "apk_end"
         const val STEPS_LIST = "steps_list"
         const val SUMMARY = "summary"
+        const val VOICE_START = "voice_start"
+        const val VOICE_ACTION = "voice_action"
+        const val VOICE_PROMPT = "voice_prompt"
     }
 }

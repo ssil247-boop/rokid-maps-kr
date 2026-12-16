@@ -32,6 +32,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Base64
 import java.util.UUID
+import android.content.pm.ServiceInfo
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.rokid.hud.shared.cache.DiskTileCache
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
@@ -86,21 +89,49 @@ class HudStreamingService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
 
     var navigationManager: NavigationManager? = null
+    /** 안경에서 시작하는 음성 목적지 안내 */
+    private var voiceNavigator: VoiceNavigator? = null
     var uiCallback: NavigationCallback? = null
 
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(NOTIFICATION_ID, buildNotification())
+        startForegroundWithTypes()
         if (!running) {
             running = true
             diskTileCache = DiskTileCache(applicationContext)
             acquireWakeLock()
             initNavigation()
+            initVoiceNavigator()
             startBluetoothServer()
             startLocationUpdates()
         }
         return START_STICKY
+    }
+
+    /**
+     * 안드로이드 14+ 에서는 포그라운드 서비스가 마이크를 쓰려면 마이크 타입이 선언돼 있어야 한다.
+     * 마이크 권한이 허용된 경우에만 microphone 타입을 포함해 시작하고, 아니면 위치·연결 기기만 사용한다.
+     */
+    private fun startForegroundWithTypes() {
+        val micGranted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        if (micGranted) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), types)
+        } catch (e: Exception) {
+            Log.w(TAG, "startForeground(mic) 실패, 마이크 없이 시작: ${e.message}")
+            try {
+                ServiceCompat.startForeground(
+                    this, NOTIFICATION_ID, buildNotification(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                )
+            } catch (e2: Exception) {
+                Log.e(TAG, "startForeground 실패: ${e2.message}")
+            }
+        }
     }
 
     private fun acquireWakeLock() {
@@ -132,6 +163,8 @@ class HudStreamingService : Service() {
             wakeLock?.let { if (it.isHeld) it.release() }
         } catch (_: Exception) {}
         wakeLock = null
+        voiceNavigator?.release()
+        voiceNavigator = null
         navigationManager?.stopNavigation()
         locationCallback?.let { fusedLocationClient?.removeLocationUpdates(it) }
         try { serverSocket?.close() } catch (_: Exception) {}
@@ -171,6 +204,39 @@ class HudStreamingService : Service() {
                 uiCallback?.onRerouting()
             }
         })
+    }
+
+    private fun initVoiceNavigator() {
+        voiceNavigator = VoiceNavigator(this, object : VoiceNavigator.Listener {
+            override fun onPrompt(prompt: VoicePromptMessage) {
+                broadcast(ProtocolCodec.encodeVoicePrompt(prompt))
+            }
+
+            override fun onStartNavigation(destination: SearchResult, mode: TravelMode) {
+                if (lastLat == 0.0 && lastLng == 0.0) {
+                    broadcast(ProtocolCodec.encodeVoicePrompt(VoicePromptMessage(
+                        state = "error",
+                        destination = destination.displayName,
+                        mode = mode.key,
+                        message = "위치를 확인하는 중입니다. 잠시 후 다시 시도해 주세요"
+                    )))
+                    return
+                }
+                Log.i(TAG, "음성 안내 시작: ${destination.displayName} (${mode.key})")
+                startNavigation(destination.lat, destination.lng, mode)
+            }
+        })
+    }
+
+    /** 안경에서 온 음성 목적지 요청/제어 */
+    private fun handleVoiceStart() {
+        // 마이크 권한이 새로 허용된 경우 포그라운드 서비스 타입을 microphone 포함으로 갱신
+        try { startForegroundWithTypes() } catch (_: Exception) {}
+        voiceNavigator?.startOrRetry()
+    }
+
+    private fun handleVoiceAction(action: String, mode: String) {
+        voiceNavigator?.onGlassesAction(action, mode)
     }
 
     fun startNavigation(destLat: Double, destLng: Double, mode: TravelMode) {
@@ -471,6 +537,8 @@ class HudStreamingService : Service() {
                             is ParsedMessage.TileReq -> handleTileRequest(
                                 parsed.msg.z, parsed.msg.x, parsed.msg.y, parsed.msg.id, session.writer
                             )
+                            is ParsedMessage.VoiceStart -> handleVoiceStart()
+                            is ParsedMessage.VoiceAction -> handleVoiceAction(parsed.msg.action, parsed.msg.mode)
                             else -> { /* ignore other inbound */ }
                         }
                     } catch (e: Exception) {

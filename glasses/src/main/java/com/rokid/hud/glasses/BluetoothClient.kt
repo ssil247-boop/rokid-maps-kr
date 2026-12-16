@@ -183,6 +183,14 @@ class BluetoothClient(
                     summaryTotalDuration = parsed.msg.totalDuration
                 )
             }
+            is ParsedMessage.VoicePrompt -> {
+                currentState = currentState.copy(
+                    voiceState = parsed.msg.state,
+                    voiceDestination = parsed.msg.destination,
+                    voiceMode = parsed.msg.mode,
+                    voiceMessage = parsed.msg.message
+                )
+            }
             is ParsedMessage.Step -> {
                 currentState = currentState.copy(
                     instruction = parsed.msg.instruction,
@@ -281,11 +289,42 @@ class BluetoothClient(
                     Log.w(TAG, "APK file missing after receive")
                 }
             }
+            is ParsedMessage.VoiceStart, is ParsedMessage.VoiceAction -> {
+                /* 안경 → 폰 방향 메시지: 폰이 보낼 일은 없음 */
+            }
             is ParsedMessage.Unknown -> {
                 Log.w(TAG, "Unknown message: $line")
             }
         }
         onStateUpdate(currentState)
+    }
+
+    /** 안경에서 음성 목적지 듣기를 요청한다(앱 실행 직후 자동 / 탭하여 다시 듣기). */
+    fun sendVoiceStart() {
+        val w = writer ?: return
+        try {
+            synchronized(w) {
+                w.write(ProtocolCodec.encodeVoiceStart())
+                w.newLine()
+                w.flush()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Send voice start failed: ${e.message}")
+        }
+    }
+
+    /** 음성 대화 중 안경 탭/제스처 → 폰 제어 (retry | cycle | start | cancel) */
+    fun sendVoiceAction(action: String, mode: String = "") {
+        val w = writer ?: return
+        try {
+            synchronized(w) {
+                w.write(ProtocolCodec.encodeVoiceAction(VoiceActionMessage(action, mode)))
+                w.newLine()
+                w.flush()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Send voice action failed: ${e.message}")
+        }
     }
 
     fun sendTileRequest(z: Int, x: Int, y: Int, id: String) {

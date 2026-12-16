@@ -35,6 +35,7 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         private const val EXIT_ON_STOP_DELAY_MS = 400L
         private const val CLOSING_MESSAGE_DURATION_MS = 1800L
         private const val CLOSING_MESSAGE = "Rokid Maps를 종료합니다"
+        private const val VOICE_AUTO_REQUEST_DELAY_MS = 1500L
     }
 
     private lateinit var hudView: HudView
@@ -52,6 +53,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var isShuttingDown = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var exitWhenStoppedRunnable: Runnable? = null
+    /** 앱 실행 후 음성 안내를 한 번만 자동 요청 */
+    private var voiceAutoRequested = false
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -74,6 +77,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         hudView.onLayoutToggle = { toggleLayout() }
         hudView.onDoubleTap = { shutdownApp() }
+        hudView.onSingleTap = { handleSingleTap() }
+        hudView.onLongPressAction = { handleLongPress() }
 
         tts = TextToSpeech(this, this)
         wifiConnector = WifiConnector(applicationContext)
@@ -100,6 +105,7 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     if (newState.tileCacheSizeMb != hudView.state.tileCacheSizeMb) {
                         tileManager.updateCacheSize(newState.tileCacheSizeMb)
                     }
+                    maybeRequestVoice(newState)
                     if (newState.ttsEnabled && ttsReady
                         && newState.instruction.isNotBlank()
                         && newState.instruction != lastSpokenInstruction
@@ -218,6 +224,54 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
         val speech = if (distText.isNotBlank()) "$instruction, $distText" else instruction
         tts?.speak(speech, TextToSpeech.QUEUE_FLUSH, null, "nav_step")
+    }
+
+    // ── 음성 목적지 안내 ─────────────────────────────────────────────────
+
+    /** 안경 앱을 켜고 폰과 연결됐는데 아직 경로가 없으면 음성으로 목적지를 묻는다. */
+    private fun maybeRequestVoice(state: HudState) {
+        if (!state.btConnected) return
+        if (!voicePromptActive(state) && state.waypoints.isEmpty() && state.instruction.isBlank()) {
+            if (voiceAutoRequested) return
+            voiceAutoRequested = true
+            mainHandler.postDelayed({
+                val s = hudView.state
+                if (s.btConnected && s.waypoints.isEmpty() && s.instruction.isBlank() && !voicePromptActive(s)) {
+                    Log.i(TAG, "음성 목적지 안내 자동 시작 요청")
+                    btClient.sendVoiceStart()
+                }
+            }, VOICE_AUTO_REQUEST_DELAY_MS)
+        } else if (voicePromptActive(state) || state.instruction.isNotBlank()) {
+            // 새 경로가 시작되면 다음 실행에서 다시 물어볼 수 있도록 초기화
+            voiceAutoRequested = false
+        }
+    }
+
+    private fun voicePromptActive(state: HudState): Boolean =
+        state.voiceState.isNotBlank() && state.voiceState != "idle"
+
+    private fun handleSingleTap() {
+        val s = hudView.state
+        if (voicePromptActive(s)) {
+            when (s.voiceState) {
+                "confirm" -> btClient.sendVoiceAction("cycle", s.voiceMode)
+                "starting" -> {}
+                else -> btClient.sendVoiceAction("retry")
+            }
+            return
+        }
+        if (s.btConnected && s.waypoints.isEmpty() && s.instruction.isBlank()) {
+            btClient.sendVoiceStart()
+            return
+        }
+        toggleLayout()
+    }
+
+    private fun handleLongPress() {
+        val s = hudView.state
+        if (voicePromptActive(s) && (s.voiceState == "confirm" || s.voiceState == "starting")) {
+            btClient.sendVoiceAction("start", s.voiceMode)
+        }
     }
 
     private fun toggleLayout() {
