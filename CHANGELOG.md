@@ -12,7 +12,7 @@
 `ssil247-boop/rokid-maps-kr` — [chartmann1590/Rokid-Maps](https://github.com/chartmann1590/Rokid-Maps)(업스트림 v1.0)를 기반으로 개조한 로키드 AI 글래스용 내비게이션 앱의 개발·버전별 이력입니다. 각 버전에서 발견·수정한 오류도 함께 기록합니다.
 
 - 저장소: <https://github.com/ssil247-boop/rokid-maps-kr>
-- 최신 테스트 빌드: v2.14 (`versionCode 16`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest)
+- 최신 테스트 빌드: v2.15 (`versionCode 17`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest)
 - **이 저장소와 APK는 개인 개발·테스트용이며 일반 사용자는 다운로드·설치하지 마세요.**
 
 ## 버전 요약
@@ -34,6 +34,7 @@
 | v2.12 | 14 | 2026-12-16 | **자동 음성 질문 제거**(안전운전 모드로 조용히 시작, 탭할 때만 음성 검색), Route/Step 수신 시 자동 음성 질문 정리, 폰에서 목적지·대중교통 경로 선택 시 음성 듣기 즉시 정지, 안경 **요약 HUD 대중교통 총 요금**(`· 1,500원`) + 폰 경로 정보 `총 요금` | 안경 시작 직후·폰에서 경로 설정 후에도 `목적지를 말씀하세요`가 계속 뜨고 폰 음성 재시도가 멈추지 않던 문제 |
 | v2.13 | 15 | 2026-12-17 | 화면 단순화: 안경 **상세 차선 막대 제거**(직진·일반 도로는 차선 안내 없음), **주요 교차로에서만 작은 차선 박스** 하나(`1·2차선`, 높이 20f·1.5f 테두리), 교차로 판단에서 완만한 꺾임·차선 유지·합류 제외 | 차선 막대·차선 문구 줄이 지시·랜드마크·알림 영역을 밀어내 화면이 복잡하던 문제 |
 | v2.14 | 16 | 2026-12-17 | 차량 내비 **화면 하단 작은 화살표 박스**(안내 교차로 300m 안에서만, 차선 문구 없음), 지도 **주요 건물만 표시**(`majorOnly`: 도로+큰 건물 윤곽선), 폰 설정 **과속 시 경고음만(띠링띠링)** | 자잘한 건물·글자 윤곽선이 운전 시야를 가림, 과속 상세 TTS가 길어 경고음만 원함 |
+| v2.15 | 17 | 2026-12-17 | **경찰청 공식 무인교통단속카메라 DB 내장**(전국 31,073곳, 지하·터널·오프라인 0ms), **구간단속** 시점→종점 추적·남은 거리 표시, 도로 제한속도 등급 선택·`KR:urban` 파싱, 방향/교차로 오탐 필터, **Balni 브랜딩** | OSM 단속카메라 누락·제한속도 오류, 이면도로 `elements[0]` 잘못 채택, 구간단속 미표시, 앱 이름·실행 화면 표출 |
 
 ---
 
@@ -358,7 +359,7 @@
 
 ---
 
-## v2.14 — 교차로 하단 화살표 박스 · 주요 건물만 표시 · 과속 경고음만 (versionCode 16, 2026-12-17, 최신)
+## v2.14 — 교차로 하단 화살표 박스 · 주요 건물만 표시 · 과속 경고음만 (versionCode 16, 2026-12-17)
 
 **커밋**: `d90e03f` v2.14: bottom intersection arrow box, major-buildings-only driving map, overspeed chime-only setting
 
@@ -410,3 +411,31 @@
 - **음성 인식·TTS 의존성**: 음성 인식은 폰의 OS 음성 인식 서비스(예: Google 앱)의 한국어 지원이 필요하며 `RECORD_AUDIO` 권한이 필요합니다. TTS는 시스템 TTS를 사용합니다.
 - **자동 빌드 미설치**: GitHub Actions 워크플로는 저장소 권한상 설치하지 못했고 원문만 `docs/github-workflow-build.yml`에 있습니다. APK는 수동 빌드해 `apk-latest` 릴리스에 올립니다.
 - **디버그 빌드**: 배포용 릴리스 서명이 아닌 debug APK이며, 작성자 본인의 테스트 기기 전용입니다. **일반 사용자는 다운로드·설치하지 마세요.**
+
+## v2.15 — 경찰청 단속카메라 DB · 구간단속 · 제한속도 오류 수정 · Balni 브랜딩 (versionCode 17, 2026-12-17, 최신)
+
+**커밋**: `ba7e3aa`
+
+### 경찰청 공식 무인교통단속카메라 DB 내장
+- **원천**: 경찰청·지방자치단체 「전국무인교통단속카메라표준데이터」 — 공공데이터포털 <https://www.data.go.kr/data/15028200/standard.do> (소관 경찰청, 수정일 2026-12-09, 이용허락범위 제한 없음). 데이터 페이지의 CSV 다운로드와 동일한 공개 경로(`/download/columList.json`, `/download/standard.json`)로 44,933행을 받아 `tools/build_kr_speed_camera_db.py`로 정제했습니다.
+- **정제**: 단속구분(REGLT_SE) 1(속도)·2(신호)·99(기타/구간단속)만 채택하고 4(불법주정차 11,567행)·3(통행위반 116행)과 좌표 이상 1행을 제외했습니다. 좌표 중복 병합 후 **31,073곳**(인천 1,465·서울 4,233, 구간단속 시점/종점 916곳)을 `phone/src/main/assets/kr_speed_cameras.bin.gz`(약 324KB, KSC1 20바이트 레코드)로 내장했습니다.
+- **레코드 필드**: 위도·경도(1e-7도 int32), 제한속도 `lmttVe`, 단속구분 `regltSe` 비트마스크, 단속구간위치구분 `regltSctnLcSe`(1 시점·2 종점), 과속단속구간길이 `ovrspdRegltSctnLt`(기관별 km/m 혼재 → m 정규화), 도로노선방향 `roadRouteDrc`, 보호구역 `prtcareaType`, 도로노선명 FNV-1a 해시.
+- **조회**: `KoreaSpeedCameraDb`가 0.01° 격자 인덱스로 반경 N m 카메라를 즉시(네트워크 0ms) 돌려줍니다. aapt2가 `.gz` 에셋을 자동으로 풀어 APK에 `assets/kr_speed_cameras.bin`(621,472바이트)로 넣으므로 원본·풀린 이름 둘 다 시도합니다.
+- **공공데이터 API 보완**: `KoreaTrafficCameraApiClient`가 사용자 `TAGO_API_KEY`(공공데이터포털 키)로 `api.data.go.kr/openapi/tn_pubr_public_unmanned_traffic_camera_api`를 하루 1회 호출해 최신 행을 병합합니다. 미신청 에러코드·키 오류·실패 시 조용히 내장 DB를 계속 사용하며, 비과금(Wi-Fi)이 아니면 첫 페이지만 받습니다.
+
+### 구간단속·제한속도·방향 오류 수정
+- **구간단속**: 구간 시점 카메라를 통과하면 종점까지 남은 거리·구간 제한속도를 유지하고, 안경 안전운전 패널·안내 줄에 `! 구간단속 0.8 km 남음 · 제한 100`을 표시합니다(`StateMessage.sectionRemainingM` → `sectionRem`). 구간 안에서는 제한속도·과속 판정도 구간 제한속도를 쓰고, 종점 통과·구간 이탈·시간 초과 시 해제합니다.
+- **Overpass 도로 선택** (`OverpassSpeedLimitClient.kt`): `way(around:40)[highway][maxspeed]`의 모든 후보를 받아 실제 거리 + 도로 등급 가중치(`chooseBestWay`)로 하나를 고르므로 옆 이면도로(30)·보도·고가도로 속도를 잘못 잡던 `elements[0]` 문제를 수정했습니다. 보도·자전거도로·계단 등은 제외합니다.
+- **parseMaxspeed**: `KR:urban`(50)·`KR:rural`(60)·`KR:expressway`(100)·`mph`/`kn`·`50;60`(더 낮은 값)·`none`/`walk`를 처리합니다.
+- **TMAP nearToRoad** (`TmapClient.kt`): `resultData.header.speed`(km/h)를 문자열/숫자 모두 방어적으로 읽고 5~160 범위만 채택하며 `roadCategory`·`linkFacil`·`totalDistance`를 함께 보관합니다.
+- **제한속도 보완**: 도로 제한속도가 미조회(-1)이고 전방 카메라 제한속도가 있으면 카메라 제한속도로 보완합니다(도로 값이 있으면 그 값을 유지해 모순 방지).
+- **방향 필터**: 전방 60°와 함께 좌우 허용 폭(18m + 전방거리×0.28)을 적용하고, TMAP 현재 도로명 해시와 카메라 도로명이 다르면 70m 밖에서는 인정하지 않아 교차 도로·반대 차선 오탐을 줄였습니다.
+
+### Balni 브랜딩
+- `app_name`(폰·안경) → **Balni 내비**.
+- 폰 상단 제목 → **Balni의 HUD 내비게이션**(부제 `Balni 내비 · 지도 & 내비게이션`), 안경 실행·대기(안전운전) 화면 제목 → **Balni의 HUD 내비게이션**. 폰 알림 제목·안경 종료 문구도 Balni로 정리했습니다.
+
+### 검증
+- `:phone:testDebugUnitTest` 8개 테스트 통과: 내장 DB 파싱(31,073곳), 인천시청·송도·서울시청·강남역 카메라 건수·제한속도, 수원 J6076(30/신호)·인계사거리(50), 영동고속도로 구간 시점/종점(100, 7,970m), 필드 정규화(불법주정차·통행위반 제외, km/m 변환), API 병합, `parseMaxspeed`·도로 등급 선택.
+- `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL. aapt2 badging 폰·안경 모두 `versionCode='17' versionName='2.15'`. APK 안 `assets/kr_speed_cameras.bin`(KSC1, 31,073레코드)이 생성 원본과 sha256 일치함을 확인했습니다.
+- **실기기 확인 필요**: 실제 주행에서 내장 DB 카메라 경고·구간단속 남은 거리 표시·Balni 제목 표출은 폰·안경 실기기에서 확인해야 합니다.
