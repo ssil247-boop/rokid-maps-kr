@@ -175,7 +175,7 @@
 
 ## v2.8 — 지하철 시간추정 안내 · GPS 기준 완화 · 과속카메라 · 맵데이터 현행화 (versionCode 10, 2026-12-16, 최신)
 
-**커밋**: (아래 커밋 해시 참고)
+**커밋**: `f0c8b4f` v2.8: time-based transit guidance in GPS shadows, relaxed GPS quality thresholds, glasses status bar shift, speed camera ahead + overspeed chime, TMAP road speed limit priority, 7-day tile/30-min road cache TTL refresh
 
 ### 추가
 - **① 지하철 등 GPS 음영구간 시간기반 자동 안내** (`NavigationManager.kt`, `HudStreamingService.kt`)
