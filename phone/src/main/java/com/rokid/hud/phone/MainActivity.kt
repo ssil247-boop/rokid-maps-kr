@@ -54,6 +54,8 @@ class MainActivity : AppCompatActivity() {
         private const val PREF_SHOW_SPEED_LIMIT = "show_speed_limit"
         private const val PREF_TRAVEL_MODE = "travel_mode"
         private const val PREF_OVERSPEED_ALERT = "overspeed_alert"
+        /** v2.14: 과속 시 상세 TTS 없이 '띠링띠링' 경고음만 울리기(기본 켜짐) */
+        private const val PREF_OVERSPEED_CHIME_ONLY = "overspeed_chime_only"
         private const val PREFS_GLASSES = "rokid_glasses"
         private const val PREFS_HUD = "rokid_hud_prefs"
     }
@@ -128,6 +130,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchShowSpeed: Switch
     private lateinit var switchShowSpeedLimit: Switch
     private lateinit var switchOverspeedAlert: Switch
+    /** v2.14: 과속 시 상세 음성 없이 '띠링띠링' 경고음만 */
+    private lateinit var switchOverspeedChimeOnly: Switch
 
     // Route API settings
     private lateinit var spinnerRoutingProvider: Spinner
@@ -671,7 +675,10 @@ class MainActivity : AppCompatActivity() {
         /** 전방 과속 단속 카메라 접근 — 카메라당 1회 TTS 안내. */
         override fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int) {
             runOnUiThread {
-                if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) {
+                // v2.14: '경고음만' 설정이면 카메라 접근 TTS 안내 없이 서비스가 울리는 경고음만 남긴다.
+                val chimeOnly = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+                    .getBoolean(PREF_OVERSPEED_CHIME_ONLY, true)
+                if (!chimeOnly && getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) {
                     val rounded = ((distanceM + 25) / 50 * 50).coerceAtLeast(50)
                     val speech = buildString {
                         append("전방 ${rounded}미터 과속 단속 카메라가 있습니다.")
@@ -782,6 +789,9 @@ class MainActivity : AppCompatActivity() {
         switchOverspeedAlert = findViewById(R.id.switchOverspeedAlert)
         switchOverspeedAlert.isChecked = getSharedPreferences(PREFS_HUD, MODE_PRIVATE).getBoolean(PREF_OVERSPEED_ALERT, true)
 
+        switchOverspeedChimeOnly = findViewById(R.id.switchOverspeedChimeOnly)
+        switchOverspeedChimeOnly.isChecked = getSharedPreferences(PREFS_HUD, MODE_PRIVATE).getBoolean(PREF_OVERSPEED_CHIME_ONLY, true)
+
         spinnerRoutingProvider = findViewById(R.id.spinnerRoutingProvider)
         etTmapKey = findViewById(R.id.etTmapKey)
         etOdsayKey = findViewById(R.id.etOdsayKey)
@@ -890,6 +900,11 @@ class MainActivity : AppCompatActivity() {
 
         switchOverspeedAlert.setOnCheckedChangeListener { _, isChecked ->
             getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit().putBoolean(PREF_OVERSPEED_ALERT, isChecked).apply()
+            sendCurrentSettings()
+        }
+
+        switchOverspeedChimeOnly.setOnCheckedChangeListener { _, isChecked ->
+            getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit().putBoolean(PREF_OVERSPEED_CHIME_ONLY, isChecked).apply()
             sendCurrentSettings()
         }
 
@@ -1451,7 +1466,10 @@ class MainActivity : AppCompatActivity() {
         overspeedClearHandler.removeCallbacks(clearOverspeedRunnable)
         overspeedClearHandler.postDelayed(clearOverspeedRunnable, 8000L)
         val alertOn = getSharedPreferences(PREFS_HUD, MODE_PRIVATE).getBoolean(PREF_OVERSPEED_ALERT, true)
-        if (alertOn) {
+        // v2.14: '경고음만'이 켜져 있으면 상세 음성 멘트("제한속도 ...", "... 초과했습니다") 없이
+        //        서비스가 울리는 '띠링띠링' 경고음만 남긴다.
+        val chimeOnly = getSharedPreferences(PREFS_HUD, MODE_PRIVATE).getBoolean(PREF_OVERSPEED_CHIME_ONLY, true)
+        if (alertOn && !chimeOnly) {
             btAudioRouter.speakAlert("제한속도 초과입니다. 제한속도 ${limitKmh}킬로미터, 현재 속도 ${speedKmh}킬로미터입니다. 속도를 줄이세요.")
         }
     }
@@ -1715,7 +1733,8 @@ class MainActivity : AppCompatActivity() {
             showSpeed = hudPrefs.getBoolean(PREF_SHOW_SPEED, true),
             showSpeedLimit = hudPrefs.getBoolean(PREF_SHOW_SPEED_LIMIT, true),
             travelMode = travelMode.key,
-            overspeedAlert = hudPrefs.getBoolean(PREF_OVERSPEED_ALERT, true)
+            overspeedAlert = hudPrefs.getBoolean(PREF_OVERSPEED_ALERT, true),
+            overspeedChimeOnly = hudPrefs.getBoolean(PREF_OVERSPEED_CHIME_ONLY, true)
         )
     }
 

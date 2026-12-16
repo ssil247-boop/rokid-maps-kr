@@ -46,6 +46,11 @@ class HudView @JvmOverloads constructor(
         private const val LANE_BOX_COMPACT_TOP = 26f
         /** 차선 박스를 띄우는 거리 범위(m) — 회전 지점이 이보다 멀면 아직 이르므로 표시하지 않는다. */
         private const val LANE_BOX_RANGE_M = 300.0
+        /** 차량 내비 교차로 하단 화살표 박스(v2.14): 안내 교차로 300m 안에서만 화면 하단 가운데에 작은 테두리 상자 하나. */
+        private const val ARROW_BOX_SIZE = 44f
+        private const val ARROW_BOX_STROKE = 1.5f
+        private const val ARROW_BOX_RADIUS = 6f
+        private const val ARROW_BOX_MARGIN = 8f
     }
 
     // Monochrome green palette — these glasses only display green
@@ -182,12 +187,60 @@ class HudView @JvmOverloads constructor(
             MapLayoutMode.MINI_BOTTOM -> drawMiniBottomLayout(canvas, w, h)
             MapLayoutMode.MINI_SPLIT -> drawMiniSplitLayout(canvas, w, h)
         }
+        // v2.14: 차량 내비 — 안내 교차로 300m 안에서만 화면 하단에 작은 테두리 박스로 회전 화살표만.
+        drawBottomIntersectionArrowIfNeeded(canvas, w, h, mode)
         drawStatusBar(canvas, w)
         drawModeIndicator(canvas, w)
         drawTurnAlertOverlay(canvas, w, h)
         drawOverspeedBadge(canvas, w, h)
         state.closingMessage?.let { drawClosingMessage(canvas, w, h, it) }
         drawVoiceOverlay(canvas, w, h)
+    }
+
+    // ── 차량 내비 하단 화살표 박스 (v2.14) ───────────────────────────────────
+
+    /** 차량 안내인가(도보·대중교통이 아니면 차량). */
+    private fun isDriving(): Boolean =
+        !isWalking() && !state.travelMode.equals("transit", true)
+
+    /**
+     * 하단 화살표 박스를 띄울 조건(v2.14): 차량 안내이고, 좌·우회전/유턴/분기/회전교차로 안내가
+     * [LANE_BOX_RANGE_M](300m) 안으로 들어왔을 때만. 직진·일반 도로·도착 안내에서는 그리지 않는다.
+     */
+    private fun shouldShowBottomIntersectionArrow(): Boolean {
+        if (!isDriving()) return false
+        if (state.instruction.isBlank()) return false
+        if (state.maneuver.contains("arrive", true)) return false
+        if (!isIntersectionTurn(state.maneuver)) return false
+        val dist = effectiveStepDistance()
+        if (dist >= 0 && dist > LANE_BOX_RANGE_M) return false
+        return true
+    }
+
+    /**
+     * 화면 하단 가운데에 작은 테두리 박스 하나를 두고 그 안에 회전 화살표([drawManeuverArrow])만 그린다(v2.14).
+     * 차선 문구 같은 글자는 넣지 않는다. 호출부는 이 박스가 차지하는 높이(ARROW_BOX_SIZE + ARROW_BOX_MARGIN)만큼
+     * 정보 영역을 비워 두어 다른 글자와 겹치지 않게 한다. 반환값은 그린 박스의 사각형.
+     */
+    private fun drawBottomIntersectionArrowBox(canvas: Canvas, w: Float, h: Float): RectF {
+        val size = ARROW_BOX_SIZE
+        val cx = w / 2f
+        val cy = h - ARROW_BOX_MARGIN - size / 2f
+        val half = size / 2f
+        val rect = RectF(cx - half, cy - half, cx + half, cy + half)
+        val box = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = ARROW_BOX_STROKE
+        }
+        canvas.drawRoundRect(rect, ARROW_BOX_RADIUS, ARROW_BOX_RADIUS, box)
+        drawManeuverArrow(canvas, cx, cy, size * 0.62f, state.maneuver)
+        return rect
+    }
+
+    /** FULL_SCREEN·SMALL_CORNER 레이아웃에서만 하단 화살표 박스를 그린다(미니 스트립·요약 화면 제외). */
+    private fun drawBottomIntersectionArrowIfNeeded(canvas: Canvas, w: Float, h: Float, mode: MapLayoutMode) {
+        if (mode != MapLayoutMode.FULL_SCREEN && mode != MapLayoutMode.SMALL_CORNER) return
+        if (!shouldShowBottomIntersectionArrow()) return
+        drawBottomIntersectionArrowBox(canvas, w, h)
     }
 
     // ── 안전운전 모드: 목적지가 없을 때 — 지도는 그대로, 아래는 속도·제한속도·카메라 패널 ──
@@ -446,7 +499,9 @@ class HudView @JvmOverloads constructor(
             return
         }
         val dirH = drawDirections(canvas, pad, textTop, w - 2 * pad)
-        drawInfoArea(canvas, pad, textTop + dirH, w - 2 * pad, h - textTop - dirH - pad)
+        // 하단 화살표 박스가 뜨면 그 높이만큼 정보 영역을 비워 두어 겹치지 않는다.
+        val arrowReserve = if (shouldShowBottomIntersectionArrow()) ARROW_BOX_SIZE + ARROW_BOX_MARGIN else 0f
+        drawInfoArea(canvas, pad, textTop + dirH, w - 2 * pad, h - textTop - dirH - pad - arrowReserve)
     }
 
     // ── Mini bottom (phone toggle): map 25% at bottom, direction+distance at bottom, no notifications ─
@@ -545,7 +600,9 @@ class HudView @JvmOverloads constructor(
         // 과속 배지가 뜨면 그 아래에서 지시 글자를 시작해 배지와 겹치지 않는다.
         val textTop = maxOf(pad + STATUS_BAR_SHIFT, CONTENT_TOP, if (isOverspeed()) OVERSPEED_BADGE_BOTTOM + 2f else 0f)
         val dirH = drawDirections(canvas, pad, textTop, textW)
-        drawInfoArea(canvas, pad, textTop + dirH, textW, h - dirH - textTop - pad)
+        // 하단 화살표 박스가 뜨면 그 높이만큼 정보 영역을 비워 둔다(상자 중심 x=w/2 는 이 글자 열 안이다).
+        val arrowReserve = if (shouldShowBottomIntersectionArrow()) ARROW_BOX_SIZE + ARROW_BOX_MARGIN else 0f
+        drawInfoArea(canvas, pad, textTop + dirH, textW, h - dirH - textTop - pad - arrowReserve)
     }
 
     // ── Summary layout: key points of the whole route ────────────────────
@@ -730,7 +787,7 @@ class HudView @JvmOverloads constructor(
         canvas.save()
         canvas.rotate(-state.bearing, cx, cy)
 
-        drawTiles(canvas, cx, cy, gpxX, gpxY, w, h, n, zoom)
+        drawTiles(canvas, cx, cy, gpxX, gpxY, w, h, n, zoom, majorOnly = !isWalking())
 
         if (state.waypoints.size >= 2) {
             drawRouteOnTiles(canvas, cx, cy, gpxX, gpxY, n)
@@ -747,7 +804,8 @@ class HudView @JvmOverloads constructor(
 
     private fun drawTiles(
         canvas: Canvas, cx: Float, cy: Float,
-        gpxX: Double, gpxY: Double, viewW: Float, viewH: Float, n: Double, zoom: Int = MAP_ZOOM
+        gpxX: Double, gpxY: Double, viewW: Float, viewH: Float, n: Double, zoom: Int = MAP_ZOOM,
+        majorOnly: Boolean = true
     ) {
         // 윤곽선 모드: 지도 바탕은 완전 검정(#000000)으로 고정한다 — 도파관에서 완전히 꺼진 상태.
         // (회전된 캔버스라 대각선 절반만큼 채우면 지도 영역 전체가 덮인다. 실제 표시는 clipRect 로 제한된다.)
@@ -769,7 +827,8 @@ class HudView @JvmOverloads constructor(
                 val screenX = (tx * TILE_SIZE - gpxX + cx).toFloat()
                 val screenY = (ty * TILE_SIZE - gpxY + cy).toFloat()
 
-                val bmp = tileManager?.getTile(zoom, wrappedTx, ty)
+                // v2.14: 주행·일반은 주요 건물만(majorOnly=true), 도보는 주변 건물까지 모두(majorOnly=false).
+                val bmp = tileManager?.getTile(zoom, wrappedTx, ty, majorOnly)
                 if (bmp != null && !bmp.isRecycled) {
                     tileDestRect.set(
                         screenX.toInt(), screenY.toInt(),
@@ -987,6 +1046,9 @@ class HudView @JvmOverloads constructor(
 
     /** 지금 띄울 차선 박스 문구 — 교차로·분기이고 회전 지점이 300m 안(거리 미확정 포함)일 때만. */
     private fun laneBoxLabel(): String {
+        // v2.14: 차량 내비는 차선 문구 상자 대신 화면 하단의 화살표 박스만 띄운다(차선 텍스트 없음).
+        //       도보·대중교통 화면은 기존 동작을 그대로 둔다.
+        if (isDriving()) return ""
         if (!isIntersectionTurn(state.maneuver)) return ""
         val dist = effectiveStepDistance()
         if (dist >= 0 && dist > LANE_BOX_RANGE_M) return ""

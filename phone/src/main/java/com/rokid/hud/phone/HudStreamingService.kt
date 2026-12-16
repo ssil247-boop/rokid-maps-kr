@@ -54,6 +54,9 @@ class HudStreamingService : Service() {
         private const val MAX_TILE_BYTES = 512 * 1024 // 512KB cap to avoid OOM on bad/corrupt responses
         private const val OVERSPEED_COOLDOWN_MS = 12_000L
         private const val OVERSPEED_TOLERANCE_KMH = 3
+        /** 과속 시 상세 음성 안내 없이 '띠링띠링' 경고음만 울리는 설정(v2.14). MainActivity 의 PREFS_HUD/PREF_OVERSPEED_CHIME_ONLY 와 같은 이름. */
+        private const val PREFS_HUD = "rokid_hud_prefs"
+        private const val PREF_OVERSPEED_CHIME_ONLY = "overspeed_chime_only"
         /** 이 정확도(m)보다 나쁘면 실내·음영으로 보고 "GPS 수신불량"으로 표시한다. (창가 실내 Wi-Fi 위치 ~100m 오탐 방지) */
         private const val GPS_POOR_ACCURACY_M = 200f
         /** 마지막 fix 후 이 시간(ms)이 지나도 새 위치가 없으면 수신불량으로 본다. (정지 시 Fused 갱신이 뜸해져도 오탐하지 않도록 1분) */
@@ -468,16 +471,22 @@ class HudStreamingService : Service() {
         streamNotifications: Boolean = true, showUpcomingSteps: Boolean = false,
         showTurnAlert: Boolean = false, tileCacheSizeMb: Int = 100,
         showSpeed: Boolean = true, showSpeedLimit: Boolean = true,
-        travelMode: String = "driving", overspeedAlert: Boolean = true
+        travelMode: String = "driving", overspeedAlert: Boolean = true,
+        overspeedChimeOnly: Boolean = true
     ) {
         val msg = SettingsMessage(
             ttsEnabled, useImperial, useMiniMap, miniMapStyle, streamNotifications,
             showUpcomingSteps, showTurnAlert, tileCacheSizeMb, showSpeed, showSpeedLimit,
-            travelMode, overspeedAlert
+            travelMode, overspeedAlert, overspeedChimeOnly
         )
         cachedSettings = msg
         broadcast(ProtocolCodec.encodeSettings(msg))
     }
+
+    /** v2.14: 과속 시 상세 음성 없이 '띠링띠링' 경고음만 올릴지(폰 설정값). */
+    private fun isOverspeedChimeOnly(): Boolean =
+        getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+            .getBoolean(PREF_OVERSPEED_CHIME_ONLY, true)
 
     fun sendWifiCreds(ssid: String, passphrase: String, enabled: Boolean) {
         val msg = WifiCredsMessage(ssid, passphrase, enabled)
@@ -1083,6 +1092,8 @@ class HudStreamingService : Service() {
             val now = System.currentTimeMillis()
             if (now - lastOverspeedWarnTime >= OVERSPEED_COOLDOWN_MS) {
                 lastOverspeedWarnTime = now
+                // v2.14: '경고음만' 설정이면 상세 음성(폰 TTS) 대신 띄링띄링 경고음을 울린다(12초 간격).
+                if (isOverspeedChimeOnly()) playCameraChime()
                 uiCallback?.onOverspeed(speedKmh.roundToInt(), speedLimit)
             }
         }
@@ -1269,7 +1280,7 @@ class HudStreamingService : Service() {
         }
     }
 
-    /** 짧은 고음 두 번(띠링띠링) — ToneGenerator 로 재생. */
+    /** 짧은 고음 두 번(띠링띠링) — ToneGenerator 로 재생. 과속 경고음 전용(v2.8, v2.14 '경고음만' 포함). */
     private fun playCameraChime() {
         try {
             val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_MUSIC, 100).also { toneGenerator = it }

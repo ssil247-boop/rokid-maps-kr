@@ -270,7 +270,8 @@ class BluetoothClient(
                     showSpeed = parsed.msg.showSpeed,
                     showSpeedLimit = parsed.msg.showSpeedLimit,
                     travelMode = parsed.msg.travelMode,
-                    overspeedAlert = parsed.msg.overspeedAlert
+                    overspeedAlert = parsed.msg.overspeedAlert,
+                    overspeedChimeOnly = parsed.msg.overspeedChimeOnly
                 )
             }
             is ParsedMessage.StepsList -> {

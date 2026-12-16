@@ -70,6 +70,8 @@ data class HudState(
     val showSpeedLimit: Boolean = true,
     val travelMode: String = "driving",
     val overspeedAlert: Boolean = true,
+    /** v2.14: 과속 시 상세 음성 없이 '띠링띠링' 경고음만(폰 앱 설정을 프로토콜로 받아 둔다) */
+    val overspeedChimeOnly: Boolean = true,
     /** Route summary: key points for the glasses summary screen */
     val summaryPoints: List<SummaryPoint> = emptyList(),
     val summaryMode: String = "driving",

@@ -152,6 +152,7 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_SHOW_SPEED_LIMIT, msg.showSpeedLimit)
         put(ProtocolConstants.FIELD_TRAVEL_MODE, msg.travelMode)
         put(ProtocolConstants.FIELD_OVERSPEED_ALERT, msg.overspeedAlert)
+        put(ProtocolConstants.FIELD_OVERSPEED_CHIME_ONLY, msg.overspeedChimeOnly)
     }.toString()
 
     fun encodeWifiCreds(msg: WifiCredsMessage): String = JSONObject().apply {
@@ -331,7 +332,8 @@ object ProtocolCodec {
                         showSpeed = json.optBoolean(ProtocolConstants.FIELD_SHOW_SPEED, true),
                         showSpeedLimit = json.optBoolean(ProtocolConstants.FIELD_SHOW_SPEED_LIMIT, true),
                         travelMode = json.optString(ProtocolConstants.FIELD_TRAVEL_MODE, "driving"),
-                        overspeedAlert = json.optBoolean(ProtocolConstants.FIELD_OVERSPEED_ALERT, true)
+                        overspeedAlert = json.optBoolean(ProtocolConstants.FIELD_OVERSPEED_ALERT, true),
+                        overspeedChimeOnly = json.optBoolean(ProtocolConstants.FIELD_OVERSPEED_CHIME_ONLY, true)
                     )
                 )
                 ProtocolConstants.MessageType.WIFI_CREDS -> ParsedMessage.WifiCreds(

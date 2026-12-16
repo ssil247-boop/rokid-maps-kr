@@ -1322,6 +1322,45 @@
                 android:layout_height="1dp"
                 android:background="#2A2A2A" />
 
+            <!-- v2.14: overspeed chime only (no detailed TTS) -->
+            <LinearLayout style="@style/ToggleRow">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="과속 시 경고음만 (띠링띠링)"
+                        android:textColor="#E0E0E0"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="켜면 &quot;제한속도 몇 km 구간입니다&quot; 같은 상세 음성 안내 없이 띠링띠링 경고음만 울립니다"
+                        android:textColor="#757575"
+                        android:textSize="12sp"
+                        android:layout_marginTop="2dp" />
+                </LinearLayout>
+
+                <Switch
+                    android:id="@+id/switchOverspeedChimeOnly"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:thumbTint="#FFD54F"
+                    android:trackTint="#424242" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#2A2A2A" />
+
             <!-- Map tile cache settings -->
             <LinearLayout
                 android:layout_width="match_parent"

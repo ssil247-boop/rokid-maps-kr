@@ -81,7 +81,9 @@ data class SettingsMessage(
     val showSpeed: Boolean = true,
     val showSpeedLimit: Boolean = true,
     val travelMode: String = "driving",
-    val overspeedAlert: Boolean = true
+    val overspeedAlert: Boolean = true,
+    /** v2.14: 과속 시 상세 TTS 없이 '띠링띠링' 경고음만 울릴지(폰 앱 설정) */
+    val overspeedChimeOnly: Boolean = true
 )
 
 data class WifiCredsMessage(
