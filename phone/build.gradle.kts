@@ -18,8 +18,8 @@ android {
         applicationId = "com.rokid.hud.phone"
         minSdk = 28
         targetSdk = 36
-        versionCode = 18
-        versionName = "2.16"
+        versionCode = 19
+        versionName = "2.17"
 
         buildConfigField("String", "ROKID_CLIENT_ID",
             "\"${localProps.getProperty("rokid.client.id", "")}\"")

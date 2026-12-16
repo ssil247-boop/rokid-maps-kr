@@ -50,6 +50,8 @@ class HudStreamingService : Service() {
         private const val SERVICE_NAME = "RokidHudSPP"
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         private const val NOTIFICATION_ID = 1
+        /** v2.17: 폰 앱 '연결 끊기' 명령 액션 */
+        const val ACTION_DISCONNECT = "com.rokid.hud.phone.action.DISCONNECT"
         private const val LOCATION_INTERVAL_MS = 1000L
         private const val MAX_TILE_BYTES = 512 * 1024 // 512KB cap to avoid OOM on bad/corrupt responses
         private const val OVERSPEED_COOLDOWN_MS = 12_000L
@@ -102,6 +104,8 @@ class HudStreamingService : Service() {
 
     private val binder = LocalBinder()
     private var serverSocket: BluetoothServerSocket? = null
+    /** v2.17: 보안 RFCOMM 서버도 함께 추적한다 — 연결을 끊을 때 같이 닫아야 안경이 재접속하지 않는다. */
+    private var secureServerSocket: BluetoothServerSocket? = null
     private val clients = CopyOnWriteArrayList<BufferedWriter>()
 
     /** 안경 SPP 클라이언트 수 — 폰 화면 진단 표시에 쓴다. */
@@ -209,13 +213,22 @@ class HudStreamingService : Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // v2.17: 폰 앱 '연결 끊기' — 전경 서비스 알림을 새로 올리지 않고 바로 정리한다.
+        if (intent?.action == ACTION_DISCONNECT) {
+            Log.i(TAG, "ACTION_DISCONNECT 수신 — 안경 연결 종료")
+            disconnectAndStop()
+            return START_NOT_STICKY
+        }
         startForegroundWithTypes()
         if (!running) {
             running = true
             // v2.11: 이전 버전이 저장한 원본 타일(키 없는 CartoDB 안내 이미지 등)을 재사용하지 않도록 캐시 폴더 분리
-            diskTileCache = DiskTileCache(
-                applicationContext, 100L * 1024 * 1024, "map_tiles_outline"
-            )
+            // v2.17: '연결 끊기' 뒤 같은 인스턴스를 다시 쓰므로 캐시 객체는 한 번만 만든다(스레드 누수 방지).
+            if (diskTileCache == null) {
+                diskTileCache = DiskTileCache(
+                    applicationContext, 100L * 1024 * 1024, "map_tiles_outline"
+                )
+            }
             acquireWakeLock()
             initNavigation()
             initVoiceNavigator()
@@ -313,6 +326,7 @@ class HudStreamingService : Service() {
         systemLocationListener = null
         systemLocationManager = null
         try { serverSocket?.close() } catch (_: Exception) {}
+        try { secureServerSocket?.close() } catch (_: Exception) {}
         for (s in clientSessions) {
             try { s.socket.close() } catch (_: Exception) {}
         }
@@ -323,6 +337,57 @@ class HudStreamingService : Service() {
         diskTileCache?.shutdown()
         naverTileCache?.shutdown()
         super.onDestroy()
+    }
+
+    /**
+     * v2.17: 폰 앱에서 '연결 끊기'를 눌렀을 때.
+     *
+     * 알림 리스너(`HudNotificationListenerService`)가 이 서비스에 바인딩하고 있어 `stopSelf()` 만으로는
+     * `onDestroy` 가 불리지 않을 수 있다. 그래서 `onDestroy` 와 같은 정리(소켓·안경 세션·위치 수신·
+     * 틱·전경 알림·WakeLock)를 여기서 직접 하고, 스레드풀·타일 캐시는 다시 '스트리밍 시작'할 수 있도록 남겨 둔다.
+     * `running=false` 로 두면 다음 `onStartCommand` 가 처음부터 다시 초기화한다.
+     */
+    fun disconnectAndStop() {
+        running = false
+        stateTickerHandler.removeCallbacksAndMessages(null)
+        landmarkTickHandler.removeCallbacksAndMessages(null)
+        transitTickHandler.removeCallbacksAndMessages(null)
+        mainHandler.removeCallbacksAndMessages(null)
+        try { navigationManager?.stopNavigation() } catch (_: Exception) {}
+        navigationManager = null
+        try { voiceNavigator?.release() } catch (_: Exception) {}
+        voiceNavigator = null
+        try { toneGenerator?.release() } catch (_: Exception) {}
+        toneGenerator = null
+        try { locationCallback?.let { fusedLocationClient?.removeLocationUpdates(it) } } catch (_: Exception) {}
+        locationCallback = null
+        fusedLocationClient = null
+        systemLocationListener?.let { l ->
+            try { systemLocationManager?.removeUpdates(l) } catch (_: Exception) {}
+        }
+        systemLocationListener = null
+        systemLocationManager = null
+        closeBluetoothSockets()
+        try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        wakeLock = null
+        try { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}
+        stopSelf()
+        Log.i(TAG, "연결 끊기 완료 — running=false, SPP 서버·안경 세션·위치·전경 알림 종료")
+    }
+
+    /** 안경 SPP 서버(불안전·보안 양쪽)와 연결된 안경 세션을 모두 닫는다. */
+    private fun closeBluetoothSockets() {
+        try { serverSocket?.close() } catch (_: Exception) {}
+        serverSocket = null
+        try { secureServerSocket?.close() } catch (_: Exception) {}
+        secureServerSocket = null
+        for (s in clientSessions) {
+            try { s.socket.close() } catch (_: Exception) {}
+        }
+        clientSessions.clear()
+        for (w in clients) { try { w.close() } catch (_: Exception) {} }
+        clients.clear()
+        lastStateBroadcastMs = 0L
     }
 
     private fun initNavigation() {
@@ -1038,6 +1103,7 @@ class HudStreamingService : Service() {
 
         try {
             val secureSocket = adapter.listenUsingRfcommWithServiceRecord(SERVICE_NAME + "_S", SPP_UUID)
+            secureServerSocket = secureSocket
             acceptLoop(secureSocket, "Secure")
         } catch (e: Exception) {
             Log.w(TAG, "Secure server failed (insecure already running): ${e.message}")

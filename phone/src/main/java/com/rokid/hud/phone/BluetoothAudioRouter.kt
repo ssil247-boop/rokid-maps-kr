@@ -189,6 +189,35 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "transit_stop")
     }
 
+    /**
+     * v2.17: 폰 앱에서 안경 연결을 끊을 때 블루투스 오디오 경로(A2DP·헤드셋)도 함께 닫는다.
+     * TTS·브로드캐스트 수신기는 그대로 두어 '스트리밍 시작'으로 다시 연결할 수 있게 한다(release()와 다름).
+     */
+    fun disconnectAudio() {
+        stopSco()
+        val device = glassesDevice
+        if (device == null) {
+            Log.w(TAG, "No glasses device resolved — nothing to disconnect")
+            return
+        }
+        // BluetoothHeadset/A2DP 의 connect·disconnect 는 SystemApi 라 정식 SDK에서 직접 부를 수 없어
+        // connect 와 같은 방식(리플렉션)으로 부른다.
+        disconnectProfile(headsetProxy, device, "Headset")
+        disconnectProfile(a2dpProxy, device, "A2DP")
+        a2dpConnected = false
+        scoConnected = false
+    }
+
+    private fun disconnectProfile(proxy: BluetoothProfile?, device: BluetoothDevice, label: String) {
+        if (proxy == null) return
+        try {
+            val m = proxy.javaClass.getMethod("disconnect", BluetoothDevice::class.java)
+            Log.i(TAG, "$label disconnect(${device.name}): result=${m.invoke(proxy, device)}")
+        } catch (e: Exception) {
+            Log.w(TAG, "$label disconnect via reflection failed: ${e.message}")
+        }
+    }
+
     fun release() {
         try { context.unregisterReceiver(scoReceiver) } catch (_: Exception) {}
         try { context.unregisterReceiver(a2dpReceiver) } catch (_: Exception) {}

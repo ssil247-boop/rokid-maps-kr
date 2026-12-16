@@ -561,6 +561,7 @@ class MainActivity : AppCompatActivity() {
             service?.uiCallback = navCallback
             sendCurrentSettings()
             updateStreamingUi()
+            updateGlassesStatus()
             updateCacheSizeText()
             updateLocationStatusUi()
         }
@@ -845,7 +846,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
-        btnStart.setOnClickListener { checkPermissionsAndStart() }
+        // v2.17: 스트리밍 중에는 같은 버튼이 "연결 끊기"로 바뀌어 폰에서 안경 연결을 끊는다.
+        btnStart.setOnClickListener {
+            if (streaming) stopStreamingAndDisconnect() else checkPermissionsAndStart()
+        }
         btnScanGlasses.setOnClickListener {
             startActivity(Intent(this, DeviceScanActivity::class.java))
         }
@@ -1140,9 +1144,13 @@ class MainActivity : AppCompatActivity() {
     private fun updateGlassesStatus() {
         val prefs = getSharedPreferences(PREFS_GLASSES, MODE_PRIVATE)
         val savedName = prefs.getString("glasses_name", null)
+        // v2.17: 점·문구는 "지금 붙어 있는지"를 보여 준다. 스트리밍을 끊었으면 페어링 이름만 남기고 미연결로 표시한다.
         if (savedName != null) {
-            glassesStatusText.text = "연결됨: $savedName"
-            glassesStatusDot.setBackgroundResource(R.drawable.bg_status_dot_connected)
+            glassesStatusText.text =
+                if (streaming) "연결됨: $savedName" else "안경 미연결 (페어링: $savedName)"
+            glassesStatusDot.setBackgroundResource(
+                if (streaming) R.drawable.bg_status_dot_connected else R.drawable.bg_status_dot_disconnected
+            )
             btnScanGlasses.text = "변경"
         } else {
             glassesStatusText.text = "안경 미연결"
@@ -1153,16 +1161,64 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateStreamingUi() {
         if (streaming) {
-            btnStart.text = "스트리밍 중"
-            btnStart.isEnabled = false
-            btnStart.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF2E7D32.toInt())
+            // v2.17: 스트리밍 중에도 버튼을 살려 두고 "연결 끊기"로 바꾼다(빨간 톤).
+            btnStart.text = "연결 끊기"
+            btnStart.isEnabled = true
+            btnStart.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFFC62828.toInt())
+            btnStart.setTextColor(0xFFFFFFFF.toInt())
             statusText.text = "안경으로 스트리밍 중 — 목적지를 검색하세요"
         } else {
             btnStart.text = "스트리밍 시작"
             btnStart.isEnabled = true
             btnStart.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF00E676.toInt())
+            btnStart.setTextColor(0xFF000000.toInt())
             statusText.text = "스트리밍 시작을 눌러 주세요"
         }
+    }
+
+    /**
+     * v2.17: 폰 앱에서 안경 연결을 끊는다 — 내비 정리 → 블루투스 오디오 해제 →
+     * 서비스 언바인드·종료(onDestroy 에서 SPP 서버 소켓·안경 세션·위치 수신·WakeLock 종료) → 화면 초기화.
+     */
+    private fun stopStreamingAndDisconnect() {
+        // 1) 진행 중인 내비게이션이 있으면 정리한다(안경에 빈 경로·스텝 전송 포함).
+        if (service?.navigationManager?.isNavigating == true) {
+            try { service?.stopNavigation() } catch (_: Exception) {}
+        }
+        resetNavUi()
+        overlaysClearForDisconnect()
+        // 2) 안경으로 나가던 TTS 오디오(A2DP·SCO)를 끊는다. TTS 객체는 살려 두어 재연결이 바로 된다.
+        try { btAudioRouter.disconnectAudio() } catch (_: Exception) {}
+        // 3) 서비스에 '끊기' 명령을 보내 SPP 서버 소켓·안경 세션·위치 수신·전경 알림을 닫는다.
+        //    (알림 리스너가 서비스에 바인딩하고 있어 stopService 만으로는 onDestroy 가 불리지 않을 수 있다.)
+        service?.uiCallback = null
+        try {
+            startService(Intent(this, HudStreamingService::class.java)
+                .setAction(HudStreamingService.ACTION_DISCONNECT))
+        } catch (_: Exception) {
+            try { stopService(Intent(this, HudStreamingService::class.java)) } catch (_: Exception) {}
+        }
+        try { if (bound) unbindService(connection) } catch (_: Exception) {}
+        bound = false
+        service = null
+        streaming = false
+        updateStreamingUi()
+        updateGlassesStatus()
+        // 끊은 직후에는 안경 상태줄을 분명히 "미연결"로 보여 준다(다시 시작하면 onServiceConnected 가 "연결됨"으로 되돌린다).
+        glassesStatusText.text = "안경 미연결"
+        glassesStatusDot.setBackgroundResource(R.drawable.bg_status_dot_disconnected)
+        statusText.text = "안경 연결을 끊었습니다 — 다시 연결하려면 '스트리밍 시작'"
+        updateLocationStatusUi()
+        Toast.makeText(this, "안경 연결을 끊었습니다", Toast.LENGTH_SHORT).show()
+    }
+
+    /** 연결을 끊을 때 안경 화면에 남을 수 있는 알림·과속 배지 오버레이를 지운다. */
+    private fun overlaysClearForDisconnect() {
+        navOverspeedText.visibility = View.GONE
+        navTransitText.visibility = View.GONE
+        navFullStepsPanel.visibility = View.GONE
+        navSummaryPanel.visibility = View.GONE
+        navChainText.visibility = View.GONE
     }
 
     // ── Search ─────────────────────────────────────────────────────────────
