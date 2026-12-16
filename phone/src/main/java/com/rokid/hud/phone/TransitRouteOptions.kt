@@ -26,7 +26,7 @@ data class TransitRouteOption(
     val firstRide: NavigationStep?
 ) {
     /**
-     * 목록 제목 줄 예: "⚡ 최단시간 · 🚌 버스 · 32분 · 1,500원 · 환승 0회"
+     * 목록 제목 줄 예: "⚡ 최단시간 · 🚌 버스 · 32분 · 총 요금 1,500원 · 환승 0회"
      */
     fun titleLine(): String = buildString {
         if (badges.isNotEmpty()) {
@@ -34,7 +34,7 @@ data class TransitRouteOption(
         }
         append(modeLabel)
         append(" · ").append(SummaryBuilder.formatDuration(durationSec))
-        if (fareWon > 0) append(" · ").append(formatWon(fareWon))
+        if (fareWon > 0) append(" · 총 요금 ").append(formatWon(fareWon))
         append(" · 환승 ").append(transferCount).append("회")
     }
 

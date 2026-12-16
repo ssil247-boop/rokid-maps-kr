@@ -35,7 +35,6 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         private const val EXIT_ON_STOP_DELAY_MS = 400L
         private const val CLOSING_MESSAGE_DURATION_MS = 1800L
         private const val CLOSING_MESSAGE = "Rokid Maps를 종료합니다"
-        private const val VOICE_AUTO_REQUEST_DELAY_MS = 1500L
     }
 
     private lateinit var hudView: HudView
@@ -53,8 +52,6 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var isShuttingDown = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var exitWhenStoppedRunnable: Runnable? = null
-    /** 앱 실행 후 음성 안내를 한 번만 자동 요청 */
-    private var voiceAutoRequested = false
 
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -93,11 +90,11 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             context = this,
             onStateUpdate = { newState ->
                 runOnUiThread {
-                    // 폰에서 내비가 시작돼 경로·안내가 도착하면 음성 자동 질문 예약을 취소하고,
-                    // 앱 시작 직후의 "목적지를 말씀하세요" 오버레이가 남아 있으면 닫은 것으로 보여 준다.
+                    // v2.12: 시작 시 자동으로 "목적지를 말씀하세요"를 묻지 않는다. 안전운전 모드로 조용히 시작하고,
+                    // 음성 검색은 사용자가 안경을 한 번 탭했을 때(handleSingleTap)만 시작한다.
+                    // (폰에서 경로·안내가 도착한 뒤 남아 있는 자동 질문 오버레이만 방어적으로 치운다)
                     var displayState = newState
                     if (newState.instruction.isNotBlank() || newState.waypoints.isNotEmpty()) {
-                        voiceAutoRequested = true
                         if (displayState.voiceState == "listening" &&
                             displayState.voiceMessage == "목적지를 말씀하세요"
                         ) {
@@ -116,7 +113,6 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     if (newState.tileCacheSizeMb != hudView.state.tileCacheSizeMb) {
                         tileManager.updateCacheSize(newState.tileCacheSizeMb)
                     }
-                    maybeRequestVoice(newState)
                     if (newState.ttsEnabled && ttsReady
                         && newState.instruction.isNotBlank()
                         && newState.instruction != lastSpokenInstruction
@@ -238,24 +234,7 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     // ── 음성 목적지 안내 ─────────────────────────────────────────────────
-
-    /** 안경 앱을 켜고 폰과 연결됐는데 아직 경로가 없으면 음성으로 목적지를 묻는다. */
-    private fun maybeRequestVoice(state: HudState) {
-        if (!state.btConnected) return
-        // 앱 실행 직후(음성 상태를 아직 한 번도 받기 전)에만 자동으로 묻는다.
-        // "경로 취소" 등으로 내비가 끝난 직후에 곧바로 다시 묻지 않도록 voiceState가 비어 있을 때만 동작한다.
-        if (state.voiceState.isBlank() && state.waypoints.isEmpty() && state.instruction.isBlank()) {
-            if (voiceAutoRequested) return
-            voiceAutoRequested = true
-            mainHandler.postDelayed({
-                val s = hudView.state
-                if (s.btConnected && s.voiceState.isBlank() && s.waypoints.isEmpty() && s.instruction.isBlank()) {
-                    Log.i(TAG, "음성 목적지 안내 자동 시작 요청")
-                    btClient.sendVoiceStart()
-                }
-            }, VOICE_AUTO_REQUEST_DELAY_MS)
-        }
-    }
+    // v2.12: 자동 음성 질문 제거 — 음성 검색은 오직 사용자가 안경을 한 번 탭할 때만(handleSingleTap) 시작한다.
 
     private fun voicePromptActive(state: HudState): Boolean =
         state.voiceState.isNotBlank() && state.voiceState != "idle"

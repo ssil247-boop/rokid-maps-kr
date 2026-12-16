@@ -109,7 +109,7 @@ class VoiceNavigator(
 
     // ── 외부 진입점 ──────────────────────────────────────────────────────
 
-    /** 안경에서 음성 검색을 요청했다(앱 실행 직후 자동 / 탭하여 다시 듣기). */
+    /** 안경을 탭해 음성 검색을 요청했다(안경에서만 — 앱 실행 시 자동 시작 없음). */
     fun startOrRetry() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post { startOrRetry() }

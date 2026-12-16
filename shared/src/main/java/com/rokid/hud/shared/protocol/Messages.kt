@@ -133,7 +133,9 @@ data class SummaryMessage(
      * 예: "도보 240m → 72번 버스(5정거장) → 도보 120m → 15번 버스(3정거장) → 도보 180m"
      * (차량·도보 경로에서는 빈 문자열)
      */
-    val chain: String = ""
+    val chain: String = "",
+    /** 대중교통 총 요금(원) — 모르면 0. 안경 요약 화면 헤더에 표시한다. */
+    val fareWon: Int = 0
 )
 
 /** 음성 목적지 안내: 폰 → 안경 상태 표시 */

@@ -357,6 +357,14 @@ class HudStreamingService : Service() {
         voiceNavigator?.onGlassesAction(action, mode)
     }
 
+    /**
+     * v2.12: 폰에서 목적지·대중교통 경로를 고르거나 내비를 시작할 때,
+     * 폰 쪽에서 돌고 있던 음성 듣기·재시도 루프를 조용히 멈춘다.
+     */
+    fun cancelVoicePrompt() {
+        voiceNavigator?.cancelSilent()
+    }
+
     fun startNavigation(destLat: Double, destLng: Double, mode: TravelMode) {
         // 폰에서 내비를 시작하면 진행 중이던 음성 목적지 대화("목적지를 말씀하세요")를 조용히 정리하고
         // 안경에는 idle을 보내 음성 오버레이를 바로 지운다.
@@ -580,13 +588,16 @@ class HudStreamingService : Service() {
     }
 
     fun sendSummary(result: RouteResult) {
+        val isTransit = TravelMode.fromKey(result.mode) == TravelMode.TRANSIT
         val msg = SummaryMessage(
             points = result.summaryPoints,
             mode = result.mode,
             totalDistance = result.totalDistance,
             totalDuration = result.totalDuration,
             // 대중교통 경로는 여정 사슬 한 줄(도보 → 버스 → 도보 → 버스 …)을 안경 요약 화면에 함께 보낸다.
-            chain = navigationManager?.transitChain.orEmpty()
+            chain = navigationManager?.transitChain.orEmpty(),
+            // v2.12: 대중교통 총 요금(원) — 안경 요약 헤더에 표시한다.
+            fareWon = if (isTransit) result.fareWon else 0
         )
         cachedSummary = msg
         broadcast(ProtocolCodec.encodeSummary(msg))

@@ -85,6 +85,8 @@ object ProtocolConstants {
     const val FIELD_SUMMARY_DIST = "sDist"
     /** 대중교통 여정 한 줄 요약 (예: "도보 240m → 72번 버스(5정거장) → 도보 120m → 15번 버스(3정거장)") */
     const val FIELD_SUMMARY_CHAIN = "sChain"
+    /** 대중교통 총 요금(원) — 모르면 0 */
+    const val FIELD_SUMMARY_FARE = "sFare"
 
     object MessageType {
         const val STATE = "state"

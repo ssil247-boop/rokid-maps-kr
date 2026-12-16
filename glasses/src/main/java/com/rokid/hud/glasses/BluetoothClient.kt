@@ -26,6 +26,8 @@ class BluetoothClient(
         private const val TAG = "HudBtClient"
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         private const val RECONNECT_DELAY_MS = 3000L
+        /** 안경 탭으로 시작한 음성 명령 세션을 자동 정리 대상에서 보호하는 시간 */
+        private const val USER_VOICE_HOLD_MS = 90_000L
     }
 
     @Volatile private var running = false
@@ -33,6 +35,8 @@ class BluetoothClient(
     @Volatile private var btConnected = false
     @Volatile private var socket: BluetoothSocket? = null
     @Volatile private var writer: BufferedWriter? = null
+    /** 사용자가 안경을 탭해 연 음성 명령 세션의 시각 (0 = 없음) — 내비 중 탭 명령을 Route/Step 이 덮어 지우지 않게 한다. */
+    @Volatile private var userVoiceAtMs = 0L
     var onTileReceived: ((id: String, data: String?) -> Unit)? = null
     var onApkReceived: ((File) -> Unit)? = null
 
@@ -174,14 +178,16 @@ class BluetoothClient(
                 )
             }
             is ParsedMessage.Route -> {
-                // 폰에서 내비가 시작/종료됐다 — 음성 목적지 오버레이("목적지를 말씀하세요")를 즉시 걷어 낸다.
+                // 폰에서 내비가 시작/종료됐다 — 자동으로 떠 있던 음성 질문(듣는 중·오류) 오버레이를 걷어 낸다.
+                // (사용자가 방금 탭해서 연 음성 명령 세션은 그대로 둔다.)
+                val clearVoice = shouldClearVoicePrompt()
                 currentState = currentState.copy(
                     waypoints = parsed.msg.waypoints,
                     totalDistance = parsed.msg.totalDistance,
                     totalDuration = parsed.msg.totalDuration,
                     travelMode = parsed.msg.mode,
-                    voiceState = "idle",
-                    voiceMessage = ""
+                    voiceState = if (clearVoice) "idle" else currentState.voiceState,
+                    voiceMessage = if (clearVoice) "" else currentState.voiceMessage
                 )
             }
             is ParsedMessage.Summary -> {
@@ -190,10 +196,14 @@ class BluetoothClient(
                     summaryMode = parsed.msg.mode,
                     summaryTotalDistance = parsed.msg.totalDistance,
                     summaryTotalDuration = parsed.msg.totalDuration,
-                    summaryChain = parsed.msg.chain
+                    summaryChain = parsed.msg.chain,
+                    summaryFareWon = parsed.msg.fareWon
                 )
             }
             is ParsedMessage.VoicePrompt -> {
+                if (parsed.msg.state.isBlank() || parsed.msg.state == "idle") {
+                    userVoiceAtMs = 0L
+                }
                 currentState = currentState.copy(
                     voiceState = parsed.msg.state,
                     voiceDestination = parsed.msg.destination,
@@ -202,10 +212,9 @@ class BluetoothClient(
                 )
             }
             is ParsedMessage.Step -> {
-                // 실제 안내가 오고 있는데 앱 시작 직후의 "목적지를 말씀하세요" 오버레이가 남아 있으면 지운다.
+                // 실제 안내가 오고 있는데 자동으로 떠 있던 음성 질문 오버레이가 남아 있으면 지운다.
                 // (내비 중 사용자가 탭해서 띄운 음성 명령·확인 오버레이는 그대로 둔다.)
-                val clearAutoPrompt = parsed.msg.instruction.isNotBlank() &&
-                    currentState.voiceState == "listening" && currentState.voiceMessage == "목적지를 말씀하세요"
+                val clearVoice = parsed.msg.instruction.isNotBlank() && shouldClearVoicePrompt()
                 currentState = currentState.copy(
                     instruction = parsed.msg.instruction,
                     maneuver = parsed.msg.maneuver,
@@ -220,8 +229,8 @@ class BluetoothClient(
                     realtime = parsed.msg.realtime,
                     landmark = parsed.msg.landmark,
                     lanes = parsed.msg.lanes,
-                    voiceState = if (clearAutoPrompt) "idle" else currentState.voiceState,
-                    voiceMessage = if (clearAutoPrompt) "" else currentState.voiceMessage
+                    voiceState = if (clearVoice) "idle" else currentState.voiceState,
+                    voiceMessage = if (clearVoice) "" else currentState.voiceMessage
                 )
             }
             is ParsedMessage.Notification -> {
@@ -317,8 +326,28 @@ class BluetoothClient(
         onStateUpdate(currentState)
     }
 
-    /** 안경에서 음성 목적지 듣기를 요청한다(앱 실행 직후 자동 / 탭하여 다시 듣기). */
+    /** 사용자가 안경을 탭했을 때만 호출 — 사용자 의도로 연 음성 세션인지 기록한다. */
+    private fun markUserVoiceTap() {
+        userVoiceAtMs = System.currentTimeMillis()
+    }
+
+    private fun userVoiceActive(): Boolean {
+        val t = userVoiceAtMs
+        return t > 0L && System.currentTimeMillis() - t < USER_VOICE_HOLD_MS
+    }
+
+    /**
+     * 폰에서 경로(Route)·안내(Step)가 도착할 때 자동 음성 질문을 지울지 판단한다.
+     * "listening"/"error" 상태이면서 사용자가 방금 탭해 연 세션이 아닐 때만 지운다.
+     */
+    private fun shouldClearVoicePrompt(): Boolean {
+        if (userVoiceActive()) return false
+        return currentState.voiceState == "listening" || currentState.voiceState == "error"
+    }
+
+    /** 안경을 한 번 탭했을 때 목적지 음성 듣기를 요청한다(자동 요청 없음). */
     fun sendVoiceStart() {
+        markUserVoiceTap()
         val w = writer ?: return
         try {
             synchronized(w) {
@@ -333,6 +362,7 @@ class BluetoothClient(
 
     /** 음성 대화 중 안경 탭/제스처 → 폰 제어 (retry | cycle | start | cancel) */
     fun sendVoiceAction(action: String, mode: String = "") {
+        markUserVoiceTap()
         val w = writer ?: return
         try {
             synchronized(w) {

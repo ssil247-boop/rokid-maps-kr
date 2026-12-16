@@ -241,6 +241,7 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_DISTANCE, msg.totalDistance)
         put(ProtocolConstants.FIELD_DURATION, msg.totalDuration)
         if (msg.chain.isNotEmpty()) put(ProtocolConstants.FIELD_SUMMARY_CHAIN, msg.chain)
+        if (msg.fareWon > 0) put(ProtocolConstants.FIELD_SUMMARY_FARE, msg.fareWon)
         put(ProtocolConstants.FIELD_SUMMARY_POINTS, JSONArray().apply {
             for (p in msg.points) {
                 put(JSONObject().apply {
@@ -424,7 +425,8 @@ object ProtocolCodec {
                             mode = json.optString(ProtocolConstants.FIELD_MODE, "driving"),
                             totalDistance = json.optDouble(ProtocolConstants.FIELD_DISTANCE, 0.0),
                             totalDuration = json.optDouble(ProtocolConstants.FIELD_DURATION, 0.0),
-                            chain = json.optString(ProtocolConstants.FIELD_SUMMARY_CHAIN, "")
+                            chain = json.optString(ProtocolConstants.FIELD_SUMMARY_CHAIN, ""),
+                            fareWon = json.optInt(ProtocolConstants.FIELD_SUMMARY_FARE, 0)
                         )
                     )
                 }

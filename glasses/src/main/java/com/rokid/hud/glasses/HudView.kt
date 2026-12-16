@@ -565,7 +565,11 @@ class HudView @JvmOverloads constructor(
         y = maxOf(y, CONTENT_TOP + 20f)
         canvas.drawText("주요 지점 요약", pad, y, headerPaint)
         y += 18f
-        val summary = "${summaryModeKo(state.summaryMode)} · ${formatDistance(state.summaryTotalDistance)} · 약 ${formatDurationKo(state.summaryTotalDuration)}"
+        val summary = buildString {
+            append("${summaryModeKo(state.summaryMode)} · ${formatDistance(state.summaryTotalDistance)} · 약 ${formatDurationKo(state.summaryTotalDuration)}")
+            // v2.12: 대중교통 총 요금을 요약 헤더에 표시 (예: "대중교통 · 3.4 km · 약 28분 · 1,500원")
+            if (state.summaryFareWon > 0) append(" · ${formatWon(state.summaryFareWon)}")
+        }
         canvas.drawText(truncateText(summary, subPaint, w - 2 * pad), pad, y, subPaint)
         y += 8f
         canvas.drawLine(pad, y, w - pad, y, separatorPaint)
@@ -622,6 +626,9 @@ class HudView @JvmOverloads constructor(
         val mins = (seconds / 60).toInt().coerceAtLeast(1)
         return if (mins >= 60) "${mins / 60}시간 ${mins % 60}분" else "${mins}분"
     }
+
+    /** 원 단위 요금 표시 (예: 1500 → "1,500원") */
+    private fun formatWon(won: Int): String = String.format("%,d원", won)
 
     // ── Overspeed badge (blinking, high contrast) ─────────────────────────
 

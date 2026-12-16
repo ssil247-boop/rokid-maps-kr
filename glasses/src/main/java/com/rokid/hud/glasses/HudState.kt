@@ -77,6 +77,8 @@ data class HudState(
     val summaryTotalDuration: Double = 0.0,
     /** 대중교통 여정 한 줄 요약 (예: "도보 240m → 72번 버스(5정거장) → …") */
     val summaryChain: String = "",
+    /** 대중교통 총 요금(원) — 모르면 0. 요약 화면 헤더에 표시 */
+    val summaryFareWon: Int = 0,
     /** GPS 수신 품질 — good | poor | none (빈 값이면 좌표·정확도로 판단) */
     val gpsQuality: String = "",
     /** 전방 과속 단속 카메라까지 거리(m) — 500m 안에 없으면 -1 */

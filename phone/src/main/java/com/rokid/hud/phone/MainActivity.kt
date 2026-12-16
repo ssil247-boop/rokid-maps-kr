@@ -416,6 +416,9 @@ class MainActivity : AppCompatActivity() {
     /** 현재 선택된 후보의 요약·여정 사슬을 경로 카드에 보여 준다. */
     private fun applySelectedTransitOption() {
         val opt = transitOptions.getOrNull(selectedTransitIndex) ?: return
+        // v2.12: 폰에서 경로를 고르면 진행 중인 음성 목적지 듣기/재시도 루프를 바로 멈춘다.
+        service?.cancelVoicePrompt()
+        // titleLine()에 총 요금(예: "총 요금 1,500원")이 요금을 알 때만 포함된다.
         routeInfoText.text = "선택한 경로: ${opt.titleLine()}"
         updateTransitChain(opt.result)
     }
@@ -560,7 +563,8 @@ class MainActivity : AppCompatActivity() {
                 currentRouteWaypoints = result.waypoints
                 fullRouteSteps = result.steps
                 val mode = TravelMode.fromKey(result.mode)
-                routeInfoText.text = "${mode.labelKo} · ${formatDist(result.totalDistance)} · ${formatTime(result.totalDuration)}"
+                val farePart = if (result.fareWon > 0) " · 총 요금 ${formatWon(result.fareWon)}" else ""
+                routeInfoText.text = "${mode.labelKo} · ${formatDist(result.totalDistance)} · ${formatTime(result.totalDuration)}$farePart"
                 showNavStatus()
                 updateNavMap()
                 updateFullStepsList()
@@ -1294,6 +1298,8 @@ class MainActivity : AppCompatActivity() {
         searchResults.visibility = View.GONE
 
         val dest = selectedDest!!
+        // v2.12: 폰에서 목적지를 고르면(내비 시작 전이라도) 진행 중인 음성 목적지 듣기를 바로 멈춘다.
+        service?.cancelVoicePrompt()
         routeDestText.text = dest.displayName
         routeInfoText.text = "이동 수단을 고르고 '내비 시작'을 누르세요"
         clearTransitChain()
@@ -1340,6 +1346,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
         routeInfoText.text = "${travelMode.labelKo} 경로 계산 중..."
+        // v2.12: 내비 시작 시 음성 듣기/재시도 루프를 즉시 정지 (서비스 쪽 startNavigation에서도 호출).
+        service?.cancelVoicePrompt()
         btnNavigate.isEnabled = false
         navSummaryPanel.visibility = View.GONE
         navOverspeedText.visibility = View.GONE
@@ -1405,6 +1413,7 @@ class MainActivity : AppCompatActivity() {
         val mode = TravelMode.fromKey(result.mode)
         val sb = StringBuilder()
         sb.append("${mode.labelKo} · ${formatDist(result.totalDistance)} · 약 ${formatTime(result.totalDuration)}")
+        if (result.fareWon > 0) sb.append(" · ${formatWon(result.fareWon)}")
         pts.forEachIndexed { i, p ->
             val distStr = if (p.distance > 0) " (${formatDist(p.distance)} 지점)" else ""
             sb.append("\n${i + 1}. ${p.title}")
@@ -1766,6 +1775,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun formatDistSpoken(m: Double): String =
         if (m >= 1000) String.format("%.1f킬로미터", m / 1000) else "${m.toInt()}미터"
+
+    /** 원 단위 요금 표시 (예: 1500 → "1,500원") */
+    private fun formatWon(won: Int): String = String.format("%,d원", won)
 
     private fun formatTime(s: Double): String {
         val mins = (s / 60).toInt().coerceAtLeast(1)
