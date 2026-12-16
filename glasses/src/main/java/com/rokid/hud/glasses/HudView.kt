@@ -17,6 +17,10 @@ class HudView @JvmOverloads constructor(
     companion object {
         private const val TILE_SIZE = 256
         private const val MAP_ZOOM = 16
+        /** 도보 안내 지도 확대 단계 — 보도·골목·건물 윤곽선을 4배 크게 */
+        private const val WALK_MAP_ZOOM = 18
+        /** 도보 안내에서 지도 중심을 진행 방향으로 미는 비율(지도 높이 기준) — 걸어갈 길이 위쪽에 보인다 */
+        private const val WALK_AHEAD_FRACTION = 0.18f
         private const val GPS_BAD = "GPS:수신불량"
         private const val GPS_OK = "GPS:양호"
         /** 상태줄 기본선 y — 안경 상단 시스템 바/엣지 아래로 내린 위치(14 → 32 → 60). */
@@ -41,15 +45,9 @@ class HudView @JvmOverloads constructor(
     private val hudDarkGreen = Color.parseColor("#004400")
     private val hudFaintGreen = Color.parseColor("#003300")
 
-    // Green-only color matrix: converts all color channels to green luminance
-    private val tilePaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-        colorFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
-            0f, 0f, 0f, 0f, 0f,       // R output = 0
-            0.30f, 0.59f, 0.11f, 0f, 0f, // G output = luminance
-            0f, 0f, 0f, 0f, 0f,       // B output = 0
-            0f, 0f, 0f, 1f, 0f        // A output = alpha
-        )))
-    }
+    // v2.11 윤곽선 모드: 타일 비트맵은 TileManager 가 이미 '초록 윤곽선 + 완전 투명 바탕'으로 가공해 둔다.
+    // 여기에 초록 휘도 필터를 다시 씌우면 선이 어두워지고 안쪽 음영이 되살아나므로 필터 없이 그대로 그린다.
+    private val tilePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val routePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 7f
         strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
@@ -83,6 +81,10 @@ class HudView @JvmOverloads constructor(
         color = hudDarkGreen; strokeWidth = 1f
     }
     private val bgPaint = Paint().apply {
+        color = Color.BLACK; style = Paint.Style.FILL
+    }
+    /** 지도 바탕 — 윤곽선 모드에서 순수 검정(투명과 같은 도파관 OFF 상태) */
+    private val mapBackgroundPaint = Paint().apply {
         color = Color.BLACK; style = Paint.Style.FILL
     }
     private val mapBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -161,7 +163,9 @@ class HudView @JvmOverloads constructor(
         val h = height.toFloat()
         canvas.drawRect(0f, 0f, w, h, bgPaint)
 
-        when (state.layoutMode) {
+        // 목적지가 없으면 안전운전 모드: 윤곽선 지도(실시간 GPS 위치) + 속도 패널 (항상 전체 화면 지도)
+        val mode = if (isSafeDrivingMode()) MapLayoutMode.FULL_SCREEN else state.layoutMode
+        when (mode) {
             MapLayoutMode.FULL_SCREEN -> drawFullScreenLayout(canvas, w, h)
             MapLayoutMode.SMALL_CORNER -> drawSmallCornerLayout(canvas, w, h)
             MapLayoutMode.SUMMARY -> drawSummaryLayout(canvas, w, h)
@@ -174,6 +178,87 @@ class HudView @JvmOverloads constructor(
         drawOverspeedBadge(canvas, w, h)
         state.closingMessage?.let { drawClosingMessage(canvas, w, h, it) }
         drawVoiceOverlay(canvas, w, h)
+    }
+
+    // ── 안전운전 모드: 목적지가 없을 때 — 지도는 그대로, 아래는 속도·제한속도·카메라 패널 ──
+
+    /** 목적지/안내가 하나도 없으면 안전운전 모드. 안내가 시작되면 바로 일반 내비 화면으로 돌아간다. */
+    private fun isSafeDrivingMode(): Boolean =
+        state.instruction.isBlank() && state.waypoints.isEmpty()
+
+    /**
+     * 안전운전 모드 정보 패널 (v2.11 사용자 요청: "목적지 미입력시 안전운전모드 즉 속도등만 안내").
+     *  - 지도는 위쪽에 윤곽선 모드로 그대로 보인다(실시간 GPS 위치 화살표 + 도로/건물 윤곽선).
+     *  - 이 패널은 기존 "내비게이션 대기 중..." 자리에 들어간다: 큰 현재 속도, 제한속도,
+     *    전방 과속카메라, 안내 문구만 남기고 나머지는 비워 둔다.
+     */
+    private fun drawSafeDrivingPanel(canvas: Canvas, left: Float, top: Float, w: Float, h: Float) {
+        val hasFix = state.latitude != 0.0 || state.longitude != 0.0
+        val unit = if (state.useImperial) "mph" else "km/h"
+        val speedVal = if (state.useImperial) (state.speed * 2.23694f).toInt() else (state.speed * 3.6f).toInt()
+        val speedText = if (hasFix) "$speedVal" else "--"
+        val over = isOverspeed()
+
+        // 1줄: 모드 이름 + 탭 힌트
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 15f
+        }
+        val titleY = top + 14f
+        canvas.drawText("안전운전 모드", left, titleY, titlePaint)
+
+        val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudDimGreen; typeface = Typeface.MONOSPACE; textSize = 12f
+            textAlign = Paint.Align.RIGHT
+        }
+        canvas.drawText(
+            if (state.btConnected) "탭: 음성 목적지" else "폰 연결 대기",
+            left + w, titleY, hintPaint
+        )
+
+        // 2줄: 큰 현재 속도 + 제한속도
+        val speedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 40f
+        }
+        val speedBaseline = titleY + 40f
+        canvas.drawText(speedText, left, speedBaseline, speedPaint)
+        val speedWidth = speedPaint.measureText(speedText)
+
+        val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 18f
+        }
+        canvas.drawText(unit, left + speedWidth + 8f, speedBaseline - 6f, unitPaint)
+
+        val limitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (over) hudBrightGreen else hudGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 22f
+            textAlign = Paint.Align.RIGHT
+        }
+        if (state.speedLimitKmh > 0) {
+            val limitVal = if (state.useImperial) (state.speedLimitKmh / 1.60934).toInt() else state.speedLimitKmh
+            canvas.drawText("제한 $limitVal $unit", left + w, speedBaseline, limitPaint)
+        }
+
+        // 3줄: 전방 과속카메라 (또는 GPS 대기 안내)
+        val camPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 15f
+        }
+        val noteY = speedBaseline + 22f
+        if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) {
+            val camText = if (state.cameraLimitKmh > 0) {
+                "! ${state.cameraDistM}m 전방 과속카메라 · 제한 ${state.cameraLimitKmh}"
+            } else "! ${state.cameraDistM}m 전방 과속카메라"
+            canvas.drawText(truncateText(camText, camPaint, w), left, noteY, camPaint)
+        } else if (!hasFix) {
+            val waitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudDimGreen; typeface = Typeface.MONOSPACE; textSize = 13f
+            }
+            canvas.drawText("GPS 신호 대기 중", left, noteY, waitPaint)
+        }
     }
 
     // ── Voice destination flow panel ─────────────────────────────────────
@@ -342,6 +427,11 @@ class HudView @JvmOverloads constructor(
         drawCompass(canvas, w - 50f, compassCy, 36f)
 
         val textTop = mapH + 4f
+        if (isSafeDrivingMode()) {
+            // 목적지 없음 → 아래 정보 영역을 '안전운전 모드' 패널(속도·제한속도·카메라)로
+            drawSafeDrivingPanel(canvas, pad, textTop, w - 2 * pad, h - textTop - pad)
+            return
+        }
         val dirH = drawDirections(canvas, pad, textTop, w - 2 * pad)
         drawInfoArea(canvas, pad, textTop + dirH, w - 2 * pad, h - textTop - dirH - pad)
     }
@@ -594,18 +684,27 @@ class HudView @JvmOverloads constructor(
             return
         }
 
-        val n = (1 shl MAP_ZOOM).toDouble()
+        // v2.11: 도보 안내에서는 골목·보도·건물이 4배 크게 보이도록 확대(zoom 18), 차량·대중교통은 16.
+        val zoom = if (isWalking()) WALK_MAP_ZOOM else MAP_ZOOM
+        val n = (1 shl zoom).toDouble()
         val fracX = (state.longitude + 180.0) / 360.0 * n
         val latRad = Math.toRadians(state.latitude)
         val fracY = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * n
-        val gpxX = fracX * TILE_SIZE
-        val gpxY = fracY * TILE_SIZE
+        // 도보: 내가 걷는 길(앞쪽 보도·골목)이 위쪽 화면을 채우도록 중심을 진행 방향으로 살짝 밀어 둔다.
+        // (gpxX/gpxY 는 월드 타일 픽셀 좌표이므로 화면 픽셀 오프셋을 그대로 더하면 된다)
+        val aheadPx = if (isWalking()) h * WALK_AHEAD_FRACTION else 0f
+        val gpxX = if (aheadPx > 0f) {
+            fracX * TILE_SIZE + sin(Math.toRadians(state.bearing.toDouble())) * aheadPx
+        } else fracX * TILE_SIZE
+        val gpxY = if (aheadPx > 0f) {
+            fracY * TILE_SIZE - cos(Math.toRadians(state.bearing.toDouble())) * aheadPx
+        } else fracY * TILE_SIZE
 
         // Rotate map so heading points up
         canvas.save()
         canvas.rotate(-state.bearing, cx, cy)
 
-        drawTiles(canvas, cx, cy, gpxX, gpxY, w, h, n)
+        drawTiles(canvas, cx, cy, gpxX, gpxY, w, h, n, zoom)
 
         if (state.waypoints.size >= 2) {
             drawRouteOnTiles(canvas, cx, cy, gpxX, gpxY, n)
@@ -613,17 +712,21 @@ class HudView @JvmOverloads constructor(
 
         canvas.restore() // undo rotation
 
-        // Player arrow always points up (direction of travel)
-        drawPlayerArrow(canvas, cx, cy)
+        // Player arrow always points up (direction of travel).
+        // (지도를 앞쪽으로 밀었으므로 내 위치는 중심보다 아래에 그린다)
+        drawPlayerArrow(canvas, cx, cy + aheadPx)
 
         canvas.restore() // undo clip
     }
 
     private fun drawTiles(
         canvas: Canvas, cx: Float, cy: Float,
-        gpxX: Double, gpxY: Double, viewW: Float, viewH: Float, n: Double
+        gpxX: Double, gpxY: Double, viewW: Float, viewH: Float, n: Double, zoom: Int = MAP_ZOOM
     ) {
+        // 윤곽선 모드: 지도 바탕은 완전 검정(#000000)으로 고정한다 — 도파관에서 완전히 꺼진 상태.
+        // (회전된 캔버스라 대각선 절반만큼 채우면 지도 영역 전체가 덮인다. 실제 표시는 clipRect 로 제한된다.)
         val diag = sqrt(viewW * viewW + viewH * viewH)
+        canvas.drawRect(cx - diag, cy - diag, cx + diag, cy + diag, mapBackgroundPaint)
         val margin = (diag / 2 + TILE_SIZE).toInt()
         val tilesMargin = margin / TILE_SIZE + 1
         val centerTileX = floor(gpxX / TILE_SIZE).toInt()
@@ -640,7 +743,7 @@ class HudView @JvmOverloads constructor(
                 val screenX = (tx * TILE_SIZE - gpxX + cx).toFloat()
                 val screenY = (ty * TILE_SIZE - gpxY + cy).toFloat()
 
-                val bmp = tileManager?.getTile(MAP_ZOOM, wrappedTx, ty)
+                val bmp = tileManager?.getTile(zoom, wrappedTx, ty)
                 if (bmp != null && !bmp.isRecycled) {
                     tileDestRect.set(
                         screenX.toInt(), screenY.toInt(),
@@ -1003,7 +1106,7 @@ class HudView @JvmOverloads constructor(
     // ── Mode indicator ────────────────────────────────────────────────────
 
     private fun drawModeIndicator(canvas: Canvas, w: Float) {
-        val label = when (state.layoutMode) {
+        val label = if (isSafeDrivingMode()) "[ 안전 ]" else when (state.layoutMode) {
             MapLayoutMode.FULL_SCREEN -> "[ 전체 ]"
             MapLayoutMode.SMALL_CORNER -> "[ 코너 ]"
             MapLayoutMode.SUMMARY -> "[ 요약 ]"

@@ -86,12 +86,25 @@ class HudStreamingService : Service() {
     private val binder = LocalBinder()
     private var serverSocket: BluetoothServerSocket? = null
     private val clients = CopyOnWriteArrayList<BufferedWriter>()
+
+    /** 안경 SPP 클라이언트 수 — 폰 화면 진단 표시에 쓴다. */
+    val connectedClientCount: Int get() = clients.size
+
+    /** 마지막으로 State 메시지가 1대 이상의 안경에 실제로 전달된 시각(ms). 0 = 아직 없음. */
+    @Volatile var lastStateBroadcastMs: Long = 0L
+        private set
     private val clientSessions = CopyOnWriteArrayList<ClientSession>()
     private val tileExecutor = Executors.newFixedThreadPool(4)
+    /**
+     * 무료·키 없이 동작하는 타일 우선.
+     * v2.11 윤곽선 모드에서는 대비가 큰 밝은 타일(OSM)이 윤곽선이 가장 깔끔하다.
+     * (2026-12-16 확인: CartoDB basemaps 는 키 없이 요청하면 HTTP 200 으로
+     *  "API KEY REQUIRED" 안내 이미지를 돌려주므로 뒤로 내렸다.)
+     */
     private val TILE_URLS = arrayOf(
+        "https://tile.openstreetmap.org/%d/%d/%d.png",
         "https://basemaps.cartocdn.com/dark_all/%d/%d/%d@2x.png",
-        "https://basemaps.cartocdn.com/dark_all/%d/%d/%d.png",
-        "https://tile.openstreetmap.org/%d/%d/%d.png"
+        "https://basemaps.cartocdn.com/dark_all/%d/%d/%d.png"
     )
     private val USER_AGENT = "RokidHudMaps/1.0 (Phone proxy)"
 
@@ -158,7 +171,10 @@ class HudStreamingService : Service() {
         startForegroundWithTypes()
         if (!running) {
             running = true
-            diskTileCache = DiskTileCache(applicationContext)
+            // v2.11: 이전 버전이 저장한 원본 타일(키 없는 CartoDB 안내 이미지 등)을 재사용하지 않도록 캐시 폴더 분리
+            diskTileCache = DiskTileCache(
+                applicationContext, 100L * 1024 * 1024, "map_tiles_outline"
+            )
             acquireWakeLock()
             initNavigation()
             initVoiceNavigator()
@@ -166,6 +182,11 @@ class HudStreamingService : Service() {
             startLocationUpdates()
             startStateTicker()
             startTransitTicker()
+        } else if (lastLat == 0.0 && lastLng == 0.0) {
+            // 이미 실행 중인데 아직 좌표가 한 번도 없으면, 서비스 시작 뒤에 위치 권한을 허용했을 수 있다.
+            // (v2.11 진단) 그 경우 위치 수신을 다시 등록해 'GPS 대기 중'에 머물지 않게 한다.
+            Log.i(TAG, "좌표 없음 — 위치 수신 재등록")
+            restartLocationUpdates()
         }
         return START_STICKY
     }
@@ -395,10 +416,27 @@ class HudStreamingService : Service() {
      */
     fun locationStatusLabel(): String {
         val acc = lastAccuracy.roundToInt()
-        return when (gpsQuality()) {
+        val base = when (gpsQuality()) {
             GpsQuality.NONE -> "\uD83D\uDCCD GPS 수신불량 (실내/신호 약함 · 폰 GPS 켜짐 확인)"
             GpsQuality.POOR -> "\uD83D\uDCCD GPS 수신불량 (실내/신호 약함, 정확도 ${acc}m)"
             GpsQuality.GOOD -> if (lastAccuracy <= 0f) "위치 수신 중" else "위치 수신 중 (정확도 ${acc}m)"
+        }
+        return "$base · ${glassesLinkLabel()}"
+    }
+
+    /**
+     * 폰 화면에 함께 보여 주는 안경 전송 상태 (v2.11 진단용).
+     * 안경 SPP 클라이언트가 0대이면 좌표가 아무리 좋아도 안경에는 닿지 않는다.
+     */
+    fun glassesLinkLabel(): String {
+        val n = connectedClientCount
+        if (n == 0) return "안경전송 0대(대기)"
+        val last = lastStateBroadcastMs
+        val ageS = if (last <= 0L) -1L else (System.currentTimeMillis() - last) / 1000
+        return when {
+            ageS < 0 -> "안경전송 ${n}대 (상태 전송 전)"
+            ageS <= 10 -> "안경전송 ${n}대"
+            else -> "안경전송 ${n}대 (${ageS}초째 갱신 없음)"
         }
     }
 
@@ -578,25 +616,36 @@ class HudStreamingService : Service() {
         }
     }
 
-    private fun broadcast(json: String) {
+    private fun broadcast(json: String): Int {
         val dead = mutableListOf<BufferedWriter>()
+        var sent = 0
         for (writer in clients) {
             try {
                 writer.write(json)
                 writer.newLine()
                 writer.flush()
+                sent++
             } catch (e: Exception) {
                 Log.w(TAG, "Client write failed", e)
                 dead.add(writer)
             }
         }
         clients.removeAll(dead.toSet())
+        return sent
     }
 
     /** 현재 위치·안내 모드를 지금 바로 한 번 보낸다(스텝 변경·경로 갱신 직후 안경 표시를 동기화). */
-    private fun broadcastStateNow() {
+    private fun broadcastStateNow() = broadcastState()
+
+    /**
+     * State 메시지를 보내고, 실제로 1대 이상의 안경에 전달됐으면 마지막 전송 시각을 기록한다.
+     * (v2.11 진단: 폰 화면에서 "안경전송 N대"와 갱신 지연을 함께 볼 수 있다.)
+     */
+    private fun broadcastState() {
         val msg = currentStateMessage() ?: return
-        broadcast(ProtocolCodec.encodeState(msg))
+        if (broadcast(ProtocolCodec.encodeState(msg)) > 0) {
+            lastStateBroadcastMs = System.currentTimeMillis()
+        }
     }
 
     /**
@@ -610,7 +659,7 @@ class HudStreamingService : Service() {
             try {
                 // 상태를 다시 보내기 직전에 시간 기반 대중교통 추정도 한 번 갱신한다.
                 navigationManager?.updateTimeBasedTransit(gpsQuality() == GpsQuality.GOOD, System.currentTimeMillis())
-                currentStateMessage()?.let { broadcast(ProtocolCodec.encodeState(it)) }
+                broadcastState()
             } catch (e: Exception) {
                 Log.d(TAG, "상태 재전송 실패: ${e.message}")
             }
@@ -640,7 +689,7 @@ class HudStreamingService : Service() {
                         System.currentTimeMillis()
                     )
                     if (changed) {
-                        currentStateMessage()?.let { broadcast(ProtocolCodec.encodeState(it)) }
+                        broadcastState()
                     }
                 }
             } catch (e: Exception) {
@@ -835,6 +884,30 @@ class HudStreamingService : Service() {
         }
     }
 
+    /**
+     * 위치 수신을 깨끗하게 다시 등록한다 (v2.11).
+     * 기존 콜백/리스너를 먼저 해지해야 중복 수신(같은 fix 가 두 번 반영)을 피할 수 있다.
+     */
+    @SuppressLint("MissingPermission")
+    private fun restartLocationUpdates() {
+        try {
+            val client = fusedLocationClient
+            val cb = locationCallback
+            if (client != null && cb != null) client.removeLocationUpdates(cb)
+        } catch (e: Exception) {
+            Log.w(TAG, "기존 위치 콜백 해지 실패: ${e.message}")
+        }
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+            val listener = systemLocationListener
+            if (lm != null && listener != null) lm.removeUpdates(listener)
+        } catch (e: Exception) {
+            Log.w(TAG, "기존 LocationManager 리스너 해지 실패: ${e.message}")
+        }
+        systemLocationListener = null
+        startLocationUpdates()
+    }
+
     @SuppressLint("MissingPermission")
     private fun startLocationUpdates() {
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
@@ -1021,7 +1094,9 @@ class HudStreamingService : Service() {
                 gpsQuality = gpsQualityKey(),
                 cameraDistM = if (driving) cameraDistM else -1,
                 cameraLimitKmh = if (driving) cameraLimitKmh else -1)
-        ))
+        )).let { sent ->
+            if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
+        }
     }
 
     // ── 제한속도: TMAP Road API 우선, 없으면 OSM Overpass ────────────────────
