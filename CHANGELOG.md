@@ -12,7 +12,7 @@
 `ssil247-boop/rokid-maps-kr` — [chartmann1590/Rokid-Maps](https://github.com/chartmann1590/Rokid-Maps)(업스트림 v1.0)를 기반으로 개조한 로키드 AI 글래스용 내비게이션 앱의 개발·버전별 이력입니다. 각 버전에서 발견·수정한 오류도 함께 기록합니다.
 
 - 저장소: <https://github.com/ssil247-boop/rokid-maps-kr>
-- 최신 테스트 빌드: v2.9 (`versionCode 11`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest)
+- 최신 테스트 빌드: v2.10 (`versionCode 12`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest)
 - **이 저장소와 APK는 개인 개발·테스트용이며 일반 사용자는 다운로드·설치하지 마세요.**
 
 ## 버전 요약
@@ -29,6 +29,7 @@
 | v2.7 | 9 | 2026-12-16 | 출발 도보 내비 즉시 시작, 대중교통 여정 요약(도보 240m → 72번 버스(5정거장) → …), "경로 취소" 버튼 상단 고정, LocationManager 대체 위치 + GPS 수신불량 표시 | 초기 도보 구간이 30초 쿨다운까지 펼쳐지지 않던 문제, 실내에서 위치가 0으로 남던 문제 |
 | v2.8 | 10 | 2026-12-16 | 지하철 GPS 음영 시간기반 안내(시간추정·하차 임박 TTS), GPS 수신불량 기준 완화(200m·60초), 안경 상태줄 y=32 조정, 과속 단속 카메라 전방 안내 + 과속 시 띠링띠링, TMAP 제한속도 우선, 타일 7일·제한속도 30분 TTL 자동 현행화 | 하차 안내 조건 정리, 카메라 정지·방위 없음/통과 판정 보강, TMAP 제한속도 실패 시 Overpass 대체 |
 | v2.9 | 11 | 2026-12-16 | 대중교통 다중 경로 선택(버스/지하철/버스+지하철, ⚡ 최단시간·🔄 최소환승, 요금·환승 수, 중복 제거 최대 5개), 폰 경로 선택 목록 + 선택 경로로 안내 시작, 후보별 첫 승차 정류장/역 실시간 도착 시간 | 후보 일괄 보강에서 실시간 조회를 분리해 목록 지연 방지, 중지 후 목록 재조회 중복 정리 |
+| v2.10 | 12 | 2026-12-16 | 안경 상단 여백 확대: 상태줄 y 32→60, 내용 시작 66, 과속 배지 46→74, 나침반·지도·요약·회전 알림을 상태줄 아래로 정리 | 상태줄이 안경 상단 시스템 바와 겹치던 문제(32로도 부족), 회전 알림 오버레이가 상태줄을 덮던 문제 |
 
 ---
 
@@ -207,7 +208,7 @@
 - 정지·저속에서 `loc.bearing`이 없을 때 카메라가 앞에 있어도 사라지던 문제 → 이동 궤적으로 방위를 계산하고 정지 중에는 마지막 방위를 유지.
 - `HudStreamingService` 과속카메라 상태 메시지 거리 계산 순서(내비 갱신 전) → 내비·카메라 갱신 후 계산으로 정리.
 
-## v2.9 — 대중교통 다중 경로 선택 · 첫 승차 정류장 실시간 도착 (versionCode 11, 2026-12-16, 최신)
+## v2.9 — 대중교통 다중 경로 선택 · 첫 승차 정류장 실시간 도착 (versionCode 11, 2026-12-16)
 
 **커밋**: `ae185d6` v2.9: multiple transit route options with badges/fare/dedupe, phone transit route chooser, realtime first-boarding-stop arrival, selected-route navigation start
 
@@ -235,9 +236,31 @@
 
 ---
 
+## v2.10 — 안경 상단 여백 확대 (versionCode 12, 2026-12-16, 최신)
+
+**커밋**: `549a89e` v2.10: widen glasses top margin (status bar y 32->60, content top 66, overspeed badge 46->74, turn-alert overlay below status bar)
+
+### 추가·변경
+- **① 안경 상태줄 위치** (`glasses/src/main/java/com/rokid/hud/glasses/HudView.kt`)
+  - `STATUS_BAR_Y` 32f → **60f** — `BT:연결`·`WiFi:연결`·`BAT:%`·`GPS:양호/수신불량`·속도·제한속도와 우측 모드 표시가 로키드 안경 상단 시스템 바/엣지 아래에 놓입니다.
+  - `STATUS_BAR_SHIFT = STATUS_BAR_Y - 14f` → 46, `CONTENT_TOP = STATUS_BAR_Y + 6f` → 66 (기존 +4f에서 +6f로 조정).
+  - `OVERSPEED_BADGE_TOP` 46f → **74f** (배지 74~104), 상태줄 아래에서 깜빡입니다.
+- **② 레이아웃별 겹침 정리**
+  - 전체 화면: 지도 상단 66, 나침반 중심 `CONTENT_TOP + 36`=102(원 위쪽 66, 과속 시 `배지 아래 +36`=142).
+  - 코너 모드: 지시 글자 시작 66(과속 시 106). 요약 모드: 제목 86(과속 시 126). 스트립·스플릿: 하단 25%만 사용.
+  - 상태줄 글자 영역(≈51~63)과 겹치는 곳 없음.
+- **③ 회전 알림 오버레이**가 화면 높이×0.15(예: 480px에서 72)에서 시작해 상태줄을 가리던 여지를 없애기 위해 `max(화면높이×0.15f, CONTENT_TOP + 6f)`에서 시작하도록 보강.
+
+### 검증
+- `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL, aapt2 badging 폰·안경 모두 `versionCode='12' versionName='2.10'`.
+- 컴파일된 `HudView.class`에서 `ldc float 60.0f`·`74.0f`·`46.0f`·`66.0f` 상수 확인(상수 인라인 확인).
+- 좌표 계산 스크립트로 480×480 / 640×480 / 480×640 / 600×600 뷰포트에서 상태줄·지도·나침반·과속 배지·요약·회전 알림 겹침 없음 확인(실기기 화면 확인은 미완).
+
+---
+
 ## 알려진 제한·주의사항 (Known Limitations & Unverified Items)
 
-- **실사용 검증 미완**: v2.4~v2.9 변경은 빌드·패키징·문자열 포함 여부까지만 확인됐고, 실제 폰·안경에서의 주행·대중교통·도보·음성 인식·TTS·하차 알림·자동 도보 전환·출발 도보 내비·시간추정 안내·과속카메라 알림음·대중교통 다중 경로 선택·후보별 실시간 도착 표시 동작은 실기기 테스트가 진행 중입니다. 모든 기기·환경에서 검증되지 않았습니다.
+- **실사용 검증 미완**: v2.4~v2.10 변경은 빌드·패키징·문자열 포함 여부까지만 확인됐고, 실제 폰·안경에서의 주행·대중교통·도보·음성 인식·TTS·하차 알림·자동 도보 전환·출발 도보 내비·시간추정 안내·과속카메라 알림음·대중교통 다중 경로 선택·후보별 실시간 도착 표시·v2.10 상단 여백(상태줄 y=60) 동작은 실기기 테스트가 진행 중입니다. 모든 기기·환경에서 검증되지 않았습니다.
 - **대중교통 후보·실시간 도착 출처**: 후보 목록은 첫 성공 엔진(TMAP·ODsay·Google 중 우선순위)의 응답만 사용하며, 첫 승차 정류장 실시간 도착은 버스 TAGO(data.go.kr)·지하철 서울 열린데이터광장 키가 있을 때만 표시됩니다(없으면 `도착정보 없음 · 예정 HH:mm`). 지하철 실시간은 서울 열린데이터광장이 제공하는 역만 조회됩니다.
 - **API 키는 사용자가 직접 발급**: 어떤 키도 앱·저장소에 포함되지 않으며 폰에만 저장됩니다. 네이버 지도(Client ID/Secret), TMAP appKey, 공공데이터포털(TAGO), 서울 열린데이터광장, Google Directions 키가 없으면 무료 경로(OSRM·Nominatim·Overpass)로 대체되거나, 대중교통은 TMAP·ODsay·Google 키 중 하나가 없으면 안내 문구만 표시됩니다.
 - **무료 경로의 한계**: OSM/Nominatim/OSRM/Overpass 기반은 한국 주소·상호·실시간 대중교통 정확도가 제한됩니다.
