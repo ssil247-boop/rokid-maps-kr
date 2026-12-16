@@ -956,8 +956,8 @@ class HudView @JvmOverloads constructor(
         } else {
             when {
                 meters >= 1000 -> String.format("%.1f km", meters / 1000)
-                // 도보는 1m 단위 그대로, 차량·대중교통은 10m 단위로 반올림해 흔들림을 줄인다.
-                isWalking() -> String.format("%.0f m", meters)
+                // 도보는 1m 단위 그대로, 차량·대중교통은 20m 이상부터 10m 단위로 반올림해 흔들림을 줄인다.
+                isWalking() || meters < 20 -> String.format("%.0f m", meters)
                 else -> String.format("%.0f m", (meters / 10.0).roundToInt() * 10.0)
             }
         }

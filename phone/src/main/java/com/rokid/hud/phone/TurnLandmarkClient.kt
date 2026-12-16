@@ -161,7 +161,7 @@ object TurnLandmarkClient {
             }
             append("way(around:$lr,$lat,$lng)[\"turn:lanes\"];")
             append("way(around:$lr,$lat,$lng)[\"turn:lanes:forward\"];")
-            append(");out center tags 80;")
+            append(");out center 80;")
         }
         return try {
             val conn = (URL(OVERPASS_URL).openConnection() as HttpURLConnection).apply {
