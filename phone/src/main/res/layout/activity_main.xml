@@ -483,7 +483,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="키가 없으면 차량·도보는 무료 OSRM으로 동작합니다. 대중교통은 TMAP·ODsay·Google 중 하나의 키가 필요합니다. 입력한 키는 이 휴대폰에만 저장됩니다."
+                android:text="키가 없으면 차량·도보는 무료 OSRM(OpenStreetMap)으로 동작하고, 지도는 OpenStreetMap/CARTO 타일을 씁니다. 네이버 지도 키를 넣으면 지도 타일·주소 검색·차량 길찾기가 네이버 지도(NAVER Maps API)로 바뀝니다. 대중교통은 TMAP·ODsay·Google 중 하나의 키가 필요하고, 실시간 도착 정보는 공공데이터포털·서울 열린데이터광장 키가 있을 때 표시됩니다. 입력한 키는 이 휴대폰에만 저장되며 안경·APK에 포함되지 않습니다."
                 android:textColor="#757575"
                 android:textSize="12sp"
                 android:layout_marginBottom="8dp" />
@@ -526,6 +526,78 @@
                 android:layout_width="match_parent"
                 android:layout_height="42dp"
                 android:hint="Google Directions API 키 (해외 포함 전체)"
+                android:inputType="text"
+                android:maxLines="1"
+                android:background="@drawable/bg_search"
+                android:paddingHorizontal="12dp"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#757575"
+                android:layout_marginBottom="8dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="네이버 지도 (NAVER Cloud Platform Maps)"
+                android:textColor="#00E676"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="4dp" />
+
+            <EditText
+                android:id="@+id/etNaverId"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:hint="Naver Client ID (x-ncp-apigw-api-key-id)"
+                android:inputType="text"
+                android:maxLines="1"
+                android:background="@drawable/bg_search"
+                android:paddingHorizontal="12dp"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#757575"
+                android:layout_marginBottom="6dp" />
+
+            <EditText
+                android:id="@+id/etNaverSecret"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:hint="Naver Client Secret (x-ncp-apigw-api-key)"
+                android:inputType="textPassword"
+                android:maxLines="1"
+                android:background="@drawable/bg_search"
+                android:paddingHorizontal="12dp"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#757575"
+                android:layout_marginBottom="6dp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="대중교통 실시간 도착 (선택)"
+                android:textColor="#00E676"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="4dp" />
+
+            <EditText
+                android:id="@+id/etDataGoKrKey"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:hint="공공데이터포털 인증키 (버스 도착, TAGO)"
+                android:inputType="text"
+                android:maxLines="1"
+                android:background="@drawable/bg_search"
+                android:paddingHorizontal="12dp"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#757575"
+                android:layout_marginBottom="6dp" />
+
+            <EditText
+                android:id="@+id/etSeoulSubwayKey"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:hint="서울 열린데이터광장 키 (지하철 도착)"
                 android:inputType="text"
                 android:maxLines="1"
                 android:background="@drawable/bg_search"

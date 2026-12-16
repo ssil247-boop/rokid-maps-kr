@@ -48,9 +48,12 @@ object SummaryBuilder {
                     detailParts.add("${s.boardStop.ifBlank { "승차" }} → ${s.alightStop.ifBlank { "하차" }}")
                 }
                 if (s.stopCount > 0) detailParts.add("${s.stopCount}정거장")
-                if (s.departTime.isNotBlank() || s.arriveTime.isNotBlank()) {
-                    detailParts.add("${s.departTime}~${s.arriveTime}".trim('~', ' '))
+                if (s.departTime.isNotBlank() && s.arriveTime.isNotBlank()) {
+                    detailParts.add("${s.departTime} 출발 → ${s.arriveTime} 도착")
+                } else if (s.departTime.isNotBlank() || s.arriveTime.isNotBlank()) {
+                    detailParts.add("${s.departTime}${s.arriveTime}".trim())
                 }
+                if (s.realtime.isNotBlank()) detailParts.add(s.realtime)
                 points.add(
                     SummaryPoint(
                         kind = if (rideIndex == 0) "ride" else "transfer",
@@ -87,11 +90,17 @@ object SummaryBuilder {
         val last = steps.last()
         val arriveStep = steps.lastOrNull { it.maneuver.contains("arrive", true) } ?: last
         val arriveIdx = steps.indexOf(arriveStep).coerceAtLeast(0)
+        val arrivalDetail = buildString {
+            append("총 ").append(formatDist(totalDistance)).append(" · 약 ").append(formatDuration(totalDuration))
+            if (mode == TravelMode.TRANSIT) {
+                append(" · ").append(TransitScheduleHelper.formatClock(System.currentTimeMillis() + (totalDuration * 1000).toLong())).append(" 도착 예정")
+            }
+        }
         points.add(
             SummaryPoint(
                 kind = "arrive",
                 title = "목적지 도착",
-                detail = "총 ${formatDist(totalDistance)} · 약 ${formatDuration(totalDuration)}",
+                detail = arrivalDetail,
                 distance = if (arriveStep.maneuver.contains("arrive", true)) cumBefore[arriveIdx] else totalDistance
             )
         )

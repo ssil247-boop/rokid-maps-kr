@@ -55,6 +55,7 @@ object ProtocolConstants {
     const val FIELD_STOP_COUNT = "stops"
     const val FIELD_DEPART_TIME = "depT"
     const val FIELD_ARRIVE_TIME = "arrT"
+    const val FIELD_REALTIME = "rt"
 
     // Route summary
     const val FIELD_SUMMARY_POINTS = "sp"

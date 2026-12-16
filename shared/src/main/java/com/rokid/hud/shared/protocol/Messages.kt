@@ -33,7 +33,9 @@ data class StepMessage(
     val alightStop: String = "",
     val stopCount: Int = 0,
     val departTime: String = "",
-    val arriveTime: String = ""
+    val arriveTime: String = "",
+    /** Real-time boarding info from public transit APIs (e.g. "실시간 3분 후 도착"). */
+    val realtime: String = ""
 )
 
 data class NotificationMessage(
@@ -78,7 +80,8 @@ data class StepInfo(
     val alightStop: String = "",
     val stopCount: Int = 0,
     val departTime: String = "",
-    val arriveTime: String = ""
+    val arriveTime: String = "",
+    val realtime: String = ""
 )
 
 data class StepsListMessage(

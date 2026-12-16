@@ -563,10 +563,29 @@ class HudView @JvmOverloads constructor(
         val dist = formatDistance(effectiveStepDistance())
         val instrPaint = Paint(textPaint).apply { textSize = 20f }
         val distPaint = Paint(textPaint).apply { textSize = 18f; textAlign = Paint.Align.RIGHT }
+        val transitStatus = transitStatusLine()
+        val hasStatus = transitStatus.isNotBlank()
         val instrTrunc = truncateText("$sym ${state.instruction}", instrPaint, maxWidth - 80f)
-        canvas.drawText(instrTrunc, left, top + 22f, instrPaint)
-        canvas.drawText(dist, left + maxWidth, top + 22f, distPaint)
-        canvas.drawLine(left, top + 34f, left + maxWidth, top + 34f, separatorPaint)
+        canvas.drawText(instrTrunc, left, top + if (hasStatus) 18f else 22f, instrPaint)
+        canvas.drawText(dist, left + maxWidth, top + if (hasStatus) 18f else 22f, distPaint)
+        if (hasStatus) {
+            val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudBrightGreen; typeface = Typeface.MONOSPACE; textSize = 13f
+            }
+            canvas.drawText(truncateText(transitStatus, statusPaint, maxWidth), left, top + 36f, statusPaint)
+        } else {
+            canvas.drawLine(left, top + 34f, left + maxWidth, top + 34f, separatorPaint)
+        }
+    }
+
+    /** 대중교통 안내 아래에 표시할 출발·도착 시각 + 실시간 도착 정보 한 줄. */
+    private fun transitStatusLine(): String {
+        val parts = mutableListOf<String>()
+        if (state.departTime.isNotBlank() || state.arriveTime.isNotBlank()) {
+            parts.add("${state.departTime} → ${state.arriveTime}".trim(' ', '→'))
+        }
+        if (state.realtime.isNotBlank()) parts.add(state.realtime)
+        return parts.joinToString(" · ")
     }
 
     // ── Notifications / upcoming steps area ──────────────────────────────

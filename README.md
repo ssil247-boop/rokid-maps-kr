@@ -8,10 +8,11 @@
 > - **경로 엔진**
 >   - 키 없이 무료 동작: 차량·도보는 OSRM(OpenStreetMap, FOSSGIS `routed-car`/`routed-foot`)을 기본으로 사용합니다.
 >   - 한국 정확도용 API 키 입력 (폰의 `경로 API 설정`, 이 휴대폰에만 저장):
->     - **TMAP appKey**: 한국 차량·도보·대중교통 (우선 사용)
+>     - **네이버 지도(NAVER Cloud Platform Maps) Client ID / Client Secret**: 한국 차량 길찾기 + 지도 타일 + 주소 검색
+>     - **TMAP appKey**: 한국 차량·도보·대중교통
 >     - **ODsay API 키**: 한국 대중교통(지하철·버스)
 >     - **Google Directions API 키**: 차량·도보·대중교통 (해외 포함)
->   - 자동 우선순위: 차량·도보 `TMAP → Google → 무료 OSRM`, 대중교통 `TMAP → ODsay → Google`.
+>   - 자동 우선순위: 차량 `네이버 → TMAP → Google → 무료 OSRM`, 도보 `TMAP → Google → 무료 OSRM`, 대중교통 `TMAP → ODsay → Google`.
 >     대중교통은 무료(키 없는) 경로 소스가 없어 **TMAP·ODsay·Google 중 하나의 키가 필요**합니다. 키가 없으면 앱이 안내 문구를 보여 줍니다.
 >   - 대중교통 모드에서는 노선명·승차/하차 정류장·정거장 수가 폰과 안경 HUD에 함께 표시됩니다.
 > - **과속(속도위반) 안내**: 현재 속도가 제한속도(OpenStreetMap Overpass 자동 조회)를 초과하면
@@ -22,6 +23,28 @@
 >   - 안경: 화면을 한 번 탭하면 `전체 → 코너 → 요약` 순서로 바뀌며 요약 HUD가 표시됩니다.
 >   - TTS가 켜져 있으면 경로 요약을 음성으로 안내합니다.
 > - **한국어 UI**: 폰 화면과 안경 HUD 문구·안내 음성(TTS)을 한국어로 정리했습니다.
+>
+> ### v2.1 추가 기능
+> - **네이버 지도(NAVER Maps API) 연동** — 폰의 `경로 API 설정`에 네이버 클라우드 플랫폼(NCP) Maps 애플리케이션의 **Client ID / Client Secret**을 넣으면 아래 세 가지가 네이버 지도로 바뀝니다. (공식 REST API `maps.apigw.ntruss.com`만 사용합니다.)
+>   - **지도 타일**: 안경이 요청하는 Web Mercator `z/x/y` 타일을 **Static Map API**(`/map-static/v2/raster`, `center`+`level`+`scale=2`+`format=png`)로 받아 전달합니다. 실패·한도 초과·키 없음이면 기존 CartoDB Dark Matter 타일로 자동 대체합니다.
+>   - **주소 검색**: **Geocoding API**(`/map-geocode/v2/geocode`)로 도로명/지번 주소를 우선 검색하고, 결과가 없으면 Nominatim으로 대체합니다.
+>   - **차량 길찾기**: **Directions 5 API**(`/map-direction/v1/driving`, `option=traoptimal`)의 `summary`·`path`·`guide`를 파싱해 회전 안내·경로선으로 변환합니다. (네이버 지도는 차량 경로만 제공하므로 도보·대중교통은 기존 엔진을 사용합니다.)
+> - **대중교통 실시간 도착·출발 시각**
+>   - 경로 응답의 구간별 **출발·도착 시각**을 `14:05 출발 → 14:22 도착` 형태로 폰 안내·`주요 지점 요약`·안경 HUD에 표시합니다. (API가 시각을 주지 않는 구간은 지금 시각 + 누적 소요시간으로 계산합니다.)
+>   - **버스**: 공공데이터포털(data.go.kr) 국토교통부 TAGO — 승차 정류장 좌표로 주변 정류소를 찾고(`BusSttnInfoInqireService`), 해당 노선의 도착 예정(`ArvlInfoInqireService`)을 조회해 `실시간 약 4분 후 도착 (3정거장 전)`으로 표시합니다.
+>   - **지하철**: 서울 열린데이터광장 실시간 도착(`swopenAPI.seoul.go.kr`)으로 `실시간 3분 후 도착 · 성수행`을 표시합니다.
+>   - 키가 없거나 조회에 실패하면 예정 시각만 조용히 표시합니다(안내가 끊기지 않습니다).
+>
+> ### 네이버 지도 키 발급 (선택)
+> 1. <https://www.ncloud.com> 가입 → **Console → Services → AI·NAVER API → Maps** 에서 이용 신청
+> 2. 사용할 API(**Static Map**, **Geocoding**, **Directions 5**)를 선택하고 **Application 등록** (Android 앱이므로 인증 방식은 **ID-KEY 인증**)
+> 3. 발급된 **Client ID** 와 **Client Secret** 을 폰 앱 `경로 API 설정`의 `Naver Client ID` / `Naver Client Secret` 에 입력 → `API 키 저장`
+> 4. 호출 한도·요금은 NCP 콘솔의 Maps 이용 정책을 따릅니다. 앱은 타일을 디스크에 캐시해 같은 타일을 다시 요청하지 않습니다.
+>
+> ### 대중교통 실시간 키 발급 (선택)
+> - **버스**: <https://www.data.go.kr> → `국토교통부(TAGO) 버스도착정보 조회 서비스` 활용신청 → 일반 인증키(Encoding/Decoding) 중 하나를 `공공데이터포털 인증키`에 입력
+> - **지하철**: <https://data.seoul.go.kr> → `서울교통공사_지하철 실시간 도착정보` 인증키 신청 → `서울 열린데이터광장 키`에 입력
+> - 두 키 모두 **본인이 발급받은 키만** 사용하며, 앱·저장소에 어떤 키도 하드코딩되어 있지 않습니다.
 >
 > ### 설치
 > - 최신 빌드: GitHub Actions가 `main` push마다 폰용·안경용 APK를 빌드해 Artifacts와 Release(`apk-latest`)에 올립니다.
@@ -219,3 +242,24 @@ If you find this project useful, consider supporting development:
 ## License
 
 Use it, modify it, build on it. Map data from OpenStreetMap (ODbL). Tiles from CartoDB (CC BY-SA).
+
+(The original project's notice above is kept unchanged. The upstream repository `chartmann1590/Rokid-Maps` publishes no separate LICENSE file; this fork keeps that notice and adds the attributions below.)
+
+## 저작권 및 데이터 출처 (Credits & Attributions)
+
+이 개조판(v2.1)은 아래 저작물과 서비스 위에 만들어졌습니다. 각 저작권은 원저작자에게 있으며, 표기를 임의로 제거하지 않습니다.
+
+- **원본 프로젝트**: [chartmann1590/Rokid-Maps](https://github.com/chartmann1590/Rokid-Maps) — 원본 README의 라이선스 문구("Use it, modify it, build on it.")를 그대로 유지합니다. 개조판 소스: [ssil247-boop/rokid-maps-kr](https://github.com/ssil247-boop/rokid-maps-kr)
+- **지도 데이터**: © [OpenStreetMap](https://www.openstreetmap.org/) contributors — Open Database License (ODbL). 지도 데이터를 가공·표시할 때 OSM 저작자 표기를 유지합니다.
+- **지도 타일(무료 경로)**: [CARTO](https://carto.com/basemaps/) Dark Matter — CC BY-SA. © OpenStreetMap contributors.
+- **지도·주소·차량 경로(선택)**: **NAVER Maps API** (NAVER Cloud Platform). 지도 이미지에 포함된 네이버 지도 로고·출처 표시를 자르거나 변형하지 않고 그대로 표시합니다. 이용 조건은 [NAVER Cloud Platform Maps 이용약관](https://www.ncloud.com/policy/terms) 및 API 문서를 따릅니다.
+- **경로 안내(선택)**: TMAP(SK open API), ODsay, Google Directions API — 각 서비스 약관을 따르며 사용자가 직접 발급한 키만 사용합니다.
+- **제한속도**: [Overpass API](https://overpass-api.de/) — © OpenStreetMap contributors (ODbL).
+- **버스 실시간 도착(선택)**: 공공데이터포털 · 국토교통부 **TAGO** 오픈API (공공데이터 이용약관, 출처 표시).
+- **지하철 실시간 도착(선택)**: **서울 열린데이터광장** 서울교통공사 실시간 도착정보 (공공데이터 이용약관, 출처 표시).
+- **지도 라이브러리(폰)**: [osmdroid](https://github.com/osmdroid/osmdroid) — Apache License 2.0.
+
+### 사용 원칙
+- 비공식·비인가 엔드포인트(예: 지도 웹사이트 내부 API)를 크롤링하거나 우회 호출하지 않습니다. 모든 외부 데이터는 **공식 오픈 API**만 사용합니다.
+- 어떤 API 키도 소스·APK·저장소에 포함하지 않으며, 사용자가 폰 앱에서 입력한 키만 이 기기에 저장됩니다.
+- 안경 HUD는 하드웨어 특성상 단색(녹색) 디스플레이로 표시되며, 지도 이미지를 자르거나 로고를 지우지 않습니다.

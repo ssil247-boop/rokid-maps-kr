@@ -80,6 +80,8 @@ class HudStreamingService : Service() {
     private var lastOverspeedWarnTime = 0L
     private val speedLimitClient = OverpassSpeedLimitClient()
     private var diskTileCache: DiskTileCache? = null
+    /** Separate cache for NAVER static-map tiles so OSM/CARTO tiles never mix with them. */
+    private var naverTileCache: DiskTileCache? = null
 
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -141,6 +143,7 @@ class HudStreamingService : Service() {
         clients.clear()
         tileExecutor.shutdownNow()
         diskTileCache?.shutdown()
+        naverTileCache?.shutdown()
         super.onDestroy()
     }
 
@@ -367,11 +370,16 @@ class HudStreamingService : Service() {
                 if (!running) return@execute
                 var data: String? = null
 
-                // Check disk cache first
-                val cached = diskTileCache?.get(z, x, y)
+                // 0) NAVER 지도(Static Map) 타일 — 키가 입력돼 있을 때만. 실패하면 아래 무료 타일로 대체.
+                if (data == null) {
+                    data = tryNaverTile(z, x, y)
+                }
+
+                // 1) Check disk cache first (OpenStreetMap/CARTO)
+                val cached = if (data == null) diskTileCache?.get(z, x, y) else null
                 if (cached != null) {
                     data = Base64.getEncoder().encodeToString(cached)
-                } else {
+                } else if (data == null) {
                     for (template in TILE_URLS) {
                         try {
                             val url = URL(String.format(template, z, x, y))
@@ -402,6 +410,35 @@ class HudStreamingService : Service() {
             } catch (t: Throwable) {
                 Log.e(TAG, "Tile handle $id error", t)
             }
+        }
+    }
+
+    /**
+     * NAVER Maps Static Map API로 타일 1장을 받아온다.
+     * 키가 없거나 호출·한도 오류면 null → 호출한 쪽에서 CartoDB/OSM 타일로 대체한다.
+     * 네이버 지도 로고·출처 표시가 포함된 원본 이미지를 자르거나 변형하지 않고 그대로 전달한다.
+     */
+    private fun tryNaverTile(z: Int, x: Int, y: Int): String? {
+        val keys = try { RouteApiSettings.load(applicationContext) } catch (_: Exception) { return null }
+        if (!keys.hasNaver) return null
+        return try {
+            val cache = naverTileCache ?: DiskTileCache(
+                applicationContext, 100L * 1024 * 1024, "map_tiles_naver"
+            ).also { naverTileCache = it }
+            val cached = cache.get(z, x, y)
+            if (cached != null && cached.isNotEmpty()) {
+                return Base64.getEncoder().encodeToString(cached)
+            }
+            val bytes = NaverStaticMapClient.fetchTile(z, x, y, keys.naverClientId, keys.naverClientSecret)
+            if (bytes == null || bytes.isEmpty()) {
+                Log.w(TAG, "Naver tile $z/$x/$y 없음 — 무료 타일로 대체")
+                return null
+            }
+            cache.put(z, x, y, bytes)
+            Base64.getEncoder().encodeToString(bytes)
+        } catch (e: Exception) {
+            Log.w(TAG, "Naver tile $z/$x/$y 실패: ${e.message}")
+            null
         }
     }
 

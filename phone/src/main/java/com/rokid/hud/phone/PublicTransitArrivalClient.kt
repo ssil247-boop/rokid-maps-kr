@@ -1,0 +1,199 @@
+package com.rokid.hud.phone
+
+import android.util.Log
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+/**
+ * 대중교통 실시간 도착 정보.
+ *
+ * 1) 버스 — 공공데이터포털(data.go.kr) 국토교통부 TAGO 오픈API
+ *    · 승차 정류장 좌표 근처 정류소 조회:
+ *      BusSttnInfoInqireService/getCrdntPrxmtSttnList?gpsLati=..&gpsLong=..
+ *    · 정류소 도착 예정 정보:
+ *      ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList?cityCode=..&nodeId=..
+ * 2) 지하철 — 서울 열린데이터광장 실시간 도착
+ *    · swopenAPI.seoul.go.kr/api/subway/{key}/json/realtimeStationArrival/0/8/{역명}
+ *
+ * 모든 호출은 짧은 타임아웃으로 시도하고, 실패하면 null을 돌려 경로의 예정 시각으로 자연스럽게
+ * 되돌아간다(fallback). 키는 폰에만 저장되고 안경으로 전송하지 않는다.
+ */
+object PublicTransitArrivalClient {
+
+    private const val TAG = "TransitArrival"
+    private const val TAGO_BASE = "https://apis.data.go.kr/1613000"
+    private const val SEOUL_BASE = "http://swopenAPI.seoul.go.kr/api/subway"
+    private const val USER_AGENT = "RokidHudMaps-KR/2.1"
+    private const val CONNECT_TIMEOUT = 4000
+    private const val READ_TIMEOUT = 5000
+
+    // ── BUS (TAGO) ────────────────────────────────────────────────────────
+
+    /**
+     * @param routeName 화면에 표시되는 노선 이름(예: "401", "간선 402", "광역 9401")
+     * @return 예: "실시간 4분 후 도착 (3정거장 전)", 없으면 null
+     */
+    fun busArrival(lat: Double, lng: Double, routeName: String, serviceKey: String): String? {
+        val key = serviceKey.trim()
+        if (key.isBlank()) return null
+        return try {
+            val stop = nearestBusStop(lat, lng, key) ?: return null
+            val arrivals = busArrivalsAt(stop.first, stop.second, key)
+            if (arrivals.isEmpty()) return null
+            val wanted = routeDigits(routeName)
+            // 노선 번호가 일치하는 도착 정보만 사용한다(다른 노선 정보를 잘못 보여주지 않도록).
+            val match = arrivals
+                .filter { wanted.isNotEmpty() && routeDigits(it.first).contains(wanted) }
+                .minByOrNull { it.third }
+                ?: return null
+            val seconds = match.third
+            val stopsLeft = match.second
+            val mins = Math.round(seconds / 60.0).toInt()
+            when {
+                seconds <= 30 -> "실시간 곧 도착" + if (stopsLeft > 0) " (${stopsLeft}정거장 전)" else ""
+                else -> "실시간 약 ${mins}분 후 도착" + if (stopsLeft > 0) " (${stopsLeft}정거장 전)" else ""
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "버스 도착 조회 실패: ${e.message}")
+            null
+        }
+    }
+
+    /** 가장 가까운 정류소 (nodeId, cityCode) */
+    private fun nearestBusStop(lat: Double, lng: Double, key: String): Pair<String, String>? {
+        val q = "$TAGO_BASE/BusSttnInfoInqireService/getCrdntPrxmtSttnList" +
+            "?serviceKey=${encodeKey(key)}&pageNo=1&numOfRows=10&_type=json" +
+            "&gpsLati=$lat&gpsLong=$lng"
+        val items = tagoItems(get(q))
+        var best: Pair<String, String>? = null
+        var bestDist = Double.MAX_VALUE
+        for (item in items) {
+            val nodeId = item.optString("nodeid", "").ifBlank { item.optString("nodeId", "") }
+            val cityCode = item.optString("citycode", "").ifBlank { item.optString("cityCode", "") }
+            if (nodeId.isBlank() || cityCode.isBlank()) continue
+            val sLat = item.optString("gpslati", "").toDoubleOrNull() ?: lat
+            val sLng = item.optString("gpslong", "").toDoubleOrNull() ?: lng
+            val d = Math.abs(sLat - lat) + Math.abs(sLng - lng)
+            if (d < bestDist) {
+                bestDist = d
+                best = Pair(nodeId, cityCode)
+            }
+        }
+        return best
+    }
+
+    /** (노선명, 남은 정거장 수, 도착까지 초) 목록 */
+    private fun busArrivalsAt(nodeId: String, cityCode: String, key: String): List<Triple<String, Int, Int>> {
+        val q = "$TAGO_BASE/ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList" +
+            "?serviceKey=${encodeKey(key)}&pageNo=1&numOfRows=40&_type=json" +
+            "&cityCode=$cityCode&nodeId=${URLEncoder.encode(nodeId, "UTF-8")}"
+        val items = tagoItems(get(q))
+        val out = ArrayList<Triple<String, Int, Int>>()
+        for (item in items) {
+            val routeNo = item.optString("routeno", "").ifBlank { item.optString("routeNo", "") }
+            val arrSec = item.optString("arrtime", "").toIntOrNull()
+                ?: item.optInt("arrtime", -1).takeIf { it >= 0 }
+                ?: continue
+            val left = item.optString("arrprevstationcnt", "").toIntOrNull()
+                ?: item.optInt("arrprevstationcnt", 0)
+            out.add(Triple(routeNo, left, arrSec))
+        }
+        return out
+    }
+
+    private fun tagoItems(body: String): List<JSONObject> {
+        val json = JSONObject(body)
+        val header = json.optJSONObject("response")?.optJSONObject("header")
+        val code = header?.optString("resultCode", "") ?: ""
+        if (code.isNotBlank() && code != "00") {
+            Log.w(TAG, "TAGO 오류 ${code}: ${header?.optString("resultMsg", "")}")
+            return emptyList()
+        }
+        val itemsNode = json.optJSONObject("response")?.optJSONObject("body")?.opt("items") ?: return emptyList()
+        val arr: JSONArray = when (itemsNode) {
+            is JSONArray -> itemsNode
+            is JSONObject -> itemsNode.optJSONArray("item")
+                ?: return listOfNotNull(itemsNode.takeIf { it.length() > 0 && it.optString("nodeid").isNotBlank() })
+            else -> return emptyList()
+        }
+        return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+    }
+
+    // ── SUBWAY (서울 열린데이터광장) ──────────────────────────────────────
+
+    /**
+     * @param stationName 승차역 이름 (예: "시청", "강남역")
+     * @param lineName    노선 이름 (예: "2호선", "수도권 2호선") — 있으면 같은 호선을 우선 선택
+     * @return 예: "실시간 3분 후 도착 · 성수행", 없으면 null
+     */
+    fun subwayArrival(stationName: String, lineName: String, apiKey: String): String? {
+        val key = apiKey.trim()
+        if (key.isBlank()) return null
+        val station = stationName.trim().removeSuffix("역")
+        if (station.isBlank()) return null
+        return try {
+            val q = "$SEOUL_BASE/${URLEncoder.encode(key, "UTF-8")}/json/realtimeStationArrival/0/8/" +
+                URLEncoder.encode(station, "UTF-8")
+            val json = JSONObject(get(q))
+            val list = json.optJSONArray("realtimeArrivalList") ?: run {
+                val err = json.optJSONObject("errorMessage")?.optString("message", "") ?: ""
+                if (err.isNotBlank()) Log.w(TAG, "서울 지하철 API: $err")
+                return null
+            }
+            if (list.length() == 0) return null
+            val lineNo = lineDigits(lineName)
+            val candidates = (0 until list.length()).mapNotNull { list.optJSONObject(it) }
+            val chosen = candidates.firstOrNull { lineNo.isNotEmpty() && subwayIdMatches(it.optString("subwayId", ""), lineNo) }
+                ?: candidates.first()
+            val msg = chosen.optString("arvlMsg2", "").trim().ifBlank {
+                val sec = chosen.optString("barvlDt", "").toIntOrNull() ?: -1
+                if (sec >= 0) "약 ${Math.round(sec / 60.0).toInt()}분 후 도착" else ""
+            }
+            if (msg.isBlank()) return null
+            val dest = chosen.optString("bstatnNm", "").trim()
+            if (dest.isNotBlank()) "실시간 $msg · ${dest}행" else "실시간 $msg"
+        } catch (e: Exception) {
+            Log.w(TAG, "지하철 도착 조회 실패: ${e.message}")
+            null
+        }
+    }
+
+    /** 1002 → "2" (1~9호선), 그 외 노선은 코드 그대로 */
+    private fun subwayIdMatches(subwayId: String, digits: String): Boolean {
+        if (subwayId.isBlank() || digits.isBlank()) return false
+        return subwayId.endsWith(digits) || subwayId == digits
+    }
+
+    // ── helpers ───────────────────────────────────────────────────────────
+
+    private fun encodeKey(key: String): String =
+        if (key.contains("%")) key else URLEncoder.encode(key, "UTF-8")
+
+    private fun routeDigits(name: String): String = name.filter { it.isDigit() }
+
+    private fun lineDigits(name: String): String {
+        val m = Regex("(\\d{1,2})\\s*호선").find(name)
+        if (m != null) return m.groupValues[1]
+        return name.filter { it.isDigit() }.take(2)
+    }
+
+    private fun get(urlStr: String): String {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", USER_AGENT)
+            setRequestProperty("Accept", "application/json")
+            connectTimeout = CONNECT_TIMEOUT
+            readTimeout = READ_TIMEOUT
+        }
+        return try {
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            stream?.bufferedReader(Charsets.UTF_8)?.readText() ?: ""
+        } finally {
+            conn.disconnect()
+        }
+    }
+}

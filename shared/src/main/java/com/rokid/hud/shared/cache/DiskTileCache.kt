@@ -5,14 +5,18 @@ import android.util.Log
 import java.io.File
 import java.util.concurrent.Executors
 
-class DiskTileCache(context: Context, private var maxSizeBytes: Long = 100L * 1024 * 1024) {
+class DiskTileCache(
+    context: Context,
+    private var maxSizeBytes: Long = 100L * 1024 * 1024,
+    dirName: String = CACHE_DIR_NAME
+) {
 
     companion object {
         private const val TAG = "DiskTileCache"
         private const val CACHE_DIR_NAME = "map_tiles"
     }
 
-    private val cacheDir = File(context.cacheDir, CACHE_DIR_NAME)
+    private val cacheDir = File(context.cacheDir, dirName)
     private val executor = Executors.newSingleThreadExecutor()
 
     init {

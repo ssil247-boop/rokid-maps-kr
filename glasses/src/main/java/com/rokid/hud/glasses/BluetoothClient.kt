@@ -194,7 +194,8 @@ class BluetoothClient(
                     alightStop = parsed.msg.alightStop,
                     stopCount = parsed.msg.stopCount,
                     departTime = parsed.msg.departTime,
-                    arriveTime = parsed.msg.arriveTime
+                    arriveTime = parsed.msg.arriveTime,
+                    realtime = parsed.msg.realtime
                 )
             }
             is ParsedMessage.Notification -> {

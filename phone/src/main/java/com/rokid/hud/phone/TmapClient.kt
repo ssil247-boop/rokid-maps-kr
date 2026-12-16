@@ -295,6 +295,19 @@ object TmapClient {
             val startName = start?.optString("name", "") ?: ""
             val endName = end?.optString("name", "") ?: ""
             if (startLat != 0.0 || startLng != 0.0) addWp(waypoints, startLat, startLng)
+            // TMAP 대중교통 응답은 구간 시각을 종종 문자열로 포함한다(없으면 경로 계산 시점 기준으로 계산).
+            val depTime = firstNonBlank(
+                leg.optString("departureTime", ""),
+                leg.optString("departureDateTime", ""),
+                start?.optString("departureTime", "") ?: "",
+                start?.optString("departureDateTime", "") ?: ""
+            )
+            val arrTime = firstNonBlank(
+                leg.optString("arrivalTime", ""),
+                leg.optString("arrivalDateTime", ""),
+                end?.optString("arrivalTime", "") ?: "",
+                end?.optString("arrivalDateTime", "") ?: ""
+            )
 
             if (mode == "WALK") {
                 val subSteps = leg.optJSONArray("steps")
@@ -319,7 +332,9 @@ object TmapClient {
                         duration = sec,
                         locationLat = startLat,
                         locationLng = startLng,
-                        transitType = "WALK"
+                        transitType = "WALK",
+                        departTime = depTime,
+                        arriveTime = arrTime
                     )
                 )
             } else {
@@ -357,7 +372,9 @@ object TmapClient {
                         transitLine = route,
                         boardStop = startName,
                         alightStop = endName,
-                        stopCount = stopCount
+                        stopCount = stopCount,
+                        departTime = depTime,
+                        arriveTime = arrTime
                     )
                 )
             }
@@ -377,6 +394,9 @@ object TmapClient {
         "FERRY" -> "FERRY"
         else -> mode.uppercase()
     }
+
+    private fun firstNonBlank(vararg values: String): String =
+        values.firstOrNull { it.isNotBlank() }?.trim() ?: ""
 
     private fun parseLineString(linestring: String, out: MutableList<Waypoint>) {
         if (linestring.isBlank()) return

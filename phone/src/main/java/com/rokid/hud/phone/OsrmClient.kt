@@ -19,7 +19,9 @@ data class NavigationStep(
     val alightStop: String = "",
     val stopCount: Int = 0,
     val departTime: String = "",
-    val arriveTime: String = ""
+    val arriveTime: String = "",
+    /** 실시간 도착 정보 (공공데이터 TAGO 버스 / 서울 열린데이터광장 지하철) */
+    val realtime: String = ""
 )
 
 data class RouteResult(

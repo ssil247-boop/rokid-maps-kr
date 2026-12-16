@@ -61,7 +61,8 @@ object ProtocolCodec {
             alightStop = msg.alightStop,
             stopCount = msg.stopCount,
             departTime = msg.departTime,
-            arriveTime = msg.arriveTime
+            arriveTime = msg.arriveTime,
+            realtime = msg.realtime
         )
     }.toString()
 
@@ -72,7 +73,8 @@ object ProtocolCodec {
         alightStop: String,
         stopCount: Int,
         departTime: String,
-        arriveTime: String
+        arriveTime: String,
+        realtime: String
     ) {
         if (transitType.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_TYPE, transitType)
         if (transitLine.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_LINE, transitLine)
@@ -81,6 +83,7 @@ object ProtocolCodec {
         if (stopCount > 0) put(ProtocolConstants.FIELD_STOP_COUNT, stopCount)
         if (departTime.isNotEmpty()) put(ProtocolConstants.FIELD_DEPART_TIME, departTime)
         if (arriveTime.isNotEmpty()) put(ProtocolConstants.FIELD_ARRIVE_TIME, arriveTime)
+        if (realtime.isNotEmpty()) put(ProtocolConstants.FIELD_REALTIME, realtime)
     }
 
     fun encodeNotification(msg: NotificationMessage): String = JSONObject().apply {
@@ -160,7 +163,8 @@ object ProtocolCodec {
                         alightStop = s.alightStop,
                         stopCount = s.stopCount,
                         departTime = s.departTime,
-                        arriveTime = s.arriveTime
+                        arriveTime = s.arriveTime,
+                        realtime = s.realtime
                     )
                 })
             }
@@ -229,7 +233,8 @@ object ProtocolCodec {
                         alightStop = json.optString(ProtocolConstants.FIELD_ALIGHT_STOP, ""),
                         stopCount = json.optInt(ProtocolConstants.FIELD_STOP_COUNT, 0),
                         departTime = json.optString(ProtocolConstants.FIELD_DEPART_TIME, ""),
-                        arriveTime = json.optString(ProtocolConstants.FIELD_ARRIVE_TIME, "")
+                        arriveTime = json.optString(ProtocolConstants.FIELD_ARRIVE_TIME, ""),
+                        realtime = json.optString(ProtocolConstants.FIELD_REALTIME, "")
                     )
                 )
                 ProtocolConstants.MessageType.NOTIFICATION -> ParsedMessage.Notification(
@@ -304,7 +309,8 @@ object ProtocolCodec {
                             alightStop = s.optString(ProtocolConstants.FIELD_ALIGHT_STOP, ""),
                             stopCount = s.optInt(ProtocolConstants.FIELD_STOP_COUNT, 0),
                             departTime = s.optString(ProtocolConstants.FIELD_DEPART_TIME, ""),
-                            arriveTime = s.optString(ProtocolConstants.FIELD_ARRIVE_TIME, "")
+                            arriveTime = s.optString(ProtocolConstants.FIELD_ARRIVE_TIME, ""),
+                            realtime = s.optString(ProtocolConstants.FIELD_REALTIME, "")
                         )
                     }
                     ParsedMessage.StepsList(StepsListMessage(

@@ -41,6 +41,8 @@ data class HudState(
     val stopCount: Int = 0,
     val departTime: String = "",
     val arriveTime: String = "",
+    /** 실시간 도착 정보 (예: "실시간 약 3분 후 도착 · 성수행") */
+    val realtime: String = "",
     val notifications: List<NotificationItem> = emptyList(),
     val layoutMode: MapLayoutMode = MapLayoutMode.FULL_SCREEN,
     val ttsEnabled: Boolean = false,

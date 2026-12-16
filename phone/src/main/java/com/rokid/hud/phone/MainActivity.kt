@@ -123,6 +123,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etTmapKey: EditText
     private lateinit var etOdsayKey: EditText
     private lateinit var etGoogleKey: EditText
+    private lateinit var etNaverId: EditText
+    private lateinit var etNaverSecret: EditText
+    private lateinit var etDataGoKrKey: EditText
+    private lateinit var etSeoulSubwayKey: EditText
     private lateinit var btnSaveApiKeys: Button
 
     private lateinit var spinnerCacheSize: Spinner
@@ -192,9 +196,21 @@ class MainActivity : AppCompatActivity() {
         }
         override fun onStepChanged(step: NavigationStep) {
             runOnUiThread {
-                navInstructionText.text = step.instruction
+                navInstructionText.text = buildString {
+                    append(step.instruction)
+                    if (step.departTime.isNotBlank() || step.arriveTime.isNotBlank()) {
+                        append("\n").append(step.departTime).append(" 출발 → ").append(step.arriveTime).append(" 도착")
+                    }
+                    if (step.realtime.isNotBlank()) append("\n").append(step.realtime)
+                }
                 navDistanceText.text = formatDist(step.distance)
-                speakNavInstruction(step.instruction, step.distance)
+                speakNavInstruction(
+                    buildString {
+                        append(step.instruction)
+                        if (step.realtime.isNotBlank()) append(". ").append(step.realtime)
+                    },
+                    step.distance
+                )
             }
         }
         override fun onNavigationError(message: String) {
@@ -320,6 +336,10 @@ class MainActivity : AppCompatActivity() {
         etTmapKey = findViewById(R.id.etTmapKey)
         etOdsayKey = findViewById(R.id.etOdsayKey)
         etGoogleKey = findViewById(R.id.etGoogleKey)
+        etNaverId = findViewById(R.id.etNaverId)
+        etNaverSecret = findViewById(R.id.etNaverSecret)
+        etDataGoKrKey = findViewById(R.id.etDataGoKrKey)
+        etSeoulSubwayKey = findViewById(R.id.etSeoulSubwayKey)
         btnSaveApiKeys = findViewById(R.id.btnSaveApiKeys)
         setupApiSettingsUi()
 
@@ -583,11 +603,23 @@ class MainActivity : AppCompatActivity() {
 
         Thread {
             try {
-                val results = NominatimClient.search(query)
+                val keys = RouteApiSettings.load(this)
+                var naverError: String? = null
+                var results: List<SearchResult> = emptyList()
+                if (keys.hasNaver) {
+                    try {
+                        results = NaverGeocodeClient.search(query, keys.naverClientId, keys.naverClientSecret)
+                    } catch (e: Exception) {
+                        naverError = e.message
+                    }
+                }
+                if (results.isEmpty()) {
+                    results = NominatimClient.search(query)
+                }
                 runOnUiThread {
                     searchResultsList = results
                     if (results.isEmpty()) {
-                        statusText.text = "검색 결과가 없습니다"
+                        statusText.text = if (naverError != null) "검색 결과가 없습니다 (네이버: ${naverError.take(60)})" else "검색 결과가 없습니다"
                         searchResults.visibility = View.GONE
                     } else {
                         setResultsList(results.map { it.displayName }, false)
@@ -790,6 +822,10 @@ class MainActivity : AppCompatActivity() {
         etTmapKey.setText(keys.tmapKey)
         etOdsayKey.setText(keys.odsayKey)
         etGoogleKey.setText(keys.googleKey)
+        etNaverId.setText(keys.naverClientId)
+        etNaverSecret.setText(keys.naverClientSecret)
+        etDataGoKrKey.setText(keys.dataGoKrKey)
+        etSeoulSubwayKey.setText(keys.seoulSubwayKey)
         btnSaveApiKeys.setOnClickListener {
             val provider = providers.getOrElse(spinnerRoutingProvider.selectedItemPosition) { RoutingProvider.AUTO }
             RouteApiSettings.save(
@@ -798,7 +834,11 @@ class MainActivity : AppCompatActivity() {
                     provider = provider,
                     tmapKey = etTmapKey.text.toString(),
                     odsayKey = etOdsayKey.text.toString(),
-                    googleKey = etGoogleKey.text.toString()
+                    googleKey = etGoogleKey.text.toString(),
+                    naverClientId = etNaverId.text.toString(),
+                    naverClientSecret = etNaverSecret.text.toString(),
+                    dataGoKrKey = etDataGoKrKey.text.toString(),
+                    seoulSubwayKey = etSeoulSubwayKey.text.toString()
                 )
             )
             hideKeyboard()
@@ -808,7 +848,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateFullStepsList() {
         val items = fullRouteSteps.mapIndexed { i, step ->
-            "${i + 1}. ${step.instruction} — ${formatDist(step.distance)}"
+            buildString {
+                append(i + 1).append(". ").append(step.instruction)
+                if (step.departTime.isNotBlank() || step.arriveTime.isNotBlank()) {
+                    append(" · ").append(step.departTime).append("→").append(step.arriveTime)
+                }
+                if (step.realtime.isNotBlank()) append(" · ").append(step.realtime)
+                append(" — ").append(formatDist(step.distance))
+            }
         }
         navFullStepsList.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, items)
     }
