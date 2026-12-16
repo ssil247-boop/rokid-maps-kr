@@ -67,6 +67,13 @@
 > - 안경 HUD: 회전 안내 아래 차선 칸을 그리고, 이번 회전에 쓸 수 있는 차선은 밝은 녹색·아닌 차선은 흐린 녹색으로 표시하며 `1·2차로 좌회전 가능` 문구를 함께 보여 줍니다.
 > - 폰: `차선: [1차로 ↰] [2차로 ↰↑] [3차로 ↑] · 1·2차로 좌회전 가능`
 >
+> ### v2.4 추가 기능 — TMAP 장소 검색 · 실내 GPS 개선 · 기본 엔진 · 후원 링크 설정
+> - **TMAP POI(장소·상호명) 검색**: `경로 API 설정`에 TMAP appKey가 있으면 **TMAP POI 통합검색**(`/tmap/pois`)으로 `도화갈비` 같은 상호·식당·역명을 먼저 찾고, 네이버 지도 키가 있으면 주소 검색(Geocoding)도 함께 합칩니다(좌표 30m 이내 같은 장소는 중복 제거). 결과가 없을 때만 무료 Nominatim으로 대체합니다. 현재 위치(`centerLat`/`centerLon`)를 함께 보내 주변 결과를 우선 가져옵니다.
+> - **검색 상태 표시**: 검색창 바로 아래에 `검색 중... "도화갈비"` → `검색 결과 3개 · TMAP` / `검색 결과가 없습니다` 문구가 바로 표시됩니다. 결과가 없어도 버튼이 멈춘 것처럼 보이지 않습니다.
+> - **실내에서도 위치 표시(`GPS 대기 중...` 해소)**: 스트리밍 시작 시 마지막으로 알려진 위치를 즉시 반영하고, `PRIORITY_BALANCED_POWER_ACCURACY`(Wi-Fi·기지국 위치)와 `PRIORITY_HIGH_ACCURACY`(GPS) 요청을 함께 등록합니다. 안경이 새로 블루투스 연결되면 최신 위치 상태를 즉시 다시 보냅니다.
+> - **기본 경로 엔진**: 엔진을 따로 고른 적이 없거나, Google을 골랐는데 Google 키가 없고 TMAP 키가 있으면 **TMAP을 기본**으로 사용합니다(Google 키가 없는 상태에서 Google 엔진이 실패하던 문제 해결).
+> - **후원 링크 설정**: 원작자의 Buy Me a Coffee 링크를 제거했습니다. `커피 한 잔 후원하기` 버튼은 기본값으로 카카오페이 송금 링크(`https://qr.kakaopay.com/281006011000037244641399`)를 바로 열며, `경로 API 설정`의 `후원 링크` 입력칸(또는 버튼 길게 누르기)에서 다른 카카오페이·토스 송금 링크로 바꿀 수 있습니다. 링크는 휴대폰에만 저장됩니다.
+
 > ### 네이버 지도 키 발급 (선택)
 > 1. <https://www.ncloud.com> 가입 → **Console → Services → AI·NAVER API → Maps** 에서 이용 신청
 > 2. 사용할 API(**Static Map**, **Geocoding**, **Directions 5**)를 선택하고 **Application 등록** (Android 앱이므로 인증 방식은 **ID-KEY 인증**)
@@ -79,7 +86,7 @@
 > - 두 키 모두 **본인이 발급받은 키만** 사용하며, 앱·저장소에 어떤 키도 하드코딩되어 있지 않습니다.
 >
 > ### 설치
-> - 최신 빌드(v2.3, versionCode 5): Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) 에서 폰용·안경용 APK를 내려받습니다. (자동 빌드 워크플로 원문은 `docs/github-workflow-build.yml` — 저장소 권한상 `.github/workflows/`에 직접 두지 못했습니다.)
+> - 최신 빌드(v2.4, versionCode 6): Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) 에서 폰용·안경용 APK를 내려받습니다. (자동 빌드 워크플로 원문은 `docs/github-workflow-build.yml` — 저장소 권한상 `.github/workflows/`에 직접 두지 못했습니다.)
 > - 폰: `rokid-hud-maps-phone-debug.apk` 설치
 > - 안경: `adb install -r rokid-hud-maps-glasses-debug.apk` 또는 폰 앱의 "앱 업데이트" 버튼으로 전송
 >
@@ -92,8 +99,6 @@
 # Rokid HUD Maps
 
 **[🌐 Live Demo & Landing Page](https://chartmann1590.github.io/Rokid-Maps/)**
-
-<a href="https://buymeacoffee.com/charleshartmann"><img src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20Coffee&emoji=&slug=charleshartmann&button_colour=5F7FFF&font_colour=ffffff&font_family=Lato&outline_colour=000000&coffee_colour=FFDD00" height="40" alt="Buy Me a Coffee"></a>
 
 Turn-by-turn navigation on your Rokid AR glasses, powered by your phone.
 
@@ -267,9 +272,7 @@ All free, all open-source:
 
 ## Support
 
-If you find this project useful, consider supporting development:
-
-<a href="https://buymeacoffee.com/charleshartmann"><img src="https://img.buymeacoffee.com/button-api/?text=Buy%20me%20a%20Coffee&emoji=&slug=charleshartmann&button_colour=5F7FFF&font_colour=ffffff&font_family=Lato&outline_colour=000000&coffee_colour=FFDD00" height="50" alt="Buy Me a Coffee"></a>
+If you find this project useful, the fork's support link can be changed in the phone app (`경로 API 설정` → `후원 링크`).
 
 ## License
 

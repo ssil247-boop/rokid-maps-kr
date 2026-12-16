@@ -6,12 +6,14 @@ import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 /**
  * TMAP (SK open API) client — one appKey covers Korean driving, walking and transit.
  * - driving:  POST https://apis.openapi.sk.com/tmap/routes?version=1&format=json
  * - walking:  POST https://apis.openapi.sk.com/tmap/routes/pedestrian?version=1&format=json
  * - transit:  POST https://apis.openapi.sk.com/transit/routes
+ * - POI 검색: GET  https://apis.openapi.sk.com/tmap/pois?version=1&searchKeyword=...
  */
 object TmapClient {
 
@@ -63,6 +65,117 @@ object TmapClient {
                 parseTransit(resp, toLat, toLng)
             }
         }
+    }
+
+    // ── POI (장소·상호명) 검색 ───────────────────────────────────────────
+
+    /**
+     * TMAP POI 통합검색 — 상호·식당·역명 같은 장소 이름 검색.
+     * GET https://apis.openapi.sk.com/tmap/pois?version=1&searchKeyword=...&resCoordType=WGS84GEO&reqCoordType=WGS84GEO&count=15
+     * centerLat/centerLon 이 있으면 그 주변 결과를 우선 정렬해 준다.
+     */
+    fun searchPoi(
+        query: String,
+        appKey: String,
+        centerLat: Double = 0.0,
+        centerLon: Double = 0.0,
+        count: Int = 15
+    ): List<SearchResult> {
+        val key = appKey.trim()
+        if (key.isBlank()) {
+            throw RouteApiKeyRequiredException("TMAP appKey가 없습니다. '경로 API 설정'에서 입력해 주세요.")
+        }
+        val keyword = query.trim()
+        if (keyword.isBlank()) return emptyList()
+        val url = StringBuilder("https://apis.openapi.sk.com/tmap/pois?version=1")
+            .append("&searchKeyword=").append(URLEncoder.encode(keyword, "UTF-8"))
+            .append("&searchType=all")
+            .append("&resCoordType=WGS84GEO&reqCoordType=WGS84GEO")
+            .append("&count=").append(count.coerceIn(1, 30))
+        if (centerLat != 0.0 || centerLon != 0.0) {
+            url.append("&centerLat=").append(centerLat).append("&centerLon=").append(centerLon)
+        }
+        return parsePoi(getJson(url.toString(), key))
+    }
+
+    private fun getJson(urlStr: String, appKey: String): String {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("appKey", appKey)
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", USER_AGENT)
+            connectTimeout = 8000
+            readTimeout = 12000
+        }
+        return try {
+            val code = conn.responseCode
+            val resp = if (code in 200..299) conn.inputStream.bufferedReader().readText()
+            else conn.errorStream?.bufferedReader()?.readText() ?: ""
+            if (code != 200) throw RuntimeException("TMAP HTTP $code: ${extractTmapError(resp).take(160)}")
+            resp
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun parsePoi(body: String): List<SearchResult> {
+        val root = JSONObject(body)
+        val info = root.optJSONObject("searchPoiInfo") ?: return emptyList()
+        val pois = info.optJSONObject("pois") ?: return emptyList()
+        val arr: JSONArray = when (val p = pois.opt("poi")) {
+            is JSONArray -> p
+            is JSONObject -> JSONArray().put(p)
+            else -> return emptyList()
+        }
+        val out = ArrayList<SearchResult>()
+        for (i in 0 until arr.length()) {
+            val p = arr.optJSONObject(i) ?: continue
+            val name = p.optString("name", "").trim()
+            if (name.isBlank()) continue
+            val lat = poiCoord(p, "lat", "frontLat", "centerLat", "noorLat") ?: continue
+            val lon = poiCoord(p, "lon", "frontLon", "centerLon", "noorLon") ?: continue
+            if (lat == 0.0 && lon == 0.0) continue
+            val addr = poiAddress(p)
+            val display = if (addr.isBlank()) name else "$name, $addr"
+            if (out.none { it.displayName == display }) out.add(SearchResult(display, lat, lon))
+        }
+        return out
+    }
+
+    private fun poiCoord(p: JSONObject, vararg keys: String): Double? {
+        for (k in keys) {
+            val d = p.optString(k, "").trim().toDoubleOrNull()
+            if (d != null && d != 0.0) return d
+        }
+        return null
+    }
+
+    /** 새 주소(도로명) → 도로명주소 → 지역명 순으로 표시용 주소를 만든다. */
+    private fun poiAddress(p: JSONObject): String {
+        val newAddr = p.optJSONObject("newAddressList")
+            ?.optJSONArray("newAddress")
+            ?.optJSONObject(0)
+            ?.optString("newAddress", "")
+            ?.trim()
+            .orEmpty()
+        if (newAddr.isNotBlank()) return newAddr
+        val roadName = p.optString("roadName", "").trim()
+        val firstNo = p.optString("firstNo", "").trim()
+        val secondNo = p.optString("secondNo", "").trim()
+        if (roadName.isNotBlank()) {
+            val num = when {
+                firstNo.isNotBlank() && secondNo.isNotBlank() -> "$firstNo-$secondNo"
+                firstNo.isNotBlank() -> firstNo
+                else -> ""
+            }
+            return if (num.isBlank()) roadName else "$roadName $num"
+        }
+        return listOf(
+            p.optString("upperAddrName", "").trim(),
+            p.optString("middleAddrName", "").trim(),
+            p.optString("lowerAddrName", "").trim(),
+            p.optString("detailAddrName", "").trim()
+        ).filter { it.isNotBlank() }.distinct().joinToString(" ")
     }
 
     private fun postJson(urlStr: String, appKey: String, body: String): String {

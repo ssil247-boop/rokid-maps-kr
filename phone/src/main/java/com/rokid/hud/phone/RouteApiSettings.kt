@@ -38,6 +38,13 @@ data class RouteApiKeys(
 
     /** True when at least one source can give real-time transit arrivals. */
     val hasTransitRealtime: Boolean get() = hasDataGoKr || hasSeoulSubway
+
+    /**
+     * 실제로 시도할 경로 엔진. Google을 골랐는데 Google 키가 없고 TMAP 키가 있으면
+     * 실패하는 Google 대신 TMAP을 기본으로 쓴다.
+     */
+    val effectiveProvider: RoutingProvider
+        get() = if (provider == RoutingProvider.GOOGLE && !hasGoogle && hasTmap) RoutingProvider.TMAP else provider
 }
 
 /**
@@ -54,19 +61,59 @@ object RouteApiSettings {
     private const val KEY_NAVER_SECRET = "naver_client_secret"
     private const val KEY_DATA_GO_KR = "data_go_kr_key"
     private const val KEY_SEOUL_SUBWAY = "seoul_subway_key"
+    private const val KEY_SPONSOR_URL = "sponsor_url"
+    /** 기본 후원 링크 — 성실님 카카오페이 송금 QR 링크 */
+    const val DEFAULT_SPONSOR_URL = "https://qr.kakaopay.com/281006011000037244641399"
 
     fun load(context: Context): RouteApiKeys {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val tmap = p.getString(KEY_TMAP, "") ?: ""
+        val odsay = p.getString(KEY_ODSAY, "") ?: ""
+        val google = p.getString(KEY_GOOGLE, "") ?: ""
+        val naverId = p.getString(KEY_NAVER_ID, "") ?: ""
+        val naverSecret = p.getString(KEY_NAVER_SECRET, "") ?: ""
+        val dataGoKr = p.getString(KEY_DATA_GO_KR, "") ?: ""
+        val seoulSubway = p.getString(KEY_SEOUL_SUBWAY, "") ?: ""
+        val savedProvider = p.getString(KEY_PROVIDER, null)
+        val storedProvider = if (savedProvider.isNullOrBlank()) RoutingProvider.AUTO else RoutingProvider.fromKey(savedProvider)
+        val hasTmap = tmap.isNotBlank()
+        val hasGoogle = google.isNotBlank()
+        // 기본 경로 엔진: 엔진을 고른 적이 없거나, Google을 골랐는데 Google 키가 없고 TMAP 키가 있으면 TMAP을 기본으로 쓴다.
+        val provider = when {
+            storedProvider == RoutingProvider.GOOGLE && !hasGoogle && hasTmap -> RoutingProvider.TMAP
+            savedProvider.isNullOrBlank() && hasTmap && !hasGoogle -> RoutingProvider.TMAP
+            else -> storedProvider
+        }
         return RouteApiKeys(
-            provider = RoutingProvider.fromKey(p.getString(KEY_PROVIDER, RoutingProvider.AUTO.key)),
-            tmapKey = p.getString(KEY_TMAP, "") ?: "",
-            odsayKey = p.getString(KEY_ODSAY, "") ?: "",
-            googleKey = p.getString(KEY_GOOGLE, "") ?: "",
-            naverClientId = p.getString(KEY_NAVER_ID, "") ?: "",
-            naverClientSecret = p.getString(KEY_NAVER_SECRET, "") ?: "",
-            dataGoKrKey = p.getString(KEY_DATA_GO_KR, "") ?: "",
-            seoulSubwayKey = p.getString(KEY_SEOUL_SUBWAY, "") ?: ""
+            provider = provider,
+            tmapKey = tmap,
+            odsayKey = odsay,
+            googleKey = google,
+            naverClientId = naverId,
+            naverClientSecret = naverSecret,
+            dataGoKrKey = dataGoKr,
+            seoulSubwayKey = seoulSubway
         )
+    }
+
+    /** 후원 버튼(`커피 한 잔 후원하기`)에 연결할 링크 — 기본값은 카카오페이 송금 링크. */
+    fun loadSponsorUrl(context: Context): String {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return if (p.contains(KEY_SPONSOR_URL)) p.getString(KEY_SPONSOR_URL, "")?.trim().orEmpty()
+        else DEFAULT_SPONSOR_URL
+    }
+
+    fun saveSponsorUrl(context: Context, url: String) {
+        val trimmed = url.trim()
+        val normalized = when {
+            trimmed.isBlank() -> ""
+            trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true) -> trimmed
+            trimmed.contains(".") && !trimmed.contains(" ") -> "https://$trimmed"
+            else -> trimmed
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_SPONSOR_URL, normalized)
+            .apply()
     }
 
     fun save(context: Context, keys: RouteApiKeys) {

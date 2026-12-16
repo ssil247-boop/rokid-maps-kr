@@ -70,6 +70,7 @@ class MainActivity : AppCompatActivity() {
 
     // Navigate section
     private lateinit var searchInput: EditText
+    private lateinit var searchStatusText: TextView
     private lateinit var btnSearch: ImageButton
     private lateinit var btnShowSaved: Button
     private lateinit var searchResults: ListView
@@ -130,6 +131,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etNaverSecret: EditText
     private lateinit var etDataGoKrKey: EditText
     private lateinit var etSeoulSubwayKey: EditText
+    private lateinit var etSponsorUrl: EditText
     private lateinit var btnSaveApiKeys: Button
 
     private lateinit var spinnerCacheSize: Spinner
@@ -381,6 +383,7 @@ class MainActivity : AppCompatActivity() {
         statusText = findViewById(R.id.statusText)
 
         searchInput = findViewById(R.id.searchInput)
+        searchStatusText = findViewById(R.id.searchStatusText)
         btnSearch = findViewById(R.id.btnSearch)
         btnShowSaved = findViewById(R.id.btnShowSaved)
         searchResults = findViewById(R.id.searchResults)
@@ -455,6 +458,7 @@ class MainActivity : AppCompatActivity() {
         etNaverSecret = findViewById(R.id.etNaverSecret)
         etDataGoKrKey = findViewById(R.id.etDataGoKrKey)
         etSeoulSubwayKey = findViewById(R.id.etSeoulSubwayKey)
+        etSponsorUrl = findViewById(R.id.etSponsorUrl)
         btnSaveApiKeys = findViewById(R.id.btnSaveApiKeys)
         setupApiSettingsUi()
 
@@ -577,14 +581,82 @@ class MainActivity : AppCompatActivity() {
         btnSendHotspotToGlasses.setOnClickListener { sendHotspotToGlasses() }
 
         findViewById<Button>(R.id.btnBuyMeACoffee).setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("Rokid Maps 후원")
-                .setMessage("Rokid Maps가 도움이 되었다면 커피 한 잔으로 개발을 후원해 주세요!")
-                .setPositiveButton("열기") { _, _ ->
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://buymeacoffee.com/charleshartmann")))
+            onSponsorButtonClick()
+        }
+        findViewById<Button>(R.id.btnBuyMeACoffee).setOnLongClickListener {
+            showSponsorUrlDialog(RouteApiSettings.loadSponsorUrl(this))
+            true
+        }
+    }
+
+    // ── 후원 ──────────────────────────────────────────────────────────
+
+    /** 후원 버튼: 카카오페이 송금 링크(기본값, `경로 API 설정`에서 변경 가능)를 바로 연다. */
+    private fun onSponsorButtonClick() {
+        val url = RouteApiSettings.loadSponsorUrl(this)
+        if (url.isBlank()) {
+            showSponsorUrlDialog("")
+            return
+        }
+        openSponsorUrl(url)
+    }
+
+    private fun showSponsorUrlDialog(current: String) {
+        val input = EditText(this).apply {
+            hint = "https://... (카카오페이·토스 송금 링크 또는 후원 페이지)"
+            setText(current)
+            setSelection(text.length)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_URI
+            maxLines = 1
+        }
+        AlertDialog.Builder(this)
+            .setTitle("카카오페이 링크 설정")
+            .setMessage("카카오페이·토스 송금 링크나 후원 페이지 주소를 입력하면 '커피 한 잔 후원하기' 버튼이 그 링크를 엽니다. 입력한 링크는 이 휴대폰에만 저장됩니다.")
+            .setView(input)
+            .setPositiveButton("저장하고 열기") { _, _ ->
+                val raw = input.text.toString().trim()
+                if (raw.isBlank()) {
+                    Toast.makeText(this, "링크를 입력해 주세요", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
                 }
-                .setNegativeButton("나중에", null)
-                .show()
+                val normalized = normalizeSponsorUrl(raw)
+                if (normalized == null) {
+                    Toast.makeText(this, "http:// 또는 https://로 시작하는 링크를 입력해 주세요", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                RouteApiSettings.saveSponsorUrl(this, normalized)
+                etSponsorUrl.setText(normalized)
+                openSponsorUrl(normalized)
+            }
+            .setNeutralButton("지우기") { _, _ ->
+                RouteApiSettings.saveSponsorUrl(this, "")
+                etSponsorUrl.setText("")
+                Toast.makeText(this, "후원 링크를 지웠습니다", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun normalizeSponsorUrl(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return null
+        val candidate = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) trimmed
+            else "https://$trimmed"
+        return try {
+            val uri = Uri.parse(candidate)
+            val host = uri.host
+            if (host.isNullOrBlank() || !host.contains(".")) null else candidate
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun openSponsorUrl(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            Toast.makeText(this, "링크를 열 수 없습니다: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -714,43 +786,120 @@ class MainActivity : AppCompatActivity() {
         hideKeyboard()
         showingSaved = false
         btnSearch.isEnabled = false
+        setSearchStatus("검색 중... \"$query\"", false)
         statusText.text = "검색 중..."
 
         Thread {
             try {
                 val keys = RouteApiSettings.load(this)
-                var naverError: String? = null
-                var results: List<SearchResult> = emptyList()
-                if (keys.hasNaver) {
+                val locPair = if (bound && service != null) service!!.getLastLocation() else Pair(0.0, 0.0)
+                val centerLat = locPair.first
+                val centerLng = locPair.second
+                val merged = ArrayList<SearchResult>()
+                val errors = ArrayList<String>()
+                var tmapAdded = 0
+                var naverAdded = 0
+                var osmAdded = 0
+
+                fun addAll(list: List<SearchResult>): Int {
+                    var added = 0
+                    for (r in list) {
+                        if (merged.none { samePlace(it, r) }) {
+                            merged.add(r)
+                            added++
+                        }
+                    }
+                    return added
+                }
+
+                // 1) TMAP POI 통합검색 우선 — 상호·식당·역명 같은 한국 장소 이름
+                if (keys.hasTmap) {
                     try {
-                        results = NaverGeocodeClient.search(query, keys.naverClientId, keys.naverClientSecret)
+                        val poi = TmapClient.searchPoi(query, keys.tmapKey, centerLat, centerLng)
+                        tmapAdded = addAll(poi)
                     } catch (e: Exception) {
-                        naverError = e.message
+                        errors.add("TMAP ${e.message?.take(60)}")
                     }
                 }
-                if (results.isEmpty()) {
-                    results = NominatimClient.search(query)
+                // 2) 네이버 주소 검색(Geocoding)도 함께 보강
+                if (keys.hasNaver) {
+                    try {
+                        val naver = NaverGeocodeClient.search(query, keys.naverClientId, keys.naverClientSecret)
+                        naverAdded = addAll(naver)
+                    } catch (e: Exception) {
+                        errors.add("네이버 ${e.message?.take(60)}")
+                    }
                 }
+                // 3) 위 결과가 없으면 무료 Nominatim(OpenStreetMap)으로 대체 검색
+                if (merged.isEmpty()) {
+                    try {
+                        val osm = NominatimClient.search(query)
+                        osmAdded = addAll(osm)
+                    } catch (e: Exception) {
+                        errors.add("OSM ${e.message?.take(60)}")
+                    }
+                }
+                val results = merged.take(15)
                 runOnUiThread {
                     searchResultsList = results
                     if (results.isEmpty()) {
-                        statusText.text = if (naverError != null) "검색 결과가 없습니다 (네이버: ${naverError.take(60)})" else "검색 결과가 없습니다"
+                        val detail = if (errors.isNotEmpty()) " (${errors.joinToString(" · ")})" else ""
+                        val msg = "검색 결과가 없습니다$detail"
+                        setSearchStatus(msg, true)
+                        statusText.text = msg
                         searchResults.visibility = View.GONE
                     } else {
                         setResultsList(results.map { it.displayName }, false)
                         searchResults.visibility = View.VISIBLE
                         adjustListHeight()
-                        statusText.text = "검색 결과 ${results.size}개"
+                        val sources = ArrayList<String>()
+                        if (tmapAdded > 0) sources.add("TMAP")
+                        if (naverAdded > 0) sources.add("네이버")
+                        if (osmAdded > 0) sources.add("OSM")
+                        val src = if (sources.isEmpty()) "" else " · ${sources.joinToString("+")}"
+                        val msg = "검색 결과 ${results.size}개$src"
+                        setSearchStatus(msg, false)
+                        statusText.text = msg
                     }
                     btnSearch.isEnabled = true
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    statusText.text = "검색 오류: ${e.message}"
+                    val msg = "검색 오류: ${e.message}"
+                    setSearchStatus(msg, true)
+                    statusText.text = msg
                     btnSearch.isEnabled = true
                 }
             }
         }.start()
+    }
+
+    /** 검색창 바로 아래에 보이는 검색 상태 문구(검색 중... / 결과 개수 / 결과 없음). */
+    private fun setSearchStatus(text: String, isError: Boolean) {
+        searchStatusText.text = text
+        searchStatusText.setTextColor(if (isError) 0xFFFF8A80.toInt() else 0xFF9E9E9E.toInt())
+        searchStatusText.visibility = View.VISIBLE
+    }
+
+    /** 같은 장소인지: 이름이 같거나 30m 이내이면서 이름이 서로 포함될 때. */
+    private fun samePlace(a: SearchResult, b: SearchResult): Boolean {
+        if (a.displayName == b.displayName) return true
+        if (distanceMeters(a.lat, a.lng, b.lat, b.lng) > 30.0) return false
+        val an = a.displayName.substringBefore(",").trim()
+        val bn = b.displayName.substringBefore(",").trim()
+        if (an.isBlank() || bn.isBlank()) return false
+        return an.equals(bn, ignoreCase = true) || a.displayName.contains(bn) || b.displayName.contains(an)
+    }
+
+    private fun distanceMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val r = 6371000.0
+        val p1 = Math.toRadians(lat1)
+        val p2 = Math.toRadians(lat2)
+        val dp = Math.toRadians(lat2 - lat1)
+        val dl = Math.toRadians(lng2 - lng1)
+        val a = Math.sin(dp / 2) * Math.sin(dp / 2) +
+            Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2)
+        return r * 2 * Math.asin(Math.sqrt(a))
     }
 
     // ── Saved places ───────────────────────────────────────────────────────
@@ -944,6 +1093,7 @@ class MainActivity : AppCompatActivity() {
         etNaverSecret.setText(keys.naverClientSecret)
         etDataGoKrKey.setText(keys.dataGoKrKey)
         etSeoulSubwayKey.setText(keys.seoulSubwayKey)
+        etSponsorUrl.setText(RouteApiSettings.loadSponsorUrl(this))
         btnSaveApiKeys.setOnClickListener {
             val provider = providers.getOrElse(spinnerRoutingProvider.selectedItemPosition) { RoutingProvider.AUTO }
             RouteApiSettings.save(
@@ -959,6 +1109,8 @@ class MainActivity : AppCompatActivity() {
                     seoulSubwayKey = etSeoulSubwayKey.text.toString()
                 )
             )
+            RouteApiSettings.saveSponsorUrl(this, etSponsorUrl.text.toString())
+            etSponsorUrl.setText(RouteApiSettings.loadSponsorUrl(this))
             hideKeyboard()
             Toast.makeText(this, "API 키를 저장했습니다", Toast.LENGTH_SHORT).show()
         }

@@ -76,6 +76,9 @@ class HudStreamingService : Service() {
 
     private var lastLat = 0.0
     private var lastLng = 0.0
+    private var lastBearing = 0f
+    private var lastSpeed = 0f
+    private var lastAccuracy = 0f
 
     private var cachedSettings: SettingsMessage? = null
     private var cachedSummary: SummaryMessage? = null
@@ -421,6 +424,11 @@ class HudStreamingService : Service() {
                 writer.write(ProtocolCodec.encodeSummary(it)); writer.newLine(); writer.flush()
                 Log.i(TAG, "Re-sent summary to new client")
             }
+            // 새로 연결된 안경에 최신 위치 상태를 즉시 보내 `GPS 대기 중...`에서 바로 벗어나게 한다.
+            currentStateMessage()?.let {
+                writer.write(ProtocolCodec.encodeState(it)); writer.newLine(); writer.flush()
+                Log.i(TAG, "Re-sent latest location state to new client")
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to re-send cached state: ${e.message}")
         }
@@ -624,26 +632,77 @@ class HudStreamingService : Service() {
     @SuppressLint("MissingPermission")
     private fun startLocationUpdates() {
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
-        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, LOCATION_INTERVAL_MS)
-            .setMinUpdateIntervalMillis(LOCATION_INTERVAL_MS / 2)
-            .build()
-
         locationCallback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
-                result.lastLocation?.let { onLocationUpdate(it) }
+                val loc = result.lastLocation ?: result.locations.lastOrNull() ?: return
+                onLocationUpdate(loc)
             }
         }
 
-        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
-            == PackageManager.PERMISSION_GRANTED
-        ) {
-            fusedLocationClient!!.requestLocationUpdates(request, locationCallback!!, android.os.Looper.getMainLooper())
+        val fine = ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) return
+
+        // 1) 시작 즉시 마지막으로 알려진 위치를 반영 — 실내에서도 안경이 바로 위치를 표시한다.
+        try {
+            fusedLocationClient!!.lastLocation
+                .addOnSuccessListener { loc ->
+                    if (loc != null) {
+                        Log.i(TAG, "lastLocation 사용: ${loc.latitude}, ${loc.longitude} (${loc.accuracy}m)")
+                        onLocationUpdate(loc)
+                    }
+                }
+                .addOnFailureListener { e -> Log.w(TAG, "lastLocation 실패: ${e.message}") }
+        } catch (e: Exception) {
+            Log.w(TAG, "lastLocation 조회 실패: ${e.message}")
         }
+
+        // 2) 정밀(GPS) + 균형(Wi-Fi·기지국 실내 위치) 요청을 함께 등록한다.
+        //    높은 정확도만 요청하면 실내에서 GPS fix 가 없을 때 위치가 0 으로 남는다.
+        val highAccuracy = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, LOCATION_INTERVAL_MS)
+            .setMinUpdateIntervalMillis(LOCATION_INTERVAL_MS / 2)
+            .setGranularity(Granularity.GRANULARITY_PERMISSION_LEVEL)
+            .build()
+        val balanced = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, LOCATION_INTERVAL_MS * 2)
+            .setMinUpdateIntervalMillis(LOCATION_INTERVAL_MS)
+            .setMaxUpdateDelayMillis(LOCATION_INTERVAL_MS * 4)
+            .setGranularity(Granularity.GRANULARITY_PERMISSION_LEVEL)
+            .build()
+
+        try {
+            fusedLocationClient!!.requestLocationUpdates(
+                balanced, locationCallback!!, android.os.Looper.getMainLooper()
+            )
+            fusedLocationClient!!.requestLocationUpdates(
+                highAccuracy, locationCallback!!, android.os.Looper.getMainLooper()
+            )
+        } catch (e: SecurityException) {
+            Log.w(TAG, "위치 권한 없음: ${e.message}")
+        } catch (e: Exception) {
+            Log.w(TAG, "위치 업데이트 요청 실패: ${e.message}")
+        }
+    }
+
+    /** 현재 stored 위치·속도·제한속도로 안경 State 메시지를 만든다. 위치를 아직 모르면 null. */
+    private fun currentStateMessage(): StateMessage? {
+        if (lastLat == 0.0 && lastLng == 0.0) return null
+        val distToNext = navigationManager?.getDistanceToNextStep(lastLat, lastLng) ?: -1.0
+        val speedLimit = speedLimitClient.getCachedSpeedLimit(lastLat, lastLng)
+        val speedKmh = lastSpeed.coerceAtLeast(0f) * 3.6f
+        val overSpeed = speedLimit > 0 && speedKmh > speedLimit + OVERSPEED_TOLERANCE_KMH
+        return StateMessage(
+            lastLat, lastLng, lastBearing, lastSpeed, lastAccuracy,
+            speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
+            transitStopInfo = navigationManager?.transitStopInfo ?: ""
+        )
     }
 
     private fun onLocationUpdate(loc: Location) {
         lastLat = loc.latitude
         lastLng = loc.longitude
+        lastBearing = loc.bearing
+        lastSpeed = loc.speed
+        lastAccuracy = loc.accuracy
         val distToNext = navigationManager?.getDistanceToNextStep(loc.latitude, loc.longitude) ?: -1.0
         val speedLimit = speedLimitClient.getCachedSpeedLimit(loc.latitude, loc.longitude)
         val speedKmh = loc.speed.coerceAtLeast(0f) * 3.6f

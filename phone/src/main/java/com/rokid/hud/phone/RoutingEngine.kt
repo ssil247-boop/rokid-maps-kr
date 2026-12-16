@@ -63,7 +63,7 @@ object RoutingEngine {
         fun addOsrm() { attempts.add { OsrmClient.getRoute(fromLat, fromLng, toLat, toLng, mode) } }
 
         // 1) User's explicit choice first (only when it can serve the mode and has a key)
-        when (keys.provider) {
+        when (keys.effectiveProvider) {
             RoutingProvider.NAVER -> if (mode == TravelMode.DRIVING && keys.hasNaver) addNaver()
             RoutingProvider.OSRM -> if (mode != TravelMode.TRANSIT) addOsrm()
             RoutingProvider.TMAP -> if (keys.hasTmap) addTmap()

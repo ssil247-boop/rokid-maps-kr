@@ -168,6 +168,19 @@
                     android:tint="#00E676" />
             </LinearLayout>
 
+            <!-- Search status: 검색 중... / 검색 결과 N개 / 검색 결과가 없습니다 -->
+            <TextView
+                android:id="@+id/searchStatusText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textSize="12sp"
+                android:textColor="#9E9E9E"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:paddingTop="2dp"
+                android:paddingBottom="6dp"
+                android:visibility="gone" />
+
             <!-- Saved places toggle -->
             <Button
                 android:id="@+id/btnShowSaved"
@@ -497,7 +510,7 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="키가 없으면 차량·도보는 무료 OSRM(OpenStreetMap)으로 동작하고, 지도는 OpenStreetMap/CARTO 타일을 씁니다. 네이버 지도 키를 넣으면 지도 타일·주소 검색·차량 길찾기가 네이버 지도(NAVER Maps API)로 바뀝니다. 대중교통은 TMAP·ODsay·Google 중 하나의 키가 필요하고, 실시간 도착 정보는 공공데이터포털·서울 열린데이터광장 키가 있을 때 표시됩니다. 입력한 키는 이 휴대폰에만 저장되며 안경·APK에 포함되지 않습니다."
+                android:text="키가 없으면 차량·도보는 무료 OSRM(OpenStreetMap)으로 동작하고, 지도는 OpenStreetMap/CARTO 타일을 씁니다. 네이버 지도 키를 넣으면 지도 타일·주소 검색·차량 길찾기가 네이버 지도(NAVER Maps API)로 바뀝니다. TMAP 키를 넣으면 상호·장소 검색(POI)과 TMAP 경로를 먼저 사용합니다. 대중교통은 TMAP·ODsay·Google 중 하나의 키가 필요하고, 실시간 도착 정보는 공공데이터포털·서울 열린데이터광장 키가 있을 때 표시됩니다. 맨 아래 후원 링크(선택)는 '커피 한 잔 후원하기' 버튼에 연결됩니다. 입력한 키와 링크는 이 휴대폰에만 저장되며 안경·APK에 포함되지 않습니다."
                 android:textColor="#757575"
                 android:textSize="12sp"
                 android:layout_marginBottom="8dp" />
@@ -613,6 +626,19 @@
                 android:layout_height="42dp"
                 android:hint="서울 열린데이터광장 키 (지하철 도착)"
                 android:inputType="text"
+                android:maxLines="1"
+                android:background="@drawable/bg_search"
+                android:paddingHorizontal="12dp"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#757575"
+                android:layout_marginBottom="6dp" />
+
+            <EditText
+                android:id="@+id/etSponsorUrl"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:hint="후원 링크 (선택 — 카카오페이·토스 송금 링크)"
+                android:inputType="textUri"
                 android:maxLines="1"
                 android:background="@drawable/bg_search"
                 android:paddingHorizontal="12dp"
