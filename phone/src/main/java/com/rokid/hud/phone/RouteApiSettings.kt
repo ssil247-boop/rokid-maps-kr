@@ -26,7 +26,7 @@ data class RouteApiKeys(
     val naverClientSecret: String = "",
     /** 공공데이터포털(data.go.kr) 인증키 — 국토교통부 TAGO 버스 도착 정보 */
     val dataGoKrKey: String = "",
-    /** 서울 열린데이터광장 실시간 지하철 도착 정보 인증키 ('sample' 키도 동작) */
+    /** 서울 열린데이터광장 실시간 지하철 도착 정보 인증키 (본인이 발급받은 키만 사용) */
     val seoulSubwayKey: String = ""
 ) {
     val hasTmap: Boolean get() = tmapKey.isNotBlank()
