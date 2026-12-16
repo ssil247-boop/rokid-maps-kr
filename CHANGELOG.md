@@ -209,7 +209,7 @@
 
 ## v2.9 — 대중교통 다중 경로 선택 · 첫 승차 정류장 실시간 도착 (versionCode 11, 2026-12-16, 최신)
 
-**커밋**: `__COMMIT__` v2.9: multiple transit route options with badges/fare/dedupe, phone transit route chooser, realtime first-boarding-stop arrival, selected-route navigation start
+**커밋**: `ae185d6` v2.9: multiple transit route options with badges/fare/dedupe, phone transit route chooser, realtime first-boarding-stop arrival, selected-route navigation start
 
 ### 추가
 - **① 대중교통 다중 경로 API** (`TmapClient.kt`, `OdsayTransitClient.kt`, `GoogleDirectionsClient.kt`, `RoutingEngine.kt`, `TransitRouteOptions.kt`, `OsrmClient.kt`, `TransitScheduleHelper.kt`)
