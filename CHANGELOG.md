@@ -150,7 +150,7 @@
 
 ## v2.7 — 출발 도보 내비 즉시 시작 · 여정 요약 · 경로 취소 · GPS 보강 (versionCode 9, 2026-12-16, 최신)
 
-**커밋**: `fa26039` v2.7: immediate walk guidance to first boarding stop, transit journey chain summary, top-positioned cancel button, LocationManager location fallback + GPS reception warning
+**커밋**: `1660585` v2.7: immediate walk guidance to first boarding stop, transit journey chain summary, top-positioned cancel button, LocationManager location fallback + GPS reception warning
 
 ### 추가
 - **① 출발 도보 내비 즉시 시작** — 대중교통 경로가 첫 승차 정류장/역까지 도보로 시작하면, 30초 쿨다운을 기다리지 않고 곧바로 도보 안내 모드(`travelMode="walking"`, 1m 카운트다운·8방향 화살표·랜드마크·도보 TTS)로 들어가 `RoutingEngine(WALKING)`(TMAP 보행자 → Google → OSRM foot)으로 보행자 턴바이턴 경로를 조회해 첫 스텝을 펼침. 첫 승차 정류장 35m 안에서 자동으로 승차 구간으로 전환.
