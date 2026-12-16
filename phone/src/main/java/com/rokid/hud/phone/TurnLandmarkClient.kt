@@ -34,12 +34,19 @@ data class TurnPointInfo(
 object TurnLandmarkClient {
 
     private const val TAG = "TurnLandmark"
-    private const val OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+    private val OVERPASS_URLS = listOf(
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter"
+    )
     private const val USER_AGENT = "RokidHudMaps-KR/2.3 (turn info: landmark, lanes)"
     private const val SEARCH_RADIUS_M = 50
     private const val LANE_SEARCH_RADIUS_M = 30
-    private const val MAX_PREFETCH = 6
-    private const val QUERY_GAP_MS = 1200L
+    private const val MAX_PREFETCH = 5
+    private const val QUERY_GAP_MS = 1800L
+    /** 공용 Overpass 가 용량 초과(429·502·504)일 때 이 시간 동안 더 호출하지 않는다. */
+    private const val BACKOFF_MS = 60_000L
+
+    @Volatile private var backoffUntil = 0L
     private val EMPTY = TurnPointInfo()
 
     /** 좌표키 → 조회 결과. 빈 결과도 캐시해 같은 지점을 반복 조회하지 않는다. */
@@ -151,6 +158,7 @@ object TurnLandmarkClient {
     // ── OpenStreetMap Overpass (주변 상점·건물 + turn:lanes) ──────────────
 
     private fun overpassInfo(lat: Double, lng: Double, maneuver: String): TurnPointInfo {
+        if (System.currentTimeMillis() < backoffUntil) return TurnPointInfo()
         val r = SEARCH_RADIUS_M
         val lr = LANE_SEARCH_RADIUS_M
         val query = buildString {
@@ -163,33 +171,49 @@ object TurnLandmarkClient {
             append("way(around:$lr,$lat,$lng)[\"turn:lanes:forward\"];")
             append(");out center 80;")
         }
+        for (endpoint in OVERPASS_URLS) {
+            val body = postOverpass(endpoint, query) ?: continue
+            return try {
+                val json = JSONObject(body)
+                TurnPointInfo(
+                    landmark = pickBestName(json, lat, lng) ?: "",
+                    lanes = pickLanes(json, lat, lng, maneuver)
+                )
+            } catch (e: Exception) {
+                Log.d(TAG, "Overpass 응답 해석 실패: ${e.message}")
+                TurnPointInfo()
+            }
+        }
+        // 모든 엔드포인트가 실패 — 잠시 쉬었다가 다시 시도한다(안내는 기존 문구로 계속).
+        backoffUntil = System.currentTimeMillis() + BACKOFF_MS
+        return TurnPointInfo()
+    }
+
+    private fun postOverpass(endpoint: String, query: String): String? {
         return try {
-            val conn = (URL(OVERPASS_URL).openConnection() as HttpURLConnection).apply {
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                setRequestProperty("Accept", "application/json")
                 setRequestProperty("User-Agent", USER_AGENT)
                 connectTimeout = 8000
                 readTimeout = 10000
                 doOutput = true
             }
-            val body = try {
+            try {
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write("data=$query") }
-                if (conn.responseCode != 200) {
-                    Log.d(TAG, "Overpass HTTP ${conn.responseCode}")
-                    return TurnPointInfo()
+                val code = conn.responseCode
+                if (code != 200) {
+                    Log.d(TAG, "Overpass HTTP $code ($endpoint)")
+                    return null
                 }
                 conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
             } finally {
                 conn.disconnect()
             }
-            val json = JSONObject(body)
-            TurnPointInfo(
-                landmark = pickBestName(json, lat, lng) ?: "",
-                lanes = pickLanes(json, lat, lng, maneuver)
-            )
         } catch (e: Exception) {
-            Log.d(TAG, "Overpass 조회 실패: ${e.message}")
-            TurnPointInfo()
+            Log.d(TAG, "Overpass 조회 실패($endpoint): ${e.message}")
+            null
         }
     }
 
@@ -244,11 +268,14 @@ object TurnLandmarkClient {
                 .trim()
             if (raw.isBlank()) continue
             val (elLat, elLng) = centerOf(el) ?: continue
-            val lanes = parseTurnLanes(raw)
+            var lanes = parseTurnLanes(raw)
             if (lanes.isEmpty()) continue
             if (wanted.isNotEmpty()) {
-                val laneDirs = lanes.flatMap { it.directions }.toSet()
-                if (laneDirs.none { it in wanted }) continue
+                // 이번 회전에 쓸 수 있는 차선만 valid 로 표시한다 (안경은 진입 차선을 밝은 녹색으로 그린다).
+                lanes = lanes.map { lane ->
+                    lane.copy(valid = lane.directions.any { it in wanted })
+                }
+                if (lanes.none { it.valid }) continue
             }
             candidates.add(LaneCandidate(lanes, haversineM(lat, lng, elLat, elLng)))
         }
@@ -256,14 +283,14 @@ object TurnLandmarkClient {
         return candidates.sortedBy { it.distance }.first().lanes
     }
 
-    /** "left|through|through;right" → 차선 3개(LaneInfo) */
+    /** "left|through|through;right" → 차선 3개(LaneInfo). ';' 와 ':' 모두 값 구분자로 본다. */
     internal fun parseTurnLanes(raw: String): List<LaneInfo> {
         val lanes = ArrayList<LaneInfo>()
         for (part in raw.split("|")) {
             val dirs = ArrayList<String>()
-            for (token in part.split(";")) {
+            for (token in part.split(";", ":")) {
                 val d = OsrmClient.normalizeLaneDirection(token)
-                if (d.isNotBlank()) dirs.add(d)
+                if (d.isNotBlank() && d !in dirs) dirs.add(d)
             }
             if (dirs.isNotEmpty()) lanes.add(LaneInfo(dirs, true))
         }

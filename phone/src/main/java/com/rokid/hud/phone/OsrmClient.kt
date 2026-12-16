@@ -195,20 +195,21 @@ object OsrmClient {
         return emptyList()
     }
 
-    /** OSRM/OSM 차선 방향 표기를 앱 공통 키로 정규화한다. */
-    internal fun normalizeLaneDirection(raw: String): String = when (raw.trim().lowercase().replace('-', ' ')) {
-        "left" -> "left"
-        "slight left" -> "slight_left"
-        "sharp left" -> "sharp_left"
-        "right" -> "right"
-        "slight right" -> "slight_right"
-        "sharp right" -> "sharp_right"
-        "through", "straight", "none" -> "straight"
-        "uturn", "u turn", "reverse" -> "uturn"
-        "merge to left" -> "slight_left"
-        "merge to right" -> "slight_right"
-        else -> ""
-    }
+    /** OSRM/OSM 차선 방향 표기를 앱 공통 키로 정규화한다('_'·'-'·공백 표기를 모두 허용). */
+    internal fun normalizeLaneDirection(raw: String): String =
+        when (raw.trim().lowercase().replace('_', ' ').replace('-', ' ').replace(Regex("\\s+"), " ")) {
+            "left" -> "left"
+            "slight left" -> "slight_left"
+            "sharp left" -> "sharp_left"
+            "right" -> "right"
+            "slight right" -> "slight_right"
+            "sharp right" -> "sharp_right"
+            "through", "straight", "none" -> "straight"
+            "uturn", "u turn", "reverse" -> "uturn"
+            "merge to left" -> "slight_left"
+            "merge to right" -> "slight_right"
+            else -> ""
+        }
 
     private fun buildInstruction(type: String, modifier: String, name: String): String {
         val road = if (name.isBlank()) "" else " — $name"
