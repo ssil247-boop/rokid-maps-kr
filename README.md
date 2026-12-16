@@ -32,6 +32,8 @@
 > - **안전운전 모드 (v2.11)**: 목적지가 없을 때(안내·경로 없음)는 지도는 그대로 두고 아래 정보 영역을 `안전운전 모드` 패널로 바꿉니다 — 큰 **현재 속도**, **제한속도**, **전방 과속카메라**(`! 320m 전방 과속카메라`), `탭: 음성 목적지` 안내. 지도에는 실시간 GPS 위치 화살표와 윤곽선 지도가 계속 보입니다. 안내를 시작하면 자동으로 일반 내비 화면으로 돌아갑니다.
 > - **도보 지도 확대 (v2.11)**: 도보 안내 중에는 지도 확대를 **zoom 18**(차량·대중교통 16)로 올려 보도·골목·건물 윤곽선을 4배 크게 보여 주고, 지도 중심을 진행 방향으로 화면 높이의 18%만큼 밀어 **걸어갈 길이 위쪽에** 오도록 했습니다(내 위치 화살표는 그만큼 아래).
 > - **안경 전송 진단 (v2.11)**: 폰 화면 위치 상태줄에 `· 안경전송 1대` / `· 안경전송 0대(대기)` / `· 안경전송 N대 (N초째 갱신 없음)` 를 함께 표시합니다. 서비스가 이미 실행 중이어도 좌표가 한 번도 없으면 위치 수신을 다시 등록합니다.
+> - **자동 음성 질문 제거 (v2.12)**: 안경 앱을 켜면 더 이상 `목적지를 말씀하세요`를 자동으로 묻지 않고 **안전운전 모드로 조용히** 시작합니다. 음성 목적지 검색은 **안경을 한 번 탭했을 때만** 시작되고, 안내(Step)·경로(Route)가 폰에서 도착하면 자동으로 떠 있던 음성 질문은 바로 지워집니다(내비 중 탭해 연 음성 명령은 유지). 폰에서 목적지·대중교통 경로를 고르면 진행 중이던 폰 쪽 음성 듣기/재시도도 즉시 멈춥니다.
+> - **대중교통 총 요금 (v2.12)**: 안경 **요약 HUD** 헤더가 `대중교통 · 3.4 km · 약 28분 · 1,500원`처럼 **총 요금**을 함께 보여 주고, 폰의 경로 선택 목록·선택한 경로 카드·안내 시작 후 경로 정보에도 `총 요금 1,500원`을 표시합니다(API가 요금을 줄 때만).
 > - **대중교통 경로 선택 (v2.9)**: 대중교통 모드에서 목적지를 고르면 경로 후보를 최대 5개까지 보여 줍니다 — `🚌 버스` / `🚇 지하철` / `🚌🚇 버스+지하철`, `⚡ 최단시간`·`🔄 최소환승` 뱃지, 소요시간·요금·환승 횟수·여정 한 줄 요약, 그리고 각 후보의 **첫 승차 정류장/역 실시간 도착 시간**(`🟢 72번 버스 · 3분 후 도착 (2정거장 전)`)까지. 더 빨리 오는 노선을 보고 골라 탈 수 있습니다.
 > - **주요 지점 요약**: 경로 계산 직후 출발·주요 회전·환승(노선/승하차/정거장 수)·목적지 도착을 요약합니다.
 >   - 폰: 실시간 안내 아래 `주요 지점 요약` 카드
@@ -188,7 +190,7 @@
 > - 두 키 모두 **본인이 발급받은 키만** 사용하며, 앱·저장소에 어떤 키도 하드코딩되어 있지 않습니다.
 >
 > ### 설치 (테스트 기기 전용)
-> - 최신 빌드(v2.11, versionCode 13): Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) 에 올라 있는 폰용·안경용 APK는 **개발자 본인의 테스트 기기 전용**입니다. **일반 사용자는 다운로드·설치하지 마세요.** (자동 빌드 워크플로 원문은 `docs/github-workflow-build.yml` — 저장소 권한상 `.github/workflows/`에 직접 두지 못했습니다.)
+> - 최신 빌드(v2.12, versionCode 14): Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) 에 올라 있는 폰용·안경용 APK는 **개발자 본인의 테스트 기기 전용**입니다. **일반 사용자는 다운로드·설치하지 마세요.** (자동 빌드 워크플로 원문은 `docs/github-workflow-build.yml` — 저장소 권한상 `.github/workflows/`에 직접 두지 못했습니다.)
 > - 폰: `rokid-hud-maps-phone-debug.apk` 설치
 > - 안경: `adb install -r rokid-hud-maps-glasses-debug.apk` 또는 폰 앱의 "앱 업데이트" 버튼으로 전송
 >
@@ -200,7 +202,7 @@
 
 ---
 
-## 📜 개발 및 버전별 이력 (v2.0 ~ v2.11)
+## 📜 개발 및 버전별 이력 (v2.0 ~ v2.12)
 
 `chartmann1590/Rokid-Maps`(업스트림 v1.0)를 기반으로 개조·개발한 이력입니다. 각 버전에서 발생한 오류와 수정 내용도 함께 기록합니다.
 
@@ -218,8 +220,9 @@
 | v2.9 | 11 | 2026-12-16 | 대중교통 다중 경로 선택(버스/지하철/버스+지하철, ⚡ 최단시간·🔄 최소환승, 요금·환승 수, 중복 제거 최대 5개), 폰 경로 선택 목록 + 선택 경로로 안내 시작, 후보별 첫 승차 정류장/역 실시간 도착 시간 | 후보 일괄 보강에서 실시간 조회를 분리해 목록 지연 방지, 중지 후 목록 재조회 중복 정리 |
 | v2.10 | 12 | 2026-12-16 | 안경 상단 여백 확대: 상태줄 y 32→60, 내용 시작 66, 과속 배지 46→74, 나침반·지도·요약·회전 알림을 상태줄 아래로 정리 | 상태줄이 안경 상단 시스템 바와 겹치던 문제, 회전 알림 오버레이가 상태줄을 덮던 문제 |
 | v2.11 | 13 | 2026-12-16 | 안경 지도 **윤곽선 모드**(건물·도로 1px 초록 윤곽선, 안쪽은 완전 검정), 목적지 없을 때 **안전운전 모드**(속도·제한속도·카메라 패널), 도보 지도 zoom 18 + 진행방향 중심, 폰 화면 안경전송 진단 | 무료 CartoDB 타일이 키 요구 안내 이미지를 200으로 반환하던 문제(OSM 우선 + 타일 캐시 분리), 실행 중 좌표 없을 때 위치 재등록 누락 |
+| v2.12 | 14 | 2026-12-16 | **자동 음성 질문 제거**(안전운전 모드로 조용히 시작, 탭할 때만 음성 검색), Route/Step 수신 시 자동 음성 질문 정리, 폰에서 목적지·경로 선택 시 음성 듣기 즉시 정지, 안경 **요약 HUD 대중교통 총 요금**(`· 1,500원`) + 폰 경로 정보 총 요금 | 안경 시작 직후·경로 설정 후에도 `목적지를 말씀하세요`가 계속 뜨고 폰 음성 재시도가 멈추지 않던 문제 |
 
-### v2.11 — 안경 지도 윤곽선 모드 · 안전운전 모드 (versionCode 13, 최신)
+### v2.11 — 안경 지도 윤곽선 모드 · 안전운전 모드 (versionCode 13)
 
 **커밋**: `af5a16b`
 
@@ -241,6 +244,24 @@
   - 2026-12-16 확인: `basemaps.cartocdn.com/dark_all/...` 는 키 없이 요청하면 **HTTP 200 + "API KEY REQUIRED" 안내 이미지**를 돌려줍니다(서브도메인 a~d 동일). 윤곽선 모드에서는 대비가 큰 밝은 타일이 유리하므로 **OSM 타일을 1순위**로 올리고 CartoDB 를 뒤로 내렸습니다.
   - 타일 디스크 캐시 폴더를 `map_tiles_outline` 으로 분리해, 예전에 받아 둔 안내 이미지 캐시를 재사용하지 않습니다.
 - **검증**: `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL · aapt2 badging 폰·안경 모두 `versionCode='13' versionName='2.11'` · dex 문자열(`안전운전 모드`, `탭: 음성 목적지`, `map_tiles_outline`, `안경전송`) 확인 · 윤곽선 알고리즘을 실제 OSM 타일 5장에 동일 구현(파이썬)으로 적용해 **안쪽 채움 픽셀 0개**(전부 알파 0) 확인 · sha256 phone `bf5bd51ac612316588bfe4ac58d03a23588e8362de1c206413128de25b6e25f8` / glasses `80339c40893f1fc0ab51c4aeeebdd77a49fc796d418ca4dea90824bdc4a06f3e`
+
+### v2.12 — 자동 음성 질문 제거 · 안경 요약 총요금 (versionCode 14, 최신)
+
+**커밋**: `1522e61`
+
+- **① 자동 음성 질문 제거** (`glasses/.../HudActivity.kt`)
+  - `onStateUpdate`에서 `maybeRequestVoice(newState)` 호출을 삭제하고(함수·`voiceAutoRequested`·1.5초 지연 상수도 제거), 앱을 켜면 **안전운전 모드**로 조용히 시작합니다. `목적지를 말씀하세요` 오버레이가 저절로 뜨지 않습니다.
+  - 음성 검색은 **안경을 한 번 탭했을 때만**(`handleSingleTap()` → `btClient.sendVoiceStart()`).
+- **② Route/Step 수신 시 자동 음성 질문 정리** (`glasses/.../BluetoothClient.kt`)
+  - `ParsedMessage.Route` 또는 비어 있지 않은 `ParsedMessage.Step`이 오면 `voiceState`가 `listening`/`error`이면 `idle`·빈 메시지로 지웁니다.
+  - 단, 사용자가 최근 90초 안에 안경을 탭해 연 음성 세션(`userVoiceAtMs`, `sendVoiceStart`/`sendVoiceAction`에서 기록)은 Route/Step이 덮어 지우지 않습니다. 폰에서 `VoicePrompt(idle)`이 오면 보호 해제.
+- **③ 폰에서 목적지·경로를 고르면 음성 듣기 정지** (`phone/.../HudStreamingService.kt`, `MainActivity.kt`)
+  - `HudStreamingService.cancelVoicePrompt()` → `voiceNavigator?.cancelSilent()`. 목적지 선택(`onItemSelected`), 대중교통 후보 선택(`applySelectedTransitOption`), `내비 시작`(`startNavigation`)에서 호출해 듣기·재시도 루프를 즉시 멈춥니다.
+- **④ 안경 요약 HUD 대중교통 총 요금** (`shared/.../Messages.kt`, `ProtocolCodec.kt`, `ProtocolConstants.kt`, `glasses/.../HudState.kt`, `BluetoothClient.kt`, `HudView.kt`, `phone/.../HudStreamingService.kt`)
+  - `SummaryMessage.fareWon`(코덱 필드 `sFare`), `HudState.summaryFareWon` 추가. `HudStreamingService.sendSummary`가 대중교통이면 `RouteResult.fareWon`을 실어 보냅니다.
+  - `HudView.drawSummaryLayout()` 헤더: `대중교통 · 3.4 km · 약 28분 · 1,500원`처럼 `summaryFareWon > 0`일 때 총 요금을 덧붙입니다(`formatWon`).
+  - 폰 `routeInfoText`: 대중교통 후보 제목 줄이 `· 총 요금 1,500원`을 표시하고(`TransitRouteOption.titleLine`), 경로 계산 후(`onRouteCalculated`)·요약 첫 줄(`updateSummaryUi`)에도 총 요금을 표시합니다.
+- **검증**: `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL · aapt2 badging 폰·안경 모두 `versionCode='14' versionName='2.12'` · dex 문자열(폰 `총 요금`, `cancelVoicePrompt`, `sFare` / 안경 `sFare`, `summaryFareWon`, `userVoiceAtMs`, `formatWon`) 확인, `maybeRequestVoice`·자동 요청 문자열 제거 확인 · sha256 phone `a126c9fa81578cc34dad6c1c68e691c6cd0a978de14c04007f84686f7da1d7b7` / glasses `af0bb9273a1f479eb3b58f72e862f396e3cb14498d08352f8bc7e23c407e35fe`
 
 ### v2.0 — 한국어 개조판 시작 (versionCode 2)
 
@@ -339,7 +360,7 @@
 
 ## ⚠️ 알려진 제한·주의사항 (Known Limitations & Unverified Items)
 
-- **실사용 검증 미완**: v2.4~v2.11 변경은 빌드·패키징·문자열 포함 여부까지만 확인됐고, 실제 폰·안경에서의 주행·대중교통·도보·음성 인식·TTS·하차 알림·자동 도보 전환·출발 도보 내비·시간추정 안내·과속카메라 알림음·대중교통 다중 경로 선택·후보별 실시간 도착 표시·v2.10 상단 여백(상태줄 y=60) 동작은 실기기 테스트가 진행 중입니다. 모든 기기·환경에서 검증되지 않았습니다.
+- **실사용 검증 미완**: v2.4~v2.12 변경은 빌드·패키징·문자열 포함 여부까지만 확인됐고, 실제 폰·안경에서의 주행·대중교통·도보·음성 인식·TTS·하차 알림·자동 도보 전환·출발 도보 내비·시간추정 안내·과속카메라 알림음·대중교통 다중 경로 선택·후보별 실시간 도착 표시·v2.10 상단 여백(상태줄 y=60)·v2.12 자동 음성 질문 제거·요약 총요금 표시 동작은 실기기 테스트가 진행 중입니다. 모든 기기·환경에서 검증되지 않았습니다.
 - **대중교통 후보·실시간 도착 출처**: 후보 목록은 첫 성공 엔진(TMAP·ODsay·Google 중 우선순위)의 응답만 사용하며, 첫 승차 정류장 실시간 도착은 버스 TAGO(data.go.kr)·지하철 서울 열린데이터광장 키가 있을 때만 표시됩니다(없으면 `도착정보 없음 · 예정 HH:mm`). 지하철 실시간은 서울 열린데이터광장이 제공하는 역만 조회됩니다.
 - **API 키는 사용자가 직접 발급**: 어떤 키도 앱·저장소에 포함되지 않으며 폰에만 저장됩니다. 네이버 지도(Client ID/Secret), TMAP appKey, 공공데이터포털(TAGO), 서울 열린데이터광장, Google Directions 키가 없으면 무료 경로(OSRM·Nominatim·Overpass)로 대체되거나, 대중교통은 TMAP·ODsay·Google 키 중 하나가 없으면 안내 문구만 표시됩니다.
 - **무료 경로의 한계**: OSM/Nominatim/OSRM/Overpass 기반은 한국 주소·상호·실시간 대중교통 정확도가 제한됩니다.
