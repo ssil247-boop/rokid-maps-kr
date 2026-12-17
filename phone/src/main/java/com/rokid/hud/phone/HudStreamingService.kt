@@ -403,6 +403,9 @@ class HudStreamingService : Service() {
         stateTickerHandler.removeCallbacksAndMessages(null)
         transitTickHandler.removeCallbacksAndMessages(null)
         mainHandler.removeCallbacksAndMessages(null)
+        // v2.25: 가상 체험 틱 정리
+        demoHandler.removeCallbacks(demoTicker)
+        demoPlayer = null
         // v2.24: AudioTrack 경고음 정리
         try { warningChime.release() } catch (_: Exception) {}
         tmapSpeedExecutor.shutdownNow()
@@ -444,6 +447,10 @@ class HudStreamingService : Service() {
         landmarkTickHandler.removeCallbacksAndMessages(null)
         transitTickHandler.removeCallbacksAndMessages(null)
         mainHandler.removeCallbacksAndMessages(null)
+        // v2.25: 연결을 끊으면 가상 체험도 함께 정리한다(안내 음성 없이).
+        demoHandler.removeCallbacks(demoTicker)
+        demoPlayer = null
+        demoLastSegmentIndex = -1
         // v2.23: 안경 연결을 끊는 것은 안내 중지가 아니므로 종료 안내를 읽지 않는다.
         try { navigationManager?.stopNavigation(announce = false) } catch (_: Exception) {}
         navigationManager = null
