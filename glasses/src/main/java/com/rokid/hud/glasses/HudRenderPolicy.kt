@@ -299,4 +299,146 @@ object HudRenderPolicy {
     /** 도보 화면에서 안내 문장 — "다음 회전" 문장이 있으면 그것을 쓴다. 없으면 지금 스텝 문장. */
     fun walkingInstruction(current: String, next: String): String =
         if (next.isNotBlank()) next else current
+
+    // ── v2.25 하단 경고 밴드(내비 안내 바로 위) ─────────────────────────
+    // 사용자 요청(2026-12-17): "어린이보호구역 등 경고 현출은 다른글과 겹치지않게 HUD 하단에서
+    // 내비안내시 그 위에 경고 현출로 바꿔죠"
+    //
+    //  경고(어린이보호구역·단속카메라·구간단속·과속)는 **한 줄**로만 띄운다(우선순위 1건).
+    //  자리는 하단 내비 안내(회전 화살표 박스 / 도보 화살표 상자)가 쓰는 띠의 **바로 위**다.
+    //  → 하단 내비 글자·상단 상태줄·정중앙 지도/교차로 마커와 절대 겹치지 않는다.
+
+    /** 경고 배너 높이(px) */
+    const val WARNING_BAND_HEIGHT = 24f
+    /** 경고 배너와 하단 내비 안내 사이 여백(px) */
+    const val WARNING_BAND_GAP = 4f
+    /** 경고 배너 좌우 여백(px) */
+    const val WARNING_BAND_MARGIN_X = 8f
+    /** 하단 내비 요소가 없을 때도 화면 아래 끝에서 띄우는 여백(px) */
+    const val BOTTOM_NAV_MARGIN = 8f
+
+    /**
+     * 하단 내비 안내가 차지하는 높이(px).
+     * 차량은 하단 회전 화살표 박스(44+8), 도보는 회전 화살표 상자(78+8) + 그 위 거리 글자(18),
+     * 둘 다 없으면 아래 여백만.
+     */
+    fun bottomNavHeight(walking: Boolean, arrowBox: Boolean): Float = when {
+        walking -> WALK_ARROW_BOX_SIZE + WALK_ARROW_BOX_MARGIN + WALK_ARROW_LABEL_HEIGHT
+        arrowBox -> 44f + BOTTOM_NAV_MARGIN
+        else -> BOTTOM_NAV_MARGIN
+    }
+
+    /** 하단 내비 안내 영역 (left, top, right, bottom) — 화면 아래 끝까지. */
+    fun bottomNavRect(w: Float, h: Float, walking: Boolean, arrowBox: Boolean): FloatArray {
+        val navH = bottomNavHeight(walking, arrowBox)
+        return floatArrayOf(0f, h - navH, w, h)
+    }
+
+    /** 경고 배너 영역 (left, top, right, bottom) — 하단 내비 안내 **바로 위**. */
+    fun warningBandRect(w: Float, h: Float, walking: Boolean, arrowBox: Boolean): FloatArray {
+        val navH = bottomNavHeight(walking, arrowBox)
+        val bottom = h - navH - WARNING_BAND_GAP
+        val top = bottom - WARNING_BAND_HEIGHT
+        return floatArrayOf(WARNING_BAND_MARGIN_X, top, w - WARNING_BAND_MARGIN_X, bottom)
+    }
+
+    /** 상단 상태줄·안내 띠 영역 (left, top, right, bottom) — 화면 위 끝부터 30% 까지. */
+    fun topBandRect(w: Float, h: Float): FloatArray =
+        floatArrayOf(0f, 0f, w, guidanceBandLimit(h))
+
+    /** 정중앙 보호 구간(30%~70%) 사각형 — 경고 배너가 이 안으로 들어오면 안 된다. */
+    fun centerFreeRect(w: Float, h: Float): FloatArray = floatArrayOf(
+        0f, guidanceBandLimit(h), w, bottomElementsTop(h)
+    )
+
+    /** 두 사각형(left, top, right, bottom)이 겹치는가. 접촉(경계 일치)은 겹침으로 보지 않는다. */
+    fun rectsIntersect(a: FloatArray, b: FloatArray): Boolean =
+        a[0] < b[2] - 0.5f && b[0] < a[2] - 0.5f && a[1] < b[3] - 0.5f && b[1] < a[3] - 0.5f
+
+    /** 경고 배너가 화면 안에 들어오는가. */
+    fun warningBandOnScreen(w: Float, h: Float, walking: Boolean, arrowBox: Boolean): Boolean {
+        val r = warningBandRect(w, h, walking, arrowBox)
+        return r[0] >= 0f && r[2] <= w && r[1] >= 0f && r[3] <= h && r[2] > r[0] && r[3] > r[1]
+    }
+
+    // 경고 우선순위 — 한 줄만 띄우므로 급한 것부터.
+    /** 과속 배너(깜빡임) */
+    const val WARNING_PRIORITY_OVERSPEED = 1
+    /** 어린이보호구역 안(깜빡임) */
+    const val WARNING_PRIORITY_SCHOOL_ZONE_IN = 2
+    /** 구간단속 구간 */
+    const val WARNING_PRIORITY_SECTION = 3
+    /** 어린이보호구역 진입 전 */
+    const val WARNING_PRIORITY_SCHOOL_ZONE_AHEAD = 4
+    /** 전방 과속 단속카메라 */
+    const val WARNING_PRIORITY_CAMERA = 5
+
+    /** 경고 배너 한 줄 + 깜빡임 여부 + 우선순위 */
+    data class HudWarning(val text: String, val blinking: Boolean, val priority: Int)
+
+    /** 경고 배너를 만들 때 쓰는 값 — Android 에 의존하지 않는 순수 입력. */
+    data class WarningInput(
+        val overSpeed: Boolean = false,
+        val speedKmh: Int = 0,
+        val speedLimitKmh: Int = -1,
+        val inSchoolZone: Boolean = false,
+        val schoolZoneDistM: Int = -1,
+        val schoolZoneName: String = "",
+        val sectionRemainingM: Int = -1,
+        val sectionAvgKmh: Float = -1f,
+        val cameraDistM: Int = -1,
+        val cameraLimitKmh: Int = -1
+    )
+
+    /** 경고 배너용 짧은 거리 문구 — `450m`, `1.2km`. */
+    fun warningDistance(meters: Int): String =
+        if (meters >= 1000) String.format(java.util.Locale.US, "%.1fkm", meters / 1000.0) else "${meters}m"
+
+    /**
+     * 지금 띄울 **한 줄** 경고. 없으면 null. 여러 경고가 겹쳐도 우선순위가 가장 높은 하나만 고른다
+     * (겹침 0건은 "경고끼리도 쌓지 않는다"는 이 규칙으로 보장한다).
+     */
+    fun warningBanner(input: WarningInput): HudWarning? {
+        if (input.overSpeed) {
+            val limit = if (input.speedLimitKmh > 0) " / 제한 ${input.speedLimitKmh}km/h" else ""
+            return HudWarning(
+                "! 과속 ! ${input.speedKmh}km/h$limit",
+                blinking = true,
+                priority = WARNING_PRIORITY_OVERSPEED
+            )
+        }
+        val zoneName = input.schoolZoneName.ifBlank { "어린이보호구역" }
+        if (input.inSchoolZone) {
+            return HudWarning(
+                "! $zoneName 안 · 서행",
+                blinking = true,
+                priority = WARNING_PRIORITY_SCHOOL_ZONE_IN
+            )
+        }
+        if (input.sectionRemainingM >= 0) {
+            val avg = if (input.sectionAvgKmh > 0f)
+                " · 평균 ${input.sectionAvgKmh.toInt()}km/h" else ""
+            return HudWarning(
+                "! 구간단속 ${warningDistance(input.sectionRemainingM)} 남음$avg",
+                blinking = false,
+                priority = WARNING_PRIORITY_SECTION
+            )
+        }
+        if (input.schoolZoneDistM > 0) {
+            return HudWarning(
+                "! ${warningDistance(input.schoolZoneDistM)} 앞 $zoneName",
+                blinking = false,
+                priority = WARNING_PRIORITY_SCHOOL_ZONE_AHEAD
+            )
+        }
+        if (input.cameraDistM in 1..500) {
+            val limit = if (input.cameraLimitKmh > 0) " · 제한 ${input.cameraLimitKmh}km/h" else ""
+            return HudWarning(
+                "! ${warningDistance(input.cameraDistM)} 전방 과속카메라$limit",
+                blinking = false,
+                priority = WARNING_PRIORITY_CAMERA
+            )
+        }
+        return null
+    }
 }

@@ -124,6 +124,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var transitOptionsList: LinearLayout
     private lateinit var btnNavigate: Button
     private lateinit var btnSavePlace: Button
+    /** v2.25: 내비안내 테스트(가상 주행 체험) 버튼 — 실행 중에는 `[테스트 중지]` 로 바뀐다. */
+    private lateinit var btnDemoTest: Button
+    private var demoRunning = false
     private lateinit var travelModeGroup: RadioGroup
     private lateinit var radioModeDriving: RadioButton
     private lateinit var radioModeWalking: RadioButton
@@ -746,6 +749,39 @@ class MainActivity : AppCompatActivity() {
                 btAudioRouter.speakGuidanceNotice(text, appendAfterCurrent = append)
             }
         }
+        /**
+         * v2.25: 가상 체험이 시작됐다 — 폰 화면을 안내 상태로 바꾸고 버튼을 `[테스트 중지]` 로.
+         *  현재 선택한 이동 수단(차량/대중교통/도보)의 시나리가 그대로 재생된다.
+         */
+        override fun onDemoStarted(modeKey: String) {
+            runOnUiThread {
+                demoRunning = true
+                updateDemoButton()
+                val mode = TravelMode.fromKey(modeKey)
+                travelMode = mode
+                routeDestText.text = "🧪 가상 체험 · ${mode.labelKo}"
+                routeInfoText.text = "실제 GPS 이동 없이 25초 동안 안내를 체험합니다"
+                navInstructionText.text = "${mode.labelKo} 가상 안내를 준비합니다..."
+                navDistanceText.text = ""
+                showNavStatus()
+                Toast.makeText(
+                    this@MainActivity,
+                    "🧪 ${mode.labelKo} 가상 체험을 시작합니다 (약 25초)",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        /** v2.25: 가상 체험 음성 — 실제 길안내와 같은 목소리·설정으로 읽는다. */
+        override fun onDemoVoice(text: String) {
+            runOnUiThread {
+                if (text.isBlank()) return@runOnUiThread
+                statusText.text = text
+                if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
+                btAudioRouter.speakDrivingAnnouncement(text)
+            }
+        }
+
         /** v2.21: 안경 연결 수 변화 — 연결되면 안경 버전·업데이트 상태를 다시 읽는다. */
         override fun onGlassesLinkChanged(connectedCount: Int) {
             runOnUiThread {
@@ -779,6 +815,10 @@ class MainActivity : AppCompatActivity() {
         /** 음성 "경로 취소" 등으로 서비스 쪽 내비게이션이 중단됨 — 폰 화면도 초기화한다. */
         override fun onNavigationStopped() {
             runOnUiThread {
+                if (demoRunning) {
+                    demoRunning = false
+                    updateDemoButton()
+                }
                 resetNavUi()
                 // v2.24: 목적지 도착으로 끝난 안내면 대중교통 목록을 다시 띄우지 않는다(도착 화면 유지).
                 val arrived = arrivedCleanupPending
@@ -909,6 +949,7 @@ class MainActivity : AppCompatActivity() {
         transitOptionsList = findViewById(R.id.transitOptionsList)
         btnNavigate = findViewById(R.id.btnNavigate)
         btnSavePlace = findViewById(R.id.btnSavePlace)
+        btnDemoTest = findViewById(R.id.btnDemoTest)
 
         navStatus = findViewById(R.id.navStatus)
         navMapView = findViewById(R.id.navMapView)
@@ -1212,6 +1253,7 @@ class MainActivity : AppCompatActivity() {
         searchResults.setOnItemClickListener { _, _, pos, _ -> onItemSelected(pos) }
         btnNavigate.setOnClickListener { startNavigation() }
         btnSavePlace.setOnClickListener { saveCurrentPlace() }
+        btnDemoTest.setOnClickListener { onDemoTestClicked() }
         btnStopNav.setOnClickListener { stopNavigation() }
         // Let the steps list scroll inside the outer ScrollView
         navFullStepsList.setOnTouchListener { v, _ ->
@@ -2392,6 +2434,51 @@ class MainActivity : AppCompatActivity() {
         searchResults.visibility = View.GONE
         setSearchStatus("경유지 추가: ${picked.displayName.substringBefore(",")}", false)
         pushWaypointsToService()
+    }
+
+    /**
+     * v2.25: `[내비안내 테스트]` — 현재 선택한 이동 수단으로 가상 체험을 시작하고,
+     * 실행 중에는 같은 버튼이 `[테스트 중지]` 가 된다.
+     */
+    private fun onDemoTestClicked() {
+        val svc = service
+        if (svc == null) {
+            Toast.makeText(this, "안경전송 서비스가 아직 준비되지 않았습니다. 잠시 후 다시 눌러 주세요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (demoRunning || svc.isDemoRunning()) {
+            svc.stopNavigationDemo(announce = true)
+            demoRunning = false
+            updateDemoButton()
+            Toast.makeText(this, "가상 체험을 중지했습니다", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (svc.navigationManager?.isNavigating == true) {
+            // 실제 안내 중에는 체험을 겹쳐 돌리지 않는다(안내를 먼저 중지하면 바로 체험할 수 있다).
+            Toast.makeText(this, "길안내 중입니다. 안내를 중지한 뒤 테스트해 주세요", Toast.LENGTH_LONG).show()
+            return
+        }
+        // 라디오 버튼으로 고른 이동 수단을 그대로 쓴다(차량·대중교통·도보 모두 가상 실행).
+        travelMode = when {
+            radioModeWalking.isChecked -> TravelMode.WALKING
+            radioModeTransit.isChecked -> TravelMode.TRANSIT
+            else -> TravelMode.DRIVING
+        }
+        getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit()
+            .putString(PREF_TRAVEL_MODE, travelMode.key).apply()
+        val started = svc.startNavigationDemo(travelMode)
+        demoRunning = started
+        updateDemoButton()
+        if (!started) {
+            Toast.makeText(this, "가상 체험을 시작하지 못했습니다", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** 체험 중에는 버튼 문구를 `[테스트 중지]` 로 바꾼다. */
+    private fun updateDemoButton() {
+        if (!::btnDemoTest.isInitialized) return
+        btnDemoTest.text = if (demoRunning) "■ 테스트 중지" else "🧪 내비안내 테스트 (현재 이동 수단으로 가상 실행)"
+        btnDemoTest.setTextColor(if (demoRunning) 0xFFFF5252.toInt() else 0xFF69F0AE.toInt())
     }
 
     private fun showNavStatus() {

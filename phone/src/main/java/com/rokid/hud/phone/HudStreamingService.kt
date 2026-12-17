@@ -289,6 +289,15 @@ class HudStreamingService : Service() {
     private var voiceNavigator: VoiceNavigator? = null
     var uiCallback: NavigationCallback? = null
 
+    // ── v2.25: 내비안내 테스트(가상 주행 체험) ──────────────────────────────
+    /** 지금 돌고 있는 가상 체험 재생기 — null 이면 체험 중이 아니다. */
+    @Volatile private var demoPlayer: NavigationDemoPlayer? = null
+    private var demoStartedAtMs = 0L
+    private var demoLastSegmentIndex = -1
+    private val demoHandler = Handler(Looper.getMainLooper())
+    /** 체험 화면·음성 갱신 주기(ms) — 1초에 네 번 갱신해 거리·속도가 부드럽게 준다. */
+    private val DEMO_TICK_MS = 250L
+
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -578,8 +587,12 @@ class HudStreamingService : Service() {
             }
 
             /** 내비 중 안경을 탭해 말한 "경로 취소". v2.23: [announce]=false면 종료 음성은 VoiceNavigator가 직접 읽는다. */
-            override fun isNavigating(): Boolean = navigationManager?.isNavigating == true
-            override fun onCancelNavigation(announce: Boolean) = stopNavigation(announce)
+            // v2.25: 가상 체험 중에도 "안내취소·내비취소"가 같은 명령으로 먹히도록 체험을 안내 중으로 본다.
+            override fun isNavigating(): Boolean =
+                navigationManager?.isNavigating == true || isDemoRunning()
+            override fun onCancelNavigation(announce: Boolean) {
+                if (isDemoRunning()) stopNavigationDemo(announce = announce) else stopNavigation(announce)
+            }
 
             /** v2.22: 음성 "경유지 ○○" — 안내 중 경유지를 추가한다(최대 3곳). */
             override fun onAddWaypoint(destination: SearchResult): Boolean {
@@ -621,6 +634,8 @@ class HudStreamingService : Service() {
         mode: TravelMode,
         via: List<Waypoint> = emptyList()
     ) {
+        // v2.25: 가상 체험이 돌고 있었으면 실제 길안내 시작 전에 즉시 정리한다.
+        if (isDemoRunning()) stopNavigationDemo(announce = false)
         // 폰에서 내비를 시작하면 진행 중이던 음성 목적지 대화("목적지를 말씀하세요")를 조용히 정리하고
         // 안경에는 idle을 보내 음성 오버레이를 바로 지운다.
         voiceNavigator?.cancelSilent()
@@ -669,6 +684,163 @@ class HudStreamingService : Service() {
         parkingSearched = false
         parkingDestKey = ""
         uiCallback?.onNavigationStopped()
+    }
+
+    // ── v2.25: 내비안내 테스트(가상 주행 체험) ──────────────────────────────
+
+    /** 가상 체험이 돌고 있는지 (폰 버튼 `[테스트 중지]` 상태 표시용) */
+    fun isDemoRunning(): Boolean = demoPlayer != null
+
+    /**
+     * **내비안내 테스트** 를 시작한다 — 실제 GPS 이동 없이 차량·대중교통·도보 시나리오를
+     * [NavigationDemoPlayer] 로 재생한다. 안경이 연결돼 있으면 HUD 로도 같은 흐름이 흘러간다.
+     *
+     * @return 시작했으면 true. 이미 실제 길안내 중이면 false(안내를 먼저 중지해야 한다).
+     */
+    fun startNavigationDemo(mode: TravelMode): Boolean {
+        if (navigationManager?.isNavigating == true) {
+            Log.i(TAG, "가상 체험 시작 거부 — 실제 길안내 중")
+            return false
+        }
+        stopNavigationDemo(announce = false)
+        val (lat, lng) = getLastLocation()
+        val player = NavigationDemoPlayer(mode, lat, lng)
+        demoPlayer = player
+        demoStartedAtMs = System.currentTimeMillis()
+        demoLastSegmentIndex = -1
+        // 폰 음성 대화("목적지를 말씀하세요")가 떠 있으면 조용히 정리한다.
+        voiceNavigator?.cancelSilent()
+        // 안경에 가상 경로·요약을 먼저 보내 지도에 경로선이 그려지게 한다.
+        val route = player.routeResult()
+        sendRoute(route.waypoints, route.totalDistance, route.totalDuration, route.mode)
+        sendDemoStepsList(player)
+        sendSummary(route)
+        Log.i(TAG, "가상 체험 시작: ${mode.key} (${player.finishMs}ms)")
+        uiCallback?.onDemoStarted(mode.key)
+        demoHandler.removeCallbacks(demoTicker)
+        demoHandler.post(demoTicker)
+        return true
+    }
+
+    /**
+     * 가상 체험을 즉시 멈춘다.
+     * @param announce true 면 "길안내를 마칩니다." 를 읽는다(폰 버튼으로 중지). 음성 취소는
+     *   [VoiceNavigator] 가 직접 읽으므로 false 로 부른다.
+     * @return 멈출 체험이 있었으면 true
+     */
+    fun stopNavigationDemo(announce: Boolean = false): Boolean {
+        if (demoPlayer == null) return false
+        demoPlayer = null
+        demoLastSegmentIndex = -1
+        demoHandler.removeCallbacks(demoTicker)
+        // 안경·폰의 안내 상태를 실제 중지와 똑같이 정리한다(경로를 비우면 안경이 "경로 안내를 종료했습니다").
+        sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))
+        sendRoute(emptyList(), 0.0, 0.0, "driving")
+        broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(emptyList(), 0)))
+        cachedSummary = null
+        broadcast(ProtocolCodec.encodeSummary(SummaryMessage(emptyList(), "driving", 0.0, 0.0)))
+        if (announce) uiCallback?.onGuidanceAnnouncement(GuidanceVoice.END_TEXT)
+        uiCallback?.onNavigationStopped()
+        Log.i(TAG, "가상 체험 종료")
+        return true
+    }
+
+    /** 250ms 마다 가상 체험 한 장면을 안경·폰에 흘려보낸다. */
+    private val demoTicker = object : Runnable {
+        override fun run() {
+            val player = demoPlayer ?: return
+            val elapsed = (System.currentTimeMillis() - demoStartedAtMs).toInt()
+            val frame = player.frameAt(elapsed)
+            val index = player.segmentIndexAt(elapsed)
+            if (index != demoLastSegmentIndex) {
+                demoLastSegmentIndex = index
+                val seg = player.segments[index]
+                // 1) 다음 안내 스텝(회전 지점·차선)을 안경에 — 도보 화살표·교차로 집중 지도 기준
+                sendDemoStep(player, elapsed)
+                // 2) 음성 — 도착은 폰 화면(onArrived)이 도착 안내를 읽으므로 여기서는 건너뛴다.
+                if (seg.arrived) {
+                    uiCallback?.onArrived()
+                } else {
+                    seg.voice?.let { uiCallback?.onDemoVoice(it) }
+                }
+                // 3) 과속 경고음 — 티맵식 `삐-비-빅!`
+                when (seg.chime) {
+                    DemoChime.OVERSPEED_WARNING -> playOverspeedWarningChime()
+                    DemoChime.OVERSPEED_NOTICE -> playOverspeedNoticeChime()
+                    DemoChime.NONE -> {}
+                }
+                // 4) 폰 화면
+                uiCallback?.onStepChanged(player.stepFor(elapsed))
+                if (frame.transitStopInfo.isNotBlank()) {
+                    uiCallback?.onTransitProgress(frame.transitStopInfo, null)
+                }
+            }
+            // 안경 State — 위치·속도·제한속도·경고가 매 틱 갱신된다.
+            broadcast(ProtocolCodec.encodeState(demoStateMessage(frame)))
+            if (frame.finished) {
+                // 도착 4초 뒤 — "안내를 종료합니다." 를 읽고 자동 종료한다.
+                uiCallback?.onGuidanceAnnouncement(GuidanceVoice.ARRIVAL_END_TEXT)
+                stopNavigationDemo(announce = false)
+                return
+            }
+            demoHandler.postDelayed(this, DEMO_TICK_MS)
+        }
+    }
+
+    /** 가상 체험용 State 메시지 — 실제 위치 대신 재생기 좌표를 쓴다. */
+    private fun demoStateMessage(frame: DemoFrame): StateMessage {
+        val player = demoPlayer
+        val pos = player?.positionAt(frame.elapsedMs) ?: com.rokid.hud.shared.protocol.Waypoint(0.0, 0.0)
+        val turn = player?.turnPoint()
+        return StateMessage(
+            latitude = pos.latitude,
+            longitude = pos.longitude,
+            bearing = 0f,
+            speed = frame.speedKmh / 3.6f,
+            accuracy = 5f,
+            speedLimitKmh = frame.speedLimitKmh,
+            distToNextStep = frame.distToNextStep,
+            overSpeed = frame.overSpeed(overspeedToleranceKmh()),
+            transitStopInfo = frame.transitStopInfo,
+            travelMode = frame.mode.key,
+            gpsQuality = "good",
+            cameraDistM = frame.cameraDistM,
+            cameraLimitKmh = frame.cameraLimitKmh,
+            schoolZoneDistM = frame.schoolZoneDistM,
+            schoolZoneName = frame.schoolZoneName,
+            inSchoolZone = frame.inSchoolZone,
+            turnLat = turn?.latitude ?: 0.0,
+            turnLng = turn?.longitude ?: 0.0
+        )
+    }
+
+    /** 가상 체험 스텝을 안경에 보낸다(다음 회전 정보 포함). */
+    private fun sendDemoStep(player: NavigationDemoPlayer, elapsedMs: Int) {
+        val step = player.stepFor(elapsedMs)
+        val nextKey = player.segments.getOrNull(player.segmentIndexAt(elapsedMs) + 1)
+        broadcast(ProtocolCodec.encodeStep(StepMessage(
+            instruction = step.instruction,
+            maneuver = step.maneuver,
+            distance = step.distance,
+            transitType = step.transitType,
+            transitLine = step.transitLine,
+            boardStop = step.boardStop,
+            alightStop = step.alightStop,
+            stopCount = step.stopCount,
+            landmark = step.landmark,
+            nextManeuver = nextKey?.maneuver ?: "",
+            nextInstruction = nextKey?.instruction ?: ""
+        )))
+    }
+
+    /** 가상 체험 전체 스텝 목록(안경 `다음 안내` 목록·폰 단계 목록용). */
+    private fun sendDemoStepsList(player: NavigationDemoPlayer) {
+        val infos = player.segments.map {
+            StepInfo(it.instruction, it.maneuver, it.distStartM,
+                transitLine = if (it.transitStopInfo.isNotBlank()) "72" else "",
+                landmark = if (player.mode == TravelMode.DRIVING) "만수사거리" else "")
+        }
+        broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(infos, 0)))
     }
 
     fun getLastLocation(): Pair<Double, Double> = Pair(lastLat, lastLng)
@@ -1177,6 +1349,11 @@ class HudStreamingService : Service() {
     private val stateTicker = object : Runnable {
         override fun run() {
             if (!running) return
+            // v2.25: 가상 체험 중에는 체험 틱이 상태를 보내므로 실제 GPS 상태를 겹쳐 보내지 않는다.
+            if (isDemoRunning()) {
+                stateTickerHandler.postDelayed(this, STATE_RESEND_INTERVAL_MS)
+                return
+            }
             try {
                 // 상태를 다시 보내기 직전에 시간 기반 대중교통 추정도 한 번 갱신한다.
                 navigationManager?.updateTimeBasedTransit(gpsQuality() == GpsQuality.GOOD, System.currentTimeMillis())
@@ -1705,6 +1882,8 @@ class HudStreamingService : Service() {
     }
 
     private fun onLocationUpdate(loc: Location) {
+        // v2.25: 가상 체험 중에는 실제 GPS 를 쓰지 않는다 — 체험 위치·속도가 실제 값으로 덮이지 않게.
+        if (isDemoRunning()) return
         lastLat = loc.latitude
         lastLng = loc.longitude
         lastBearing = loc.bearing
@@ -1972,7 +2151,8 @@ class HudStreamingService : Service() {
         Log.i(TAG, "안경 동작: $action ($value)")
         when (action) {
             "cancel_route" -> {
-                stopNavigation()
+                // v2.25: 가상 체험 중이면 체험을 멈춘다(실제 안내 중이면 기존대로 중지).
+                if (isDemoRunning()) stopNavigationDemo(announce = true) else stopNavigation()
             }
             "camera_report" -> reportMobileCameraAtCurrent()
             "voice_command" -> handleVoiceStart()

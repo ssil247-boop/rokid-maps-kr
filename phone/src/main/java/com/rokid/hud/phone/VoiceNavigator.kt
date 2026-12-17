@@ -26,6 +26,52 @@ import java.util.Locale
  * 안경 마이크는 블루투스 SCO 로, 연결이 없으면 폰 마이크로 듣는다. 모든 상태는 [Listener]를 통해
  * 안경 HUD(`voice_prompt`)와 폰 서비스로 전달된다.
  */
+/**
+ * v2.25: 안경 음성 명령 문구 판정 — **띄어쓰기 유무와 상관없이** 알아듣는 순수 규칙.
+ *
+ * 사용자 요청(2026-12-17): *"내비실행시 안경한번 터치후에 음성명령(안내취소, 내비취소 등)하면 실행되게도 해줘"*
+ *
+ * 안내 중 안경을 한 번 터치하면 바로 음성 명령을 듣고([VoiceNavigator.startOrRetry]), 아래 표현을 모두
+ * 같은 "안내 종료"로 처리한다.
+ *
+ *  - 안내취소 · 안내 취소 · 내비취소 · 내비 취소 · 내비게이션 취소
+ *  - 길안내 취소 · 길안내 종료 · 안내 종료 · 안내 중지 · 내비 종료 · 내비 중지
+ *  - 경로 취소 · 경로 종료 · 그만
+ *
+ * 안드로이드에 의존하지 않아 JVM 단위 테스트(`VoiceNavigatorTest`)에서 그대로 검증한다.
+ */
+object VoiceCommands {
+
+    /** 안내를 멈추는 말 — 띄어쓰기를 지운 형태로 비교한다. */
+    val CANCEL_PHRASES = listOf(
+        "안내취소", "내비취소", "내비게이션취소", "길안내취소",
+        "길안내종료", "안내종료", "안내중지", "내비종료", "내비중지",
+        "경로취소", "경로종료", "안내마칩니다", "그만"
+    )
+
+    /** 목적지를 다시 고르는 말 */
+    val RESEARCH_PHRASES = listOf("재검색", "다시검색", "목적지검색", "다시찾아")
+
+    /** 비교용 정규화 — 공백 제거 + 소문자. */
+    fun normalize(text: String): String = text.replace(" ", "").trim().lowercase()
+
+    /** "안내취소·내비취소·길안내 종료 …" 계열인가. */
+    fun isCancel(text: String): Boolean {
+        val t = normalize(text)
+        if (t.isEmpty()) return false
+        if (CANCEL_PHRASES.any { t.contains(it) }) return true
+        // 문구 목록에 없는 표현도 "취소·종료·중지·그만"이 들어 있으면 안내 종료로 본다.
+        return t.contains("취소") || t.contains("종료") || t.contains("중지") || t.contains("그만")
+    }
+
+    /** "재검색" 계열인가. */
+    fun isResearch(text: String): Boolean {
+        val t = normalize(text)
+        if (t.isEmpty()) return false
+        return RESEARCH_PHRASES.any { t.contains(it) }
+    }
+}
+
 class VoiceNavigator(
     private val context: Context,
     private val listener: Listener,
@@ -138,8 +184,8 @@ class VoiceNavigator(
         if (listener.isNavigating()) {
             // 내비 중 안경 탭: 새 목적지뿐 아니라 "경로 취소"·"재검색"도 말할 수 있다.
             listenForDestination(
-                message = "경로 취소 · 재검색 · 새 목적지를 말씀하세요",
-                spoken = "경로 취소, 재검색, 또는 새 목적지를 말씀하세요."
+                message = "안내취소 · 내비취소 · 재검색 · 새 목적지를 말씀하세요",
+                spoken = "안내취소, 내비취소, 재검색, 또는 새 목적지를 말씀하세요."
             )
         } else {
             listenForDestination()
@@ -267,12 +313,14 @@ class VoiceNavigator(
     }
 
     /** "목적지 재검색" 계열 명령: 확인 단계·내비 중 어디서든 목적지 음성 검색으로 돌아간다. */
-    private fun isResearchCommand(t: String): Boolean =
-        t.contains("재검색") || t.contains("다시검색") || t.contains("목적지검색")
+    private fun isResearchCommand(t: String): Boolean = VoiceCommands.isResearch(t)
 
-    /** "경로 취소" 계열 명령 (경로 취소/안내 취소/경로 종료/안내 종료/네비 종료/취소 …) */
-    private fun isCancelCommand(t: String): Boolean =
-        t.contains("취소") || t.contains("종료") || t.contains("중지") || t.contains("그만")
+    /**
+     * "안내 취소" 계열 명령 — 판정 규칙은 [VoiceCommands] 한 곳에 모아 단위 테스트한다(v2.25).
+     * 경로 취소 / 안내 취소 / 내비 취소 / 내비게이션 취소 / 길안내 취소·종료 / 안내 종료·중지 /
+     * 내비 종료·중지 — 띄어쓰기 유무와 상관없이 모두 같은 동작(안내 종료)이다.
+     */
+    private fun isCancelCommand(t: String): Boolean = VoiceCommands.isCancel(t)
 
     private fun researchDestination() {
         listenForDestination(

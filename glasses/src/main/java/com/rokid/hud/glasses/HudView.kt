@@ -31,11 +31,6 @@ class HudView @JvmOverloads constructor(
         private const val STATUS_BAR_SHIFT = STATUS_BAR_Y - 14f
         /** 상태줄 글자 아래쪽 끝(≈63)보다 내려 잡은 내용 시작 y — 상태줄과 지도·지시가 겹치지 않는다. */
         private const val CONTENT_TOP = STATUS_BAR_Y + 6f
-        /** 과속 배지 상단 y — 상태줄 아래에 오도록 내림. */
-        private const val OVERSPEED_BADGE_TOP = 74f
-        private const val OVERSPEED_BADGE_HEIGHT = 30f
-        /** 과속 배지 아래쪽 끝 — 배지가 뜨면 글자 내용은 이 아래에서 시작해 겹치지 않는다. */
-        private const val OVERSPEED_BADGE_BOTTOM = OVERSPEED_BADGE_TOP + OVERSPEED_BADGE_HEIGHT
         /** 전방 과속 단속 카메라 알림 거리 범위(m) — 폰과 동일. */
         private const val CAMERA_ALERT_RANGE_M = 500
         /** 교차로 차선 박스 높이 — 글자 한 줄만 담는 작은 상자(v2.13). */
@@ -289,14 +284,13 @@ class HudView @JvmOverloads constructor(
         drawBottomIntersectionArrowIfNeeded(canvas, w, h, mode)
         // v2.21: 도보 내비 — 화면 하단 가운데에 큰 회전 화살표 상자를 늘 띄운다(걷는 길은 비워 둔다).
         drawWalkArrowIfNeeded(canvas, w, h, mode)
+        // v2.25: 경고(어린이보호구역·단속카메라·구간단속·과속)는 하단 내비 안내 **바로 위** 한 줄 밴드에만.
+        drawWarningBand(canvas, w, h, mode)
         drawStatusBar(canvas, w)
         drawModeIndicator(canvas, w)
-        // v2.22: 어린이보호구역 배너 + 주유소 가격 요약은 상태줄 바로 아래에 겹치지 않게 그린다.
-        drawSchoolZoneBanner(canvas, w)
         drawTurnAlertOverlay(canvas, w, h)
         // v2.24: 도착·중지로 안내가 끝났을 때 잠깐 "경로 안내를 종료했습니다"
         drawGuidanceEndedNotice(canvas, w, h)
-        drawOverspeedBadge(canvas, w, h)
         state.closingMessage?.let { drawClosingMessage(canvas, w, h, it) }
         drawVoiceOverlay(canvas, w, h)
         drawTouchMenu(canvas, w, h)
@@ -706,7 +700,7 @@ class HudView @JvmOverloads constructor(
             textAlign = Paint.Align.CENTER
             color = hudBrightGreen
         }
-        val bandTop = maxOf(CONTENT_TOP, if (isOverspeed()) OVERSPEED_BADGE_BOTTOM + 2f else CONTENT_TOP)
+        val bandTop = CONTENT_TOP
         val bandBottom = HudRenderPolicy.guidanceBandLimit(h).coerceAtLeast(bandTop + 44f)
         val boxH = 30f
         val boxCy = (bandTop + bandBottom) / 2f
@@ -728,7 +722,7 @@ class HudView @JvmOverloads constructor(
         if (dist < 1.0 || dist > maxDist) return
 
         // v2.20: 회전 경고도 화면 정중앙을 가리지 않는다 — 상태줄(y=60) 아래 상단 띠에만 띄운다.
-        val bandTop = maxOf(CONTENT_TOP, if (isOverspeed()) OVERSPEED_BADGE_BOTTOM + 2f else CONTENT_TOP)
+        val bandTop = CONTENT_TOP
         val bandBottom = HudRenderPolicy.guidanceBandLimit(h).coerceAtLeast(bandTop + 64f)
         canvas.drawRect(0f, bandTop, w, bandBottom, turnAlertBgPaint)
 
@@ -766,15 +760,12 @@ class HudView @JvmOverloads constructor(
         if (!routeHud) {
             canvas.drawRect(pad, mapTop, w - pad, h - pad, mapBorderPaint)
             // 나침반은 오른쪽 위 구석에만 둔다(경로선 HUD는 목록 외 요소라 생략).
-            val compassCy = maxOf(
-                CONTENT_TOP + 30f,
-                if (isOverspeed()) OVERSPEED_BADGE_BOTTOM + 30f else 0f
-            )
+            val compassCy = CONTENT_TOP + 30f
             drawCompass(canvas, w - 42f, compassCy, 24f)
         }
 
         // 상단 가장자리 띠: 과속 배지가 뜨면 그 아래에서 시작한다.
-        val bandTop = maxOf(CONTENT_TOP, if (isOverspeed()) OVERSPEED_BADGE_BOTTOM + 2f else CONTENT_TOP)
+        val bandTop = CONTENT_TOP
         val bandBottom = HudRenderPolicy.guidanceBandLimit(h).coerceAtLeast(bandTop + 44f)
 
         if (isSafeDrivingMode()) {
@@ -794,7 +785,7 @@ class HudView @JvmOverloads constructor(
         canvas.save()
         canvas.clipRect(0f, 0f, w, bandBottom)
         canvas.drawRect(pad, bandTop - 2f, w - pad, bandBottom, bgPaint)
-        drawDirections(canvas, pad, bandTop, w - 2 * pad)
+        drawDirections(canvas, pad, bandTop, w - 2 * pad, showWarningLine = false)
         canvas.restore()
 
         if (!routeHud) {
@@ -802,9 +793,13 @@ class HudView @JvmOverloads constructor(
             val arrowReserve = if (shouldShowBottomIntersectionArrow()) ARROW_BOX_SIZE + ARROW_BOX_MARGIN else 0f
             val walkReserve = walkArrowReserveHeight(MapLayoutMode.FULL_SCREEN)
             val bottomTop = HudRenderPolicy.bottomElementsTop(h)
+            // v2.25: 경고 밴드가 떠 있으면 그 높이만큼 알림 영역을 비워 글자가 밴드에 가리지 않게 한다.
+            val warningReserve = if (warningBanner() != null) {
+                HudRenderPolicy.WARNING_BAND_HEIGHT + HudRenderPolicy.WARNING_BAND_GAP
+            } else 0f
             drawInfoArea(
                 canvas, pad, bottomTop, w - 2 * pad,
-                h - bottomTop - pad - maxOf(arrowReserve, walkReserve)
+                h - bottomTop - pad - maxOf(arrowReserve, walkReserve) - warningReserve
             )
         }
     }
@@ -905,7 +900,7 @@ class HudView @JvmOverloads constructor(
 
         val textW = w - mapW - 20f
         // 과속 배지가 뜨면 그 아래에서 지시 글자를 시작해 배지와 겹치지 않는다.
-        val textTop = maxOf(pad + STATUS_BAR_SHIFT, CONTENT_TOP, if (isOverspeed()) OVERSPEED_BADGE_BOTTOM + 2f else 0f)
+        val textTop = maxOf(pad + STATUS_BAR_SHIFT, CONTENT_TOP)
         val dirH = drawDirections(canvas, pad, textTop, textW)
         // 하단 화살표 박스가 뜨면 그 높이만큼 정보 영역을 비워 둔다(상자 중심 x=w/2 는 이 글자 열 안이다).
         val arrowReserve = if (shouldShowBottomIntersectionArrow()) ARROW_BOX_SIZE + ARROW_BOX_MARGIN else 0f
@@ -940,8 +935,7 @@ class HudView @JvmOverloads constructor(
             color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 14f
         }
         var y = 38f + STATUS_BAR_SHIFT
-        // 과속 배지가 뜨면 제목이 배지 아래에 오도록 내린다.
-        if (isOverspeed()) y = OVERSPEED_BADGE_BOTTOM + 20f + 2f
+        // v2.25: 과속 배지가 하단 밴드로 옮겨졌으므로 제목은 상태줄 아래에서 시작한다.
         y = maxOf(y, CONTENT_TOP + 20f)
         canvas.drawText("주요 지점 요약", pad, y, headerPaint)
         y += 18f
@@ -1020,44 +1014,7 @@ class HudView @JvmOverloads constructor(
         return currentKmh > state.speedLimitKmh + state.overspeedToleranceKmh
     }
 
-    private fun drawOverspeedBadge(canvas: Canvas, w: Float, h: Float) {
-        if (!isOverspeed()) return
-        val currentVal: Int
-        val limitVal: Int
-        val unit: String
-        if (state.useImperial) {
-            currentVal = (state.speed * 2.23694f).toInt()
-            limitVal = (state.speedLimitKmh / 1.60934).toInt()
-            unit = "mph"
-        } else {
-            currentVal = (state.speed * 3.6f).toInt()
-            limitVal = state.speedLimitKmh
-            unit = "km/h"
-        }
-        val text = "! 과속 ! ${currentVal}${unit} / 제한 ${limitVal}${unit}"
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textSize = 20f
-            textAlign = Paint.Align.CENTER
-        }
-        val tw = p.measureText(text)
-        val bw = tw + 26f
-        val bh = 30f
-        val left = (w - bw) / 2f
-        val top = OVERSPEED_BADGE_TOP
-        val blinkOn = (System.currentTimeMillis() / 450L) % 2L == 0L
-        if (blinkOn) {
-            canvas.drawRect(left, top, left + bw, top + bh, overspeedBgPaint)
-            p.color = Color.BLACK
-        } else {
-            canvas.drawRect(left, top, left + bw, top + bh, overspeedBorderPaint)
-            p.color = hudBrightGreen
-        }
-        val baseline = top + bh / 2f - (p.descent() + p.ascent()) / 2f
-        canvas.drawText(text, w / 2f, baseline, p)
-        // Keep animating the blink while overspeeding
-        postInvalidateDelayed(450L)
-    }
+    // v2.25: 과속 배지는 상단(y=74)에서 **하단 내비 바로 위 경고 밴드**로 옮겼다([drawWarningBand]).
 
     // ── Live tile map with bearing rotation ───────────────────────────────
 
@@ -1269,38 +1226,63 @@ class HudView @JvmOverloads constructor(
     }
 
     /**
-     * v2.22: 어린이보호구역 배너 — 상태줄 바로 아래 빈 공간이 없으므로 화면 **하단 왼쪽**에 작은 반전 상자로 띄운다.
-     * (하단 가운데는 회전 화살표 상자·차선 상자가 쓴다.)
-     * 구역 안이면 깜빡이는 밝은 상자, 진입 전이면 테두리만 있는 상자로 보여 준다.
+     * v2.25: 지금 띄울 경고 한 줄 — 규칙은 [HudRenderPolicy.warningBanner] 한 곳에 모아 단위 테스트한다.
+     * 운전 경고(보호구역·카메라·구간단속)는 차량 안내에서만, 과속은 폰이 알려 준 값 그대로 쓴다.
      */
-    private fun drawSchoolZoneBanner(canvas: Canvas, w: Float) {
-        if (!isDriving()) return
-        val inZone = state.inSchoolZone
-        val dist = state.schoolZoneDistM
-        if (!inZone && dist < 0) return
-        val name = state.schoolZoneName.ifBlank { "어린이보호구역" }
-        val text = if (inZone) {"! $name 안 · 서행"} else {"! ${formatDistance(dist.toDouble())} 앞 $name"}
+    private fun warningBanner(): HudRenderPolicy.HudWarning? {
+        // 안내가 없는 안전운전 모드·요약 화면은 하단 패널이 이미 경고 줄을 담고 있다.
+        if (isSafeDrivingMode()) return null
+        if (state.waypoints.isEmpty()) return null
+        val driving = isDriving()
+        return HudRenderPolicy.warningBanner(
+            HudRenderPolicy.WarningInput(
+                overSpeed = isOverspeed(),
+                speedKmh = (state.speed * 3.6f).roundToInt(),
+                speedLimitKmh = state.speedLimitKmh,
+                inSchoolZone = driving && state.inSchoolZone,
+                schoolZoneDistM = if (driving) state.schoolZoneDistM else -1,
+                schoolZoneName = if (driving) state.schoolZoneName else "",
+                sectionRemainingM = if (driving) state.sectionRemainingM else -1,
+                sectionAvgKmh = if (driving) state.sectionAvgKmh else -1f,
+                cameraDistM = if (driving) state.cameraDistM else -1,
+                cameraLimitKmh = if (driving) state.cameraLimitKmh else -1
+            )
+        )
+    }
+
+    /**
+     * v2.25: 경고 배너 — 하단 내비 안내(회전 화살표 박스 / 도보 화살표 상자) **바로 위** 전용 밴드.
+     *
+     * 사용자 요청: "어린이보호구역 등 경고 현출은 다른글과 겹치지않게 HUD 하단에서 내비안내시 그 위에 경고 현출"
+     *
+     *  - 자리: [HudRenderPolicy.warningBandRect] — 하단 내비 띠 바로 위, 화면 70% 아래.
+     *  - 여러 경고가 겹쳐도 **한 줄만**(우선순위 규칙) 그리므로 경고끼리도 상자를 쌓지 않는다.
+     *  - 깜빡임 경고(과속·보호구역 안)는 반전 상자로, 나머지는 테두리 상자로 그린다.
+     */
+    private fun drawWarningBand(canvas: Canvas, w: Float, h: Float, mode: MapLayoutMode) {
+        if (mode != MapLayoutMode.FULL_SCREEN) return
+        val warning = warningBanner() ?: return
+        val rect = HudRenderPolicy.warningBandRect(w, h, isWalking(), shouldShowBottomIntersectionArrow())
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 16f
             textAlign = Paint.Align.LEFT
         }
-        val maxW = w - 24f
-        val label = truncateText(text, p, maxW)
-        val tw = p.measureText(label)
-        val bh = 22f
-        val left = 8f
-        val top = height.toFloat() - bh - 26f - (if (shouldShowBottomIntersectionArrow()) ARROW_BOX_SIZE + ARROW_BOX_MARGIN else 0f)
+        val label = truncateText(warning.text, p, rect[2] - rect[0] - 14f)
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 2f
+        }
         val blinkOn = (System.currentTimeMillis() / 600L) % 2L == 0L
-        if (inZone && blinkOn) {
-            canvas.drawRect(left, top, left + tw + 14f, top + bh, overspeedBgPaint)
+        if (warning.blinking && blinkOn) {
+            canvas.drawRect(rect[0], rect[1], rect[2], rect[3], overspeedBgPaint)
             p.color = Color.BLACK
         } else {
-            canvas.drawRect(left, top, left + tw + 14f, top + bh, overspeedBorderPaint)
+            canvas.drawRect(rect[0], rect[1], rect[2], rect[3], border)
             p.color = hudBrightGreen
         }
-        canvas.drawText(label, left + 7f, top + bh / 2f - (p.descent() + p.ascent()) / 2f, p)
-        if (inZone) postInvalidateDelayed(600L)
+        canvas.drawText(label, rect[0] + 7f, (rect[1] + rect[3]) / 2f -
+            (p.descent() + p.ascent()) / 2f, p)
+        if (warning.blinking) postInvalidateDelayed(600L)
     }
 
     /**
@@ -1483,7 +1465,14 @@ class HudView @JvmOverloads constructor(
         return if (state.distToNextStep >= 0) state.distToNextStep else state.stepDistance
     }
 
-    private fun drawDirections(canvas: Canvas, left: Float, top: Float, maxWidth: Float, compact: Boolean = false): Float {
+    /**
+     * @param showWarningLine v2.25: 경고 한 줄을 이 지시 영역에 함께 그릴지. 전체화면은 경고를
+     *        하단 밴드([drawWarningBand])에 따로 띄우므로 false 로 넘긴다(같은 경고가 두 번 나오지 않게).
+     */
+    private fun drawDirections(
+        canvas: Canvas, left: Float, top: Float, maxWidth: Float,
+        compact: Boolean = false, showWarningLine: Boolean = true
+    ): Float {
         val instruction = activeInstruction()
         if (instruction.isBlank()) {
             val p = Paint(textPaint).apply { textSize = 18f; color = hudBrightGreen }
@@ -1556,14 +1545,16 @@ class HudView @JvmOverloads constructor(
             canvas.drawText(truncateText(stopLine, stopPaint, maxWidth), left, y, stopPaint)
             y += 16f
         }
-        // 전방 과속 단속 카메라 / 구간단속 한 줄 (예: "! 320m 전방 과속카메라 · 제한 50km/h")
-        if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M || state.sectionRemainingM >= 0) {
-            val camText = cameraAlertText()
-            val camPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 14f
+        // v2.25: 경고 한 줄(어린이보호구역·단속카메라·구간단속·과속) — 전체화면은 하단 밴드가 담당한다.
+        if (showWarningLine) {
+            val warnText = warningBanner()?.text
+            if (!warnText.isNullOrBlank()) {
+                val camPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 14f
+                }
+                canvas.drawText(truncateText(warnText, camPaint, maxWidth), left, y, camPaint)
+                y += 16f
             }
-            canvas.drawText(truncateText(camText, camPaint, maxWidth), left, y, camPaint)
-            y += 16f
         }
         if (hasLandmark) {
             // 회전 지점 대표 상점/건물 — 작은 원 표시 + 이름
@@ -1678,19 +1669,7 @@ class HudView @JvmOverloads constructor(
 
     private fun isWalking(): Boolean = state.travelMode.equals("walking", true)
 
-    /** 안경 HUD용 과속 단속 카메라 한 줄 (모노크롬 안경이라 이모지 대신 '!' 사용). */
-    private fun cameraAlertText(): String {
-        if (state.sectionRemainingM >= 0) {
-            val limKmh = if (state.cameraLimitKmh > 0) state.cameraLimitKmh else state.speedLimitKmh
-            val lim = if (limKmh > 0) " · 제한 ${limKmh}km/h" else ""
-            // v2.22: 구간단속 구간에서는 평균 속도를 함께 보여 준다(계산 전이면 생략).
-            val avg = if (state.sectionAvgKmh > 0f) " · 평균 ${state.sectionAvgKmh.roundToInt()}km/h" else ""
-            return "! 구간단속 ${formatDistance(state.sectionRemainingM.toDouble())} 남음$avg$lim"
-        }
-        if (state.cameraDistM !in 1..CAMERA_ALERT_RANGE_M) return ""
-        val lim = if (state.cameraLimitKmh > 0) " · 제한 ${state.cameraLimitKmh}km/h" else ""
-        return "! ${state.cameraDistM}m 전방 과속카메라$lim"
-    }
+    // v2.25: 카메라·구간단속 문구는 [HudRenderPolicy.warningBanner] 한 곳에서 만든다(하단 경고 밴드).
 
     /** 대중교통 안내 아래에 표시할 출발·도착 시각 + 실시간 도착 정보 한 줄. */
     private fun transitStatusLine(includeStopInfo: Boolean = false, extra: String = ""): String {

@@ -37,6 +37,7 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         private const val CLOSING_MESSAGE = "Balni 내비를 종료합니다"
         /** v2.22: 이 잔량(%) 이하이면 배터리 부족 안내 */
         private const val LOW_BATTERY_ALERT_PCT = 20
+        /** v2.25: 안내 중 1터치 = 음성 명령 (경로 취소·카메라 제보 메뉴는 길게 누르기) */
         /** v2.22: 음성·터치 메뉴에서 폰으로 보내는 동작 이름 */
         private const val ACTION_VOICE_CANCEL = "voice_cancel"
         private const val ACTION_RESULT_NEXT = "result_next"
@@ -334,10 +335,11 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return
         }
         if (s.btConnected) {
-            // v2.22: 안내 중이면 한 번 터치 = 터치 메뉴(경로 취소·카메라 제보·음성 명령).
+            // v2.25: 안내 중(가상 체험 포함) 한 번 터치 = **바로 음성 명령**.
+            //        "안내취소", "내비취소", "길안내 종료" 처럼 말하면 즉시 멈춘다.
+            //        (경로 취소·카메라 제보·음성 명령 메뉴는 길게 누르기로 연다)
             if (isNavigating(s)) {
-                hudView.touchMenu.open()
-                hudView.invalidate()
+                btClient.sendVoiceStart()
                 return
             }
             // 경로 없음 → 목적지 말하기
@@ -375,6 +377,13 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             if (s.voiceState == "confirm" || s.voiceState == "starting") {
                 btClient.sendVoiceAction("start", s.voiceMode)
             }
+            return
+        }
+        // v2.25: 안내 중(가상 체험 포함) 길게 누르기 = 터치 메뉴(경로 취소·카메라 제보·음성 명령).
+        //        1터치는 음성 명령이 열리므로, 메뉴는 길게 누르기로 옮겼다.
+        if (s.btConnected && isNavigating(s)) {
+            hudView.touchMenu.open()
+            hudView.invalidate()
             return
         }
         // 길게 누르기 = HUD 레이아웃 전환 (전체 → 코너 → 요약)

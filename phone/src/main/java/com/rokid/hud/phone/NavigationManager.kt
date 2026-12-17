@@ -86,6 +86,17 @@ interface NavigationCallback {
      * **이미 다듬어진 문장**을 넘긴다([StepVoiceTracker]). 폰 앱이 TTS 설정을 확인해 읽는다.
      */
     fun onStepVoiceAnnouncement(text: String) {}
+
+    /**
+     * v2.25: 가상 체험([NavigationDemoPlayer])이 시작됐다 — 폰 화면을 안내 상태로 바꾸고 버튼을
+     * `[테스트 중지]` 로 바꾼다.
+     */
+    fun onDemoStarted(modeKey: String) {}
+
+    /**
+     * v2.25: 가상 체험의 음성 문장 — 실제 길안내와 같은 방식으로 읽는다(TTS 설정을 따른다).
+     */
+    fun onDemoVoice(text: String) {}
 }
 
 class NavigationManager(

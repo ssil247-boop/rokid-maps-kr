@@ -527,6 +527,20 @@
                         android:insetBottom="0dp" />
                 </LinearLayout>
             </LinearLayout>
+
+            <!-- v2.25: 실사용 전 가상 체험 — 차량·대중교통·도보 시나리오를 25초 안에 재생 -->
+            <Button
+                android:id="@+id/btnDemoTest"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginTop="6dp"
+                android:text="🧪 내비안내 테스트 (현재 이동 수단으로 가상 실행)"
+                android:backgroundTint="#1B3A1B"
+                android:textColor="#69F0AE"
+                android:textStyle="bold"
+                android:textSize="13sp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp" />
         </LinearLayout>
 
         <!-- ═══════════════════════════════════════════════════════════════ -->
@@ -608,6 +622,15 @@
                     android:insetTop="0dp"
                     android:insetBottom="0dp" />
             </LinearLayout>
+
+            <!-- v2.25: 안경 1터치 후 음성 명령 안내 -->
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="🎙 안경을 한 번 터치하고 &quot;안내취소&quot;·&quot;내비취소&quot;라고 말하면 안내가 멈춥니다 (길게 누르면 메뉴)"
+                android:textColor="#A5D6A7"
+                android:textSize="11sp"
+                android:layout_marginBottom="8dp" />
 
             <!-- 대중교통 여정 한 줄 요약 (내비 중 상단 고정) -->
             <TextView
