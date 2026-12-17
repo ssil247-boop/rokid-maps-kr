@@ -673,7 +673,7 @@
 
 ### 검증
 - `:shared:testDebugUnitTest` **18개 통과**(신규 `ProtocolV222Test` 7 — 새 state/settings/fuel/hud_action/배터리 왕복 + 구버전 메시지 하위 호환).
-- `:phone:testDebugUnitTest` **77개 통과**(신규 `DrivingAssistTest` 26 · `KoreaSchoolZoneDbTest` 4 · `DrivingSimulationTest` 4). 주요 항목: 구간단속 평균 속도 계산·짧은 이동 미계산·종점 이탈, 어린이보호구역 300m 1회 경고/구역 안 진입 안내/뒤쪽 무시, 전방 판정 기하, 이동식 카메라 40m 중복·30일 만료·반경 조회, 2시간·1시간 휴식 정책, 경로선 10~30km 앞 지점 선택, 도착 전 주차장 트리거·최근접 선택, 음성 후보 10곳 순환, 오피넷 JSON 파싱·상호 매칭·병합, KATEC 왕복·오피넷 문서 예시 좌표 검증, KSZ1 파서(gzip/비압축/깨진 magic), **가상 GPS 150초 주행 시뮬레이션**(72km/h로 3km — 구간단속 평균 65~80km/h·종점 종료, 보호구역 경고 1회·진입 1회).
+- `:phone:testDebugUnitTest` **75개 통과**(신규 `DrivingAssistTest` 26 · `KoreaSchoolZoneDbTest` 4 · `DrivingSimulationTest` 4). 주요 항목: 구간단속 평균 속도 계산·짧은 이동 미계산·종점 이탈, 어린이보호구역 300m 1회 경고/구역 안 진입 안내/뒤쪽 무시, 전방 판정 기하, 이동식 카메라 40m 중복·30일 만료·반경 조회, 2시간·1시간 휴식 정책, 경로선 10~30km 앞 지점 선택, 도착 전 주차장 트리거·최근접 선택, 음성 후보 10곳 순환, 오피넷 JSON 파싱·상호 매칭·병합, KATEC 왕복·오피넷 문서 예시 좌표 검증, KSZ1 파서(gzip/비압축/깨진 magic), **가상 GPS 150초 주행 시뮬레이션**(72km/h로 3km — 구간단속 평균 65~80km/h·종점 종료, 보호구역 경고 1회·진입 1회).
 - `:glasses:testDebugUnitTest` **30개 통과**(신규 `HudV222Test` 8 — 고속 줌아웃 단계·히스테리시스, 터치 메뉴 열기/스와이프 순환/닫힘, 주유소 가격 라벨 천단위·최저가 별표·좌표 없는 항목 제외).
 - `:phone:assembleRelease :glasses:assembleRelease` BUILD SUCCESSFUL — aapt2 badging 폰·안경 모두 `versionCode='24' versionName='2.22'`, apksigner 인증서 지문 동일(debug 키 `e1044484…`).
 - APK 안 `assets/kr_school_zones.bin` 396,283바이트가 원본 `kr_school_zones.bin.gz`(171,024바이트)를 푼 것과 **바이트 일치** 확인.

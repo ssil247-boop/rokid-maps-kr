@@ -290,7 +290,7 @@
   - **고속 자동 줌아웃**: 60km/h 이상 0.82배, 80km/h 이상 0.68배(히스테리시스 55/75). 교차로 자동 줌인과 곱해 동작.
   - **음성 검색 10곳 + 스와이프**: 후보 최대 10곳을 `3 / 10 · ○○ — 안내를 시작할까요?`로 보여 주고 좌우 스와이프로 넘깁니다.
   - **음성 중 재터치 취소**: 듣는 중 안경을 다시 터치하면 `hud_action voice_cancel`로 즉시 취소(읽던 음성도 중단).
-- **검증**: `:shared:` 18 · `:phone:` 77 · `:glasses:` 30 테스트 전부 통과(구간단속·보호구역·경유지·터치·주유소·KATEC·프로토콜 + **가상 GPS 150초 주행 시뮬레이션**). release APK 2종 `versionCode 24 / 2.22`, debug 키 동일, `assets/kr_school_zones.bin`이 원본과 바이트 일치. APK sha256 phone `1c9b3426f7b346879a7ac0d90623ebe5e84b514a8359aefcaa8653452c8ee586` / glasses `ade36724e6b5794393a967544e5a21f3da03bce871442d942d6f5d21fda5457e`.
+- **검증**: `:shared:` 18 · `:phone:` 75 · `:glasses:` 30 테스트 전부 통과(구간단속·보호구역·경유지·터치·주유소·KATEC·프로토콜 + **가상 GPS 150초 주행 시뮬레이션**). release APK 2종 `versionCode 24 / 2.22`, debug 키 동일, `assets/kr_school_zones.bin`이 원본과 바이트 일치. APK sha256 phone `1c9b3426f7b346879a7ac0d90623ebe5e84b514a8359aefcaa8653452c8ee586` / glasses `ade36724e6b5794393a967544e5a21f3da03bce871442d942d6f5d21fda5457e`.
 - **실기기 확인 필요**: 실제 GPS 주행에서의 평균 속도·보호구역 경고 정확도, 오피넷 인증키 사용 시 가격 일치, 안경 터치패드 스와이프 이벤트(fling/scroll) 동작, 배터리 20% 알림 1회성.
 
 ### v2.21 — 도보 지도 확대 · 도보 회전 화살표 · 도보 음성 안내 · 업데이트/안경 자동 펌업 (versionCode 23)
