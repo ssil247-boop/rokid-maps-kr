@@ -663,7 +663,7 @@
   - `HudV224Test` 10(집중 모드 150m 진입·190m 해제·직진/출발/도착/좌표 없음 제외, 줌 16→18·5배 확대, 경로선 130m 반경, 중심=중간, 화면 480×640·640×480·480×480 겹침 0건)
 - release APK 2종 BUILD SUCCESSFUL — aapt2 badging 폰·안경 모두 `versionCode='26' versionName='2.24'`, apksigner 인증서 지문 동일(debug 키 `e1044484…`).
 - 폰 dex 문자열 확인: `목적지에 도착하였습니다.`·`안내를 종료합니다.`·`길안내를 마칩니다.`·`StepVoiceTracker`·`GuidanceTurnTracker`·`SpeedLimitResolver`·`WarningChimeSynth`·`TmapWarningChime`·`ArrivalGuidePolicy`. 안경 dex: `경로 안내를 종료했습니다`·`shouldFocusIntersection`·`FOCUS_RADIUS_M`.
-- sha256 — phone `b916c1f0dc845be36e110ba7a87f502839ab130eec1bf3784d1087c6b9787f26` / glasses `0c45b8f3c05f0b1e2eaaca97a767c27b5ab8dc129b9f1d4a785167af5f96ff42`.
+- sha256 — phone `656815030f2e1f73c2f2785f3979b5daa42395a690b4a8c4a7a41445dab7c67d` (16,362,922 bytes) / glasses `ec6187a22dde5597abc97d8e389bcd5dfe7291385d6fba97c9e212afc1704770` (6,457,515 bytes).
 - **실기기 확인 필요**: 실제 주행에서 구간 안내 5회가 자연스럽게 들리는지(블루투스 지연), 제한속도가 도로 표지와 맞는지(특히 교차로·고가·램프), 교차로 집중 지도가 150m에서 부드럽게 켜지고 복귀하는지, 도착 두 문장이 겹치지 않고 4초 뒤 깔끔히 정리되는지는 폰·안경 실기기에서 확인해야 합니다.
 
 ---
