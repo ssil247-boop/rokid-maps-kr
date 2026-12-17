@@ -43,7 +43,7 @@ class VoiceNavigator(
         /** 지금 내비게이션이 진행 중인지 — 음성 "경로 취소"/"재검색" 처리에 쓴다. */
         fun isNavigating(): Boolean = false
         /** 음성 "경로 취소" 등으로 진행 중인 내비게이션을 중단해 달라는 요청. */
-        fun onCancelNavigation() {}
+        fun onCancelNavigation(announce: Boolean = true) {}
         /**
          * v2.22: 음성 "경유지 ○○" — 안내 중 경유지를 추가해 달라는 요청.
          * @return 추가했으면 true(최대 3곳을 넘거나 안내 중이 아니면 false)
@@ -286,12 +286,13 @@ class VoiceNavigator(
         stopListening()
         listenAfterSpeech = false
         stopSco()
-        listener.onCancelNavigation()
+        // v2.23: 종료 안내("길안내를 마칩니다.")는 폰 내비 TTS와 이 목소리가 겹치지 않도록 이쪽에서 한 번만 읽는다.
+        listener.onCancelNavigation(announce = false)
         listener.onPrompt(VoicePromptMessage(state = "idle", message = ""))
         listener.onActiveChanged(false)
         active = false
         destination = null
-        speak("경로 안내를 취소했습니다.")
+        speak(GuidanceVoice.END_TEXT)
     }
 
     private fun handleDestinationText(text: String) {

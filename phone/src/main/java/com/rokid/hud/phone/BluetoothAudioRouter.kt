@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -22,6 +23,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     companion object {
         private const val TAG = "BtAudioRouter"
         private const val PREFS_GLASSES = "rokid_glasses"
+        /** v2.23: 안내 시작·종료 음성의 utterance id 접두사 — 끝났는지 알아내는 데 쓴다. */
+        private const val NOTICE_ID_PREFIX = "guidance_notice_"
     }
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -37,6 +40,11 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     var scoConnected = false; private set
 
     private var lastSpokenInstruction = ""
+
+    /** v2.23: "길안내를 시작합니다." 같은 안내 음성을 읽는 중인지 — 그동안은 뒤따르는 안내를 끊지 않고 큐에 쌓는다. */
+    @Volatile private var noticePlaying = false
+    /** 위 콜백이 오지 않아도 이 시각이 지나면 플래그를 풀어 주는 안전장치. */
+    @Volatile private var noticeUntilMs = 0L
 
     private val scoReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
@@ -87,6 +95,24 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
                 .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build())
+
+            // v2.23: 안내 시작·종료 음성이 끝난 시점을 알아 "길안내를 시작합니다"가 첫 안내에 끊기지 않게 한다.
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+
+                override fun onDone(utteranceId: String?) {
+                    if (utteranceId?.startsWith(NOTICE_ID_PREFIX) == true) noticePlaying = false
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    if (utteranceId?.startsWith(NOTICE_ID_PREFIX) == true) noticePlaying = false
+                }
+
+                override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                    if (utteranceId?.startsWith(NOTICE_ID_PREFIX) == true) noticePlaying = false
+                }
+            })
         } else {
             Log.w(TAG, "TTS init failed: $status")
         }
@@ -137,7 +163,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         val speech = if (distText.isNotBlank()) "$instruction, $distText" else instruction
 
         ensureAudioRouted()
-        tts?.speak(speech, TextToSpeech.QUEUE_FLUSH, null, "nav_step")
+        tts?.speak(speech, followUpQueueMode(), null, "nav_step")
     }
 
     /**
@@ -163,7 +189,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
         val speech = if (distText.isNotBlank()) "$instruction, $distText" else instruction
         ensureAudioRouted()
-        tts?.speak(speech, TextToSpeech.QUEUE_FLUSH, null, "nav_step")
+        tts?.speak(speech, followUpQueueMode(), null, "nav_step")
     }
 
     /** Speaks an alert (e.g. overspeed warning) immediately, interrupting the previous utterance. */
@@ -172,6 +198,32 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         ensureAudioRouted()
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "overspeed_alert")
     }
+
+    /**
+     * v2.23: 길안내 시작·종료 음성 안내 — "길안내를 시작합니다." / "길안내를 마칩니다.".
+     *
+     * 시작 안내는 곧바로 이어지는 첫 안내 문장에 끊기면 안 되므로, 읽는 동안에는 뒤따르는 안내를
+     * [TextToSpeech.QUEUE_ADD] 로 쌓아 순서대로 들려준다([isGuidanceNoticePlaying] 참고).
+     * 도착 안내("목적지에 도착했습니다.") 뒤에 오는 종료 안내는 [appendAfterCurrent] 로 이어 읽는다.
+     */
+    fun speakGuidanceNotice(text: String, appendAfterCurrent: Boolean = false) {
+        if (!ttsReady) return
+        if (text.isBlank()) return
+        ensureAudioRouted()
+        noticePlaying = true
+        // 콜백이 유실되더라도 1~2초 뒤에는 풀리는 안전장치(한국어 기준 대략 글자당 220ms).
+        noticeUntilMs = System.currentTimeMillis() + 900L + text.length * 220L
+        val queue = if (appendAfterCurrent) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
+        tts?.speak(text, queue, null, NOTICE_ID_PREFIX + System.currentTimeMillis())
+    }
+
+    /** v2.23: 지금 안내 시작·종료 음성을 읽는 중인지 — 경로 요약을 생략할지 판단할 때도 쓴다. */
+    fun isGuidanceNoticePlaying(): Boolean =
+        noticePlaying && System.currentTimeMillis() < noticeUntilMs
+
+    /** 안내 음성을 읽는 동안에는 앞 문장을 끊지 않고 큐에 쌓는다. */
+    private fun followUpQueueMode(): Int =
+        if (isGuidanceNoticePlaying()) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
 
     /**
      * v2.21: 도보 음성 안내 — 폰이 만든 완성 문장을 그대로 읽는다.
@@ -185,7 +237,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         // 여기서 문장이 같다고 막으면 연속 두 번 우회전 같은 정당한 안내까지 사라진다.
         lastSpokenInstruction = text
         ensureAudioRouted()
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "walk_step")
+        tts?.speak(text, followUpQueueMode(), null, "walk_step")
     }
 
     /** Queues a summary announcement after the current instruction. */
@@ -201,7 +253,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     fun speakTransit(text: String) {
         if (!ttsReady) return
         ensureAudioRouted()
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "transit_stop")
+        tts?.speak(text, followUpQueueMode(), null, "transit_stop")
     }
 
     /**
@@ -248,6 +300,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         tts?.stop()
         tts?.shutdown()
         tts = null
+        noticePlaying = false
+        noticeUntilMs = 0L
     }
 
     // ── Internal ──────────────────────────────────────────────

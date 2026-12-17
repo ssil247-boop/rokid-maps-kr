@@ -72,6 +72,14 @@ interface NavigationCallback {
      * 폰 앱이 TTS 설정을 확인해 말할지 결정한다(꺼져 있으면 무시).
      */
     fun onWalkAnnouncement(text: String) {}
+
+    /**
+     * v2.23: 길안내 시작·종료 음성 안내 — [GuidanceVoice.START_TEXT]("길안내를 시작합니다.") /
+     * [GuidanceVoice.END_TEXT]("길안내를 마칩니다.").
+     * 안내가 실제로 시작될 때(경로 확보)·끝날 때(도착·중지·취소) **한 번씩만** 온다.
+     * 폰 앱이 TTS 설정을 확인해 읽을지 결정한다(꺼져 있으면 무시).
+     */
+    fun onGuidanceAnnouncement(text: String) {}
 }
 
 class NavigationManager(
@@ -123,6 +131,12 @@ class NavigationManager(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     var isNavigating = false; private set
+
+    /**
+     * v2.23: "길안내를 시작합니다." · "길안내를 마칩니다."를 정확히 한 번씩만 내보내는 상태 기계.
+     * 경로 재계산(리라우팅)에서는 시작을 다시 읽지 않고, 도착 뒤의 정지에서는 종료를 다시 읽지 않는다.
+     */
+    private val guidanceVoice = GuidanceVoice()
 
     private var destLat = 0.0
     private var destLng = 0.0
@@ -284,7 +298,14 @@ class NavigationManager(
         }.start()
     }
 
-    fun stopNavigation() {
+    /**
+     * 안내를 끝낸다.
+     * @param announce v2.23: 안내가 진행 중이던 상태라면 "길안내를 마칩니다."를 읽게 한다.
+     *   서비스 종료·안경 연결 해제처럼 사용자가 안내를 끝낸 것이 아닌 경우에는 false(소리 없이 정리).
+     */
+    fun stopNavigation(announce: Boolean = true) {
+        // v2.23: 안내가 진행 중이었을 때만 종료 안내를 한 번 읽는다(미시작 상태·연속 두 번 정지는 말하지 않는다).
+        val endText = guidanceVoice.onGuidanceEnded()
         isNavigating = false
         walkingSubNav = false
         walkFetchInFlight = false
@@ -298,6 +319,9 @@ class NavigationManager(
         turnPoints.clear()
         turnPointRequested.clear()
         walkVoice.reset()
+        if (announce && endText != null) {
+            mainHandler.post { callback.onGuidanceAnnouncement(endText) }
+        }
     }
 
     fun onLocationUpdate(lat: Double, lng: Double, accuracy: Float = 0f, speed: Float = -1f, gpsGood: Boolean = true) {
@@ -312,7 +336,12 @@ class NavigationManager(
             isNavigating = false
             walkingSubNav = false
             resetTransitTracking()
-            mainHandler.post { callback.onArrived() }
+            // v2.23: 도착은 안내 종료 — 폰이 "목적지에 도착했습니다."를 읽은 뒤 "길안내를 마칩니다."를 이어 읽는다.
+            val endText = guidanceVoice.onGuidanceEnded()
+            mainHandler.post {
+                callback.onArrived()
+                if (endText != null) callback.onGuidanceAnnouncement(endText)
+            }
             return
         }
 
@@ -496,6 +525,11 @@ class NavigationManager(
             }
             // 대중교통 경로가 첫 승차 정류장/역으로 가는 도보로 시작하면 즉시 도보 안내 모드로 들어간다.
             val startedWithWalk = beginInitialWalkGuidance()
+            // v2.23: 실제 안내가 시작되는 순간(경로 확보) 한 번만 "길안내를 시작합니다."를 읽는다.
+            //        경로 재계산·경유지 추가·대중교통 경로 변경은 안내 중이므로 다시 읽지 않는다.
+            if (isNavigating && steps.isNotEmpty()) {
+                guidanceVoice.onGuidanceStarted()?.let { callback.onGuidanceAnnouncement(it) }
+            }
             callback.onRouteCalculated(result)
             if (steps.isNotEmpty()) {
                 callback.onStepChanged(withTurnInfo(0))

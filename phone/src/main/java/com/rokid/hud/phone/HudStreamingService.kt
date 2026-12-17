@@ -369,7 +369,8 @@ class HudStreamingService : Service() {
         wakeLock = null
         voiceNavigator?.release()
         voiceNavigator = null
-        navigationManager?.stopNavigation()
+        // v2.23: 서비스가 내려가는 중에는 종료 안내를 읽지 않는다(사용자가 안내를 끝낸 것이 아님).
+        navigationManager?.stopNavigation(announce = false)
         stateTickerHandler.removeCallbacksAndMessages(null)
         transitTickHandler.removeCallbacksAndMessages(null)
         mainHandler.removeCallbacksAndMessages(null)
@@ -414,7 +415,8 @@ class HudStreamingService : Service() {
         landmarkTickHandler.removeCallbacksAndMessages(null)
         transitTickHandler.removeCallbacksAndMessages(null)
         mainHandler.removeCallbacksAndMessages(null)
-        try { navigationManager?.stopNavigation() } catch (_: Exception) {}
+        // v2.23: 안경 연결을 끊는 것은 안내 중지가 아니므로 종료 안내를 읽지 않는다.
+        try { navigationManager?.stopNavigation(announce = false) } catch (_: Exception) {}
         navigationManager = null
         // v2.22: 다시 시작할 수 있으므로 주유소·휴식·주차장 조회 풀은 닫지 않는다(뜨는 중인 작업만 기다린다).
         parkingSearching = false
@@ -517,6 +519,10 @@ class HudStreamingService : Service() {
             override fun onWalkAnnouncement(text: String) {
                 uiCallback?.onWalkAnnouncement(text)
             }
+            /** v2.23: 길안내 시작·종료 음성 안내 — "길안내를 시작합니다." / "길안내를 마칩니다." */
+            override fun onGuidanceAnnouncement(text: String) {
+                uiCallback?.onGuidanceAnnouncement(text)
+            }
         })
     }
 
@@ -540,9 +546,9 @@ class HudStreamingService : Service() {
                 startNavigation(destination.lat, destination.lng, mode)
             }
 
-            /** 내비 중 안경을 탭해 말한 "경로 취소". */
+            /** 내비 중 안경을 탭해 말한 "경로 취소". v2.23: [announce]=false면 종료 음성은 VoiceNavigator가 직접 읽는다. */
             override fun isNavigating(): Boolean = navigationManager?.isNavigating == true
-            override fun onCancelNavigation() = stopNavigation()
+            override fun onCancelNavigation(announce: Boolean) = stopNavigation(announce)
 
             /** v2.22: 음성 "경유지 ○○" — 안내 중 경유지를 추가한다(최대 3곳). */
             override fun onAddWaypoint(destination: SearchResult): Boolean {
@@ -604,8 +610,9 @@ class HudStreamingService : Service() {
         navigationManager?.startNavigationWithResult(destLat, destLng, mode, chosen)
     }
 
-    fun stopNavigation() {
-        navigationManager?.stopNavigation()
+    fun stopNavigation(announce: Boolean = true) {
+        // v2.23: 안내가 진행 중이었으면 "길안내를 마칩니다."를 한 번 읽는다(announce=false면 소리 없이).
+        navigationManager?.stopNavigation(announce)
         sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))
         sendRoute(emptyList(), 0.0, 0.0, "driving")
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(emptyList(), 0)))

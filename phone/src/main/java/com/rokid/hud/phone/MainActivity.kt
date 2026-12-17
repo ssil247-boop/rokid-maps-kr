@@ -723,6 +723,18 @@ class MainActivity : AppCompatActivity() {
                 btAudioRouter.speakWalkAnnouncement(text)
             }
         }
+        /**
+         * v2.23: 길안내 시작·종료 음성 안내 — "길안내를 시작합니다." / "길안내를 마칩니다.".
+         * 폰 설정의 음성 안내가 꺼져 있으면 읽지 않는다.
+         */
+        override fun onGuidanceAnnouncement(text: String) {
+            runOnUiThread {
+                if (text.isBlank()) return@runOnUiThread
+                if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) return@runOnUiThread
+                // 도착 안내("목적지에 도착했습니다.")를 끊지 않도록 종료 안내는 그 뒤에 이어 읽는다.
+                btAudioRouter.speakGuidanceNotice(text, appendAfterCurrent = text == GuidanceVoice.END_TEXT)
+            }
+        }
         /** v2.21: 안경 연결 수 변화 — 연결되면 안경 버전·업데이트 상태를 다시 읽는다. */
         override fun onGlassesLinkChanged(connectedCount: Int) {
             runOnUiThread {
@@ -1528,8 +1540,9 @@ class MainActivity : AppCompatActivity() {
      */
     private fun stopStreamingAndDisconnect() {
         // 1) 진행 중인 내비게이션이 있으면 정리한다(안경에 빈 경로·스텝 전송 포함).
+        //    v2.23: 안경 연결을 끊는 것은 안내 중지가 아니므로 "길안내를 마칩니다."는 읽지 않는다(오디오도 함께 끊긴다).
         if (service?.navigationManager?.isNavigating == true) {
-            try { service?.stopNavigation() } catch (_: Exception) {}
+            try { service?.stopNavigation(announce = false) } catch (_: Exception) {}
         }
         resetNavUi()
         overlaysClearForDisconnect()
@@ -2427,6 +2440,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun speakRouteSummary(result: RouteResult) {
         if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) return
+        // v2.23: 방금 "길안내를 시작합니다."를 읽기 시작했다면 경로 요약은 건너뛰다 —
+        // 첫 안내 문장이 요약 뒤로 밀리지 않게 한다(요약은 화면에 그대로 있다).
+        if (btAudioRouter.isGuidanceNoticePlaying()) return
         val pts = result.summaryPoints
         val mode = TravelMode.fromKey(result.mode)
         // 대중교통은 "도보 240미터, 72번 버스 5정거장, 환승 후 15번 버스 3정거장 순으로 안내합니다."를 먼저 읽는다.
