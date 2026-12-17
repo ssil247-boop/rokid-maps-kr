@@ -12,7 +12,7 @@
 `ssil247-boop/rokid-maps-kr` — [chartmann1590/Rokid-Maps](https://github.com/chartmann1590/Rokid-Maps)(업스트림 v1.0)를 기반으로 개조한 로키드 AI 글래스용 내비게이션 앱의 개발·버전별 이력입니다. 각 버전에서 발견·수정한 오류도 함께 기록합니다.
 
 - 저장소: <https://github.com/ssil247-boop/rokid-maps-kr>
-- 최신 테스트 빌드: v2.19 (`versionCode 21`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest)
+- 최신 테스트 빌드: v2.20 (`versionCode 22`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest)
 - **이 저장소와 APK는 개인 개발·테스트용이며 일반 사용자는 다운로드·설치하지 마세요.**
 
 ## 버전 요약
@@ -39,6 +39,7 @@
 | v2.17 | 19 | 2026-12-17 | **폰 앱 `연결 끊기` 토글**(스트리밍 중 버튼이 빨간 `연결 끊기`로 바뀌어 폰에서 안경 연결 해제), 끊을 때 내비·SPP 서버/안경 세션·위치 수신·전경 알림·WakeLock·블루투스 TTS 오디오까지 정리, 안경 상태줄 `안경 미연결` 표시, `스트리밍 시작`으로 재연결 | 스트리밍 중 버튼이 `스트리밍 중`으로 잠겨 폰에서 연결을 끊을 수 없던 문제, 알림 리스너가 서비스에 바인딩되어 `stopService()`로는 소켓이 닫히지 않던 문제(보안 RFCOMM 서버 미종료 포함) |
 | v2.18 | 20 | 2026-12-17 | **도로 단선 지도**(주행·대중교통 타일에서 건물 0개, 도로 채움색만 1px 단선, 도로 테두리 이중선·지도 글자 제거, 주차장·광장 제외, 가시·파편 정리), 주요 지점 **단선 마름모 + 짧은 이름**(최대 5곳), 교차로 화살표 박스는 300m 안에서만 | 건물을 모두 그려 지도가 어지럽던 문제(중·대형 아파트·상가 블록까지 남음), 도로가 양쪽 테두리 두 줄로 겹쳐 보이던 문제 |
 | v2.19 | 21 | 2026-12-17 | **우리집·회사 저장 버그 수정**(저장/변경 시트를 커스텀 목록으로 교체, 스트리밍 전에도 현재 위치로 저장 — Fused·LocationManager 마지막 위치 + 1회 현재 위치 요청), **🕒 최근 검색 최대 10개**(검색 결과 선택 시 최신순 저장·중복 제거·10개 유지, 검색창이 빈 채 탭하거나 `🕒 최근 검색` 버튼으로 표시, 탭=목적지 선택, 길게=기록/전체 삭제) | `AlertDialog`에 `setMessage`+`setItems`를 함께 지정해 `📍 현재 위치로 저장`·`🔍 장소 검색해서 저장` 항목이 표시·탭되지 않아 **우리집/회사 저장 자체가 불가능**하던 문제, 스트리밍 시작 전에는 `service.getLastLocation()`이 0이라 저장이 거부되던 문제 |
+| v2.20 | 22 | 2026-12-17 | **순수 경로선 HUD 모드**(배경 지도 타일 0장, 검정 바탕에 경로선·현재 위치 화살표·주요 지점 최대 5곳·회전 안내·속도/제한속도만; 폰 설정 `지도 표시 방식`), **교차로 자동 줌인**(다음 회전 250m 이내 1단계 확대 — 차량 16→17·도보 18→19, 280m 히스테리시스로 복귀), **시선 정중앙 비우기**(안내·회전 화살표는 상단 30% 띠, 알림·안전운전 패널·하단 화살표는 70% 아래, 상태줄 y=60 유지, 중앙 회전 경고 오버레이도 상단 띠로) | 회전 경고 오버레이가 화면 정중앙을 덮던 문제, 지도·안내가 운전 시야 핵심 영역을 가리던 문제 |
 
 ---
 
@@ -520,7 +521,7 @@
 - TMAP 보강 경로는 실제 appKey로 호출해 인천 서구 기준 `인천서부경찰서 235m`·`인천서해소방서 173m`·`서해구청 31m`·`서해구청역 151m`가 반경 안에서 정확히 걸러지는 것까지 확인했습니다.
 - **실기기 확인 필요**: 안경 지도 라벨 표시·겹침 회피, 폰 카드 탭/길게 누르기, 안경 음성 "집/회사" 인식. 작업 환경 네트워크에서 Overpass 공개 서버가 502(용량 초과)여서 Overpass 실데이터 응답은 검증하지 못했고, 쿼리 문법만 다른 서버에서 정상 파싱을 확인했습니다.
 
-## v2.19 — 우리집·회사 저장 수정 · 최근 검색 10개 (versionCode 21, 2026-12-17, 최신)
+## v2.19 — 우리집·회사 저장 수정 · 최근 검색 10개 (versionCode 21, 2026-12-17)
 
 **사용자 요청**: "우리집,회사 저장이 안되네. 그리고, 검색기록 최근 10개 현출되게해줘"
 
@@ -540,3 +541,31 @@
 - `:glasses:testDebugUnitTest` **12개 통과**(`OutlineFilterTest`), `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL — aapt2 badging 폰·안경 모두 `versionCode='21' versionName='2.19'`.
 - sha256 — phone `307f12dd83d19b65180005443cec0d99b453b918e9e1f73228049e1ad40b395c`, glasses `e9424d09a818bb47bdff32a71d71bd2b0e4292d38c6a6e85b4b3bd491329f19f`.
 - **실기기 확인 필요**: 저장 시트 항목 표시·탭, 스트리밍 전 저장, 최근 검색 목록 표시·탭·길게 눌러 삭제는 폰 실기기에서 확인해야 합니다(작업 환경에 기기가 없어 UI 동작은 직접 확인하지 못했습니다).
+
+## v2.20 — 순수 경로선 HUD · 교차로 자동 줌인 · 시선 정중앙 비우기 (versionCode 22, 2026-12-17, 최신)
+
+**사용자 승인**: 로키드·Even G1·BMW ConnectedRide·Garmin HUD 등 다른 AR 안경/HUD 내비의 호평받는 방식을 적용하라는 승인("응. 바로 진행해").
+
+### ① 지도 배경 0% "순수 경로선 HUD 모드" (BMW ConnectedRide / Garmin HUD 방식)
+- **설정** (`activity_main.xml`, `MainActivity.kt`, `HudStreamingService.kt`): 폰 설정에 **`지도 표시 방식`** 라디오(`mapStyleGroup`)를 추가했습니다 — `도로 단선 지도`(기본, 기존 v2.18과 호환) / `순수 경로선 HUD — 지도 없이 경로선만`. 선택값은 `SharedPreferences` `rokid_hud_prefs`의 `map_style` 키(`road` | `route_hud`)에 저장하고 `sendSettings(mapStyle=…)`로 안경에 즉시 전달합니다.
+- **프로토콜** (`Messages.kt`의 `SettingsMessage.mapStyle`, `ProtocolConstants.FIELD_MAP_STYLE="mapStyle"`, `ProtocolCodec.kt`): `settings` 메시지에 `mapStyle`을 추가했습니다. 값이 없는 기존 v2.19 이하 메시지는 `road`로 해석합니다(하위 호환).
+- **안경 렌더링** (`HudState.mapStyle`, `BluetoothClient.kt`, `HudView.kt`, `HudRenderPolicy.kt`): `route_hud`에서는 `drawLiveMap()`이 **`drawTiles()`를 호출하지 않아 배경 지도 타일을 한 장도 그리지(요청하지) 않습니다.** 완전 검정(투명) 바탕에 ① 꺾이는 녹색 경로선(더 두꺼운 `routeHudPaint` 10px + glow 22px) ② 현재 위치 방향 화살표 ③ 주요 지점 최대 5곳(단선 마름모 + 12px 이름) ④ 회전 화살표·남은 거리·속도/제한속도(상태줄 y=60)만 표시합니다. 나침반·지도 테두리·알림은 이 모드의 전체 화면에서 그리지 않습니다.
+
+### ② 교차로 접근 시 자동 줌인 (885rokidOS Auto-Zoom 방식)
+- `HudRenderPolicy.shouldAutoZoom()` / `effectiveZoom()`: 다음 안내가 주요 교차로(좌·우회전·급회전·유턴·분기점·램프·회전교차로)이고 남은 거리가 **250m 이내**이면 지도를 **한 단계 확대**(차량·대중교통 16→17, 도보 18→19), 교차로를 지나 직진·출발·도착·완만한 꺾임으로 바뀌거나 280m 밖으로 멀어지면 원래 줌으로 복귀합니다(250m 경계 깜빡임 방지 히스테리시스 280m).
+- `HudView.computeMapZoom()`이 프레임마다 `zoom`을 정해 **도로 단선 지도 타일 요청 zoom과 경로선 좌표 투영(스케일)** 양쪽에 함께 적용합니다 — 경로선 HUD에서도 교차로가 가까워지면 경로선이 2배 확대되어 어느 갈림길인지 한눈에 들어옵니다. 직진 구간·안전운전 모드에서는 자동 줌인하지 않습니다.
+
+### ③ 시선 정중앙 비우기 (Even G1 / BMW Peripheral HUD 배치)
+- `HudView.drawFullScreenLayout()`: 지도·경로선을 화면 전체에 깔고, **경로 안내 텍스트·회전 화살표·남은 거리는 상단 띠(상태줄 y=60 바로 아래, 화면 높이 30% 위)**에만 그립니다. 과속 배지가 뜨면 그 아래에서 시작하고, 상단 띠는 30% 선에서 잘라 정중앙으로 내려가지 않습니다.
+- **속도/제한속도·상태줄**은 기존대로 상단 `y=60`(시스템 바 아래 여백 유지), 모드 표시는 오른쪽 위 구석, 나침반은 오른쪽 위 구석(도로 단선 모드)에 둡니다.
+- **알림·다음 단계·안전운전 패널·하단 화살표 상자**는 화면 높이 70% 아래(하단 가장자리)에만 그립니다. 정중앙 40% 구간(y=192~448, 480×640 기준)에는 글자·상자·화살표가 없습니다.
+- **회전 경고 오버레이** (`drawTurnAlertOverlay`): 예전처럼 화면 15~85%를 반투명으로 덮고 정중앙에 92px 화살표를 그리던 것을 **상단 띠 안(상태줄 아래~30% 선)** 으로 옮겼습니다 — 왼쪽에 56px 회전 화살표, 오른쪽에 남은 거리·안내 문구. 운전 시야 정중앙을 가리지 않습니다.
+- 차선 박스(도보·대중교통)·미니 스트립/스플릿·코너·요약 레이아웃은 기존 동작을 유지합니다.
+
+### 검증
+- `:phone:testDebugUnitTest` **27개 통과**(실패 0) — 신규 `MapStyleSettingsCodecTest` **2개**(`route_hud` 설정 왕복, 기본값·구버전 메시지 `road`), 기존 `HomeWorkVoiceMatcherTest`(4)·`KoreaSpeedCameraDbTest`(6)·`MajorLandmarkRankerTest`(5)·`RecentSearchesManagerTest`(8)·`SpeedLimitRulesTest`(2).
+- `:glasses:testDebugUnitTest` **19개 통과**(실패 0) — 신규 `HudRenderPolicyTest` **7개**(순수 경로선 모드 플래그·타일 0장, 250m 자동 줌인·280m 히스테리시스·직진 복귀, 도보 18→19·최대 줌, 교차로 방향 분류, 정중앙 40% 비우기 배치), 기존 `OutlineFilterTest`(12).
+- `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL — aapt2 badging 폰·안경 모두 `versionCode='22' versionName='2.20'`.
+- dex 문자열 확인: 폰 `route_hud`·`mapStyle`, 안경 `HudRenderPolicy`·`AUTO_ZOOM`·`route_hud`·`mapStyle`; 폰 APK 리소스에 `지도 표시 방식`·`순수 경로선 HUD`·`도로 단선 지도` 문구 포함.
+- sha256 — phone `861da7ade40e5674b7a9307dfcb43f23e2d05e4b35a86396496677e5d91fdc2d`, glasses `593845c84c52961e24a6cb652ae4b224331c5b24fdf52c1df6faf980781d4e79`.
+- **실기기 확인 필요**: ① 폰 설정 `지도 표시 방식`을 `순수 경로선 HUD`로 바꿨을 때 안경에 타일 없이 경로선·화살표·주요 지점·상단 안내만 뜨는지 ② 교차로 250m 안에서 지도·경로선이 한 단계 확대되고 지나면 원래 줌으로 돌아오는지 ③ 정중앙 40% 구간에 안내 글자·회전 화살표가 없는지 ④ 상단 띠에서 안내 문구가 잘리지 않는지. 작업 환경에는 폰·안경 실기기가 없어 실제 화면 동작은 직접 확인하지 못했습니다.
