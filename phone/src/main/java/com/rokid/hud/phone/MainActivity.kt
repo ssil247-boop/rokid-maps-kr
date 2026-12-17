@@ -83,6 +83,28 @@ class MainActivity : AppCompatActivity() {
     /** v2.19: 최근 검색(최대 10개) 목록 버튼 */
     private lateinit var btnShowRecent: Button
 
+    // v2.22: 경유지(최대 3곳)·카메라 제보·주유소·허용속도·HUD 위치
+    private lateinit var routeWaypointText: TextView
+    private lateinit var waypointChipRow: LinearLayout
+    private lateinit var btnAddWaypoint: Button
+    private lateinit var btnReportCamera: Button
+    private lateinit var btnFuelNearby: Button
+    private lateinit var spinnerOverspeedTolerance: Spinner
+    private lateinit var seekHudOffset: SeekBar
+    private lateinit var hudOffsetText: TextView
+    private lateinit var spinnerFuelKind: Spinner
+    private lateinit var etOpinetKey: EditText
+    private lateinit var switchShowFuelPrices: Switch
+    private lateinit var btnSaveFuelSettings: Button
+    private lateinit var fuelStatusText: TextView
+    private lateinit var mobileCameraText: TextView
+    /** v2.22: 이번 목적지에 등록한 경유지(최대 3곳) — 목적지를 새로 고르면 비운다. */
+    private val selectedWaypoints = mutableListOf<SearchResult>()
+    /** v2.22: 다음에 검색 결과를 고를 때 목적지 대신 경유지로 추가하는 모드 */
+    private var addingWaypoint = false
+    /** v2.22: 안경이 보고한 배터리 잔량(%) */
+    private var glassesBatteryPct = -1
+
     /** v2.16: 검색창 아래 원터치 우리집·회사 카드 */
     private lateinit var cardHomeShortcut: LinearLayout
     private lateinit var homeShortcutTitle: TextView
@@ -742,8 +764,8 @@ class MainActivity : AppCompatActivity() {
         override fun onOverspeed(speedKmh: Int, limitKmh: Int) {
             runOnUiThread { onOverspeedWarning(speedKmh, limitKmh) }
         }
-        /** 전방 과속 단속 카메라 접근 — 카메라당 1회 TTS 안내. */
-        override fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int) {
+        /** 전방 과속 단속 카메라 접근 — 카메라당 1회 TTS 안내. v2.22: 이동식(제보) 카메라는 문구를 구분한다. */
+        override fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int, isMobile: Boolean) {
             runOnUiThread {
                 // v2.14: '경고음만' 설정이면 카메라 접근 TTS 안내 없이 서비스가 울리는 경고음만 남긴다.
                 val chimeOnly = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
@@ -751,12 +773,63 @@ class MainActivity : AppCompatActivity() {
                 if (!chimeOnly && getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) {
                     val rounded = ((distanceM + 25) / 50 * 50).coerceAtLeast(50)
                     val speech = buildString {
-                        append("전방 ${rounded}미터 과속 단속 카메라가 있습니다.")
+                        if (isMobile) append("전방 ${rounded}미터 이동식 단속 카메라 제보가 있습니다.")
+                        else append("전방 ${rounded}미터 과속 단속 카메라가 있습니다.")
                         if (limitKmh > 0) append(" 제한속도 ${limitKmh}킬로미터입니다.")
                     }
                     btAudioRouter.speakAlert(speech)
                 }
             }
+        }
+
+        /** v2.22: 어린이보호구역 진입 전 경고 — TTS 설정이 켜져 있을 때만 읽는다. */
+        override fun onSchoolZoneAlert(distanceM: Int, name: String, inZone: Boolean) {
+            runOnUiThread {
+                if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) return@runOnUiThread
+                val speech = if (inZone) "어린이보호구역입니다. 시속 30킬로미터 이하로 서행하세요."
+                else {
+                    val dist = if (distanceM >= 1000) "${distanceM / 1000}킬로미터" else "${(distanceM / 10) * 10}미터"
+                    "$dist 앞 어린이보호구역, 서행하세요."
+                }
+                btAudioRouter.speakAlert(speech)
+            }
+        }
+
+        /** v2.22: 2시간 연속 주행 휴식 알림 */
+        override fun onRestReminder(text: String) {
+            runOnUiThread {
+                statusText.text = text
+                Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
+                if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) btAudioRouter.speakAlert(text)
+            }
+        }
+
+        /** v2.22: 도착 전 주차장 안내 */
+        override fun onArrivalParking(text: String) {
+            runOnUiThread {
+                statusText.text = text
+                if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) btAudioRouter.speakAlert(text)
+            }
+        }
+
+        /** v2.22: 이동식 카메라 제보 결과 */
+        override fun onMobileCameraReported(text: String, ok: Boolean) {
+            runOnUiThread { Toast.makeText(this@MainActivity, text, Toast.LENGTH_SHORT).show() }
+        }
+
+        /** v2.22: 경유지 변경 — 폰 화면 경유지 칩을 다시 그린다. */
+        override fun onWaypointsChanged(count: Int, addedLabel: String) {
+            runOnUiThread {
+                renderWaypointChips()
+                if (addedLabel.isNotBlank()) {
+                    Toast.makeText(this@MainActivity, "경유지 추가: ${addedLabel.substringBefore(",")}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        /** v2.22: 안경 배터리 잔량 보고 */
+        override fun onGlassesBattery(batteryPct: Int) {
+            runOnUiThread { glassesBatteryPct = batteryPct; updateGlassesStatus() }
         }
     }
 
@@ -905,6 +978,167 @@ class MainActivity : AppCompatActivity() {
         btnClearCache = findViewById(R.id.btnClearCache)
         cacheSizeText = findViewById(R.id.cacheSizeText)
         setupCacheSpinner()
+
+        // v2.22: 경유지·카메라 제보·주유소·허용속도·HUD 위치
+        routeWaypointText = findViewById(R.id.routeWaypointText)
+        waypointChipRow = findViewById(R.id.waypointChipRow)
+        btnAddWaypoint = findViewById(R.id.btnAddWaypoint)
+        btnReportCamera = findViewById(R.id.btnReportCamera)
+        btnFuelNearby = findViewById(R.id.btnFuelNearby)
+        spinnerOverspeedTolerance = findViewById(R.id.spinnerOverspeedTolerance)
+        seekHudOffset = findViewById(R.id.seekHudOffset)
+        hudOffsetText = findViewById(R.id.hudOffsetText)
+        spinnerFuelKind = findViewById(R.id.spinnerFuelKind)
+        etOpinetKey = findViewById(R.id.etOpinetKey)
+        switchShowFuelPrices = findViewById(R.id.switchShowFuelPrices)
+        btnSaveFuelSettings = findViewById(R.id.btnSaveFuelSettings)
+        fuelStatusText = findViewById(R.id.fuelStatusText)
+        mobileCameraText = findViewById(R.id.mobileCameraText)
+        setupDrivingAssistUi()
+    }
+
+    /** v2.22: 과속 허용 속도·HUD 좌우 위치·주유소(유종·오피넷 키) 설정 UI */
+    private fun setupDrivingAssistUi() {
+        // 과속 경고 허용 속도: 제한속도 그대로(+0) / +10 / +15 / +20
+        val toleranceOptions = listOf(0, 10, 15, 20)
+        val toleranceLabels = toleranceOptions.map { if (it == 0) "제한속도 그대로 (+0 km/h)" else "제한속도 +$it km/h" }
+        spinnerOverspeedTolerance.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, toleranceLabels
+        )
+        val savedTolerance = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+            .getInt(HudStreamingService.PREF_OVERSPEED_TOLERANCE, 3)
+        val tolIndex = toleranceOptions.indexOf(savedTolerance).let { if (it < 0) toleranceOptions.indexOf(10) else it }
+        spinnerOverspeedTolerance.setSelection(tolIndex, false)
+        spinnerOverspeedTolerance.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val v = toleranceOptions.getOrElse(position) { 3 }
+                getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit()
+                    .putInt(HudStreamingService.PREF_OVERSPEED_TOLERANCE, v).apply()
+                sendCurrentSettings()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        // HUD 좌우 위치: SeekBar 0..240 (가운데 120 = 0px), 실제 -120..120px
+        val savedOffset = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+            .getInt(HudStreamingService.PREF_HUD_OFFSET_X, 0)
+        seekHudOffset.progress = (savedOffset + 120).coerceIn(0, 240)
+        updateHudOffsetLabel(savedOffset)
+        seekHudOffset.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val offset = progress - 120
+                updateHudOffsetLabel(offset)
+                if (!fromUser) return
+                getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit()
+                    .putInt(HudStreamingService.PREF_HUD_OFFSET_X, offset).apply()
+                sendCurrentSettings()
+            }
+            override fun onStartTrackingTouch(bar: SeekBar?) {}
+            override fun onStopTrackingTouch(bar: SeekBar?) {}
+        })
+
+        // 주유소: 유종 스피너 + 오피넷 키 + 지도 표시 스위치
+        val (fuelKind, opinetKey) = FuelStationClient.loadSettings(this)
+        val kinds = FuelKind.values().toList()
+        spinnerFuelKind.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, kinds.map { it.labelKo }
+        )
+        spinnerFuelKind.setSelection(kinds.indexOf(fuelKind).coerceAtLeast(0), false)
+        etOpinetKey.setText(opinetKey)
+        switchShowFuelPrices.isChecked = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+            .getBoolean(HudStreamingService.PREF_SHOW_FUEL_PRICES, true)
+        btnSaveFuelSettings.setOnClickListener {
+            val kind = kinds.getOrElse(spinnerFuelKind.selectedItemPosition) { FuelKind.GASOLINE }
+            FuelStationClient.saveSettings(this, kind, etOpinetKey.text.toString())
+            getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit()
+                .putBoolean(HudStreamingService.PREF_SHOW_FUEL_PRICES, switchShowFuelPrices.isChecked).apply()
+            hideKeyboard()
+            fuelStatusText.text = "저장됨 — ${kind.labelKo}" +
+                if (etOpinetKey.text.isBlank()) " · 오피넷 키 없음(가격 미표시)" else " · 오피넷 키 등록됨"
+            Toast.makeText(this, "주유소 설정을 저장했습니다", Toast.LENGTH_SHORT).show()
+            sendCurrentSettings()
+        }
+        switchShowFuelPrices.setOnCheckedChangeListener { _, checked ->
+            getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit()
+                .putBoolean(HudStreamingService.PREF_SHOW_FUEL_PRICES, checked).apply()
+        }
+
+        // 경유지 추가 버튼: 다음에 고르는 장소를 경유지로 넣는다.
+        btnAddWaypoint.setOnClickListener { toggleAddWaypointMode() }
+
+        // 이동식 카메라 제보
+        btnReportCamera.setOnClickListener {
+            val svc = service
+            if (svc == null) {
+                Toast.makeText(this, "먼저 스트리밍을 시작하세요", Toast.LENGTH_SHORT).show()
+            } else if (!svc.reportMobileCameraHere()) {
+                Toast.makeText(this, "현재 위치를 아직 받지 못했습니다", Toast.LENGTH_SHORT).show()
+            }
+            refreshMobileCameraText()
+        }
+
+        btnFuelNearby.setOnClickListener { showNearbyFuelDialog() }
+        refreshMobileCameraText()
+    }
+
+    private fun updateHudOffsetLabel(offset: Int) {
+        hudOffsetText.text = when {
+            offset == 0 -> "지금: 0 (가운데)"
+            offset < 0 -> "지금: ${offset}px (왼쪽)"
+            else -> "지금: +${offset}px (오른쪽)"
+        }
+    }
+
+    private fun refreshMobileCameraText() {
+        val n = service?.mobileCameraReportCount() ?: 0
+        mobileCameraText.text = if (n > 0) "이동식 카메라 제보 ${n}건 저장됨 (30일 뒤 자동 만료)"
+        else "이동식 카메라 제보 없음"
+    }
+
+    /** v2.22: 주변 주유소·충전소 최저가 목록을 다이얼로그로 보여 준다. */
+    private fun showNearbyFuelDialog() {
+        val svc = service
+        if (svc == null) {
+            Toast.makeText(this, "먼저 스트리밍을 시작하세요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val loc = svc.getLastLocation()
+        if (loc.first == 0.0 && loc.second == 0.0) {
+            Toast.makeText(this, "현재 위치를 아직 받지 못했습니다", Toast.LENGTH_SHORT).show()
+            return
+        }
+        fuelStatusText.text = "주변 주유소를 찾는 중..."
+        val (kind, opinetKey) = FuelStationClient.loadSettings(this)
+        val tmapKey = RouteApiSettings.load(this).tmapKey
+        Thread {
+            val result = try {
+                FuelStationClient.search(loc.first, loc.second, kind, opinetKey, tmapKey)
+            } catch (e: Exception) {
+                FuelSearchResult(emptyList(), kind, "오류", e.message ?: "조회 실패")
+            }
+            runOnUiThread {
+                fuelStatusText.text = "${result.source} · ${result.note}"
+                if (result.stations.isEmpty()) {
+                    Toast.makeText(this, result.note, Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                val items = result.stations.take(12).map { s ->
+                    val name = s.name.substringBefore(",").trim()
+                    val price = if (s.priceWon > 0) "${String.format("%,d", s.priceWon)}원" else "가격 정보 없음"
+                    val dist = if (s.distanceM > 0) " · ${s.distanceM}m" else ""
+                    "${s.kind.labelKo}  $name\n    $price$dist"
+                }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("주변 ${kind.labelKo} (${result.source})")
+                    .setItems(items) { _, which ->
+                        val s = result.stations.getOrNull(which) ?: return@setItems
+                        selectedDest = SearchResult(s.name, s.lat, s.lng)
+                        startNavigationTo(selectedDest!!)
+                    }
+                    .setNegativeButton("닫기", null)
+                    .show()
+            }
+        }.start()
     }
 
     private fun setupWifiManager() {
@@ -1253,8 +1487,10 @@ class MainActivity : AppCompatActivity() {
         val savedName = prefs.getString("glasses_name", null)
         // v2.17: 점·문구는 "지금 붙어 있는지"를 보여 준다. 스트리밍을 끊었으면 페어링 이름만 남기고 미연결로 표시한다.
         if (savedName != null) {
+            // v2.22: 안경이 배터리를 보고했으면 잔량을 함께 보여 준다.
+            val batt = if (glassesBatteryPct in 0..100) " · 배터리 ${glassesBatteryPct}%" else ""
             glassesStatusText.text =
-                if (streaming) "연결됨: $savedName" else "안경 미연결 (페어링: $savedName)"
+                if (streaming) "연결됨: $savedName$batt" else "안경 미연결 (페어링: $savedName)$batt"
             glassesStatusDot.setBackgroundResource(
                 if (streaming) R.drawable.bg_status_dot_connected else R.drawable.bg_status_dot_disconnected
             )
@@ -1647,6 +1883,10 @@ class MainActivity : AppCompatActivity() {
     /** 목적지를 카드에 넣고 현재 이동 수단(차량/도보/대중교통)으로 바로 경로를 계산해 안내한다. */
     private fun startNavigationTo(dest: SearchResult) {
         selectedDest = dest
+        // v2.22: 목적지를 새로 고르면 이전 경유지는 지운다.
+        selectedWaypoints.clear()
+        renderWaypointChips()
+        addingWaypoint = false
         showingSaved = false
         showingRecent = false
         refreshRecentButton()
@@ -1921,6 +2161,18 @@ class MainActivity : AppCompatActivity() {
                 return
             }
         }
+        // v2.22: 경유지 추가 모드 — 고른 결과를 목적지 대신 경유지로 쓴다.
+        if (addingWaypoint) {
+            val picked = when {
+                showingSaved -> savedPlacesList.getOrNull(position)?.let { SearchResult(it.name, it.lat, it.lng) }
+                showingRecent -> recentSearchesList.getOrNull(position)?.let { SearchResult(it.name, it.lat, it.lng) }
+                else -> searchResultsList.getOrNull(position)
+            }
+            if (picked != null) {
+                addWaypointFromResult(picked)
+                return
+            }
+        }
         // v2.19: 일반 검색 결과를 고른 경우만 최근 검색에 쌓는다(저장된 장소·최근 검색 재선택·우리집/회사 저장은 제외).
         val recordRecent = !showingSaved && !showingRecent
         if (showingSaved) {
@@ -2020,8 +2272,96 @@ class MainActivity : AppCompatActivity() {
             routeInfoText.text = "선택한 대중교통 경로로 안내를 시작합니다..."
             service!!.startNavigationWithRoute(dest.lat, dest.lng, travelMode, chosen.result)
         } else {
-            service!!.startNavigation(dest.lat, dest.lng, travelMode)
+            // v2.22: 경유지는 차량 경로에만 싣는다(대중교통·도보 경로는 경유지 미지원).
+            val via = if (travelMode == TravelMode.DRIVING) {
+                selectedWaypoints.map { Waypoint(it.lat, it.lng) }
+            } else emptyList()
+            service!!.startNavigation(dest.lat, dest.lng, travelMode, via)
         }
+    }
+
+    // ── v2.22: 경유지 UI ─────────────────────────────────────────────
+
+    /** `[+ 경유지 추가]` 모드 켜기/끄기 — 다음에 고르는 장소가 경유지가 된다. */
+    private fun toggleAddWaypointMode() {
+        if (selectedDest == null) {
+            Toast.makeText(this, "먼저 목적지를 골라 주세요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (selectedWaypoints.size >= NavigationManager.MaxWaypoints) {
+            Toast.makeText(this, "경유지는 최대 ${NavigationManager.MaxWaypoints}곳까지 추가할 수 있습니다", Toast.LENGTH_SHORT).show()
+            return
+        }
+        addingWaypoint = !addingWaypoint
+        updateAddWaypointButton()
+        if (addingWaypoint) {
+            setSearchStatus("경유지로 추가할 장소를 검색·선택하세요", false)
+            searchInput.requestFocus()
+        }
+    }
+
+    private fun updateAddWaypointButton() {
+        btnAddWaypoint.text = if (addingWaypoint) "경유지 고르는 중… (취소)" else "+ 경유지 추가 (최대 3곳)"
+    }
+
+    /** 경유지 칩 목록을 다시 그린다(이름 + 삭제). */
+    private fun renderWaypointChips() {
+        waypointChipRow.removeAllViews()
+        waypointChipRow.visibility = if (selectedWaypoints.isEmpty()) View.GONE else View.VISIBLE
+        routeWaypointText.visibility = if (selectedWaypoints.isEmpty()) View.GONE else View.VISIBLE
+        routeWaypointText.text = if (selectedWaypoints.isEmpty()) ""
+        else "경유지 ${selectedWaypoints.size}/${NavigationManager.MaxWaypoints}곳"
+        selectedWaypoints.forEachIndexed { index, wp ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, 6, 0, 6)
+            }
+            val label = TextView(this).apply {
+                text = "${index + 1}. ${wp.displayName.substringBefore(",").trim()}"
+                setTextColor(0xFFFFCC80.toInt())
+                textSize = 13f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val del = Button(this).apply {
+                text = "삭제"
+                textSize = 11f
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(20, 0, 20, 0)
+                setTextColor(0xFFFF8A80.toInt())
+                setBackgroundColor(0xFF2A2A2A.toInt())
+                setOnClickListener {
+                    selectedWaypoints.removeAt(index)
+                    renderWaypointChips()
+                    pushWaypointsToService()
+                }
+            }
+            row.addView(label)
+            row.addView(del)
+            waypointChipRow.addView(row)
+        }
+    }
+
+    /** 안내 중이면 바뀜 경유지로 경로를 다시 계산하게 한다. */
+    private fun pushWaypointsToService() {
+        val svc = service ?: return
+        svc.setWaypoints(selectedWaypoints.map { Waypoint(it.lat, it.lng) })
+    }
+
+    /** 경유지 추가를 적용한다(검색 결과 선택 시). */
+    private fun addWaypointFromResult(picked: SearchResult) {
+        if (selectedWaypoints.size >= NavigationManager.MaxWaypoints) {
+            Toast.makeText(this, "경유지는 최대 ${NavigationManager.MaxWaypoints}곳입니다", Toast.LENGTH_SHORT).show()
+            return
+        }
+        selectedWaypoints.add(picked)
+        addingWaypoint = false
+        updateAddWaypointButton()
+        renderWaypointChips()
+        searchResults.visibility = View.GONE
+        setSearchStatus("경유지 추가: ${picked.displayName.substringBefore(",")}", false)
+        pushWaypointsToService()
     }
 
     private fun showNavStatus() {
@@ -2474,7 +2814,9 @@ class MainActivity : AppCompatActivity() {
             travelMode = travelMode.key,
             overspeedAlert = hudPrefs.getBoolean(PREF_OVERSPEED_ALERT, true),
             overspeedChimeOnly = hudPrefs.getBoolean(PREF_OVERSPEED_CHIME_ONLY, true),
-            mapStyle = hudPrefs.getString(PREF_MAP_STYLE, "road") ?: "road"
+            mapStyle = hudPrefs.getString(PREF_MAP_STYLE, "road") ?: "road",
+            overspeedToleranceKmh = hudPrefs.getInt(HudStreamingService.PREF_OVERSPEED_TOLERANCE, 3),
+            hudOffsetX = hudPrefs.getInt(HudStreamingService.PREF_HUD_OFFSET_X, 0)
         )
     }
 

@@ -35,6 +35,12 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         private const val EXIT_ON_STOP_DELAY_MS = 400L
         private const val CLOSING_MESSAGE_DURATION_MS = 1800L
         private const val CLOSING_MESSAGE = "Balni 내비를 종료합니다"
+        /** v2.22: 이 잔량(%) 이하이면 배터리 부족 안내 */
+        private const val LOW_BATTERY_ALERT_PCT = 20
+        /** v2.22: 음성·터치 메뉴에서 폰으로 보내는 동작 이름 */
+        private const val ACTION_VOICE_CANCEL = "voice_cancel"
+        private const val ACTION_RESULT_NEXT = "result_next"
+        private const val ACTION_RESULT_PREV = "result_prev"
     }
 
     private lateinit var hudView: HudView
@@ -59,7 +65,47 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
             val pct = if (scale > 0) (level * 100) / scale else -1
             hudView.state = hudView.state.copy(batteryLevel = pct)
+            glassesBatteryPct = pct
+            // v2.22: 20% 이하면 한 번 알리고, 25% 이상으로 회복하면 다시 무장한다.
+            if (pct in 0..LOW_BATTERY_ALERT_PCT && !lowBatteryAlerted) {
+                lowBatteryAlerted = true
+                speakBatteryLow(pct)
+            } else if (pct > LOW_BATTERY_ALERT_PCT + 5) {
+                lowBatteryAlerted = false
+            }
         }
+    }
+
+    /** v2.22: 안경 배터리 잔량(%) — 폰에 주기적으로 보낸다. */
+    @Volatile private var glassesBatteryPct = -1
+    /** v2.22: 20% 이하 배터리 부족 음성을 이미 했는지 */
+    private var lowBatteryAlerted = false
+    private var lastBatterySentPct = -1
+    private var lastBatterySentMs = 0L
+
+    /** v2.22: 배터리 잔량을 폰에 알린다(변화가 크거나 60초가 지났을 때). */
+    private val batteryReportRunnable = object : Runnable {
+        override fun run() {
+            val pct = glassesBatteryPct
+            val now = System.currentTimeMillis()
+            if (pct in 0..100) {
+                val changed = kotlin.math.abs(pct - lastBatterySentPct) >= 5
+                if (changed || now - lastBatterySentMs >= 60_000L) {
+                    btClient.sendBatteryStatus(pct)
+                    lastBatterySentPct = pct
+                    lastBatterySentMs = now
+                }
+            }
+            mainHandler.postDelayed(this, 30_000L)
+        }
+    }
+
+    /** v2.22: 배터리 부족(20% 이하) 안내 — 안경 스피커로 한 번만. */
+    private fun speakBatteryLow(pct: Int) {
+        if (!ttsReady) return
+        try {
+            tts?.speak("안경 배터리가 $pct 프로입니다. 충전해 주세요.", TextToSpeech.QUEUE_FLUSH, null, "battery_low")
+        } catch (_: Exception) {}
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -76,6 +122,9 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         hudView.onDoubleTap = { shutdownApp() }
         hudView.onSingleTap = { handleSingleTap() }
         hudView.onLongPressAction = { handleLongPress() }
+        // v2.22: 터치패드 앞/뒤 스와이프 — 메뉴 항목 이동, 음성 검색 결과 넘기기
+        hudView.onSwipeLeft = { handleSwipe(next = true) }
+        hudView.onSwipeRight = { handleSwipe(next = false) }
 
         tts = TextToSpeech(this, this)
         wifiConnector = WifiConnector(applicationContext)
@@ -106,6 +155,13 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         batteryLevel = hudView.state.batteryLevel,
                         wifiConnected = hudView.state.wifiConnected
                     )
+                    // v2.22: 안내가 끝났거나 음성 대화가 시작되면 터치 메뉴를 닫는다.
+                    if (hudView.touchMenu.isOpen &&
+                        (!isNavigating(displayState) || voicePromptActive(displayState))
+                    ) {
+                        hudView.touchMenu.close()
+                        hudView.invalidate()
+                    }
                     tileManager.onTileRequestViaProxy = if (newState.btConnected) {
                         { z, x, y, id -> btClient.sendTileRequest(z, x, y, id) }
                     } else null
@@ -149,6 +205,7 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        mainHandler.postDelayed(batteryReportRunnable, 5_000L)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(doubleBackReceiver, IntentFilter(ROKID_DOUBLE_BACK_ACTION), Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -255,6 +312,19 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun handleSingleTap() {
         val s = hudView.state
+        // v2.22: 음성 인식 중에 안경을 다시 터치하면 **즉시 취소**한다.
+        if (s.voiceState == "listening") {
+            btClient.sendHudAction(ACTION_VOICE_CANCEL)
+            return
+        }
+        // v2.22: 터치 메뉴가 열려 있으면 지금 항목을 실행한다.
+        if (hudView.touchMenu.isOpen) {
+            val item = hudView.touchMenu.selected()
+            hudView.touchMenu.close()
+            hudView.invalidate()
+            if (item != null) btClient.sendHudAction(item.action)
+            return
+        }
         if (voicePromptActive(s)) {
             when (s.voiceState) {
                 "confirm" -> btClient.sendVoiceAction("cycle", s.voiceMode)
@@ -264,12 +334,39 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return
         }
         if (s.btConnected) {
-            // 연결돼 있으면 내비 중에도 한 번 탭 = 음성 명령.
-            // 경로 없음 → 목적지 말하기 / 내비 중 → "경로 취소", "재검색", 또는 새 목적지
+            // v2.22: 안내 중이면 한 번 터치 = 터치 메뉴(경로 취소·카메라 제보·음성 명령).
+            if (isNavigating(s)) {
+                hudView.touchMenu.open()
+                hudView.invalidate()
+                return
+            }
+            // 경로 없음 → 목적지 말하기
             btClient.sendVoiceStart()
             return
         }
         toggleLayout()
+    }
+
+    /** 안내 중인지 — 경로선이 있고 도착 안내가 아닐 때. */
+    private fun isNavigating(s: HudState): Boolean =
+        s.waypoints.isNotEmpty() && !s.instruction.contains("도착했습니다")
+
+    /**
+     * v2.22: 터치패드 앞/뒤 스와이프.
+     *  - 터치 메뉴가 열려 있으면 항목 이동,
+     *  - 음성 검색 확인 단계에서는 결과 후보를 넘긴다(최대 10곳).
+     */
+    private fun handleSwipe(next: Boolean) {
+        val s = hudView.state
+        if (hudView.touchMenu.isOpen) {
+            hudView.touchMenu.move(if (next) 1 else -1)
+            hudView.invalidate()
+            return
+        }
+        if (s.voiceState == "confirm") {
+            btClient.sendHudAction(if (next) ACTION_RESULT_NEXT else ACTION_RESULT_PREV)
+            return
+        }
     }
 
     private fun handleLongPress() {

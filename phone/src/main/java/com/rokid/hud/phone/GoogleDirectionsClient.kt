@@ -21,8 +21,10 @@ object GoogleDirectionsClient {
         toLat: Double,
         toLng: Double,
         mode: TravelMode,
-        apiKey: String
-    ): RouteResult = getRoutes(fromLat, fromLng, toLat, toLng, mode, apiKey, alternatives = false).first()
+        apiKey: String,
+        /** v2.22: 경유지(최대 3곳) — Google Directions `waypoints` 파라미터. */
+        via: List<Waypoint> = emptyList()
+    ): RouteResult = getRoutes(fromLat, fromLng, toLat, toLng, mode, apiKey, alternatives = false, via = via).first()
 
     /**
      * Google Directions 대중교통 다중 경로 — `alternatives=true` 로 요청해 응답 `routes[]` 의
@@ -44,7 +46,8 @@ object GoogleDirectionsClient {
         toLng: Double,
         mode: TravelMode,
         apiKey: String,
-        alternatives: Boolean
+        alternatives: Boolean,
+        via: List<Waypoint> = emptyList()
     ): List<RouteResult> {
         val key = apiKey.trim()
         if (key.isBlank()) {
@@ -61,6 +64,12 @@ object GoogleDirectionsClient {
             append("&mode=").append(modeParam)
             append("&language=ko")
             append("&alternatives=").append(if (alternatives) "true" else "false")
+            if (via.isNotEmpty()) {
+                append("&waypoints=")
+                append(via.take(3).joinToString("|") {
+                    String.format(java.util.Locale.US, "%.7f,%.7f", it.latitude, it.longitude)
+                })
+            }
             if (mode == TravelMode.TRANSIT) append("&departure_time=now")
             append("&key=").append(URLEncoder.encode(key, "UTF-8"))
         }

@@ -36,7 +36,9 @@ data class SpeedCamera(
     val sectionLenM: Int = 0,
     val directionCode: Int = 0,
     val protectedZone: Int = PROTECTED_NONE,
-    val roadNameHash: Int = 0
+    val roadNameHash: Int = 0,
+    /** v2.22: 내장 DB 가 아니라 사용자가 제보한 이동식 카메라인지(30일 로컬 저장) */
+    val isMobile: Boolean = false
 ) {
     /** 같은 카메라를 가리키는 키. 좌표 기준(약 1m 해상도). */
     val key: String get() = String.format(Locale.US, "%.5f,%.5f", lat, lng)

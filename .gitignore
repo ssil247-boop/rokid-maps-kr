@@ -26,3 +26,6 @@ captures/
 agent-transcripts/
 agent-tools/
 mcps/
+
+# 데이터 생성 도구의 내려받기 캐시 (원본은 공공데이터포털에서 다시 받을 수 있음)
+tools/.cache_*/

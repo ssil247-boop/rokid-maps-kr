@@ -20,7 +20,15 @@ data class StateMessage(
     /** 전방 카메라/도로의 제한속도(km/h) — 모르면 -1 */
     val cameraLimitKmh: Int = -1,
     /** v2.15: 구간단속 구간 안에 있을 때 종점까지 남은 거리(m) — 구간 밖이면 -1 */
-    val sectionRemainingM: Int = -1
+    val sectionRemainingM: Int = -1,
+    /** v2.22: 구간단속 구간 안에서 계산한 평균 속도(km/h) — 구간 밖이면 -1 */
+    val sectionAvgKmh: Float = -1f,
+    /** v2.22: 전방 어린이보호구역까지 남은 거리(m) — 300m 안에 없으면 -1 */
+    val schoolZoneDistM: Int = -1,
+    /** v2.22: 전방/현재 어린이보호구역 대상시설명 (예: "효제초등학교") */
+    val schoolZoneName: String = "",
+    /** v2.22: 지금 어린이보호구역 안인지 */
+    val inSchoolZone: Boolean = false
 )
 
 data class Waypoint(
@@ -95,7 +103,11 @@ data class SettingsMessage(
     /** v2.14: 과속 시 상세 TTS 없이 '띠링띠링' 경고음만 울릴지(폰 앱 설정) */
     val overspeedChimeOnly: Boolean = true,
     /** v2.20: 지도 표시 방식 — "road"(도로 단선 지도, 기본) | "route_hud"(순수 경로선 HUD: 타일 없이 경로선만) */
-    val mapStyle: String = "road"
+    val mapStyle: String = "road",
+    /** v2.22: 과속 경고 허용 속도(제한속도 +0/+10/+15/+20 km/h) — 과속 배지·경고음 판정에 함께 쓴다 */
+    val overspeedToleranceKmh: Int = 3,
+    /** v2.22: 안경 HUD 좌우 위치 조정(px, -120~120) — 운전자 눈 위치에 맞춤 */
+    val hudOffsetX: Int = 0
 )
 
 data class WifiCredsMessage(
@@ -204,3 +216,35 @@ data class GlassesVersionMessage(val versionCode: Int = 0, val versionName: Stri
 
 /** v2.21: 안경 → 폰 — APK 수신·검증 결과. ok=false 면 reason 에 이유가 들어 있다. */
 data class ApkResultMessage(val ok: Boolean, val message: String = "")
+
+/**
+ * v2.22: 안경 지도에 표시할 주변 주유소·충전소 한 곳.
+ * priceWon 이 0 이면 가격 없음(TMAP POI 로 찾은 LPG·전기차 충전소 등).
+ * kind 는 gasoline | diesel | lpg | ev.
+ */
+data class FuelStationItem(
+    val lat: Double,
+    val lng: Double,
+    val name: String,
+    val kind: String = "gasoline",
+    val priceWon: Int = 0,
+    val isCheapest: Boolean = false,
+    val distanceM: Int = 0
+)
+
+/** v2.22: 폰 → 안경 — 주변 주유소·충전소 목록(최저가 우선, 최대 6곳). */
+data class FuelPricesMessage(
+    val items: List<FuelStationItem>,
+    val fuelKind: String = "gasoline"
+)
+
+/**
+ * v2.22: 안경 → 폰 — 안경 터치 메뉴·결과 넘기기 동작.
+ * action: menu_open | menu_close | menu_move | cancel_route | camera_report | voice_command |
+ *         result_prev | result_next | result_pick | voice_cancel
+ * value: 메뉴에서 고른 항목 번호(0부터) 또는 결과 순번
+ */
+data class HudActionMessage(val action: String, val value: Int = 0)
+
+/** v2.22: 안경 → 폰 — 안경 배터리 잔량(%). 폰 화면에 안경 상태로 보여 준다. */
+data class GlassesStatusMessage(val batteryPct: Int = -1)

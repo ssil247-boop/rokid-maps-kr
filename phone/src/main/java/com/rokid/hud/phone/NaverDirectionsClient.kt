@@ -20,7 +20,9 @@ object NaverDirectionsClient {
         toLat: Double,
         toLng: Double,
         clientId: String,
-        clientSecret: String
+        clientSecret: String,
+        /** v2.22: 경유지(최대 5곳) — 네이버 길찾기 `waypoints` 파라미터(`경도,위도:경도,위도`). */
+        via: List<Waypoint> = emptyList()
     ): RouteResult {
         if (clientId.isBlank() || clientSecret.isBlank()) {
             throw RouteApiKeyRequiredException("네이버 지도 Client ID/Secret이 없습니다. '경로 API 설정'에서 입력해 주세요.")
@@ -28,6 +30,9 @@ object NaverDirectionsClient {
         val q = "/map-direction/v1/driving" +
             "?start=${fromLng},${fromLat}" +
             "&goal=${toLng},${toLat}" +
+            (if (via.isEmpty()) "" else "&waypoints=" + via.take(5).joinToString(":") {
+                String.format(java.util.Locale.US, "%.7f,%.7f", it.longitude, it.latitude)
+            }) +
             "&option=traoptimal&lang=ko"
         val body = NaverApi.getJson(q, clientId, clientSecret)
         return parse(body, TravelMode.DRIVING)

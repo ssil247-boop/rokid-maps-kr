@@ -49,6 +49,8 @@ class HudStreamingService : Service() {
     companion object {
         private const val TAG = "HudStreaming"
         private const val SERVICE_NAME = "RokidHudSPP"
+        /** v2.22: 어린이보호구역 안 제한속도(도로교통법 시행규칙 — 시속 30km 이하) */
+        private const val SCHOOL_ZONE_LIMIT_KMH = 30
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         private const val NOTIFICATION_ID = 1
         /** v2.17: 폰 앱 '연결 끊기' 명령 액션 */
@@ -60,6 +62,16 @@ class HudStreamingService : Service() {
         /** 과속 시 상세 음성 안내 없이 '띠링띠링' 경고음만 울리는 설정(v2.14). MainActivity 의 PREFS_HUD/PREF_OVERSPEED_CHIME_ONLY 와 같은 이름. */
         private const val PREFS_HUD = "rokid_hud_prefs"
         private const val PREF_OVERSPEED_CHIME_ONLY = "overspeed_chime_only"
+        /** v2.22: 과속 경고 허용 속도(제한속도 +N km/h) — 기본 3km/h(단속 여유) */
+        const val PREF_OVERSPEED_TOLERANCE = "overspeed_tolerance_kmh"
+        /** v2.22: 안경 HUD 좌우 오프셋(px) */
+        const val PREF_HUD_OFFSET_X = "hud_offset_x"
+        /** v2.22: 주유소 가격 라벨·최저가 주유소를 안경 지도에 표시할지 */
+        const val PREF_SHOW_FUEL_PRICES = "show_fuel_prices"
+        /** v2.22: 주변 주유소·충전소를 다시 조회하는 최소 간격 */
+        private const val FUEL_MIN_INTERVAL_MS = 90_000L
+        /** v2.22: 주유소 가격 조회·전송을 시작하는 이동 거리(m) */
+        private const val FUEL_MOVE_M = 500.0
         // ── v2.21: 업데이트·안경 자동 펌업 (MainActivity 와 같은 이름) ──
         const val PREF_AUTO_GLASSES_UPDATE = "glasses_auto_update"
         const val PREF_GLASSES_VERSION_CODE = "glasses_version_code"
@@ -97,8 +109,7 @@ class HudStreamingService : Service() {
         private const val ROAD_LIMIT_MOVE_M = 200.0
         private const val ROAD_LIMIT_MIN_INTERVAL_MS = 15_000L
 
-        // ── v2.16 주요 지점(관공서·역·주요 교차로·유명 지점) 안경 지도 라벨 ──
-        /** 틱 주기 — 30초마다 이동·캐시 상태를 보고 필요할 때만 조회한다. */
+        // ── v2.16 주요 지점(관공서·역·주요 교차로·유명 지점) 안경 지도 라벨 ──        /** 틱 주기 — 30초마다 이동·캐시 상태를 보고 필요할 때만 조회한다. */
         private const val LANDMARK_TICK_MS = 30_000L
         /** 위치가 그대로여도 이 간격(60초)마다 새로 조회한다. */
         private const val LANDMARK_RESCAN_INTERVAL_MS = 60_000L
@@ -194,12 +205,48 @@ class HudStreamingService : Service() {
     private val tmapSpeedExecutor = Executors.newSingleThreadExecutor()
 
     // ── 구간단속(경찰청 DB 단속구간위치구분·과속단속구간길이) 상태(v2.15) ──
+    /** v2.22: 구간단속 평균 속도·남은 거리 계산기(단위 테스트 대상) */
+    private val sectionTracker = SectionSpeedTracker()
+    /** 구간단속 구간 안 남은 거리(m) — 구간 밖이면 -1 (v2.15 프로토콜 유지) */
     @Volatile private var sectionRemainingM: Int = -1
+    /** 구간단속 구간의 제한속도(km/h) — 모르면 -1 */
     private var sectionLimitKmh: Int = -1
-    private var sectionLenM: Int = 0
-    private var sectionStartLat: Double = 0.0
-    private var sectionStartLng: Double = 0.0
-    private var sectionStartMs: Long = 0L
+    /** v2.22: 안경 HUD 에 실어 보내는 구간단속 평균 속도(km/h) — 구간 밖이면 -1 */
+    @Volatile private var sectionAvgKmh: Float = -1f
+
+    // ── v2.22: 어린이보호구역(공공데이터 표준데이터 내장 DB) ──
+    private val schoolZoneDb: KoreaSchoolZoneDb by lazy { KoreaSchoolZoneDb.getInstance(applicationContext) }
+    private val schoolZoneTracker = SchoolZoneTracker()
+    @Volatile private var schoolZoneDistM: Int = -1
+    @Volatile private var schoolZoneName: String = ""
+    @Volatile private var inSchoolZone: Boolean = false
+    @Volatile private var lastSchoolZoneAtMs: Long = 0L
+
+    // ── v2.22: 이동식 카메라 제보(30일 로컬 저장) ──
+    private val mobileCameraStore: MobileCameraStore by lazy {
+        MobileCameraStore(File(filesDir, MobileCameraStore.FILE_NAME))
+    }
+
+    // ── v2.22: 주변 주유소·충전소 가격(안경 지도 라벨) ──
+    private val fuelExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var cachedFuelPrices: FuelPricesMessage? = null
+    @Volatile private var fuelQuerying = false
+    @Volatile private var lastFuelQueryMs = 0L
+    @Volatile private var lastFuelLat = 0.0
+    @Volatile private var lastFuelLng = 0.0
+
+    // ── v2.22: 도착 전 주차장·2시간 휴식 ──
+    private val auxExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var parkingSearching = false
+    @Volatile private var parkingSearched = false
+    @Volatile private var parkingDestKey = ""
+    @Volatile private var restChecking = false
+    @Volatile private var driveStartMs = 0L
+    @Volatile private var lastRestReminderMs = 0L
+    @Volatile private var lastMovingAtMs = 0L
+    /** 안경이 알려 준 배터리 잔량(%) — 폰 화면 표시용 */
+    @Volatile var glassesBatteryPct: Int = -1
+        private set
 
     // ── 전방 과속 단속 카메라 ──
     @Volatile private var cameraDistM: Int = -1
@@ -328,6 +375,8 @@ class HudStreamingService : Service() {
         toneGenerator = null
         tmapSpeedExecutor.shutdownNow()
         cameraApiExecutor.shutdownNow()
+        fuelExecutor.shutdownNow()
+        auxExecutor.shutdownNow()
         landmarkExecutor.shutdownNow()
         locationCallback?.let { fusedLocationClient?.removeLocationUpdates(it) }
         systemLocationListener?.let { l ->
@@ -365,6 +414,10 @@ class HudStreamingService : Service() {
         mainHandler.removeCallbacksAndMessages(null)
         try { navigationManager?.stopNavigation() } catch (_: Exception) {}
         navigationManager = null
+        // v2.22: 다시 시작할 수 있으므로 주유소·휴식·주차장 조회 풀은 닫지 않는다(뜨는 중인 작업만 기다린다).
+        parkingSearching = false
+        restChecking = false
+        fuelQuerying = false
         try { voiceNavigator?.release() } catch (_: Exception) {}
         voiceNavigator = null
         try { toneGenerator?.release() } catch (_: Exception) {}
@@ -432,8 +485,24 @@ class HudStreamingService : Service() {
                 uiCallback?.onStepLandmark(step)
             }
             /** 전방 과속 단속 카메라 접근(TTS 1회) */
-            override fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int) {
-                uiCallback?.onSpeedCameraAlert(distanceM, limitKmh)
+            override fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int, isMobile: Boolean) {
+                uiCallback?.onSpeedCameraAlert(distanceM, limitKmh, isMobile)
+            }
+            /** v2.22: 어린이보호구역 진입 전/안내 경고 */
+            override fun onSchoolZoneAlert(distanceM: Int, name: String, inZone: Boolean) {
+                uiCallback?.onSchoolZoneAlert(distanceM, name, inZone)
+            }
+            override fun onRestReminder(text: String) {
+                uiCallback?.onRestReminder(text)
+            }
+            override fun onArrivalParking(text: String) {
+                uiCallback?.onArrivalParking(text)
+            }
+            override fun onMobileCameraReported(text: String, ok: Boolean) {
+                uiCallback?.onMobileCameraReported(text, ok)
+            }
+            override fun onWaypointsChanged(count: Int, addedLabel: String) {
+                uiCallback?.onWaypointsChanged(count, addedLabel)
             }
             override fun onRouteRefined(result: RouteResult) {
                 sendRoute(result.waypoints, result.totalDistance, result.totalDuration, result.mode)
@@ -472,6 +541,19 @@ class HudStreamingService : Service() {
             /** 내비 중 안경을 탭해 말한 "경로 취소". */
             override fun isNavigating(): Boolean = navigationManager?.isNavigating == true
             override fun onCancelNavigation() = stopNavigation()
+
+            /** v2.22: 음성 "경유지 ○○" — 안내 중 경유지를 추가한다(최대 3곳). */
+            override fun onAddWaypoint(destination: SearchResult): Boolean {
+                if (navigationManager?.isNavigating != true) return false
+                val ok = addWaypoint(destination.lat, destination.lng, destination.displayName)
+                if (ok) {
+                    val name = destination.displayName.substringBefore(",").trim()
+                    mainHandler.post { sendNotification("경유지 추가", "$name · 경로를 다시 계산했습니다", null) }
+                }
+                return ok
+            }
+
+            override fun waypointCount(): Int = navigationManager?.waypoints?.size ?: 0
         }, locationProvider = { getLastLocation() })
     }
 
@@ -494,11 +576,24 @@ class HudStreamingService : Service() {
         voiceNavigator?.cancelSilent()
     }
 
-    fun startNavigation(destLat: Double, destLng: Double, mode: TravelMode) {
+    fun startNavigation(
+        destLat: Double,
+        destLng: Double,
+        mode: TravelMode,
+        via: List<Waypoint> = emptyList()
+    ) {
         // 폰에서 내비를 시작하면 진행 중이던 음성 목적지 대화("목적지를 말씀하세요")를 조용히 정리하고
         // 안경에는 idle을 보내 음성 오버레이를 바로 지운다.
         voiceNavigator?.cancelSilent()
-        navigationManager?.startNavigation(destLat, destLng, lastLat, lastLng, mode)
+        // v2.22: 도착 전 주차장·휴식 알림 상태 초기화
+        parkingSearched = false
+        parkingDestKey = ""
+        driveStartMs = System.currentTimeMillis()
+        lastRestReminderMs = 0L
+        lastMovingAtMs = System.currentTimeMillis()
+        schoolZoneTracker.clear()
+        sectionTracker.clear()
+        navigationManager?.startNavigation(destLat, destLng, lastLat, lastLng, mode, via)
     }
 
     /** 폰의 "대중교통 경로 선택" 목록에서 사용자가 고른 경로로 바로 안내를 시작한다. */
@@ -514,6 +609,19 @@ class HudStreamingService : Service() {
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(emptyList(), 0)))
         cachedSummary = null
         broadcast(ProtocolCodec.encodeSummary(SummaryMessage(emptyList(), "driving", 0.0, 0.0)))
+        // v2.22: 어린이보호구역·구간단속·주행 세션 상태도 함께 지운다.
+        schoolZoneTracker.clear()
+        schoolZoneDistM = -1
+        schoolZoneName = ""
+        inSchoolZone = false
+        sectionTracker.clear()
+        sectionRemainingM = -1
+        sectionLimitKmh = -1
+        sectionAvgKmh = -1f
+        driveStartMs = 0L
+        lastRestReminderMs = 0L
+        parkingSearched = false
+        parkingDestKey = ""
         uiCallback?.onNavigationStopped()
     }
 
@@ -598,12 +706,14 @@ class HudStreamingService : Service() {
         showTurnAlert: Boolean = false, tileCacheSizeMb: Int = 100,
         showSpeed: Boolean = true, showSpeedLimit: Boolean = true,
         travelMode: String = "driving", overspeedAlert: Boolean = true,
-        overspeedChimeOnly: Boolean = true, mapStyle: String = "road"
+        overspeedChimeOnly: Boolean = true, mapStyle: String = "road",
+        overspeedToleranceKmh: Int = 3, hudOffsetX: Int = 0
     ) {
         val msg = SettingsMessage(
             ttsEnabled, useImperial, useMiniMap, miniMapStyle, streamNotifications,
             showUpcomingSteps, showTurnAlert, tileCacheSizeMb, showSpeed, showSpeedLimit,
-            travelMode, overspeedAlert, overspeedChimeOnly, mapStyle
+            travelMode, overspeedAlert, overspeedChimeOnly, mapStyle,
+            overspeedToleranceKmh, hudOffsetX
         )
         cachedSettings = msg
         // v2.21: 도보 음성 안내도 피트·마일 설정을 따른다.
@@ -966,6 +1076,11 @@ class HudStreamingService : Service() {
                 writer.write(ProtocolCodec.encodeLandmarks(it)); writer.newLine(); writer.flush()
                 Log.i(TAG, "Re-sent landmarks to new client")
             }
+            // v2.22: 주변 주유소 가격 라벨도 바로 보낸다.
+            cachedFuelPrices?.let {
+                writer.write(ProtocolCodec.encodeFuelPrices(it)); writer.newLine(); writer.flush()
+                Log.i(TAG, "Re-sent fuel prices to new client")
+            }
             // 새로 연결된 안경에 최신 위치 상태를 즉시 보내 `GPS 대기 중...`에서 바로 벗어나게 한다.
             currentStateMessage()?.let {
                 writer.write(ProtocolCodec.encodeState(it)); writer.newLine(); writer.flush()
@@ -1267,6 +1382,13 @@ class HudStreamingService : Service() {
                             )
                             is ParsedMessage.VoiceStart -> handleVoiceStart()
                             is ParsedMessage.VoiceAction -> handleVoiceAction(parsed.msg.action, parsed.msg.mode)
+                            // v2.22: 안경 터치 메뉴·제보·결과 넘기기 동작
+                            is ParsedMessage.HudAction -> handleHudAction(parsed.msg.action, parsed.msg.value)
+                            // v2.22: 안경 배터리 보고 — 폰 화면 표시용
+                            is ParsedMessage.GlassesStatus -> {
+                                glassesBatteryPct = parsed.msg.batteryPct
+                                uiCallback?.onGlassesBattery(parsed.msg.batteryPct)
+                            }
                             // v2.21: 안경 앱 버전 보고 → 자동 펌업 판단
                             is ParsedMessage.VersionInfo ->
                                 onGlassesVersionReported(parsed.msg.versionCode, parsed.msg.versionName)
@@ -1513,7 +1635,7 @@ class HudStreamingService : Service() {
         // 도로 제한속도를 모를 때는 전방 카메라 제한속도로 보완한다(모순 방지: 도로 값이 있으면 그대로).
         if (speedLimit <= 0 && driving && cameraLimitKmh > 0) speedLimit = cameraLimitKmh
         val speedKmh = lastSpeed.coerceAtLeast(0f) * 3.6f
-        val overSpeed = speedLimit > 0 && speedKmh > speedLimit + OVERSPEED_TOLERANCE_KMH
+        val overSpeed = speedLimit > 0 && speedKmh > speedLimit + overspeedToleranceKmh()
         val camDist = if (driving) cameraDistM else -1
         val camLimit = if (driving) cameraLimitKmh else -1
         return StateMessage(
@@ -1524,7 +1646,11 @@ class HudStreamingService : Service() {
             gpsQuality = gpsQualityKey(),
             cameraDistM = camDist,
             cameraLimitKmh = camLimit,
-            sectionRemainingM = if (driving) sectionRemainingM else -1
+            sectionRemainingM = if (driving) sectionRemainingM else -1,
+            sectionAvgKmh = if (driving) sectionAvgKmh else -1f,
+            schoolZoneDistM = if (driving) schoolZoneDistM else -1,
+            schoolZoneName = if (driving) schoolZoneName else "",
+            inSchoolZone = driving && inSchoolZone
         )
     }
 
@@ -1542,14 +1668,16 @@ class HudStreamingService : Service() {
             loc.latitude, loc.longitude, loc.accuracy, loc.speed,
             gpsGood = gpsQuality() == GpsQuality.GOOD
         )
-        // 전방 과속 단속 카메라·구간단속·과속 알림음은 상태 메시지보다 먼저 갱신한다.
+        // 전방 과속 단속 카메라·구간단속·어린이보호구역·과속 알림음은 상태 메시지보다 먼저 갱신한다.
         updateSpeedCameraState(loc)
+        updateSchoolZoneState(loc)
+        updateRestAndParking(loc)
         val driving = isDrivingGuidance()
         var speedLimit = effectiveSpeedLimitKmh(loc.latitude, loc.longitude)
         // 도로 제한속도를 모를 때(-1)는 전방 카메라 제한속도로 보완한다(v2.15).
         if (speedLimit <= 0 && driving && cameraLimitKmh > 0) speedLimit = cameraLimitKmh
         val speedKmh = loc.speed.coerceAtLeast(0f) * 3.6f
-        val overSpeed = speedLimit > 0 && speedKmh > speedLimit + OVERSPEED_TOLERANCE_KMH
+        val overSpeed = speedLimit > 0 && speedKmh > speedLimit + overspeedToleranceKmh()
         if (overSpeed) {
             val now = System.currentTimeMillis()
             if (now - lastOverspeedWarnTime >= OVERSPEED_COOLDOWN_MS) {
@@ -1561,6 +1689,8 @@ class HudStreamingService : Service() {
         }
         // 네비게이션 갱신 후의 최신 거리(시간 추정 포함)를 상태 메시지에 담는다.
         val distToNext = navigationManager?.getDisplayDistanceToNextStep(loc.latitude, loc.longitude) ?: -1.0
+        // v2.22: 주행 중이면 주변 주유소 가격을 가끔 다시 조회해 안경 지도에 보낸다.
+        refreshFuelPricesIfNeeded(loc.latitude, loc.longitude)
         broadcast(ProtocolCodec.encodeState(
             StateMessage(loc.latitude, loc.longitude, loc.bearing, loc.speed, loc.accuracy,
                 speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
@@ -1569,11 +1699,285 @@ class HudStreamingService : Service() {
                 gpsQuality = gpsQualityKey(),
                 cameraDistM = if (driving) cameraDistM else -1,
                 cameraLimitKmh = if (driving) cameraLimitKmh else -1,
-                sectionRemainingM = if (driving) sectionRemainingM else -1)
+                sectionRemainingM = if (driving) sectionRemainingM else -1,
+                sectionAvgKmh = if (driving) sectionAvgKmh else -1f,
+                schoolZoneDistM = if (driving) schoolZoneDistM else -1,
+                schoolZoneName = if (driving) schoolZoneName else "",
+                inSchoolZone = driving && inSchoolZone)
         )).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }
     }
+
+    /** v2.22: 과속 경고 허용 속도(제한속도 +0/+10/+15/+20) — 폰 설정값. */
+    fun overspeedToleranceKmh(): Int {
+        val v = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+            .getInt(PREF_OVERSPEED_TOLERANCE, OVERSPEED_TOLERANCE_KMH)
+        return v.coerceIn(0, 30)
+    }
+
+    /** v2.22: 안경 HUD 좌우 오프셋(px). */
+    fun hudOffsetX(): Int =
+        getSharedPreferences(PREFS_HUD, MODE_PRIVATE).getInt(PREF_HUD_OFFSET_X, 0).coerceIn(-120, 120)
+
+    /**
+     * v2.22: 어린이보호구역 진입 전 경고와 구역 안 상태를 갱신한다.
+     * 내장 공식 표준데이터만 쓰고(네트워크 없음), 구역마다 한 번만 음성으로 알린다.
+     */
+    private fun updateSchoolZoneState(loc: Location) {
+        if (!isDrivingGuidance()) {
+            schoolZoneDistM = -1
+            schoolZoneName = ""
+            inSchoolZone = false
+            schoolZoneTracker.clear()
+            return
+        }
+        val zones = try {
+            schoolZoneDb.getZonesNear(loc.latitude, loc.longitude, 320.0)
+        } catch (e: Exception) {
+            emptyList()
+        }
+        if (zones.isEmpty()) {
+            schoolZoneDistM = -1
+            schoolZoneName = ""
+            inSchoolZone = false
+            return
+        }
+        val heading = lastHeadingDeg
+        val st = schoolZoneTracker.update(loc.latitude, loc.longitude, heading, zones, System.currentTimeMillis())
+            ?: return
+        schoolZoneDistM = st.distanceM
+        schoolZoneName = st.zone.displayName
+        inSchoolZone = st.inZone
+        if (st.firstWarn || st.justEntered) {
+            val now = System.currentTimeMillis()
+            // 진입 전 경고와 구역 안 진입 안내가 겹치지 않게 15초 간격을 둔다.
+            if (now - lastSchoolZoneAtMs > 15_000L) {
+                lastSchoolZoneAtMs = now
+                uiCallback?.onSchoolZoneAlert(st.distanceM, st.zone.displayName, st.inZone)
+            }
+        }
+    }
+
+    // ── v2.22: 2시간 연속 주행 휴식 알림 + 도착 전 주차장 ─────────────────
+
+    /**
+     * 주행 세션을 유지·갱신하고, 필요하면 휴식 알림과 도착 전 주차장 안내를 낸다.
+     * - 15분 넘게 서 있으면 주행 세션을 끊는다(주차·정차).
+     * - 주행 2시간이 지나면 앞쪽(10~30km) 휴게소·졸음쉼터를 찾아 알리고, 이후 1시간마다 반복한다.
+     * - 목적지 500m 안으로 들어오면 목적지 주변 주차장을 한 번 찾아 알린다.
+     */
+    private fun updateRestAndParking(loc: Location) {
+        if (!isDrivingGuidance()) return
+        val now = System.currentTimeMillis()
+        val nav = navigationManager
+        val navigating = nav?.isNavigating == true
+        val speedKmh = loc.speed.coerceAtLeast(0f) * 3.6f
+
+        if (navigating && (speedKmh >= 5f || now - lastMovingAtMs < RestReminderPolicy.STATIONARY_RESET_MS)) {
+            if (speedKmh >= 5f) lastMovingAtMs = now
+            if (driveStartMs <= 0L) driveStartMs = now
+        } else if (driveStartMs > 0L && now - lastMovingAtMs > RestReminderPolicy.STATIONARY_RESET_MS) {
+            // 15분 넘게 멈춰 있었으면 주행 세션을 새로 시작한다(다시 출발할 때).
+            driveStartMs = 0L
+            lastRestReminderMs = 0L
+        }
+
+        if (driveStartMs > 0L && !restChecking &&
+            RestReminderPolicy.isDue(driveStartMs, lastRestReminderMs, now)
+        ) {
+            restChecking = true
+            val lat = loc.latitude
+            val lng = loc.longitude
+            // 경로선이 있으면 10~30km 앞 지점 주변에서 휴게소를 찾는다(없으면 현재 위치 주변).
+            val route = navigationManager?.routePoints ?: emptyList()
+            auxExecutor.execute {
+                try {
+                    val anchor = RestStopFinder.anchorAhead(route, lat, lng)
+                    val searchLat = anchor?.latitude ?: lat
+                    val searchLng = anchor?.longitude ?: lng
+                    val keys = RouteApiSettings.load(applicationContext)
+                    val found = if (keys.hasTmap) {
+                        try {
+                            TmapClient.searchPoi("휴게소", keys.tmapKey, searchLat, searchLng, count = 10)
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    } else emptyList()
+                    val best = RestStopFinder.nearest(found, searchLat, searchLng) { it.lat to it.lng }
+                    val elapsed = now - driveStartMs
+                    val text = if (best != null) {
+                        val name = best.displayName.substringBefore(",").trim()
+                        val d = AheadGeometry.haversineM(lat, lng, best.lat, best.lng).toInt()
+                        val distText = if (d >= 1000) "${d / 1000}km 앞" else "${(d / 100) * 100}m 앞"
+                        "${RestReminderPolicy.message(elapsed)} $distText $name"
+                    } else {
+                        RestReminderPolicy.message(elapsed)
+                    }
+                    lastRestReminderMs = System.currentTimeMillis()
+                    mainHandler.post {
+                        uiCallback?.onRestReminder(text)
+                        sendNotification("휴식 알림", text, null)
+                    }
+                } finally {
+                    restChecking = false
+                }
+            }
+        }
+
+        val destLat = nav?.destinationLatitude ?: 0.0
+        val destLng = nav?.destinationLongitude ?: 0.0
+        if (navigating && destLat != 0.0 && destLng != 0.0) {
+            val distToDest = AheadGeometry.haversineM(loc.latitude, loc.longitude, destLat, destLng)
+            val destKey = String.format(java.util.Locale.US, "%.5f,%.5f", destLat, destLng)
+            if (destKey != parkingDestKey) {
+                parkingDestKey = destKey
+                parkingSearched = false
+            }
+            if (!parkingSearching && ArrivalParkingPlanner.shouldSearch(distToDest, true, parkingSearched)) {
+                parkingSearching = true
+                auxExecutor.execute {
+                    try {
+                        val keys = RouteApiSettings.load(applicationContext)
+                        val found = if (keys.hasTmap) {
+                            try {
+                                TmapClient.searchPoi("주차장", keys.tmapKey, destLat, destLng, count = 10)
+                            } catch (_: Exception) {
+                                emptyList()
+                            }
+                        } else emptyList()
+                        val parking = ArrivalParkingPlanner.pickNearest(found, destLat, destLng)
+                        if (parking != null) {
+                            parkingSearched = true
+                            val text = ArrivalParkingPlanner.notifyText(parking, destLat, destLng)
+                            mainHandler.post {
+                                uiCallback?.onArrivalParking(ArrivalParkingPlanner.speechText(parking, destLat, destLng))
+                                sendNotification("도착 전 주차장", text, null)
+                            }
+                        }
+                    } finally {
+                        parkingSearching = false
+                    }
+                }
+            }
+        }
+    }
+
+    // ── v2.22: 주변 주유소·충전소 가격을 안경 지도에 전송 ─────────────────
+
+    /**
+     * 주행 중 주변 주유소 가격을 90초/500m 간격으로 다시 조회해 안경에 보낸다.
+     * 설정에서 "지도에 주유소 가격"을 끄면 아무것도 보내지 않는다.
+     */
+    private fun refreshFuelPricesIfNeeded(lat: Double, lng: Double) {
+        if (!isDrivingGuidance()) return
+        val prefs = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+        if (!prefs.getBoolean(PREF_SHOW_FUEL_PRICES, true)) return
+        if (fuelQuerying) return
+        val now = System.currentTimeMillis()
+        val moved = AheadGeometry.haversineM(lat, lng, lastFuelLat, lastFuelLng) > FUEL_MOVE_M
+        if (now - lastFuelQueryMs < FUEL_MIN_INTERVAL_MS && !moved) return
+        val keys = try { RouteApiSettings.load(applicationContext) } catch (_: Exception) { null } ?: return
+        if (keys.tmapKey.isBlank()) return
+        val (fuelKind, opinetKey) = FuelStationClient.loadSettings(applicationContext)
+        fuelQuerying = true
+        lastFuelQueryMs = now
+        lastFuelLat = lat
+        lastFuelLng = lng
+        fuelExecutor.execute {
+            try {
+                val result = FuelStationClient.search(lat, lng, fuelKind, opinetKey, keys.tmapKey)
+                val hud = FuelStationClient.topForHud(result.stations, 6).map { s ->
+                    com.rokid.hud.shared.protocol.FuelStationItem(
+                        lat = s.lat, lng = s.lng, name = s.name.substringBefore(",").trim(),
+                        kind = fuelKind.key, priceWon = s.priceWon,
+                        isCheapest = false, distanceM = s.distanceM
+                    )
+                }
+                // 가격이 있는 것 중 가장 싼 곳 하나를 강조한다.
+                val cheapest = hud.filter { it.priceWon > 0 }.minByOrNull { it.priceWon }
+                val items = hud.map { if (cheapest != null && it.name == cheapest.name && it.priceWon == cheapest.priceWon) it.copy(isCheapest = true) else it }
+                if (items.isNotEmpty()) {
+                    cachedFuelPrices = FuelPricesMessage(items, fuelKind.key)
+                    mainHandler.post {
+                        cachedFuelPrices?.let { broadcast(ProtocolCodec.encodeFuelPrices(it)) }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.d(TAG, "주유소 가격 갱신 실패: ${e.message}")
+            } finally {
+                fuelQuerying = false
+            }
+        }
+    }
+
+    // ── v2.22: 안경 터치 메뉴·제보 동작 ─────────────────────────────────────
+
+    /** 안경 터치 메뉴·결과 넘기기 동작을 처리한다. */
+    private fun handleHudAction(action: String, value: Int) {
+        Log.i(TAG, "안경 동작: $action ($value)")
+        when (action) {
+            "cancel_route" -> {
+                stopNavigation()
+            }
+            "camera_report" -> reportMobileCameraAtCurrent()
+            "voice_command" -> handleVoiceStart()
+            "voice_cancel" -> voiceNavigator?.cancel()
+            "result_next", "result_prev" -> voiceNavigator?.onGlassesAction(action, "")
+            "result_pick" -> voiceNavigator?.onGlassesAction("start", "")
+            "menu_open", "menu_close" -> { /* 메뉴는 안경이 직접 그린다 */ }
+            else -> Log.d(TAG, "알 수 없는 안경 동작: $action")
+        }
+    }
+
+    /** 지금 위치를 이동식 단속 카메라로 제보한다(30일 로컬 저장, 개인정보 없음). */
+    fun reportMobileCameraHere(): Boolean = reportMobileCameraAtCurrent()
+
+    private fun reportMobileCameraAtCurrent(): Boolean {
+        if (lastLat == 0.0 && lastLng == 0.0) {
+            uiCallback?.onMobileCameraReported("아직 위치를 잡지 못해 제보하지 못했습니다", false)
+            return false
+        }
+        return try {
+            mobileCameraStore.add(lastLat, lastLng)
+            val text = "현재 위치를 이동식 카메라로 제보했습니다 · 30일간 이 기기에서 경고합니다"
+            uiCallback?.onMobileCameraReported(text, true)
+            sendNotification("이동식 카메라 제보", "현재 위치를 이동식 카메라로 저장했습니다 (30일)", null)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "이동식 카메라 제보 실패: ${e.message}")
+            uiCallback?.onMobileCameraReported("제보를 저장하지 못했습니다", false)
+            false
+        }
+    }
+
+    /** 저장된 이동식 카메라 제보 수(폰 화면 안내용). */
+    fun mobileCameraReportCount(): Int = try { mobileCameraStore.active().size } catch (_: Exception) { 0 }
+
+    // ── v2.22: 경유지 ────────────────────────────────────────────────────
+
+    /** 안내 중 경유지를 추가한다(최대 3곳). 경유지가 바뀌면 현재 위치에서 다시 계산한다. */
+    fun addWaypoint(lat: Double, lng: Double, label: String = ""): Boolean {
+        val nav = navigationManager ?: return false
+        val current = nav.waypoints.toMutableList()
+        if (current.size >= NavigationManager.MaxWaypoints) return false
+        current.add(Waypoint(lat, lng))
+        val ok = nav.setWaypoints(current)
+        if (ok) {
+            uiCallback?.onWaypointsChanged(nav.waypoints.size, label)
+        }
+        return ok
+    }
+
+    /** 경유지 전체를 새로 지정한다(폰 UI 목록 편집). */
+    fun setWaypoints(points: List<Waypoint>) {
+        val nav = navigationManager ?: return
+        nav.setWaypoints(points.take(NavigationManager.MaxWaypoints))
+        uiCallback?.onWaypointsChanged(nav.waypoints.size, "")
+    }
+
+    fun remainingWaypointSlots(): Int =
+        NavigationManager.MaxWaypoints - (navigationManager?.waypoints?.size ?: 0)
 
     // ── 제한속도: TMAP Road API 우선, 없으면 OSM Overpass ────────────────────
 
@@ -1584,6 +1988,8 @@ class HudStreamingService : Service() {
      * (TMAP 경로안내 응답 자체에는 제한속도가 없고, TMAP Open API에는 단속카메라 조회 API가 없어 카메라는 OSM을 쓴다)
      */
     private fun effectiveSpeedLimitKmh(lat: Double, lng: Double): Int {
+        // v2.22: 어린이보호구역 안에서는 도로교통법상 30km/h 이하 — 가장 엄한 값이므로 우선한다.
+        if (inSchoolZone) return SCHOOL_ZONE_LIMIT_KMH
         // 구간단속 구간 안에서는 그 구간의 제한속도를 우선한다(v2.15).
         if (sectionRemainingM >= 0 && sectionLimitKmh > 0) return sectionLimitKmh
         val tmap = cachedTmapSpeedLimit(lat, lng)
@@ -1638,15 +2044,13 @@ class HudStreamingService : Service() {
     }
 
     private fun clearActiveSection() {
+        sectionTracker.clear()
         sectionRemainingM = -1
         sectionLimitKmh = -1
-        sectionLenM = 0
-        sectionStartLat = 0.0
-        sectionStartLng = 0.0
-        sectionStartMs = 0L
+        sectionAvgKmh = -1f
     }
 
-    /** 구간단속 시점을 통과했을 때 구간 추적을 시작한다(종점까지 제한속도·남은 거리 유지). */
+    /** 구간단속 시점을 통과했을 때 구간 추적을 시작한다(종점까지 제한속도·남은 거리·평균 속도). */
     private fun startActiveSection(cam: SpeedCamera, lat: Double, lng: Double, now: Long) {
         if (cam.sectionLenM <= 0) return
         val limit = if (cam.maxspeedKmh > 0) cam.maxspeedKmh else {
@@ -1654,25 +2058,22 @@ class HudStreamingService : Service() {
             if (t > 0) t else speedLimitClient.getCachedSpeedLimit(lat, lng)
         }
         sectionLimitKmh = limit
-        sectionLenM = cam.sectionLenM
-        sectionStartLat = cam.lat
-        sectionStartLng = cam.lng
-        sectionStartMs = now
+        sectionTracker.start(lat, lng, cam.sectionLenM, limit, now)
         sectionRemainingM = cam.sectionLenM
+        sectionAvgKmh = -1f
     }
 
-    /** 구간단속 구간 안이면 시점에서 이동한 직선거리로 종점까지 남은 거리를 갱신한다. */
+    /** 구간단속 구간 안이면 시점에서 이동한 거리로 종점까지 남은 거리·평균 속도를 갱신한다. */
     private fun updateActiveSection(lat: Double, lng: Double, now: Long) {
         if (sectionRemainingM < 0) return
-        val travelled = haversineM(sectionStartLat, sectionStartLng, lat, lng)
-        val rem = sectionLenM - travelled
-        // 18km/h 기준의 3배 시간 안에 끝나지 않거나 구간을 한참 벗어나면 해제한다.
-        val timeLimitMs = maxOf(120_000L, ((sectionLenM / 5.0) * 3000.0).toLong())
-        if (sectionLenM <= 0 || rem < -250.0 || now - sectionStartMs > timeLimitMs) {
+        val progress = sectionTracker.update(lat, lng, now)
+        if (progress == null) {
             clearActiveSection()
-        } else {
-            sectionRemainingM = rem.roundToInt().coerceAtLeast(0)
+            return
         }
+        sectionRemainingM = progress.remainingM
+        sectionAvgKmh = progress.avgKmh
+        if (sectionTracker.sectionLimitKmh > 0) sectionLimitKmh = sectionTracker.sectionLimitKmh
     }
 
     /**
@@ -1708,21 +2109,30 @@ class HudStreamingService : Service() {
             // 내장 DB 가 비어 있을 때만 OSM 비상 조회를 쓴다.
             speedLimitClient.getNearbySpeedCameras(lat, lng)
         }
+        // v2.22: 사용자가 제보한 이동식 카메라(30일 로컬)를 같은 목록에 합쳐 경고한다.
+        val reportedCameras = try {
+            mobileCameraStore.nearby(lat, lng, CAMERA_ALERT_RANGE_M + 100.0).map {
+                SpeedCamera(lat = it.lat, lng = it.lng, maxspeedKmh = 0, isMobile = true)
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val allCameras = if (reportedCameras.isEmpty()) cameras else cameras + reportedCameras
         updateActiveSection(lat, lng, now)
-        if (cameras.isNotEmpty()) {
-            val keys = cameras.map { it.key }.toHashSet()
+        if (allCameras.isNotEmpty()) {
+            val keys = allCameras.map { it.key }.toHashSet()
             // 2km 밖으로 멀어진 카메라의 1회 안내 기록은 지워 재접근 시 다시 안내한다.
             cameraSpoken.removeAll { it !in keys }
         }
         cameraPassedAt.entries.removeIf { now - it.value > 5 * 60 * 1000L }
         // 목록이 바뀌면(오래된 카메라 셀 만료 등) 지나간 표시·직전 거리도 정리
-        val validKeys = cameras.map { it.key }.toHashSet()
+        val validKeys = allCameras.map { it.key }.toHashSet()
         cameraLastDist.keys.removeAll { it !in validKeys }
         if (validKeys.isNotEmpty()) cameraPassedAt.keys.removeAll { it !in validKeys }
 
         var best: SpeedCamera? = null
         var bestDist = Double.MAX_VALUE
-        for (cam in cameras) {
+        for (cam in allCameras) {
             val key = cam.key
             val d = haversineM(lat, lng, cam.lat, cam.lng)
             if (d > CAMERA_ALERT_RANGE_M) {
@@ -1780,7 +2190,7 @@ class HudStreamingService : Service() {
 
         // TTS 1회: 카메라가 처음 500m 안으로 들어왔을 때
         if (cameraSpoken.add(best.key)) {
-            uiCallback?.onSpeedCameraAlert(bestDist.roundToInt(), limit)
+            uiCallback?.onSpeedCameraAlert(bestDist.roundToInt(), limit, best.isMobile)
         }
 
         // 과속 중이면 지나갈 때까지(또는 속도를 줄일 때까지) 2초 간격 띠링띠링

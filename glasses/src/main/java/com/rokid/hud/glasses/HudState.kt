@@ -1,6 +1,7 @@
 package com.rokid.hud.glasses
 
 import com.rokid.hud.shared.protocol.LandmarkItem
+import com.rokid.hud.shared.protocol.FuelStationItem
 import com.rokid.hud.shared.protocol.LaneInfo
 import com.rokid.hud.shared.protocol.StepInfo
 import com.rokid.hud.shared.protocol.SummaryPoint
@@ -100,6 +101,22 @@ data class HudState(
     val cameraLimitKmh: Int = -1,
     /** v2.15: 구간단속 구간 안에 있을 때 종점까지 남은 거리(m) — 구간 밖이면 -1 */
     val sectionRemainingM: Int = -1,
+    /** v2.22: 구간단속 구간 안 평균 속도(km/h) — 구간 밖이면 -1 */
+    val sectionAvgKmh: Float = -1f,
+    /** v2.22: 전방 어린이보호구역까지 거리(m) — 없으면 -1 */
+    val schoolZoneDistM: Int = -1,
+    /** v2.22: 전방/현재 어린이보호구역 이름 (예: "효제초등학교 어린이보호구역") */
+    val schoolZoneName: String = "",
+    /** v2.22: 지금 어린이보호구역 안인지 */
+    val inSchoolZone: Boolean = false,
+    /** v2.22: 주변 주유소·충전소(가격 포함) — 지도에 가격 라벨로 그린다 */
+    val fuelStations: List<FuelStationItem> = emptyList(),
+    /** v2.22: 주유소 유종 키(gasoline|diesel|lpg|ev) */
+    val fuelKind: String = "",
+    /** v2.22: HUD 좌우 위치 조정(px) */
+    val hudOffsetX: Int = 0,
+    /** v2.22: 과속 판정 허용 속도(제한속도 +N km/h) */
+    val overspeedToleranceKmh: Int = 3,
     /**
      * v2.16: 지도에 점 + 짧은 이름으로 표시할 주요 지점(관공서·역·주요 교차로·유명 지점).
      * 폰이 현재 위치 주변에서 골라 보낸 최대 5곳이 중요도 순으로 들어온다.

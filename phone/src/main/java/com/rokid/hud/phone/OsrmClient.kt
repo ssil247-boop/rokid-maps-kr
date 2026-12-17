@@ -83,7 +83,9 @@ object OsrmClient {
         fromLng: Double,
         toLat: Double,
         toLng: Double,
-        mode: TravelMode = TravelMode.DRIVING
+        mode: TravelMode = TravelMode.DRIVING,
+        /** v2.22: 경유지(최대 3곳) — OSRM 은 좌표 사이를 `;` 로 이어 붙인다. */
+        via: List<Waypoint> = emptyList()
     ): RouteResult {
         if (mode == TravelMode.TRANSIT) {
             throw RouteApiKeyRequiredException(
@@ -93,7 +95,7 @@ object OsrmClient {
         var lastError: Exception? = null
         for (base in baseUrls(mode)) {
             try {
-                return requestRoute(base, fromLat, fromLng, toLat, toLng, mode)
+                return requestRoute(base, fromLat, fromLng, toLat, toLng, mode, via)
             } catch (e: Exception) {
                 lastError = e
             }
@@ -107,9 +109,17 @@ object OsrmClient {
         fromLng: Double,
         toLat: Double,
         toLng: Double,
-        mode: TravelMode
+        mode: TravelMode,
+        via: List<Waypoint> = emptyList()
     ): RouteResult {
-        val url = URL("$baseUrl/$fromLng,$fromLat;$toLng,$toLat?overview=full&geometries=geojson&steps=true")
+        val coords = buildString {
+            append(String.format(java.util.Locale.US, "%.7f,%.7f", fromLng, fromLat))
+            for (v in via.take(3)) {
+                append(";").append(String.format(java.util.Locale.US, "%.7f,%.7f", v.longitude, v.latitude))
+            }
+            append(";").append(String.format(java.util.Locale.US, "%.7f,%.7f", toLng, toLat))
+        }
+        val url = URL("$baseUrl/$coords?overview=full&geometries=geojson&steps=true")
         val conn = url.openConnection() as HttpURLConnection
         conn.setRequestProperty("User-Agent", USER_AGENT)
         conn.connectTimeout = 10000

@@ -42,7 +42,30 @@ interface NavigationCallback {
     fun onNavigationStopped() {}
 
     /** 전방 500m 안 과속 단속 카메라에 처음 접근할 때 1회 — TTS 안내용 */
-    fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int) {}
+    fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int, isMobile: Boolean = false) {}
+
+    /**
+     * v2.22: 어린이보호구역 경고 — 구역에 처음 들어오기 전 1회, 또는 구역 안으로 들어설 때.
+     * @param inZone 지금 구역 안인지
+     */
+    fun onSchoolZoneAlert(distanceM: Int, name: String, inZone: Boolean) {}
+
+    /**
+     * v2.22: 2시간 연속 주행 휴식 알림 — 앞쪽(10~30km) 휴게소·졸음쉼터 안내 문구
+     */
+    fun onRestReminder(text: String) {}
+
+    /** v2.22: 경유지 목록이 바뀌었을 때(폰 UI·안경 음성 공통) */
+    fun onWaypointsChanged(count: Int, addedLabel: String) {}
+
+    /** v2.22: 도착 전 주차장 안내 — 알림·음성용 문구 */
+    fun onArrivalParking(text: String) {}
+
+    /** v2.22: 이동식 카메라 제보 결과 — 사용자에게 한 줄 알려 준다. */
+    fun onMobileCameraReported(text: String, ok: Boolean) {}
+
+    /** v2.22: 안경 배터리 잔량(%) 보고 — 폰 화면 안경 상태 표시 */
+    fun onGlassesBattery(batteryPct: Int) {}
 
     /**
      * v2.21: 도보 안내 음성 문장 — "직진 80미터 후 우회전입니다" 처럼 **이미 다듬어진 문장**을 넘긴다.
@@ -68,6 +91,8 @@ class NavigationManager(
         private const val ARRIVAL_RADIUS_M = 30.0
         /** 정류장/역 "도착"으로 볼 반경 */
         private const val TRANSIT_STOP_RADIUS_M = 150.0
+        /** v2.22: 경유지 최대 개수 — 폰 `[+ 경유지 추가]` 와 안경 음성 "경유지 ○○" 공통. */
+        const val MaxWaypoints = 3
         /** 이 거리 안에 있을 때만 지나온 정류장 건너뛰기를 허용한다. */
         private const val TRANSIT_SKIP_MAX_DISTANCE_M = 500.0
 
@@ -101,6 +126,17 @@ class NavigationManager(
 
     private var destLat = 0.0
     private var destLng = 0.0
+    /** v2.22: 목적지 좌표(도착 전 주차장 안내 등에 쓴다) */
+    val destinationLatitude: Double get() = destLat
+    val destinationLongitude: Double get() = destLng
+    /** v2.22: 현재 경로선 — 휴게소를 찾을 "앞쪽 지점"을 고를 때 쓴다. */
+    val routePoints: List<Waypoint> get() = routeWaypoints
+    /**
+     * v2.22: 경유지(최대 3곳) — 차량 경로를 계산할 때 라우팅 엔진에 그대로 넘긴다.
+     * 경유지를 더하거나 빼면 현재 위치에서 다시 계산해 안내를 이어 간다.
+     */
+    private var viaWaypoints: List<Waypoint> = emptyList()
+    val waypoints: List<Waypoint> get() = viaWaypoints
     var travelMode: TravelMode = TravelMode.DRIVING
         private set
     var steps: List<NavigationStep> = emptyList()
@@ -190,11 +226,13 @@ class NavigationManager(
         destLng: Double,
         currentLat: Double,
         currentLng: Double,
-        mode: TravelMode = TravelMode.DRIVING
+        mode: TravelMode = TravelMode.DRIVING,
+        via: List<Waypoint> = emptyList()
     ) {
         this.destLat = destLat
         this.destLng = destLng
         this.travelMode = mode
+        this.viaWaypoints = if (mode == TravelMode.DRIVING) via.take(MaxWaypoints) else emptyList()
         isNavigating = true
         walkingSubNav = false
         walkFetchInFlight = false
@@ -253,6 +291,7 @@ class NavigationManager(
         routeGen++
         steps = emptyList()
         routeWaypoints = emptyList()
+        viaWaypoints = emptyList()
         lastRouteResult = null
         currentStepIndex = 0
         resetTransitTracking()
@@ -400,9 +439,10 @@ class NavigationManager(
     private fun calculateRoute(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double) {
         routeGen++
         val gen = routeGen
+        val via = viaWaypoints
         Thread {
             try {
-                val result = RoutingEngine.getRoute(context, fromLat, fromLng, toLat, toLng, travelMode)
+                val result = RoutingEngine.getRoute(context, fromLat, fromLng, toLat, toLng, travelMode, via)
                 if (gen != routeGen) return@Thread
                 applyRouteCalculationResult(result, gen, fromLat, fromLng)
             } catch (e: Exception) {
@@ -410,6 +450,23 @@ class NavigationManager(
                 mainHandler.post { callback.onNavigationError(e.message ?: "경로를 계산하지 못했습니다.") }
             }
         }.start()
+    }
+
+    /**
+     * v2.22: 경유지 목록을 바꾸고, 안내 중이면 현재 위치에서 경로를 다시 계산한다.
+     * @return 적용했으면 true(최대 [MaxWaypoints]곳을 넘으면 false)
+     */
+    fun setWaypoints(via: List<Waypoint>): Boolean {
+        if (via.size > MaxWaypoints) return false
+        viaWaypoints = via
+        if (!isNavigating) return true
+        if (travelMode != TravelMode.DRIVING) return false
+        val fromLat = if (lastLat != 0.0 || lastLng != 0.0) lastLat else routeWaypoints.firstOrNull()?.latitude ?: 0.0
+        val fromLng = if (lastLat != 0.0 || lastLng != 0.0) lastLng else routeWaypoints.firstOrNull()?.longitude ?: 0.0
+        if (fromLat == 0.0 && fromLng == 0.0) return true
+        mainHandler.post { callback.onRerouting() }
+        calculateRoute(fromLat, fromLng, destLat, destLng)
+        return true
     }
 
     /** 계산되었거나 사용자가 고른 경로를 내비게이션 상태에 반영하고 콜백으로 알린다 (백그라운드 스레드에서 호출). */

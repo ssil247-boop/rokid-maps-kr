@@ -171,6 +171,15 @@ class HudView @JvmOverloads constructor(
     /** v2.20: 교차로 자동 줌인 상태(히스테리시스) — 다음 회전이 250m 안이면 true, 280m 밖·교차로 아님으로 바뀌면 false. */
     private var autoZoomed: Boolean = false
 
+    /** v2.22: 고속 주행 자동 줌아웃 — 60km/h·80km/h 이상에서 지도를 넓게 보여 준다. */
+    private val speedZoom = SpeedZoomPolicy()
+
+    /**
+     * v2.22: 안내 중 터치 메뉴(경로 취소·카메라 제보·음성 명령).
+     * HudActivity 가 열고/닫고/항목을 옮기며, HudView 는 그 상태를 그리기만 한다.
+     */
+    val touchMenu = TouchMenuState()
+
     var tileManager: TileManager? = null
     var onLayoutToggle: (() -> Unit)? = null
     var onDoubleTap: (() -> Unit)? = null
@@ -178,6 +187,16 @@ class HudView @JvmOverloads constructor(
     var onSingleTap: (() -> Unit)? = null
     /** 길게 누르기 = 안내 시작 */
     var onLongPressAction: (() -> Unit)? = null
+    /** v2.22: 터치패드 앞/뒤 스와이프 (왼쪽으로 밀기 = 다음, 오른쪽으로 밀기 = 이전) */
+    var onSwipeLeft: (() -> Unit)? = null
+    var onSwipeRight: (() -> Unit)? = null
+
+    /** 이번 제스처에서 스와이프를 이미 처리했는지(한 번 제스처당 한 번만) */
+    private var swipeHandled = false
+    private var swipeAccumX = 0f
+    private var swipeAccumY = 0f
+
+    private val swipeThresholdPx: Float get() = 36f * resources.displayMetrics.density
 
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
@@ -192,8 +211,39 @@ class HudView @JvmOverloads constructor(
         override fun onLongPress(e: MotionEvent) {
             onLongPressAction?.invoke()
         }
-        override fun onDown(e: MotionEvent): Boolean = true
+        override fun onDown(e: MotionEvent): Boolean {
+            swipeHandled = false
+            swipeAccumX = 0f
+            swipeAccumY = 0f
+            return true
+        }
+        /** 빠른 스와이프 */
+        override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+            if (e1 == null) return false
+            val dx = e2.x - e1.x
+            val dy = e2.y - e1.y
+            if (abs(dx) < swipeThresholdPx || abs(dx) < abs(dy) * 1.4f) return false
+            fireSwipe(dx)
+            return true
+        }
+        /** 느린 스와이프 — 터치패드가 fling 을 주지 않을 때도 임계값을 넘으면 한 번 처리한다. */
+        override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+            if (e1 == null) return false
+            swipeAccumX = e2.x - e1.x
+            swipeAccumY = e2.y - e1.y
+            if (!swipeHandled && abs(swipeAccumX) > swipeThresholdPx && abs(swipeAccumX) > abs(swipeAccumY) * 1.4f) {
+                fireSwipe(swipeAccumX)
+            }
+            return false
+        }
     })
+
+    /** 왼쪽으로 밀기 = 다음(onSwipeLeft), 오른쪽으로 밀기 = 이전(onSwipeRight). */
+    private fun fireSwipe(dx: Float) {
+        if (swipeHandled) return
+        swipeHandled = true
+        if (dx < 0) onSwipeLeft?.invoke() else onSwipeRight?.invoke()
+    }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         return gestureDetector.onTouchEvent(event) || super.onTouchEvent(event)
@@ -204,6 +254,11 @@ class HudView @JvmOverloads constructor(
         val w = width.toFloat()
         val h = height.toFloat()
         canvas.drawRect(0f, 0f, w, h, bgPaint)
+        // v2.22: 안경 화면 좌우 위치 조정 — 운전자 눈 위치에 맞춰 전체 HUD 를 좌우로 민다.
+        val offsetX = state.hudOffsetX.toFloat()
+        val shifted = offsetX != 0f
+        if (shifted) canvas.save()
+        if (shifted) canvas.translate(offsetX, 0f)
 
         // 목적지가 없으면 안전운전 모드: 윤곽선 지도(실시간 GPS 위치) + 속도 패널 (항상 전체 화면 지도)
         val mode = if (isSafeDrivingMode()) MapLayoutMode.FULL_SCREEN else state.layoutMode
@@ -220,10 +275,14 @@ class HudView @JvmOverloads constructor(
         drawWalkArrowIfNeeded(canvas, w, h, mode)
         drawStatusBar(canvas, w)
         drawModeIndicator(canvas, w)
+        // v2.22: 어린이보호구역 배너 + 주유소 가격 요약은 상태줄 바로 아래에 겹치지 않게 그린다.
+        drawSchoolZoneBanner(canvas, w)
         drawTurnAlertOverlay(canvas, w, h)
         drawOverspeedBadge(canvas, w, h)
         state.closingMessage?.let { drawClosingMessage(canvas, w, h, it) }
         drawVoiceOverlay(canvas, w, h)
+        drawTouchMenu(canvas, w, h)
+        if (shifted) canvas.restore()
     }
 
     // ── 차량 내비 하단 화살표 박스 (v2.14) ───────────────────────────────────
@@ -422,7 +481,8 @@ class HudView @JvmOverloads constructor(
             // v2.15: 구간단속 구간 안 — 시점 통과 후 종점까지 남은 거리와 구간 제한속도를 유지 표시.
             val lim = if (state.cameraLimitKmh > 0) " · 제한 ${state.cameraLimitKmh}" else
                 if (state.speedLimitKmh > 0) " · 제한 ${state.speedLimitKmh}" else ""
-            val secText = "! 구간단속 " + formatDistance(state.sectionRemainingM.toDouble()) + " 남음" + lim
+            val secText = "! 구간단속 " + formatDistance(state.sectionRemainingM.toDouble()) + " 남음" +
+                (if (state.sectionAvgKmh > 0f) " · 평균 ${state.sectionAvgKmh.roundToInt()}km/h" else "") + lim
             canvas.drawText(truncateText(secText, camPaint, w), left, noteY, camPaint)
         } else if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) {
             val camText = if (state.cameraLimitKmh > 0) {
@@ -541,6 +601,57 @@ class HudView @JvmOverloads constructor(
             canvas.drawText("한 번 탭 = 다시 듣기", cx, hintY, hintPaint)
         }
         canvas.drawText("두 번 탭 = 종료", cx, hintY + 15f, hintPaint)
+    }
+
+    // ── v2.22: 안내 중 터치 메뉴 ─────────────────────────────────────────
+
+    /**
+     * 주행 중 안경 1터치로 여는 메뉴 — 경로 취소 / 카메라 제보 / 음성 명령.
+     *  - 터치패드 앞/뒤 스와이프로 항목 이동(선택된 칸은 반전 표시)
+     *  - 다시 터치하면 실행(HudActivity 가 hud_action 을 폰으로 보낸다)
+     */
+    private fun drawTouchMenu(canvas: Canvas, w: Float, h: Float) {
+        if (!touchMenu.isOpen) return
+        val items = touchMenu.items
+        if (items.isEmpty()) return
+        val rowH = 30f
+        val padV = 8f
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 16f
+            textAlign = Paint.Align.LEFT
+        }
+        val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.MONOSPACE; textSize = 10f; color = hudDimGreen; textAlign = Paint.Align.CENTER
+        }
+        val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 12f
+            color = hudDimGreen; textAlign = Paint.Align.LEFT
+        }
+        var contentW = 0f
+        for (it in items) contentW = maxOf(contentW, p.measureText(it.label))
+        val boxW = (contentW + 60f).coerceAtMost(w - 24f)
+        val boxH = padV * 2 + rowH * items.size + 16f
+        val left = (w - boxW) / 2f
+        val top = (h - boxH) / 2f
+        canvas.drawRect(left, top, left + boxW, top + boxH, bgPaint)
+        canvas.drawRect(left, top, left + boxW, top + boxH, mapBorderPaint)
+        canvas.drawText("안내 메뉴", left + 10f, top + 14f, headPaint)
+        var y = top + padV + 16f
+        for ((i, it) in items.withIndex()) {
+            val selected = i == touchMenu.index
+            val rowRect = RectF(left + 6f, y + 2f, left + boxW - 6f, y + rowH - 2f)
+            if (selected) {
+                canvas.drawRect(rowRect, overspeedBgPaint)
+                p.color = Color.BLACK
+            } else {
+                p.color = hudGreen
+            }
+            val label = (if (selected) "▶ " else "   ") + it.label
+            canvas.drawText(label, left + 12f, y + rowH / 2f - (p.descent() + p.ascent()) / 2f, p)
+            y += rowH
+        }
+        canvas.drawText("스와이프: 항목 이동 · 터치: 실행", left + boxW / 2f, top + boxH - 4f, hintPaint)
     }
 
     private fun drawClosingMessage(canvas: Canvas, w: Float, h: Float, message: String) {
@@ -718,7 +829,8 @@ class HudView @JvmOverloads constructor(
                 val extra = listOfNotNull(
                     state.landmark.takeIf { it.isNotBlank() }?.let { "$it 앞" },
                     state.transitStopInfo.takeIf { it.isNotBlank() },
-                    if (state.sectionRemainingM >= 0) "구간단속 ${formatDistance(state.sectionRemainingM.toDouble())}"
+                    if (state.sectionRemainingM >= 0) "구간단속 ${formatDistance(state.sectionRemainingM.toDouble())}" +
+                        (if (state.sectionAvgKmh > 0f) " 평균${state.sectionAvgKmh.roundToInt()}" else "")
                     else if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) "카메라 ${state.cameraDistM}m" else null
                 ).joinToString(" · ")
                 if (extra.isNotBlank()) {
@@ -857,7 +969,8 @@ class HudView @JvmOverloads constructor(
         if (state.overSpeed) return true
         if (!state.showSpeedLimit || state.speedLimitKmh <= 0) return false
         val currentKmh = state.speed * 3.6f
-        return currentKmh > state.speedLimitKmh + 2
+        // v2.22: 폰 설정의 허용 속도(제한속도 +0/+10/+15/+20)를 그대로 따른다.
+        return currentKmh > state.speedLimitKmh + state.overspeedToleranceKmh
     }
 
     private fun drawOverspeedBadge(canvas: Canvas, w: Float, h: Float) {
@@ -919,7 +1032,12 @@ class HudView @JvmOverloads constructor(
         // v2.21: 도보는 타일 줌 19 + 캔버스 1.6배(= v2.20 zoom 18 대비 건물 약 3.2배), 교차로 250m 안에서는 1.25배 더.
         val autoZoom = updateAutoZoom()
         val zoom = HudRenderPolicy.effectiveZoom(isWalking(), autoZoom)
-        val scale = HudRenderPolicy.mapScale(isWalking(), autoZoom)
+        // v2.22: 차량은 속도가 빠를수록 배율을 낮춰(0.82·0.68) 지도를 넓게 본다.
+        val speedScale = if (isWalking()) 1f else {
+            speedZoom.update(state.speed * 3.6f)
+            speedZoom.factor()
+        }
+        val scale = HudRenderPolicy.mapScale(isWalking(), autoZoom) * speedScale
         val n = (1 shl zoom).toDouble()
         val fracX = (state.longitude + 180.0) / 360.0 * n
         val latRad = Math.toRadians(state.latitude)
@@ -961,6 +1079,8 @@ class HudView @JvmOverloads constructor(
 
         // v2.16: 주요 지점 이름표는 글자가 기울지 않도록 회전을 풀린 화면 좌표에 그린다.
         drawLandmarkLabels(canvas, cx, cy, gpxX, gpxY, n, left, top, w, h, aheadPx, scale)
+        // v2.22: 주유소 가격 라벨(오피넷 가격이 있을 때만)
+        if (!routeHud) drawFuelPrices(canvas, cx, cy, gpxX, gpxY, n, left, top, w, h, scale)
 
         canvas.restore() // undo clip
     }
@@ -1029,8 +1149,97 @@ class HudView @JvmOverloads constructor(
         }
     }
 
-    private fun drawTiles(
+    /**
+     * v2.22: 어린이보호구역 배너 — 상태줄 바로 아래 빈 공간이 없으므로 화면 **하단 왼쪽**에 작은 반전 상자로 띄운다.
+     * (하단 가운데는 회전 화살표 상자·차선 상자가 쓴다.)
+     * 구역 안이면 깜빡이는 밝은 상자, 진입 전이면 테두리만 있는 상자로 보여 준다.
+     */
+    private fun drawSchoolZoneBanner(canvas: Canvas, w: Float) {
+        if (!isDriving()) return
+        val inZone = state.inSchoolZone
+        val dist = state.schoolZoneDistM
+        if (!inZone && dist < 0) return
+        val name = state.schoolZoneName.ifBlank { "어린이보호구역" }
+        val text = if (inZone) {"! $name 안 · 서행"} else {"! ${formatDistance(dist.toDouble())} 앞 $name"}
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 16f
+            textAlign = Paint.Align.LEFT
+        }
+        val maxW = w - 24f
+        val label = truncateText(text, p, maxW)
+        val tw = p.measureText(label)
+        val bh = 22f
+        val left = 8f
+        val top = height.toFloat() - bh - 26f - (if (shouldShowBottomIntersectionArrow()) ARROW_BOX_SIZE + ARROW_BOX_MARGIN else 0f)
+        val blinkOn = (System.currentTimeMillis() / 600L) % 2L == 0L
+        if (inZone && blinkOn) {
+            canvas.drawRect(left, top, left + tw + 14f, top + bh, overspeedBgPaint)
+            p.color = Color.BLACK
+        } else {
+            canvas.drawRect(left, top, left + tw + 14f, top + bh, overspeedBorderPaint)
+            p.color = hudBrightGreen
+        }
+        canvas.drawText(label, left + 7f, top + bh / 2f - (p.descent() + p.ascent()) / 2f, p)
+        if (inZone) postInvalidateDelayed(600L)
+    }
+
+    /**
+     * v2.22: 지도 위 주유소 가격 라벨 — 가격이 있는 주유소만, 최저가는 밝은 반전 상자 + `★`.
+     * (안경은 단색이라 색 대신 반전·별표로 구분한다. 컬러를 지원하는 기기에서는 상자를 주황색으로 그린다.)
+     */
+    private fun drawFuelPrices(
         canvas: Canvas, cx: Float, cy: Float,
+        gpxX: Double, gpxY: Double, n: Double,
+        left: Float, top: Float, w: Float, h: Float, scale: Float
+    ) {
+        val items = FuelPriceLabels.priced(state.fuelStations)
+        if (items.isEmpty()) return
+        if (w < 160f || h < 120f) return
+        val bearingRad = Math.toRadians(state.bearing.toDouble())
+        val cosB = cos(bearingRad).toFloat()
+        val sinB = sin(bearingRad).toFloat()
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            textAlign = Paint.Align.CENTER
+            color = hudGreen
+        }
+        val occupied = ArrayList<RectF>(items.size)
+        for (item in items.take(6)) {
+            val fracX = (item.lng + 180.0) / 360.0 * n
+            val latRad = Math.toRadians(item.lat)
+            val fracY = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * n
+            val dx = ((fracX * TILE_SIZE - gpxX) * scale).toFloat()
+            val dy = ((fracY * TILE_SIZE - gpxY) * scale).toFloat()
+            val sx = cx + dx * cosB + dy * sinB
+            val sy = cy - dx * sinB + dy * cosB
+            if (sx < left + 10f || sx > left + w - 10f || sy < top + 10f || sy > top + h - 10f) continue
+            val label = FuelPriceLabels.label(item)
+            val tw = p.measureText(label)
+            val bw = tw + 8f
+            val bh = 16f
+            val rect = RectF(sx - bw / 2f, sy - bh / 2f, sx + bw / 2f, sy + bh / 2f)
+            if (occupied.any { RectF.intersects(it, rect) }) continue
+            occupied.add(rect)
+            if (item.isCheapest) {
+                // v2.22: 최저가 — 밝은 상자 + 검정 글자(단색이라 가장 눈에 띄는 표현).
+                canvas.drawRect(rect, overspeedBgPaint)
+                p.color = Color.BLACK
+                p.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            } else {
+                canvas.drawRect(rect, Paint().apply { color = Color.BLACK; style = Paint.Style.FILL })
+                canvas.drawRect(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = hudDimGreen; style = Paint.Style.STROKE; strokeWidth = 1f
+                })
+                p.color = hudGreen
+                p.typeface = Typeface.MONOSPACE
+            }
+            canvas.drawText(label, sx, sy + p.textSize * 0.36f, p)
+        }
+    }
+
+    private fun drawTiles(        canvas: Canvas, cx: Float, cy: Float,
         gpxX: Double, gpxY: Double, viewW: Float, viewH: Float, n: Double, zoom: Int = MAP_ZOOM,
         majorOnly: Boolean = true, scale: Float = 1f
     ) {
@@ -1342,7 +1551,9 @@ class HudView @JvmOverloads constructor(
         if (state.sectionRemainingM >= 0) {
             val limKmh = if (state.cameraLimitKmh > 0) state.cameraLimitKmh else state.speedLimitKmh
             val lim = if (limKmh > 0) " · 제한 ${limKmh}km/h" else ""
-            return "! 구간단속 ${formatDistance(state.sectionRemainingM.toDouble())} 남음$lim"
+            // v2.22: 구간단속 구간에서는 평균 속도를 함께 보여 준다(계산 전이면 생략).
+            val avg = if (state.sectionAvgKmh > 0f) " · 평균 ${state.sectionAvgKmh.roundToInt()}km/h" else ""
+            return "! 구간단속 ${formatDistance(state.sectionRemainingM.toDouble())} 남음$avg$lim"
         }
         if (state.cameraDistM !in 1..CAMERA_ALERT_RANGE_M) return ""
         val lim = if (state.cameraLimitKmh > 0) " · 제한 ${state.cameraLimitKmh}km/h" else ""

@@ -26,6 +26,12 @@ sealed class ParsedMessage {
     data class VoicePrompt(val msg: VoicePromptMessage) : ParsedMessage()
     /** v2.16: 안경 지도에 표시할 주요 지점 목록 */
     data class Landmarks(val msg: LandmarksMessage) : ParsedMessage()
+    /** v2.22: 안경 지도 주변 주유소·충전소 가격 */
+    data class FuelPrices(val msg: FuelPricesMessage) : ParsedMessage()
+    /** v2.22: 안경 터치 메뉴·결과 넘기기 동작 (안경 → 폰) */
+    data class HudAction(val msg: HudActionMessage) : ParsedMessage()
+    /** v2.22: 안경 배터리 보고 (안경 → 폰) */
+    data class GlassesStatus(val msg: GlassesStatusMessage) : ParsedMessage()
     data class Unknown(val raw: String) : ParsedMessage()
 }
 
@@ -47,6 +53,10 @@ object ProtocolCodec {
         if (msg.cameraDistM >= 0) put(ProtocolConstants.FIELD_CAMERA_DIST, msg.cameraDistM)
         if (msg.cameraLimitKmh > 0) put(ProtocolConstants.FIELD_CAMERA_LIMIT, msg.cameraLimitKmh)
         if (msg.sectionRemainingM >= 0) put(ProtocolConstants.FIELD_SECTION_REM, msg.sectionRemainingM)
+        if (msg.sectionAvgKmh >= 0f) put(ProtocolConstants.FIELD_SECTION_AVG, msg.sectionAvgKmh.toDouble())
+        if (msg.schoolZoneDistM >= 0) put(ProtocolConstants.FIELD_SCHOOL_DIST, msg.schoolZoneDistM)
+        if (msg.schoolZoneName.isNotEmpty()) put(ProtocolConstants.FIELD_SCHOOL_NAME, msg.schoolZoneName)
+        if (msg.inSchoolZone) put(ProtocolConstants.FIELD_IN_SCHOOL_ZONE, true)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -165,6 +175,8 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_OVERSPEED_ALERT, msg.overspeedAlert)
         put(ProtocolConstants.FIELD_OVERSPEED_CHIME_ONLY, msg.overspeedChimeOnly)
         put(ProtocolConstants.FIELD_MAP_STYLE, msg.mapStyle)
+        put(ProtocolConstants.FIELD_OVERSPEED_TOLERANCE, msg.overspeedToleranceKmh)
+        put(ProtocolConstants.FIELD_HUD_OFFSET_X, msg.hudOffsetX)
     }.toString()
 
     fun encodeWifiCreds(msg: WifiCredsMessage): String = JSONObject().apply {
@@ -301,6 +313,38 @@ object ProtocolCodec {
         })
     }.toString()
 
+    /** v2.22: 주변 주유소·충전소 가격 목록 — 최저가 우선 최대 6곳. */
+    fun encodeFuelPrices(msg: FuelPricesMessage): String = JSONObject().apply {
+        put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.FUEL_PRICES)
+        put(ProtocolConstants.FIELD_FUEL_KIND, msg.fuelKind)
+        put(ProtocolConstants.FIELD_FUEL_ITEMS, JSONArray().apply {
+            for (f in msg.items) {
+                put(JSONObject().apply {
+                    put(ProtocolConstants.FIELD_LATITUDE, f.lat)
+                    put(ProtocolConstants.FIELD_LONGITUDE, f.lng)
+                    put(ProtocolConstants.FIELD_FUEL_NAME, f.name)
+                    put(ProtocolConstants.FIELD_FUEL_KIND, f.kind)
+                    put(ProtocolConstants.FIELD_FUEL_PRICE, f.priceWon)
+                    put(ProtocolConstants.FIELD_FUEL_CHEAPEST, f.isCheapest)
+                    put(ProtocolConstants.FIELD_FUEL_DIST, f.distanceM)
+                })
+            }
+        })
+    }.toString()
+
+    /** v2.22: 안경 터치 메뉴·결과 넘기기 동작 (안경 → 폰) */
+    fun encodeHudAction(msg: HudActionMessage): String = JSONObject().apply {
+        put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.HUD_ACTION)
+        put(ProtocolConstants.FIELD_HUD_ACTION, msg.action)
+        put(ProtocolConstants.FIELD_HUD_ACTION_VALUE, msg.value)
+    }.toString()
+
+    /** v2.22: 안경 배터리 보고 (안경 → 폰) */
+    fun encodeGlassesStatus(msg: GlassesStatusMessage): String = JSONObject().apply {
+        put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.GLASSES_STATUS)
+        put(ProtocolConstants.FIELD_GLASSES_BATTERY, msg.batteryPct)
+    }.toString()
+
     fun decode(line: String): ParsedMessage {
         return try {
             val json = JSONObject(line)
@@ -320,7 +364,11 @@ object ProtocolCodec {
                         gpsQuality = json.optString(ProtocolConstants.FIELD_GPS_QUALITY, ""),
                         cameraDistM = json.optInt(ProtocolConstants.FIELD_CAMERA_DIST, -1),
                         cameraLimitKmh = json.optInt(ProtocolConstants.FIELD_CAMERA_LIMIT, -1),
-                        sectionRemainingM = json.optInt(ProtocolConstants.FIELD_SECTION_REM, -1)
+                        sectionRemainingM = json.optInt(ProtocolConstants.FIELD_SECTION_REM, -1),
+                        sectionAvgKmh = json.optDouble(ProtocolConstants.FIELD_SECTION_AVG, -1.0).toFloat(),
+                        schoolZoneDistM = json.optInt(ProtocolConstants.FIELD_SCHOOL_DIST, -1),
+                        schoolZoneName = json.optString(ProtocolConstants.FIELD_SCHOOL_NAME, ""),
+                        inSchoolZone = json.optBoolean(ProtocolConstants.FIELD_IN_SCHOOL_ZONE, false)
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {
@@ -384,7 +432,9 @@ object ProtocolCodec {
                         travelMode = json.optString(ProtocolConstants.FIELD_TRAVEL_MODE, "driving"),
                         overspeedAlert = json.optBoolean(ProtocolConstants.FIELD_OVERSPEED_ALERT, true),
                         overspeedChimeOnly = json.optBoolean(ProtocolConstants.FIELD_OVERSPEED_CHIME_ONLY, true),
-                        mapStyle = json.optString(ProtocolConstants.FIELD_MAP_STYLE, "road")
+                        mapStyle = json.optString(ProtocolConstants.FIELD_MAP_STYLE, "road"),
+                        overspeedToleranceKmh = json.optInt(ProtocolConstants.FIELD_OVERSPEED_TOLERANCE, 3),
+                        hudOffsetX = json.optInt(ProtocolConstants.FIELD_HUD_OFFSET_X, 0)
                     )
                 )
                 ProtocolConstants.MessageType.WIFI_CREDS -> ParsedMessage.WifiCreds(
@@ -518,6 +568,37 @@ object ProtocolCodec {
                     }
                     ParsedMessage.Landmarks(LandmarksMessage(items))
                 }
+                ProtocolConstants.MessageType.FUEL_PRICES -> {
+                    val arr = json.optJSONArray(ProtocolConstants.FIELD_FUEL_ITEMS) ?: JSONArray()
+                    val items = (0 until arr.length()).mapNotNull { i ->
+                        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                        val name = o.optString(ProtocolConstants.FIELD_FUEL_NAME, "")
+                        if (name.isBlank()) return@mapNotNull null
+                        FuelStationItem(
+                            lat = o.optDouble(ProtocolConstants.FIELD_LATITUDE, 0.0),
+                            lng = o.optDouble(ProtocolConstants.FIELD_LONGITUDE, 0.0),
+                            name = name,
+                            kind = o.optString(ProtocolConstants.FIELD_FUEL_KIND, "gasoline"),
+                            priceWon = o.optInt(ProtocolConstants.FIELD_FUEL_PRICE, 0),
+                            isCheapest = o.optBoolean(ProtocolConstants.FIELD_FUEL_CHEAPEST, false),
+                            distanceM = o.optInt(ProtocolConstants.FIELD_FUEL_DIST, 0)
+                        )
+                    }
+                    ParsedMessage.FuelPrices(
+                        FuelPricesMessage(items, json.optString(ProtocolConstants.FIELD_FUEL_KIND, "gasoline"))
+                    )
+                }
+                ProtocolConstants.MessageType.HUD_ACTION -> ParsedMessage.HudAction(
+                    HudActionMessage(
+                        action = json.optString(ProtocolConstants.FIELD_HUD_ACTION, ""),
+                        value = json.optInt(ProtocolConstants.FIELD_HUD_ACTION_VALUE, 0)
+                    )
+                )
+                ProtocolConstants.MessageType.GLASSES_STATUS -> ParsedMessage.GlassesStatus(
+                    GlassesStatusMessage(
+                        batteryPct = json.optInt(ProtocolConstants.FIELD_GLASSES_BATTERY, -1)
+                    )
+                )
                 else -> ParsedMessage.Unknown(line)
             }
         } catch (e: Exception) {

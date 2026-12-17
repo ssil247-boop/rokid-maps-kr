@@ -44,6 +44,13 @@ class VoiceNavigator(
         fun isNavigating(): Boolean = false
         /** 음성 "경로 취소" 등으로 진행 중인 내비게이션을 중단해 달라는 요청. */
         fun onCancelNavigation() {}
+        /**
+         * v2.22: 음성 "경유지 ○○" — 안내 중 경유지를 추가해 달라는 요청.
+         * @return 추가했으면 true(최대 3곳을 넘거나 안내 중이 아니면 false)
+         */
+        fun onAddWaypoint(destination: SearchResult): Boolean = false
+        /** v2.22: 지금 등록된 경유지 수(안내 문구에 쓴다). */
+        fun waypointCount(): Int = 0
     }
 
     companion object {
@@ -69,6 +76,10 @@ class VoiceNavigator(
 
     private var destination: SearchResult? = null
     private var selectedMode: TravelMode = TravelMode.DRIVING
+    /** v2.22: 음성 검색 결과 최대 10곳 — 안경 스와이프로 넘겨 고른다. */
+    private val candidates = VoiceCandidateList(10)
+    /** "경유지 ○○" 명령 처리 중인지(검색 결과를 경유지로 추가한다). */
+    private var waypointMode = false
 
     // TTS가 끝난 뒤 이어서 들을지 여부
     private var listenAfterSpeech = false
@@ -120,6 +131,8 @@ class VoiceNavigator(
         session++
         errorRetries = 0
         destination = null
+        candidates.clear()
+        waypointMode = false
         selectedMode = currentModeFromPrefs()
         listener.onActiveChanged(true)
         if (listener.isNavigating()) {
@@ -142,6 +155,17 @@ class VoiceNavigator(
         when (action) {
             "cancel" -> cancel()
             "retry" -> startOrRetry()
+            // v2.22: 안경 터치패드 좌우 스와이프 = 검색 결과 넘기기
+            "result_next" -> {
+                if (candidates.size > 1) {
+                    candidates.next()?.let { pickCandidate(it) }
+                }
+            }
+            "result_prev" -> {
+                if (candidates.size > 1) {
+                    candidates.previous()?.let { pickCandidate(it) }
+                }
+            }
             "cycle" -> {
                 if (destination == null) {
                     startOrRetry()
@@ -172,10 +196,14 @@ class VoiceNavigator(
         stopListening()
         listenAfterSpeech = false
         stopSco()
+        // v2.22: 안경 재터치 취소 — 읽고 있던 안내 음성도 바로 끊는다.
+        try { tts?.stop() } catch (_: Exception) {}
         listener.onPrompt(VoicePromptMessage(state = "idle", message = ""))
         listener.onActiveChanged(false)
         active = false
         destination = null
+        candidates.clear()
+        waypointMode = false
     }
 
     /**
@@ -195,6 +223,8 @@ class VoiceNavigator(
         val wasActive = active
         active = false
         destination = null
+        candidates.clear()
+        waypointMode = false
         if (wasActive) listener.onActiveChanged(false)
         listener.onPrompt(VoicePromptMessage(state = "idle", message = ""))
     }
@@ -223,6 +253,8 @@ class VoiceNavigator(
     ) {
         listeningStage = "dest"
         destination = null
+        candidates.clear()
+        waypointMode = false
         listener.onPrompt(
             VoicePromptMessage(
                 state = "listening",
@@ -272,6 +304,11 @@ class VoiceNavigator(
             if (listener.isNavigating()) cancelNavigationByVoice() else cancel()
             return
         }
+        // v2.22: "경유지 ○○" — 목적지가 아니라 경유지를 추가한다(최대 3곳).
+        extractWaypointQuery(text)?.let { wpQuery ->
+            handleWaypointQuery(wpQuery)
+            return
+        }
         val query = cleanDestination(text)
         if (query.isBlank()) {
             askAgain("다시 한 번 목적지를 말씀해 주세요.")
@@ -302,16 +339,104 @@ class VoiceNavigator(
             }
             mainHandler.post {
                 if (mySession != session) return@post
-                val best = found.firstOrNull()
+                val list = found.take(10)
+                val best = list.firstOrNull()
                 if (best == null) {
                     askAgain("'$query' 를 찾지 못했습니다. 다른 이름으로 말씀해 주세요.")
                 } else {
+                    candidates.set(list)
                     destination = best
                     sendConfirmPrompt()
-                    speakThenListen("${spokenName(best)} 찾았습니다. 안내를 시작할까요? 차량, 대중교통, 도보 중 말씀해 주세요.")
+                    val countText = if (list.size > 1) "${list.size}곳 중 첫 번째, " else ""
+                    speakThenListen(
+                        "$countText${spokenName(best)} 찾았습니다. 안내를 시작할까요? 차량, 대중교통, 도보 중 말씀해 주세요."
+                    )
                 }
             }
         }.start()
+    }
+
+    /** "경유지 ○○" 류의 발화에서 경유지 이름을 뽑아낸다. 경유지 명령이 아니면 null. */
+    fun extractWaypointQuery(text: String): String? {
+        val compact = text.replace(" ", "")
+        if (!compact.contains("경유지") && !compact.contains("경유") && !compact.contains("들렸다") && !compact.contains("들러")) {
+            return null
+        }
+        var q = text.trim()
+            .replace(Regex("^(경유지|경유)"), "")
+            .replace(Regex("^(로|으로|를|을)"), "")
+            .trim()
+        q = q.replace(Regex("(추가해줘|추가|넣어줘|넣어|들렸다가|들러서|들러|지나서|경유)$"), "").trim()
+        q = q.replace(Regex("^(로|으로|를|을)"), "").trim()
+        return q.ifBlank { null }
+    }
+
+    /** "경유지 ○○" — 검색해 첫 결과를 경유지로 추가한다. */
+    private fun handleWaypointQuery(query: String) {
+        if (!listener.isNavigating()) {
+            listener.onPrompt(
+                VoicePromptMessage(
+                    state = "error",
+                    message = "경유지는 안내 중에만 추가할 수 있습니다. 먼저 목적지를 말씀해 주세요"
+                )
+            )
+            speakThenListen("경유지는 안내 중에만 추가할 수 있습니다. 목적지를 말씀해 주세요.")
+            return
+        }
+        if (listener.waypointCount() >= 3) {
+            listener.onPrompt(
+                VoicePromptMessage(
+                    state = "error",
+                    message = "경유지는 최대 3곳까지 추가할 수 있습니다"
+                )
+            )
+            speakThenListen("경유지는 최대 세 곳까지 추가할 수 있습니다. 다른 명령을 말씀해 주세요.")
+            return
+        }
+        listener.onPrompt(
+            VoicePromptMessage(state = "searching", destination = query, message = "'$query' 경유지 찾는 중...")
+        )
+        val mySession = session
+        Thread {
+            val found = try {
+                searchDestination(query)
+            } catch (e: Exception) {
+                Log.w(TAG, "경유지 검색 실패: ${e.message}")
+                emptyList()
+            }
+            mainHandler.post {
+                if (mySession != session) return@post
+                val best = found.firstOrNull()
+                if (best == null) {
+                    askAgain("'$query' 경유지를 찾지 못했습니다. 다른 이름으로 말씀해 주세요.")
+                    return@post
+                }
+                val added = listener.onAddWaypoint(best)
+                if (added) {
+                    speakThenListen("${spokenName(best)} 경유지로 추가했습니다. 다음 명령을 말씀해 주세요.")
+                    listener.onPrompt(VoicePromptMessage(state = "idle", message = ""))
+                    active = false
+                    listener.onActiveChanged(false)
+                } else {
+                    askAgain("경유지를 추가하지 못했습니다. 다시 말씀해 주세요.")
+                }
+            }
+        }.start()
+    }
+
+    /** 스와이프로 고른 후보를 확인 단계의 목적지로 삼는다. */
+    private fun pickCandidate(newDest: SearchResult) {
+        destination = newDest
+        sendConfirmPrompt()
+        val pos = candidates.positionLabel()
+        listener.onPrompt(
+            VoicePromptMessage(
+                state = "confirm",
+                destination = newDest.displayName,
+                mode = selectedMode.key,
+                message = "$pos · ${spokenName(newDest)} — 안내를 시작할까요?"
+            )
+        )
     }
 
     private fun searchDestination(query: String): List<SearchResult> {
@@ -325,9 +450,10 @@ class VoiceNavigator(
         val centerLat = if (hasCenter) loc.first else 0.0
         val centerLon = if (hasCenter) loc.second else 0.0
         // 1) TMAP POI 통합검색 우선 — 상호·식당·역명 같은 한국 장소 이름 (폰 검색과 동일)
+        // v2.22: 최대 10곳을 받아 안경 스와이프로 넘겨 고를 수 있게 한다.
         if (keys.hasTmap) {
             try {
-                val poi = TmapClient.searchPoi(query, keys.tmapKey, centerLat, centerLon, count = 5)
+                val poi = TmapClient.searchPoi(query, keys.tmapKey, centerLat, centerLon, count = 10)
                 if (poi.isNotEmpty()) return poi
             } catch (e: Exception) {
                 Log.w(TAG, "TMAP 장소 검색 실패: ${e.message}")
@@ -336,7 +462,7 @@ class VoiceNavigator(
         // 2) 네이버 주소 검색(Geocoding)
         if (keys.hasNaver) {
             try {
-                val naver = NaverGeocodeClient.search(query, keys.naverClientId, keys.naverClientSecret, 3)
+                val naver = NaverGeocodeClient.search(query, keys.naverClientId, keys.naverClientSecret, 5)
                 if (naver.isNotEmpty()) return naver
             } catch (e: Exception) {
                 Log.w(TAG, "네이버 주소 검색 실패: ${e.message}")
@@ -351,12 +477,13 @@ class VoiceNavigator(
     private fun sendConfirmPrompt() {
         val dest = destination ?: return
         listeningStage = "command"
+        val pos = candidates.positionLabel()
         listener.onPrompt(
             VoicePromptMessage(
                 state = "confirm",
                 destination = dest.displayName,
                 mode = selectedMode.key,
-                message = "안내를 시작할까요?"
+                message = if (pos.isBlank()) "안내를 시작할까요?" else "$pos · 안내를 시작할까요? (좌우 넘김)"
             )
         )
     }
@@ -388,6 +515,13 @@ class VoiceNavigator(
 
     private fun handleCommandText(text: String) {
         val t = text.replace(" ", "")
+        // v2.22: 확인 단계에서도 "경유지 ○○" 를 받아 준다.
+        extractWaypointQuery(text)?.let { wpQuery ->
+            if (!isResearchCommand(t) && !isCancelCommand(t)) {
+                handleWaypointQuery(wpQuery)
+                return
+            }
+        }
         // v2.16: 확인 단계에서 "집"·"회사"를 다시 말하면 저장된 위치로 목적지를 바꾼다.
         val homeWorkSlot = HomeWorkVoiceMatcher.slotForPhrase(t)
         if (homeWorkSlot != null && !isResearchCommand(t) && !isCancelCommand(t)) {
@@ -439,6 +573,7 @@ class VoiceNavigator(
             return
         }
         destination = SearchResult(saved.label, saved.lat, saved.lng)
+        candidates.clear()
         sendConfirmPrompt()
         speakThenListen("${saved.label}, 저장된 위치입니다. 안내를 시작할까요? 차량, 대중교통, 도보 중 말씀해 주세요.")
     }

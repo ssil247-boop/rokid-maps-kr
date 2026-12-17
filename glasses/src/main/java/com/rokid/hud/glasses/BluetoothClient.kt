@@ -193,6 +193,10 @@ class BluetoothClient(
                     cameraDistM = parsed.msg.cameraDistM,
                     cameraLimitKmh = parsed.msg.cameraLimitKmh,
                     sectionRemainingM = parsed.msg.sectionRemainingM,
+                    sectionAvgKmh = parsed.msg.sectionAvgKmh,
+                    schoolZoneDistM = parsed.msg.schoolZoneDistM,
+                    schoolZoneName = parsed.msg.schoolZoneName,
+                    inSchoolZone = parsed.msg.inSchoolZone,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }
@@ -222,6 +226,13 @@ class BluetoothClient(
             is ParsedMessage.Landmarks -> {
                 // v2.16: 폰이 골라 보낸 주요 지점(관공서·역·주요 교차로·유명 지점) — 지도에 점+이름으로 그린다.
                 currentState = currentState.copy(landmarks = parsed.msg.items)
+            }
+            is ParsedMessage.FuelPrices -> {
+                // v2.22: 주변 주유소·충전소 가격 — 지도에 가격 라벨로 그린다(최저가 강조).
+                currentState = currentState.copy(
+                    fuelStations = parsed.msg.items,
+                    fuelKind = parsed.msg.fuelKind
+                )
             }
             is ParsedMessage.VoicePrompt -> {
                 if (parsed.msg.state.isBlank() || parsed.msg.state == "idle") {
@@ -298,7 +309,9 @@ class BluetoothClient(
                     travelMode = parsed.msg.travelMode,
                     overspeedAlert = parsed.msg.overspeedAlert,
                     overspeedChimeOnly = parsed.msg.overspeedChimeOnly,
-                    mapStyle = HudRenderPolicy.normalizeMapStyle(parsed.msg.mapStyle)
+                    mapStyle = HudRenderPolicy.normalizeMapStyle(parsed.msg.mapStyle),
+                    overspeedToleranceKmh = parsed.msg.overspeedToleranceKmh,
+                    hudOffsetX = parsed.msg.hudOffsetX
                 )
             }
             is ParsedMessage.StepsList -> {
@@ -356,6 +369,9 @@ class BluetoothClient(
             is ParsedMessage.VersionInfo, is ParsedMessage.ApkResult -> {
                 /* 안경 → 폰 방향 메시지(안경이 보내는 version_info·apk_result): 폰이 보낼 일은 없음 */
             }
+            is ParsedMessage.HudAction, is ParsedMessage.GlassesStatus -> {
+                /* 안경 → 폰 방향 메시지: 안경이 보내기만 한다 */
+            }
             is ParsedMessage.Unknown -> {
                 Log.w(TAG, "Unknown message: $line")
             }
@@ -412,8 +428,36 @@ class BluetoothClient(
         }
     }
 
-    fun sendTileRequest(z: Int, x: Int, y: Int, id: String) {
+    /** v2.22: 터치 메뉴·음성 결과 넘기기 등 안경 동작을 폰에 알린다. */
+    fun sendHudAction(action: String, value: Int = 0) {
+        markUserVoiceTap()
         val w = writer ?: return
+        try {
+            synchronized(w) {
+                w.write(ProtocolCodec.encodeHudAction(HudActionMessage(action, value)))
+                w.newLine()
+                w.flush()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Send hud action failed: ${e.message}")
+        }
+    }
+
+    /** v2.22: 안경 배터리 잔량을 폰에 알린다(폰 화면에 표시). */
+    fun sendBatteryStatus(batteryPct: Int) {
+        val w = writer ?: return
+        try {
+            synchronized(w) {
+                w.write(ProtocolCodec.encodeGlassesStatus(GlassesStatusMessage(batteryPct)))
+                w.newLine()
+                w.flush()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Send battery status failed: ${e.message}")
+        }
+    }
+
+    fun sendTileRequest(z: Int, x: Int, y: Int, id: String) {        val w = writer ?: return
         try {
             val json = ProtocolCodec.encodeTileReq(TileRequestMessage(id = id, z = z, x = x, y = y))
             synchronized(w) {

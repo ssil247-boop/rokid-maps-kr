@@ -51,6 +51,30 @@ object ProtocolConstants {
     const val FIELD_CAMERA_LIMIT = "camLim"
     /** v2.15: 구간단속 구간 안 남은 거리(m) */
     const val FIELD_SECTION_REM = "sectionRem"
+    /** v2.22: 구간단속 구간 안 평균 속도(km/h) — 구간 밖이면 -1 */
+    const val FIELD_SECTION_AVG = "secAvg"
+    /** v2.22: 전방 어린이보호구역까지 거리(m) — 300m 안에 없으면 -1 */
+    const val FIELD_SCHOOL_DIST = "szDist"
+    /** v2.22: 전방/현재 어린이보호구역 이름 (예: "효제초등학교") */
+    const val FIELD_SCHOOL_NAME = "szName"
+    /** v2.22: 지금 어린이보호구역 안에 있는지 */
+    const val FIELD_IN_SCHOOL_ZONE = "szIn"
+    /** v2.22: 과속 경고 허용 속도(제한속도 +0/+10/+15/+20 km/h) */
+    const val FIELD_OVERSPEED_TOLERANCE = "ovsTol"
+    /** v2.22: 안경 HUD 좌우 위치 조정(px, -120~120) */
+    const val FIELD_HUD_OFFSET_X = "hudX"
+    /** v2.22: 안경 터치 메뉴·결과 넘기기 동작 (안경 → 폰) */
+    const val FIELD_HUD_ACTION = "ha"
+    const val FIELD_HUD_ACTION_VALUE = "hv"
+    /** v2.22: 안경 배터리(%) — 안경 → 폰 */
+    const val FIELD_GLASSES_BATTERY = "gbat"
+    /** v2.22: 주변 주유소·충전소 가격 목록 */
+    const val FIELD_FUEL_ITEMS = "fs"
+    const val FIELD_FUEL_NAME = "fn"
+    const val FIELD_FUEL_KIND = "fk"
+    const val FIELD_FUEL_PRICE = "fp"
+    const val FIELD_FUEL_CHEAPEST = "fc"
+    const val FIELD_FUEL_DIST = "fd"
     const val FIELD_OVERSPEED_ALERT = "overspeedAlert"
     /** v2.14: 과속 시 상세 음성 없이 경고음(띠링띠링)만 */
     const val FIELD_OVERSPEED_CHIME_ONLY = "overspeedChimeOnly"
@@ -132,5 +156,11 @@ object ProtocolConstants {
         const val VOICE_PROMPT = "voice_prompt"
         /** v2.16: 주요 지점 목록 */
         const val LANDMARKS = "landmarks"
+        /** v2.22: 안경 지도 주변 주유소·충전소 가격 (폰 → 안경) */
+        const val FUEL_PRICES = "fuel_prices"
+        /** v2.22: 안경 터치 메뉴·결과 넘기기 동작 (안경 → 폰) */
+        const val HUD_ACTION = "hud_action"
+        /** v2.22: 안경 배터리 보고 (안경 → 폰) */
+        const val GLASSES_STATUS = "glasses_status"
     }
 }

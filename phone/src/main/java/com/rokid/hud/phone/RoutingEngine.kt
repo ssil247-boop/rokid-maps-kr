@@ -2,6 +2,7 @@ package com.rokid.hud.phone
 
 import android.content.Context
 import android.util.Log
+import com.rokid.hud.shared.protocol.Waypoint
 
 /**
  * Picks the routing engine for the chosen travel mode.
@@ -28,7 +29,9 @@ object RoutingEngine {
         fromLng: Double,
         toLat: Double,
         toLng: Double,
-        mode: TravelMode
+        mode: TravelMode,
+        /** v2.22: 경유지(최대 3곳) — 차량 경로에서만 쓴다. */
+        via: List<Waypoint> = emptyList()
     ): RouteResult {
         if (mode == TravelMode.TRANSIT) {
             // 단일 경로 API 호환: 다중 후보 중 가장 빠른(첫) 경로.
@@ -36,7 +39,7 @@ object RoutingEngine {
             return refreshTransitSchedule(context, getTransitRoutes(context, fromLat, fromLng, toLat, toLng).first().result)
         }
         val keys = RouteApiSettings.load(context)
-        val result = route(keys, mode, fromLat, fromLng, toLat, toLng)
+        val result = route(keys, mode, fromLat, fromLng, toLat, toLng, via)
         val summary = SummaryBuilder.build(result.steps, mode)
         return result.copy(mode = mode.key, summaryPoints = summary)
     }
@@ -156,19 +159,20 @@ object RoutingEngine {
         fromLat: Double,
         fromLng: Double,
         toLat: Double,
-        toLng: Double
+        toLng: Double,
+        via: List<Waypoint> = emptyList()
     ): RouteResult {
         val attempts = ArrayList<() -> RouteResult>()
 
         fun addNaver() {
             attempts.add {
-                NaverDirectionsClient.getRoute(fromLat, fromLng, toLat, toLng, keys.naverClientId, keys.naverClientSecret)
+                NaverDirectionsClient.getRoute(fromLat, fromLng, toLat, toLng, keys.naverClientId, keys.naverClientSecret, via)
             }
         }
-        fun addTmap() { attempts.add { TmapClient.getRoute(fromLat, fromLng, toLat, toLng, mode, keys.tmapKey) } }
-        fun addGoogle() { attempts.add { GoogleDirectionsClient.getRoute(fromLat, fromLng, toLat, toLng, mode, keys.googleKey) } }
+        fun addTmap() { attempts.add { TmapClient.getRoute(fromLat, fromLng, toLat, toLng, mode, keys.tmapKey, via) } }
+        fun addGoogle() { attempts.add { GoogleDirectionsClient.getRoute(fromLat, fromLng, toLat, toLng, mode, keys.googleKey, via) } }
         fun addOdsay() { attempts.add { OdsayTransitClient.getRoute(fromLat, fromLng, toLat, toLng, keys.odsayKey) } }
-        fun addOsrm() { attempts.add { OsrmClient.getRoute(fromLat, fromLng, toLat, toLng, mode) } }
+        fun addOsrm() { attempts.add { OsrmClient.getRoute(fromLat, fromLng, toLat, toLng, mode, via) } }
 
         // 1) User's explicit choice first (only when it can serve the mode and has a key)
         when (keys.effectiveProvider) {

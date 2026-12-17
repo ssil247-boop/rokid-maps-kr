@@ -388,6 +388,37 @@
                     android:layout_marginTop="6dp"
                     android:visibility="gone" />
 
+                <!-- v2.22: 경유지 (최대 3곳) — 안내 전·안내 중 모두 여기서 추가·삭제 -->
+                <TextView
+                    android:id="@+id/routeWaypointText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textColor="#FFB74D"
+                    android:textSize="12sp"
+                    android:layout_marginTop="6dp"
+                    android:visibility="gone" />
+
+                <LinearLayout
+                    android:id="@+id/waypointChipRow"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:layout_marginTop="4dp"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/btnAddWaypoint"
+                    android:layout_width="match_parent"
+                    android:layout_height="36dp"
+                    android:minWidth="0dp"
+                    android:text="+ 경유지 추가 (최대 3곳)"
+                    android:backgroundTint="#33691E"
+                    android:textColor="#CCFF90"
+                    android:textSize="12sp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:layout_marginTop="8dp" />
+
                 <!-- 대중교통 경로 선택 목록 (버스 / 지하철 / 버스+지하철 / 최단시간 / 최소환승) -->
                 <LinearLayout
                     android:id="@+id/transitOptionsContainer"
@@ -541,6 +572,41 @@
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
                     android:paddingHorizontal="18dp" />
+            </LinearLayout>
+
+            <!-- v2.22: 안내 중 터치 메뉴용 폰 버튼 (카메라 제보 · 주변 주유소) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginBottom="8dp">
+
+                <Button
+                    android:id="@+id/btnReportCamera"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:minWidth="0dp"
+                    android:text="📷 이동식 카메라 제보"
+                    android:backgroundTint="#37474F"
+                    android:textColor="#FFCC80"
+                    android:textSize="12sp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:layout_marginEnd="6dp" />
+
+                <Button
+                    android:id="@+id/btnFuelNearby"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:minWidth="0dp"
+                    android:text="⛽ 주변 주유소 최저가"
+                    android:backgroundTint="#37474F"
+                    android:textColor="#B9F6CA"
+                    android:textSize="12sp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp" />
             </LinearLayout>
 
             <!-- 대중교통 여정 한 줄 요약 (내비 중 상단 고정) -->
@@ -1602,6 +1668,182 @@
                     android:checked="true"
                     android:thumbTint="#FFD54F"
                     android:trackTint="#424242" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#2A2A2A" />
+
+            <!-- v2.22: 과속 경고 허용 속도 (+0 / +10 / +15 / +20 km/h) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingVertical="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="과속 경고 허용 속도"
+                    android:textColor="#E0E0E0"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="제한속도에서 얼마나 더 달려야 과속으로 볼지 정합니다. 단속 여유를 고려하면 +10~+15가 일반적입니다."
+                    android:textColor="#757575"
+                    android:textSize="12sp"
+                    android:layout_marginTop="2dp" />
+
+                <Spinner
+                    android:id="@+id/spinnerOverspeedTolerance"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_search" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#2A2A2A" />
+
+            <!-- v2.22: 안경 HUD 좌우 위치 조정 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingVertical="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="안경 화면 좌우 위치 조정"
+                    android:textColor="#E0E0E0"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:id="@+id/hudOffsetText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="지금: 0 (가운데)"
+                    android:textColor="#757575"
+                    android:textSize="12sp"
+                    android:layout_marginTop="2dp" />
+
+                <SeekBar
+                    android:id="@+id/seekHudOffset"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:max="240"
+                    android:progress="120" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#2A2A2A" />
+
+            <!-- v2.22: 주유소·충전소 (유종·오피넷 키·지도 가격) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingVertical="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="⛽ 주유소 최저가 · LPG · 전기차 충전소"
+                    android:textColor="#E0E0E0"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="유종을 고르고 오피넷 인증키(선택)를 넣으면 주변 5km 최저가 주유소와 가격을 보고, 안경 지도에도 가격이 표시됩니다. 키가 없으면 TMAP 공식 POI 검색으로 주변 주유소·LPG·전기차 충전소를 찾습니다."
+                    android:textColor="#757575"
+                    android:textSize="12sp"
+                    android:layout_marginTop="2dp" />
+
+                <Spinner
+                    android:id="@+id/spinnerFuelKind"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_search" />
+
+                <EditText
+                    android:id="@+id/etOpinetKey"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:hint="오피넷 인증키 (선택 — 없으면 가격 미표시)"
+                    android:inputType="text"
+                    android:maxLines="1"
+                    android:background="@drawable/bg_search"
+                    android:paddingHorizontal="12dp"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#757575"
+                    android:textSize="13sp"
+                    android:layout_marginTop="6dp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="8dp">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="안경 지도에 주유소 가격 표시"
+                        android:textColor="#E0E0E0"
+                        android:textSize="13sp" />
+
+                    <Switch
+                        android:id="@+id/switchShowFuelPrices"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:thumbTint="#00E676"
+                        android:trackTint="#424242" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/btnSaveFuelSettings"
+                    android:layout_width="match_parent"
+                    android:layout_height="38dp"
+                    android:minWidth="0dp"
+                    android:text="유종·오피넷 키 저장"
+                    android:backgroundTint="#1B5E20"
+                    android:textColor="#C8E6C9"
+                    android:textSize="12sp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:layout_marginTop="8dp" />
+
+                <TextView
+                    android:id="@+id/fuelStatusText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text=""
+                    android:textColor="#9E9E9E"
+                    android:textSize="11sp"
+                    android:layout_marginTop="4dp" />
+
+                <TextView
+                    android:id="@+id/mobileCameraText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text=""
+                    android:textColor="#9E9E9E"
+                    android:textSize="11sp"
+                    android:layout_marginTop="2dp" />
             </LinearLayout>
 
             <View
