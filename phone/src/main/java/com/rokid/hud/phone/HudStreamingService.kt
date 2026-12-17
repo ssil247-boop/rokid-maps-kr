@@ -843,7 +843,21 @@ class HudStreamingService : Service() {
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(infos, 0)))
     }
 
-    fun getLastLocation(): Pair<Double, Double> = Pair(lastLat, lastLng)
+    /**
+     * 현재 위치 — 가상 체험 중에는 **재생기 위치**를 돌려줘 폰 지도도 체험을 따라간다.
+     */
+    fun getLastLocation(): Pair<Double, Double> {
+        demoPlayer?.let { player ->
+            val elapsed = (System.currentTimeMillis() - demoStartedAtMs).toInt()
+            val pos = player.positionAt(elapsed)
+            return Pair(pos.latitude, pos.longitude)
+        }
+        return Pair(lastLat, lastLng)
+    }
+
+    /** 가상 체험 경로선(폰 지도용) — 체험 중이 아니면 빈 목록. */
+    fun demoRouteWaypoints(): List<com.rokid.hud.shared.protocol.Waypoint> =
+        demoPlayer?.routeResult()?.waypoints.orEmpty()
 
     /** 위치를 아직 한 번도 받지 못했는지(폰 화면 "위치 대기 중" 표시용). */
     val hasLocationFix: Boolean
