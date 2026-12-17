@@ -47,6 +47,12 @@ class MainActivity : AppCompatActivity() {
         private const val PREF_IMPERIAL = "use_imperial"
         private const val PREF_MINI_MAP = "use_mini_map"
         private const val PREF_MINI_MAP_STYLE = "mini_map_style"
+        /** v3.0: 하단 3분할 AR HUD 기본값(style="triple") — 업그레이드 후 한 번 적용 */
+        private const val PREF_V3_DEFAULT_APPLIED = "v3_ar_hud_default_applied"
+        const val MINI_MAP_STYLE_STRIP = "strip"
+        const val MINI_MAP_STYLE_SPLIT = "split"
+        const val MINI_MAP_STYLE_TRIPLE = "triple"
+        const val MINI_MAP_STYLE_DEFAULT = MINI_MAP_STYLE_TRIPLE
         private const val PREF_STREAM_NOTIFICATIONS = "stream_notifications"
         private const val PREF_SHOW_FULL_ROUTE_STEPS = "show_full_route_steps"
         private const val PREF_TURN_ALERT = "show_turn_alert"
@@ -163,6 +169,7 @@ class MainActivity : AppCompatActivity() {
     private val updateManager by lazy { UpdateManager(this) }
     private lateinit var switchMiniMap: Switch
     private lateinit var miniMapStyleGroup: RadioGroup
+    private lateinit var radioTriple: RadioButton
     private lateinit var radioStrip: RadioButton
     private lateinit var radioSplit: RadioButton
     /** v2.20: 지도 표시 방식 선택 (도로 단선 지도 / 순수 경로선 HUD) */
@@ -1008,6 +1015,7 @@ class MainActivity : AppCompatActivity() {
         miniMapStyleGroup = findViewById(R.id.miniMapStyleGroup)
         radioStrip = findViewById(R.id.radioStrip)
         radioSplit = findViewById(R.id.radioSplit)
+        radioTriple = findViewById(R.id.radioTriple)
         switchWifiShare = findViewById(R.id.switchWifiShare)
         wifiShareStatus = findViewById(R.id.wifiShareStatus)
         wifiInfoCard = findViewById(R.id.wifiInfoCard)
@@ -1023,9 +1031,22 @@ class MainActivity : AppCompatActivity() {
 
         switchTts.isChecked = getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)
         switchUnits.isChecked = getPreferences(MODE_PRIVATE).getBoolean(PREF_IMPERIAL, false)
-        switchMiniMap.isChecked = getPreferences(MODE_PRIVATE).getBoolean(PREF_MINI_MAP, false)
-        val savedStyle = getPreferences(MODE_PRIVATE).getString(PREF_MINI_MAP_STYLE, "strip")
-        if (savedStyle == "split") radioSplit.isChecked = true else radioStrip.isChecked = true
+        // v3.0: 하단 3분할 AR HUD 가 기본 — 업그레이드 첫 실행에서 한 번만 기본값(하단 모드 + 3분할)으로 맞춘다.
+        val miniPrefs = getPreferences(MODE_PRIVATE)
+        if (!miniPrefs.getBoolean(PREF_V3_DEFAULT_APPLIED, false)) {
+            miniPrefs.edit()
+                .putBoolean(PREF_MINI_MAP, true)
+                .putString(PREF_MINI_MAP_STYLE, MINI_MAP_STYLE_DEFAULT)
+                .putBoolean(PREF_V3_DEFAULT_APPLIED, true)
+                .apply()
+        }
+        switchMiniMap.isChecked = miniPrefs.getBoolean(PREF_MINI_MAP, true)
+        val savedStyle = miniPrefs.getString(PREF_MINI_MAP_STYLE, MINI_MAP_STYLE_DEFAULT) ?: MINI_MAP_STYLE_DEFAULT
+        when (savedStyle) {
+            MINI_MAP_STYLE_SPLIT -> radioSplit.isChecked = true
+            MINI_MAP_STYLE_STRIP -> radioStrip.isChecked = true
+            else -> radioTriple.isChecked = true
+        }
         miniMapStyleGroup.visibility = if (switchMiniMap.isChecked) View.VISIBLE else View.GONE
         mapStyleGroup = findViewById(R.id.mapStyleGroup)
         radioMapRoad = findViewById(R.id.radioMapRoad)
@@ -1340,7 +1361,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         miniMapStyleGroup.setOnCheckedChangeListener { _, checkedId ->
-            val style = if (checkedId == R.id.radioSplit) "split" else "strip"
+            val style = when (checkedId) {
+                R.id.radioSplit -> MINI_MAP_STYLE_SPLIT
+                R.id.radioStrip -> MINI_MAP_STYLE_STRIP
+                else -> MINI_MAP_STYLE_TRIPLE
+            }
             getPreferences(MODE_PRIVATE).edit().putString(PREF_MINI_MAP_STYLE, style).apply()
             sendCurrentSettings()
         }
@@ -2967,8 +2992,8 @@ class MainActivity : AppCompatActivity() {
         service?.sendSettings(
             ttsEnabled = prefs.getBoolean(PREF_TTS, true),
             useImperial = prefs.getBoolean(PREF_IMPERIAL, false),
-            useMiniMap = prefs.getBoolean(PREF_MINI_MAP, false),
-            miniMapStyle = prefs.getString(PREF_MINI_MAP_STYLE, "strip") ?: "strip",
+            useMiniMap = prefs.getBoolean(PREF_MINI_MAP, true),
+            miniMapStyle = prefs.getString(PREF_MINI_MAP_STYLE, MINI_MAP_STYLE_DEFAULT) ?: MINI_MAP_STYLE_DEFAULT,
             streamNotifications = hudPrefs.getBoolean(PREF_STREAM_NOTIFICATIONS, true),
             showUpcomingSteps = hudPrefs.getBoolean(PREF_SHOW_FULL_ROUTE_STEPS, false),
             showTurnAlert = hudPrefs.getBoolean(PREF_TURN_ALERT, false),

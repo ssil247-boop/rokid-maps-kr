@@ -945,7 +945,9 @@ class HudStreamingService : Service() {
             schoolZoneName = frame.schoolZoneName,
             inSchoolZone = frame.inSchoolZone,
             turnLat = turn?.latitude ?: 0.0,
-            turnLng = turn?.longitude ?: 0.0
+            turnLng = turn?.longitude ?: 0.0,
+            // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
+            etaMinutes = player?.remainingEtaMinutes(frame.elapsedMs) ?: -1
         )
     }
 
@@ -2042,6 +2044,8 @@ class HudStreamingService : Service() {
         // v2.28: 지하차도·고속도로 진입 상태(배지·경고 밴드)와 차선 박스 코드
         val entry = if (driving && hasFix) nav?.entryGuidance(lat, lng) else null
         val laneTurns = if (driving && hasFix) nav?.laneTurnsAt(lat, lng).orEmpty() else ""
+        // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
+        val etaMinutes = if (driving) nav?.remainingEtaMinutes() ?: -1 else -1
         return StateMessage(
             lat, lng, bearing, lastSpeed, lastAccuracy,
             speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
@@ -2062,7 +2066,8 @@ class HudStreamingService : Service() {
             laneTurns = laneTurns,
             underpass = entry?.underpass?.key.orEmpty(),
             underpassName = entry?.underpassName.orEmpty(),
-            highwayEntry = entry?.highway?.key.orEmpty()
+            highwayEntry = entry?.highway?.key.orEmpty(),
+            etaMinutes = etaMinutes
         )
     }
 
@@ -2121,6 +2126,8 @@ class HudStreamingService : Service() {
         // v2.28: 지하차도·고속도로 진입 상태와 차선 박스 코드
         val entry = if (driving) navigationManager?.entryGuidance(outLat, outLng) else null
         val laneTurns = if (driving) navigationManager?.laneTurnsAt(outLat, outLng).orEmpty() else ""
+        // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
+        val etaMinutes = if (driving) navigationManager?.remainingEtaMinutes() ?: -1 else -1
         // v2.28: 주변 지하차도·고속도로 램프(OSM)를 백그라운드로 갱신해 둔다 — 다음 상태부터 반영된다.
         if (driving) RoadFeatureClient.refresh(outLat, outLng)
         // v2.22: 주행 중이면 주변 주유소 가격을 가끔 다시 조회해 안경 지도에 보낸다.
@@ -2145,7 +2152,8 @@ class HudStreamingService : Service() {
                 laneTurns = laneTurns,
                 underpass = entry?.underpass?.key.orEmpty(),
                 underpassName = entry?.underpassName.orEmpty(),
-                highwayEntry = entry?.highway?.key.orEmpty())
+                highwayEntry = entry?.highway?.key.orEmpty(),
+                etaMinutes = etaMinutes)
         )).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }

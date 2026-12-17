@@ -294,6 +294,8 @@ class HudView @JvmOverloads constructor(
             MapLayoutMode.SUMMARY -> drawSummaryLayout(canvas, w, h)
             MapLayoutMode.MINI_BOTTOM -> drawMiniBottomLayout(canvas, w, h)
             MapLayoutMode.MINI_SPLIT -> drawMiniSplitLayout(canvas, w, h)
+            // v3.0: 하단 3분할 AR HUD — 상단 2/3 는 완전히 비우고 하단 1/3 만 3열로
+            MapLayoutMode.BOTTOM_TRIPLE -> drawTripleLayout(canvas, w, h)
         }
         // v2.20: 차량 내비 — 안내 교차로 300m 안에서만 화면 하단에 작은 테두리 박스로 회전 화살표만.
         drawBottomIntersectionArrowIfNeeded(canvas, w, h, mode)
@@ -896,25 +898,38 @@ class HudView @JvmOverloads constructor(
         val elapsed = System.currentTimeMillis() - at
         if (elapsed < 0L || elapsed > GUIDANCE_ENDED_NOTICE_MS) return
         val text = "경로 안내를 종료했습니다"
+        // v3.0: 하단 3분할에서는 상단 2/3 를 비우므로 가운데 구역(회전 안내 자리) 안에 띄운다.
+        val triple = usesTripleLayout()
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textSize = 18f
+            textSize = if (triple) 15f else 18f
             textAlign = Paint.Align.CENTER
             color = hudBrightGreen
         }
-        val bandTop = CONTENT_TOP
-        val bandBottom = HudRenderPolicy.guidanceBandLimit(h).coerceAtLeast(bandTop + 44f)
-        val boxH = 30f
-        val boxCy = (bandTop + bandBottom) / 2f
-        val halfW = minOf(w / 2f - 10f, p.measureText(text) / 2f + 12f)
-        val rect = RectF(w / 2f - halfW, boxCy - boxH / 2f, w / 2f + halfW, boxCy + boxH / 2f)
+        val boxH = if (triple) 26f else 30f
+        val rect: RectF
+        if (triple) {
+            val m = HudRenderPolicy.tripleManeuverRect(w, h)
+            val cy = (m[1] + m[3]) / 2f
+            val halfW = minOf((m[2] - m[0]) / 2f - 2f, p.measureText(text) / 2f + 10f)
+            val cxm = (m[0] + m[2]) / 2f
+            rect = RectF(cxm - halfW, cy - boxH / 2f, cxm + halfW, cy + boxH / 2f)
+        } else {
+            val bandTop = CONTENT_TOP
+            val bandBottom = HudRenderPolicy.guidanceBandLimit(h).coerceAtLeast(bandTop + 44f)
+            val boxCy = (bandTop + bandBottom) / 2f
+            val halfW = minOf(w / 2f - 10f, p.measureText(text) / 2f + 12f)
+            rect = RectF(w / 2f - halfW, boxCy - boxH / 2f, w / 2f + halfW, boxCy + boxH / 2f)
+        }
         canvas.drawRect(rect, bgPaint)
         canvas.drawRect(rect, overspeedBorderPaint)
-        canvas.drawText(text, w / 2f, boxCy + p.textSize * 0.36f, p)
+        canvas.drawText(text, rect.centerX(), rect.centerY() + p.textSize * 0.36f, p)
         postInvalidateDelayed(300L)
     }
 
     private fun drawTurnAlertOverlay(canvas: Canvas, w: Float, h: Float) {
+        // v3.0: 하단 3분할에서는 상단 2/3 를 비우고, 회전 안내는 가운데 구역이 이미 크게 보여 준다.
+        if (usesTripleLayout()) return
         if (!state.showTurnAlert) return
         if (state.instruction.isBlank()) return
         if (state.maneuver.contains("arrive", true)) return
@@ -2048,6 +2063,11 @@ class HudView @JvmOverloads constructor(
     }
 
     private fun drawStatusBar(canvas: Canvas, w: Float) {
+        // v3.0: 하단 3분할에서는 상단 2/3 를 비우기 위해 상태줄을 맨 아래 1줄(9px)로 내린다.
+        if (usesTripleLayout()) {
+            drawTripleStatusLine(canvas, w)
+            return
+        }
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = Typeface.MONOSPACE; textSize = 11f; textAlign = Paint.Align.LEFT
         }
@@ -2117,15 +2137,21 @@ class HudView @JvmOverloads constructor(
     // ── Mode indicator ────────────────────────────────────────────────────
 
     private fun drawModeIndicator(canvas: Canvas, w: Float) {
+        val triple = usesTripleLayout()
         val label = if (isSafeDrivingMode()) "[ 안전 ]" else when (state.layoutMode) {
             MapLayoutMode.FULL_SCREEN -> "[ 전체 ]"
             MapLayoutMode.SMALL_CORNER -> "[ 코너 ]"
             MapLayoutMode.SUMMARY -> "[ 요약 ]"
             MapLayoutMode.MINI_BOTTOM -> "[ 스트립 ]"
             MapLayoutMode.MINI_SPLIT -> "[ 스플릿 ]"
+            MapLayoutMode.BOTTOM_TRIPLE -> "[ 3분할 ]"
         }
-        val p = Paint(smallTextPaint).apply { textSize = 11f; textAlign = Paint.Align.RIGHT }
-        canvas.drawText(label, w - 8f, STATUS_BAR_Y, p)
+        val p = Paint(smallTextPaint).apply {
+            textSize = if (triple) 9f else 11f; textAlign = Paint.Align.RIGHT
+        }
+        // v3.0: 하단 3분할에서는 모드 표시도 맨 아래 상태줄 오른쪽에 붙인다.
+        val y = if (triple) height - 4f else STATUS_BAR_Y
+        canvas.drawText(label, if (triple) w - 6f else w - 8f, y, p)
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────
@@ -2280,4 +2306,483 @@ class HudView @JvmOverloads constructor(
         arrowPath.close()
         canvas.drawPath(arrowPath, arrowHeadPaint)
     }
+    // ── v3.0 하단 3분할 AR HUD — 상단 2/3 비움 · 하단 1/3 3열 ───────────────────
+    //  왼쪽: 원형 속도 아크 게이지 + 원형 제한속도 표지(과속 시 진함↔보통 점멸) + 자동차 아이콘·도착 예정 시각
+    //  가운데: 차선 화살표 열(활성=밝고 굵은 초록 · 비활성=연한 초록) + 회전 아이콘·남은 거리 + 도로/진입 안내명 + 배지
+    //  오른쪽: 건물 없이 도로선·경로선·내 차 화살표·단속카메라/신호 점만 띄우는 초미니 지도
+
+    private val tripleLaneActiveColor = Color.parseColor("#00FF66")
+    private val tripleLaneInactiveColor = Color.parseColor("#2A7A45")
+
+    /** 지금 표시 모드가 v3.0 하단 3분할 AR HUD 인가. */
+    private fun usesTripleLayout(): Boolean =
+        HudRenderPolicy.layoutModeWhileIdle(state.layoutMode) == MapLayoutMode.BOTTOM_TRIPLE
+
+    private fun drawTripleLayout(canvas: Canvas, w: Float, h: Float) {
+        // 상단 2/3(y < h*2/3)는 아무것도 그리지 않는다 — 바탕 검정 그대로.
+        drawTripleLeftZone(canvas, w, h)
+        drawTripleCenterZone(canvas, w, h)
+        drawTripleMiniMap(canvas, w, h)
+    }
+
+    /** 왼쪽 구역 — 속도 아크 게이지·원형 제한속도 표지·자동차+도착 예정 시각. */
+    private fun drawTripleLeftZone(canvas: Canvas, w: Float, h: Float) {
+        val over = isOverspeed()
+        val now = System.currentTimeMillis()
+        val bright = HudRenderPolicy.tripleGaugeBright(over, now)
+        val hasFix = state.latitude != 0.0 || state.longitude != 0.0
+        val speedKmh = state.speed * 3.6f
+        val speedVal = if (state.useImperial) (state.speed * 2.23694f).roundToInt().coerceAtLeast(0)
+            else speedKmh.roundToInt().coerceAtLeast(0)
+        val accent = if (over && bright) hudBrightGreen else if (over) hudGreen else hudBrightGreen
+
+        // 1) 원형 아크 게이지 — 아래가 트인 270° 아크. 제한속도의 125%에서 꽉 찬다.
+        if (state.showSpeed) {
+            val g = HudRenderPolicy.tripleGaugeRect(w, h)
+            val gcx = (g[0] + g[2]) / 2f
+            val gcy = (g[1] + g[3]) / 2f
+            val stroke = if (over && bright) HudRenderPolicy.TRIPLE_GAUGE_STROKE_BOLD
+                else HudRenderPolicy.TRIPLE_GAUGE_STROKE
+            val inset = HudRenderPolicy.TRIPLE_GAUGE_STROKE_BOLD / 2f
+            val arcRect = RectF(g[0] + inset, g[1] + inset, g[2] - inset, g[3] - inset)
+            val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = HudRenderPolicy.TRIPLE_GAUGE_STROKE
+                strokeCap = Paint.Cap.ROUND
+                color = hudDarkGreen
+            }
+            canvas.drawArc(
+                arcRect, HudRenderPolicy.TRIPLE_GAUGE_START_DEG,
+                HudRenderPolicy.TRIPLE_GAUGE_SWEEP_MAX_DEG, false, track
+            )
+            val limitForGauge = if (state.showSpeedLimit) state.speedLimitKmh else -1
+            val sweepKmh = if (state.useImperial) speedVal * 1.60934f else speedKmh
+            val sweep = HudRenderPolicy.tripleGaugeSweepDeg(if (hasFix) sweepKmh else 0f, limitForGauge)
+            if (sweep > 0f) {
+                val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = stroke
+                    strokeCap = Paint.Cap.ROUND
+                    color = accent
+                }
+                canvas.drawArc(arcRect, HudRenderPolicy.TRIPLE_GAUGE_START_DEG, sweep, false, arcPaint)
+            }
+            val numText = if (hasFix) "$speedVal" else "--"
+            val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accent
+                typeface = Typeface.create(
+                    Typeface.MONOSPACE, if (!over || bright) Typeface.BOLD else Typeface.NORMAL
+                )
+                textSize = if (numText.length >= 3) 21f else 27f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(numText, gcx, gcy - 5f - (numPaint.descent() + numPaint.ascent()) / 2f, numPaint)
+            val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (over && bright) hudGreen else hudDimGreen
+                typeface = Typeface.MONOSPACE
+                textSize = 9f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(if (state.useImperial) "mph" else "km/h", gcx, gcy + 17f, unitPaint)
+        }
+
+        // 2) 원형 제한속도 표지 — 과속이면 굵은 밝은 테두리·굵은 숫자로 진함↔보통 점멸
+        if (state.showSpeedLimit) {
+            val lr = HudRenderPolicy.tripleLimitRect(w, h)
+            val lcx = (lr[0] + lr[2]) / 2f
+            val lcy = (lr[1] + lr[3]) / 2f
+            val strokeL = if (over && bright) HudRenderPolicy.TRIPLE_LIMIT_STROKE_BOLD
+                else HudRenderPolicy.TRIPLE_LIMIT_STROKE
+            val radius = (lr[2] - lr[0]) / 2f - strokeL / 2f
+            val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = strokeL
+                color = if (over && bright) hudBrightGreen else hudGreen
+            }
+            canvas.drawCircle(lcx, lcy, radius, ring)
+            val limitVal = if (state.speedLimitKmh > 0) {
+                if (state.useImperial) (state.speedLimitKmh / 1.60934f).roundToInt() else state.speedLimitKmh
+            } else null
+            val limitText = limitVal?.toString() ?: "--"
+            val limitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = when {
+                    limitVal == null -> hudDimGreen
+                    over && bright -> hudBrightGreen
+                    else -> hudGreen
+                }
+                typeface = Typeface.create(
+                    Typeface.MONOSPACE, if (over && bright) Typeface.BOLD else Typeface.NORMAL
+                )
+                textSize = if (limitText.length >= 3) 11f else 14f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(limitText, lcx, lcy - (limitPaint.descent() + limitPaint.ascent()) / 2f, limitPaint)
+        }
+        if (over) postInvalidateDelayed(HudRenderPolicy.SPEED_BLINK_PERIOD_MS)
+
+        // 3) 자동차 아이콘 + 도착 예정 시각 (🚗 20:56)
+        val row = HudRenderPolicy.tripleEtaRect(w, h)
+        val rowCy = (row[1] + row[3]) / 2f
+        drawTripleCarIcon(
+            canvas, row[0] + HudRenderPolicy.TRIPLE_ETA_CAR_W / 2f, rowCy,
+            HudRenderPolicy.TRIPLE_ETA_CAR_W
+        )
+        val etaText = HudRenderPolicy.tripleArrivalClock(now, state.etaMinutes)
+        val etaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = HudRenderPolicy.TRIPLE_ETA_TEXT_SIZE
+            textAlign = Paint.Align.LEFT
+        }
+        canvas.drawText(
+            etaText, row[0] + HudRenderPolicy.TRIPLE_ETA_CAR_W + 5f,
+            rowCy - (etaPaint.descent() + etaPaint.ascent()) / 2f, etaPaint
+        )
+    }
+
+    /** 작은 자동차 아이콘 — 글자(🚗)가 아니라 도형으로 그린다(단색 HUD·글꼴 없음 대비). */
+    private fun drawTripleCarIcon(canvas: Canvas, cx: Float, cy: Float, size: Float) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
+        val left = cx - size / 2f
+        val right = cx + size / 2f
+        val top = cy - size * 0.02f
+        val bottom = cy + size * 0.26f
+        canvas.drawRoundRect(RectF(left, top, right, bottom), 3f, 3f, p)
+        val roof = Path().apply {
+            moveTo(left + size * 0.16f, top)
+            lineTo(left + size * 0.30f, top - size * 0.28f)
+            lineTo(right - size * 0.30f, top - size * 0.28f)
+            lineTo(right - size * 0.16f, top)
+        }
+        canvas.drawPath(roof, p)
+        canvas.drawCircle(left + size * 0.24f, bottom, size * 0.10f, p)
+        canvas.drawCircle(right - size * 0.24f, bottom, size * 0.10f, p)
+    }
+
+    /** 가운데 구역 — 차선 화살표 열·회전 아이콘+남은 거리·도로/진입 안내명+배지. */
+    private fun drawTripleCenterZone(canvas: Canvas, w: Float, h: Float) {
+        val z = HudRenderPolicy.tripleCenterZone(w, h)
+        val cx = (z[0] + z[2]) / 2f
+
+        // 1) 차선 화살표 열 (↑ ↑ ↱) — 차량 주행에서만
+        if (isDriving()) drawTripleLaneArrows(canvas, w, h)
+
+        val row = HudRenderPolicy.tripleManeuverRect(w, h)
+        val rowCy = (row[1] + row[3]) / 2f
+        val idle = state.instruction.isBlank()
+        val arrived = !idle && isArrivedScreen()
+
+        if (idle) {
+            // 안내가 없을 때(안전운전·대기) — 상단 대신 가운데 구역에 짧게 브랜드 표시
+            val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudBrightGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = 24f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("Balni 내비", cx, rowCy - 6f, titlePaint)
+            val sub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudGreen
+                typeface = Typeface.MONOSPACE
+                textSize = 13f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(if (isSafeDrivingMode()) "안전운전 중" else "대기 중", cx, row[3] + 16f, sub)
+            return
+        }
+
+        if (arrived) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudBrightGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = 26f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("\u2713 도착", cx, rowCy - (p.descent() + p.ascent()) / 2f, p)
+        } else {
+            // 2) 회전 아이콘 + 남은 거리 — 크게·또렷하게
+            val dist = formatDistance(effectiveStepDistance()).replace(" ", "")
+            val distPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudBrightGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = HudRenderPolicy.TRIPLE_DIST_TEXT_SIZE
+                textAlign = Paint.Align.LEFT
+            }
+            val iconSize = HudRenderPolicy.TRIPLE_MANEUVER_ICON
+            val gap = 8f
+            val distW = if (dist.isBlank()) 0f else distPaint.measureText(dist)
+            val groupW = iconSize + if (distW > 0f) gap + distW else 0f
+            val startX = cx - groupW / 2f
+            drawManeuverArrow(canvas, startX + iconSize / 2f, rowCy, iconSize, activeManeuver())
+            if (distW > 0f) {
+                canvas.drawText(
+                    dist, startX + iconSize + gap,
+                    rowCy - (distPaint.descent() + distPaint.ascent()) / 2f, distPaint
+                )
+            }
+        }
+
+        // 3) 도로/진입 안내명 한 줄 — `원이시루 터널 진입`, `문학지하차도 진입`, `서인천IC` …
+        val roadText = HudRenderPolicy.tripleRoadLabel(
+            activeInstruction(), state.roadName, state.underpass, state.underpassName, state.highwayEntry
+        )
+        val roadRect = HudRenderPolicy.tripleRoadRect(w, h)
+        val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = HudRenderPolicy.TRIPLE_ROAD_TEXT_SIZE
+            textAlign = Paint.Align.CENTER
+        }
+        if (roadText.isNotBlank()) {
+            canvas.drawText(
+                truncateText(roadText, roadPaint, roadRect[2] - roadRect[0]),
+                cx, roadRect[3] - 5f, roadPaint
+            )
+        }
+
+        // 4) 배지 줄 — 경고 한 줄(과속·카메라·보호구역…), 고속도로 · 진입 주의
+        val badges = ArrayList<String>(3)
+        val warn = warningBanner()
+        if (warn != null) badges.add(warn.text)
+        val hw = HudRenderPolicy.highwayBadgeText(state.roadClass, state.roadName)
+        if (hw.isNotBlank() && hw != warn?.text) badges.add(hw)
+        if (warn == null && HudRenderPolicy.isHighwayCaution(state.highwayEntry)) badges.add("진입 주의")
+        if (badges.isEmpty()) return
+        val badgeRow = HudRenderPolicy.tripleBadgeRect(w, h)
+        val measure = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = HudRenderPolicy.TRIPLE_BADGE_TEXT_SIZE
+        }
+        val rowW = badgeRow[2] - badgeRow[0]
+        val fitted = badges.map { truncateText(it, measure, rowW - 2 * HudRenderPolicy.TRIPLE_BADGE_PAD_X) }
+        val rects = HudRenderPolicy.tripleBadgeRects(w, h, fitted)
+        val blinkOn = (System.currentTimeMillis() / 600L) % 2L == 0L
+        for (i in rects.indices) {
+            val r = rects[i]
+            val isWarnBadge = warn != null && i == 0
+            val inverted = isWarnBadge && warn!!.blinking && blinkOn
+            val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = HudRenderPolicy.TRIPLE_BADGE_TEXT_SIZE
+                textAlign = Paint.Align.LEFT
+            }
+            if (inverted) {
+                canvas.drawRect(r[0], r[1], r[2], r[3], overspeedBgPaint)
+                bp.color = Color.BLACK
+            } else {
+                canvas.drawRoundRect(r[0], r[1], r[2], r[3], 3f, 3f, roadBadgePaint)
+                bp.color = hudBrightGreen
+            }
+            canvas.drawText(fitted[i], r[0] + HudRenderPolicy.TRIPLE_BADGE_PAD_X, r[3] - 4.5f, bp)
+        }
+        if (warn != null && warn.blinking) postInvalidateDelayed(600L)
+    }
+
+    /** 가운데 맨 위 — 차선 화살표 열. 활성 차선은 밝고 굵게, 비활성 차선은 연하고 얇게(직진 화살표). */
+    private fun drawTripleLaneArrows(canvas: Canvas, w: Float, h: Float) {
+        val codes = HudRenderPolicy.tripleLaneCodes(state.laneTurns)
+        if (codes.isEmpty()) return
+        val row = HudRenderPolicy.tripleLaneRowRect(w, h, codes.size)
+        for (i in codes.indices) {
+            val cell = HudRenderPolicy.tripleLaneCellRect(row, i)
+            val ccx = (cell[0] + cell[2]) / 2f
+            val ccy = (cell[1] + cell[3]) / 2f
+            val active = HudRenderPolicy.tripleLaneActive(codes[i])
+            val shape = HudRenderPolicy.tripleLaneShape(codes[i])
+            val color = if (active) tripleLaneActiveColor else tripleLaneInactiveColor
+            val strokeW = if (active) HudRenderPolicy.TRIPLE_LANE_ACTIVE_STROKE
+                else HudRenderPolicy.TRIPLE_LANE_INACTIVE_STROKE
+            drawTripleLaneShape(canvas, ccx, ccy, shape, color, strokeW)
+        }
+    }
+
+    /** 차선 화살표 한 칸 — 글자가 아니라 도형(기둥 + 삼각 화살촉). */
+    private fun drawTripleLaneShape(
+        canvas: Canvas, cx: Float, cy: Float, shape: String, color: Int, strokeW: Float
+    ) {
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.STROKE
+            strokeWidth = strokeW
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.FILL
+        }
+        val path = Path()
+        val head = Path()
+        when (shape) {
+            "L", "R" -> {
+                val s = if (shape == "L") -1f else 1f
+                path.moveTo(cx - s * 5f, cy + 10f)
+                path.lineTo(cx - s * 5f, cy - 1f)
+                path.lineTo(cx + s * 4f, cy - 1f)
+                canvas.drawPath(path, stroke)
+                head.moveTo(cx + s * 11f, cy - 1f)
+                head.lineTo(cx + s * 2.5f, cy - 7.5f)
+                head.lineTo(cx + s * 2.5f, cy + 5.5f)
+                head.close()
+                canvas.drawPath(head, fill)
+            }
+            "U" -> {
+                path.moveTo(cx + 5f, cy + 10f)
+                path.lineTo(cx + 5f, cy - 4f)
+                path.lineTo(cx - 4f, cy - 4f)
+                path.lineTo(cx - 4f, cy + 2f)
+                canvas.drawPath(path, stroke)
+                head.moveTo(cx - 4f, cy + 9f)
+                head.lineTo(cx - 9f, cy + 1f)
+                head.lineTo(cx + 1f, cy + 1f)
+                head.close()
+                canvas.drawPath(head, fill)
+            }
+            else -> { // "S" 직진
+                path.moveTo(cx, cy + 10f)
+                path.lineTo(cx, cy - 5f)
+                canvas.drawPath(path, stroke)
+                head.moveTo(cx, cy - 11f)
+                head.lineTo(cx - 6f, cy - 2f)
+                head.lineTo(cx + 6f, cy - 2f)
+                head.close()
+                canvas.drawPath(head, fill)
+            }
+        }
+    }
+
+    /**
+     * 오른쪽 구역 — 초미니 경로 지도.
+     * 건물 윤곽 없이 도로만 얇은 1px 단선(차량용 majorOnly 타일을 축소), 굵고 선명한 녹색 경로선,
+     * 내 차 화살표, 전방 단속카메라 점(경로 위 cameraDistM 지점), 다음 회전(신호) 점.
+     */
+    private fun drawTripleMiniMap(canvas: Canvas, w: Float, h: Float) {
+        val r = HudRenderPolicy.tripleMapRect(w, h)
+        val left = r[0]
+        val top = r[1]
+        val mw = r[2] - r[0]
+        val mh = r[3] - r[1]
+        canvas.save()
+        canvas.clipRect(left, top, left + mw, top + mh)
+        canvas.drawRect(left, top, left + mw, top + mh, mapBackgroundPaint)
+        if (state.latitude == 0.0 && state.longitude == 0.0) {
+            val p = Paint(smallTextPaint).apply { textAlign = Paint.Align.CENTER; textSize = 11f }
+            canvas.drawText("GPS 대기", left + mw / 2f, top + mh / 2f, p)
+            canvas.restore()
+            return
+        }
+        val cx = left + mw / 2f
+        val cy = top + mh / 2f
+        val zoom = HudRenderPolicy.TRIPLE_MAP_ZOOM
+        val scale = HudRenderPolicy.TRIPLE_MAP_SCALE
+        val n = (1 shl zoom).toDouble()
+        val fracX = (state.longitude + 180.0) / 360.0 * n
+        val latRad = Math.toRadians(state.latitude)
+        val fracY = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * n
+        val gpxX = fracX * TILE_SIZE
+        val gpxY = fracY * TILE_SIZE
+
+        canvas.save()
+        canvas.rotate(-state.bearing, cx, cy)
+        // 건물 없이 도로 1px 단선만 — 차량용 majorOnly 타일을 0.7 배율로 그려 더 넓은 교차로를 얇게 보여 준다.
+        drawTiles(canvas, cx, cy, gpxX, gpxY, mw, mh, n, zoom, majorOnly = true, scale = scale)
+        if (state.waypoints.size >= 2) {
+            val path = Path()
+            var first = true
+            for (wp in state.waypoints) {
+                val wfX = (wp.longitude + 180.0) / 360.0 * n
+                val wLat = Math.toRadians(wp.latitude)
+                val wfY = (1.0 - ln(tan(wLat) + 1.0 / cos(wLat)) / Math.PI) / 2.0 * n
+                val sx = ((wfX * TILE_SIZE - gpxX) * scale + cx).toFloat()
+                val sy = ((wfY * TILE_SIZE - gpxY) * scale + cy).toFloat()
+                if (first) {
+                    path.moveTo(sx, sy)
+                    first = false
+                } else {
+                    path.lineTo(sx, sy)
+                }
+            }
+            val routeLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudBrightGreen
+                style = Paint.Style.STROKE
+                strokeWidth = HudRenderPolicy.TRIPLE_MAP_ROUTE_STROKE
+                strokeJoin = Paint.Join.ROUND
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawPath(path, routeLine)
+        }
+        canvas.restore()
+
+        // 단속카메라 점 · 다음 회전(신호) 점 — 회전을 풀린 화면 좌표
+        HudRenderPolicy.tripleCameraPoint(
+            state.waypoints, state.latitude, state.longitude, state.cameraDistM
+        )?.let { pt ->
+            val s = projectToScreen(pt[0], pt[1], gpxX, gpxY, n, scale, cx, cy)
+            val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hudBrightGreen; style = Paint.Style.FILL }
+            val ringP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 1.5f
+            }
+            canvas.drawCircle(s[0], s[1], 6.5f, ringP)
+            canvas.drawCircle(s[0], s[1], 2.8f, dotP)
+        }
+        HudRenderPolicy.tripleSignalPoint(state.turnLat, state.turnLng)?.let { pt ->
+            val s = projectToScreen(pt[0], pt[1], gpxX, gpxY, n, scale, cx, cy)
+            val ringP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudGreen; style = Paint.Style.STROKE; strokeWidth = 2f
+            }
+            canvas.drawCircle(s[0], s[1], 4.5f, ringP)
+        }
+        drawTripleCarArrow(canvas, cx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE, playerArrowAngleDeg())
+        canvas.restore()
+    }
+
+    /** 초미니 지도용 작은 자차 화살표 — [angleDeg] 만큼 돌려 방향을 보여 준다. */
+    private fun drawTripleCarArrow(canvas: Canvas, cx: Float, cy: Float, size: Float, angleDeg: Float) {
+        canvas.save()
+        if (angleDeg != 0f) canvas.rotate(angleDeg, cx, cy)
+        val path = Path().apply {
+            moveTo(cx, cy - size * 0.62f)
+            lineTo(cx - size * 0.42f, cy + size * 0.5f)
+            lineTo(cx, cy + size * 0.2f)
+            lineTo(cx + size * 0.42f, cy + size * 0.5f)
+            close()
+        }
+        canvas.drawPath(path, arrowPaint)
+        canvas.restore()
+    }
+
+    /** v3.0: 하단 3분할 맨 아래 최소 상태줄(1줄, 9px) — 상단 2/3 시야를 가리지 않는다. */
+    private fun drawTripleStatusLine(canvas: Canvas, w: Float) {
+        val y = height - 4f
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 9f
+            textAlign = Paint.Align.LEFT
+        }
+        var x = 6f
+        p.color = if (state.btConnected) hudGreen else hudDimGreen
+        val bt = if (state.btConnected) "BT:연결" else "BT:--"
+        canvas.drawText(bt, x, y, p)
+        x += p.measureText(bt) + 6f
+        p.color = if (state.wifiConnected) hudGreen else hudDimGreen
+        val wifi = if (state.wifiConnected) "WiFi:연결" else "WiFi:--"
+        canvas.drawText(wifi, x, y, p)
+        x += p.measureText(wifi) + 6f
+        if (state.batteryLevel >= 0) {
+            p.color = hudGreen
+            val bat = "BAT:${state.batteryLevel}%"
+            canvas.drawText(bat, x, y, p)
+            x += p.measureText(bat) + 6f
+        }
+        val gps = gpsStatusLabel()
+        p.color = if (gps == GPS_BAD) hudBrightGreen else hudDimGreen
+        canvas.drawText(gps, x, y, p)
+    }
+
 }

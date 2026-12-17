@@ -53,7 +53,12 @@ data class StateMessage(
     /** v2.28: 지하차도 이름(예: `문학지하차도`) — 배지에 함께 보여 준다. */
     val underpassName: String = "",
     /** v2.28: 고속도로 진입 — `enter`(진입) | `caution`(진입 주의). 빈 문자열이면 해당 없음. */
-    val highwayEntry: String = ""
+    val highwayEntry: String = "",
+    /**
+     * v3.0: 도착까지 남은 예상 시간(분). 안경 하단 3분할 HUD 왼쪽의 `🚗 HH:MM` 도착 예정 시각 계산에 쓴다.
+     * 안내 중이 아니거나 모르면 -1.
+     */
+    val etaMinutes: Int = -1
 )
 
 data class Waypoint(

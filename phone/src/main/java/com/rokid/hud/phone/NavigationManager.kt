@@ -870,6 +870,25 @@ class NavigationManager(
         return getDistanceToNextStep(lat, lng)
     }
 
+    /**
+     * v3.0: 도착까지 남은 예상 시간(분) — 안경 하단 3분할 HUD 왼쪽의 `🚗 HH:MM` 도착 예정 시각에 쓴다.
+     * 계산 규칙은 [EtaEstimator] 순수 함수 한 곳에 모아 단위 테스트한다. 안내 중이 아니면 -1.
+     */
+    fun remainingEtaMinutes(): Int {
+        if (!isNavigating || steps.isEmpty()) return -1
+        val idx = currentStepIndex.coerceIn(0, steps.size - 1)
+        val toNext = if (idx + 1 < steps.size) {
+            haversineM(lastLat, lastLng, steps[idx + 1].locationLat, steps[idx + 1].locationLng)
+        } else 0.0
+        val spans = steps.map { EtaEstimator.StepSpan(it.distance, it.duration) }
+        val avgSpeed = when {
+            isWalkingGuidance -> 1.3
+            travelMode == TravelMode.TRANSIT -> 8.3
+            else -> 11.1
+        }
+        return EtaEstimator.remainingEtaMinutes(spans, idx, toNext, avgSpeed)
+    }
+
     /** 시간 기반 대중교통 추정 중일 때 남은 승차 거리(m) 추정값. 추정 중이 아니면 null. */
     fun timeBasedRemainingDistanceM(): Double? {
         if (!timeBasedTransit || !isNavigating) return null

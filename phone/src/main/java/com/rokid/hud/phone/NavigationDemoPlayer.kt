@@ -242,6 +242,17 @@ class NavigationDemoPlayer(
     fun segmentAt(elapsedMs: Int): DemoSegment = segments[segmentIndexAt(elapsedMs)]
 
     /** 그 시각의 화면·음성 상태. 재생이 끝난 뒤에는 마지막(도착) 상태를 유지한다. */
+    /**
+     * v3.0: 가상 체험의 도착까지 남은 예상 시간(분) — 안경 하단 3분할 HUD `🚗 HH:MM` 도착 예정 시각.
+     * 타임라인 끝(도착 구간 끝)까지 남은 시간을 분 단위 올림. 끝났으면 0, 구간이 없으면 -1.
+     */
+    fun remainingEtaMinutes(elapsedMs: Int): Int {
+        val last = segments.lastOrNull() ?: return -1
+        val remainMs = last.endMs - elapsedMs
+        if (remainMs <= 0) return 0
+        return ((remainMs + 59_999) / 60_000).coerceAtLeast(1)
+    }
+
     fun frameAt(elapsedMs: Int): DemoFrame {
         val t = elapsedMs.coerceAtLeast(0)
         val index = segmentIndexAt(t)

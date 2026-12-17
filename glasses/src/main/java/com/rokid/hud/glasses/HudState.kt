@@ -15,7 +15,14 @@ enum class MapLayoutMode {
     /** Phone-controlled: 25% map strip at bottom, direction+distance text, no notifications */
     MINI_BOTTOM,
     /** Phone-controlled: bottom 25% split — map on left, directions on right, no notifications */
-    MINI_SPLIT
+    MINI_SPLIT,
+    /**
+     * v3.0: 하단 3분할 AR HUD (기본) — 상단 2/3 완전 비움, 하단 1/3 만 3열로:
+     * 왼쪽 = 원형 속도 게이지·제한속도 표지·자동차+도착 예정 시각,
+     * 가운데 = 차선 화살표 열·회전 아이콘+남은 거리·도로/진입 안내명+배지,
+     * 오른쪽 = 건물 없이 도로선·경로선·내 차 화살표·단속카메라/신호 점만 띄우는 초미니 지도.
+     */
+    BOTTOM_TRIPLE
 }
 
 data class NotificationItem(
@@ -61,7 +68,8 @@ data class HudState(
     /** 차선 안내 (진입 차선 순서) */
     val lanes: List<LaneInfo> = emptyList(),
     val notifications: List<NotificationItem> = emptyList(),
-    val layoutMode: MapLayoutMode = MapLayoutMode.FULL_SCREEN,
+    /** v3.0: 기본 표시 모드 = 하단 3분할 AR HUD (안경 터치로 전체/코너/요약 순환 유지) */
+    val layoutMode: MapLayoutMode = MapLayoutMode.BOTTOM_TRIPLE,
     val ttsEnabled: Boolean = false,
     val useImperial: Boolean = false,
     val streamNotifications: Boolean = true,
@@ -147,6 +155,8 @@ data class HudState(
     val underpassName: String = "",
     /** v2.28: 고속도로 진입 — `enter`(진입 배지) | `caution`(하단 경고 밴드). 빈 문자열이면 해당 없음 */
     val highwayEntry: String = "",
+    /** v3.0: 도착까지 남은 예상 시간(분) — 하단 3분할 왼쪽 `🚗 HH:MM` 도착 예정 시각. 모르면 -1 */
+    val etaMinutes: Int = -1,
     /** v2.24: 안내가 끝난 시각(ms) — 도착·중지로 경로가 지워질 때 채워 "경로 안내를 종료했습니다"를 잠깐 띄운다. */
     val guidanceEndedAtMs: Long = 0L,
     /** 마지막으로 위치 상태를 받은 시각 — 오래되면 GPS 수신불량으로 본다. */
@@ -173,7 +183,9 @@ data class HudState(
         layoutMode = when (layoutMode) {
             MapLayoutMode.FULL_SCREEN -> MapLayoutMode.SMALL_CORNER
             MapLayoutMode.SMALL_CORNER -> MapLayoutMode.SUMMARY
-            MapLayoutMode.SUMMARY -> MapLayoutMode.FULL_SCREEN
+            MapLayoutMode.SUMMARY -> MapLayoutMode.BOTTOM_TRIPLE
+            // v3.0: 하단 3분할(기본) → 안경 터치 한 번에 전체 모드로 (전체→코너→요약→3분할 순환)
+            MapLayoutMode.BOTTOM_TRIPLE -> MapLayoutMode.FULL_SCREEN
             MapLayoutMode.MINI_BOTTOM -> MapLayoutMode.FULL_SCREEN
             MapLayoutMode.MINI_SPLIT -> MapLayoutMode.FULL_SCREEN
         }

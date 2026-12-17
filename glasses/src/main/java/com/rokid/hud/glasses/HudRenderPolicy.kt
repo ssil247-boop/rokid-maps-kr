@@ -265,9 +265,10 @@ object HudRenderPolicy {
      */
     fun layoutModeWhileIdle(chosen: MapLayoutMode): MapLayoutMode = chosen
 
-    /** 하단 모드(화면 아래 띠에 지도·안내를 그리는 모드)인가. */
+    /** 하단 모드(화면 아래 띠에 지도·안내를 그리는 모드)인가. v3.0: 하단 3분할 AR HUD 포함. */
     fun isBottomMode(mode: MapLayoutMode): Boolean =
-        mode == MapLayoutMode.MINI_BOTTOM || mode == MapLayoutMode.MINI_SPLIT
+        mode == MapLayoutMode.MINI_BOTTOM || mode == MapLayoutMode.MINI_SPLIT ||
+            mode == MapLayoutMode.BOTTOM_TRIPLE
 
     // ── v2.28 차선 박스 (하단 회전 화살표 옆) ─────────────────────────────
     // 사용자 요청(2026-12-18): *"좌우회전시 하단 모드시 좌우회전 표시 옆에 차선 안내박스 표시"*
@@ -877,6 +878,398 @@ object HudRenderPolicy {
      * 방향 표기의 좌/우 부호 — 좌회전 계열 −1, 우회전 계열 +1, 그 밖(직진·분기·도착) 0.
      * 유턴은 왼쪽 유턴을 기준(−1)으로 본다(진출 방위가 있으면 크기는 그쪽을 따른다).
      */
+
+    // ── v3.0 하단 3분할 AR HUD ────────────────────────────────────────────
+    // 사용자 제안(2026-12-18, 레퍼런스 사진): "운전 시야를 가리지 않게 상단 2/3 는 완전히 비우고,
+    // 하단 1/3 만 3열로 — 왼쪽 속도·도착예정, 가운데 차선·회전·도로명, 오른쪽 초미니 경로 지도."
+    //  로키드 안경은 480x640 세로 화면이고 초록 단색만 표시한다. 그래서 구분은 색이 아니라
+    //  **밝기(#00FF66 ↔ #2A7A45)와 선 굵기**로 하고, 화살표·자동차 아이콘은 글자가 아니라 도형으로 그린다.
+    //  모든 좌표는 아래 순수 함수가 정하고 HudView 는 그 값을 그대로 그린다(겹침 검사·단위 테스트 대상).
+
+    /** 하단 3분할 띠가 시작하는 높이 비율 — 위 2/3 는 완전히 검정(비움). */
+    const val TRIPLE_TOP_FRACTION = 2f / 3f
+    /** 왼쪽 구역(속도·도착) 폭 비율 */
+    const val TRIPLE_LEFT_FRACTION = 0.28f
+    /** 오른쪽 구역(초미니 지도) 폭 비율 — 가운데 구역은 나머지 0.44 */
+    const val TRIPLE_RIGHT_FRACTION = 0.28f
+    /** 맨 아래 최소 상태줄(1줄) 높이 */
+    const val TRIPLE_STATUS_LINE_H = 16f
+
+    /** 하단 3분할 띠의 위쪽 y(= 화면 2/3). 이보다 위에는 아무것도 그리지 않는다. */
+    fun tripleBandTop(h: Float): Float = h * TRIPLE_TOP_FRACTION
+    /** 구역들이 끝나는 아래쪽 y(= 상태줄 위). */
+    fun tripleBandBottom(h: Float): Float = h - TRIPLE_STATUS_LINE_H
+
+    /** 왼쪽 구역 (left, top, right, bottom) — 속도 게이지·제한속도 표지·자동차+도착 시각 */
+    fun tripleLeftZone(w: Float, h: Float): FloatArray =
+        floatArrayOf(0f, tripleBandTop(h), w * TRIPLE_LEFT_FRACTION, tripleBandBottom(h))
+
+    /** 가운데 구역 (left, top, right, bottom) — 차선 화살표·회전+거리·도로명/배지 */
+    fun tripleCenterZone(w: Float, h: Float): FloatArray =
+        floatArrayOf(w * TRIPLE_LEFT_FRACTION, tripleBandTop(h), w * (1f - TRIPLE_RIGHT_FRACTION), tripleBandBottom(h))
+
+    /** 오른쪽 구역 (left, top, right, bottom) — 초미니 경로 지도 */
+    fun tripleRightZone(w: Float, h: Float): FloatArray =
+        floatArrayOf(w * (1f - TRIPLE_RIGHT_FRACTION), tripleBandTop(h), w, tripleBandBottom(h))
+
+    /** 맨 아래 최소 상태줄 (left, top, right, bottom) — BT·WiFi·배터리·GPS·모드를 1줄로. */
+    fun tripleStatusRect(w: Float, h: Float): FloatArray =
+        floatArrayOf(0f, h - TRIPLE_STATUS_LINE_H, w, h)
+
+    /** 3분할 구역 목록(왼쪽·가운데·오른쪽) — 겹침 검사용. */
+    fun tripleZones(w: Float, h: Float): List<FloatArray> =
+        listOf(tripleLeftZone(w, h), tripleCenterZone(w, h), tripleRightZone(w, h))
+
+    // ── 왼쪽: 원형 속도 게이지 + 원형 제한속도 표지 + 자동차 아이콘·도착 예정 시각 ──
+
+    /** 속도 아크 게이지 지름(px) */
+    const val TRIPLE_GAUGE_DIAMETER = 68f
+    /** 게이지 아크 두께(보통 / 과속 강조 순간) */
+    const val TRIPLE_GAUGE_STROKE = 3.5f
+    const val TRIPLE_GAUGE_STROKE_BOLD = 6.5f
+    /** 게이지 중심의 왼쪽 구역 기준 오프셋(px) */
+    const val TRIPLE_GAUGE_CX = 46f
+    const val TRIPLE_GAUGE_CY = 52f
+    /** 게이지 아크가 비어 있는 각도(도) — 아래가 트이게 135° 에서 270° 스윕 */
+    const val TRIPLE_GAUGE_START_DEG = 135f
+    const val TRIPLE_GAUGE_SWEEP_MAX_DEG = 270f
+    /** 제한속도를 모를 때 게이지 최대 속도(km/h) */
+    const val TRIPLE_GAUGE_DEFAULT_MAX_KMH = 120f
+    /** 제한속도 대비 게이지가 꽉 차는 배율 — 제한속도에서 80% 채워진다 */
+    const val TRIPLE_GAUGE_LIMIT_FILL = 1.25f
+
+    /** 원형 제한속도 표지 지름(px) */
+    const val TRIPLE_LIMIT_DIAMETER = 28f
+    const val TRIPLE_LIMIT_STROKE = 2f
+    const val TRIPLE_LIMIT_STROKE_BOLD = 4f
+    const val TRIPLE_LIMIT_MARGIN = 6f
+
+    /** 속도 아크 게이지 원의 사각형 (left, top, right, bottom). */
+    fun tripleGaugeRect(w: Float, h: Float): FloatArray {
+        val z = tripleLeftZone(w, h)
+        val r = TRIPLE_GAUGE_DIAMETER / 2f
+        val cx = z[0] + TRIPLE_GAUGE_CX
+        val cy = z[1] + TRIPLE_GAUGE_CY
+        return floatArrayOf(cx - r, cy - r, cx + r, cy + r)
+    }
+
+    /** 원형 제한속도 표지의 사각형 (left, top, right, bottom) — 왼쪽 구역 오른쪽 위. */
+    fun tripleLimitRect(w: Float, h: Float): FloatArray {
+        val z = tripleLeftZone(w, h)
+        val r = TRIPLE_LIMIT_DIAMETER / 2f
+        val right = z[2] - TRIPLE_LIMIT_MARGIN
+        val top = z[1] + TRIPLE_LIMIT_MARGIN
+        return floatArrayOf(right - 2 * r, top, right, top + 2 * r)
+    }
+
+    /** 게이지가 얼마나 채워지는지(도, 0~270) — 제한속도가 있으면 제한속도의 125%에서 꽉 찬다. */
+    fun tripleGaugeSweepDeg(speedKmh: Float, limitKmh: Int): Float {
+        val maxKmh = if (limitKmh > 0) limitKmh * TRIPLE_GAUGE_LIMIT_FILL else TRIPLE_GAUGE_DEFAULT_MAX_KMH
+        return TRIPLE_GAUGE_SWEEP_MAX_DEG * (speedKmh / maxKmh).coerceIn(0f, 1f)
+    }
+
+    /** 게이지 아크의 밝기 — 과속이면 속도 표지와 같은 박자로 진함↔보통 점멸. */
+    fun tripleGaugeBright(overSpeed: Boolean, nowMs: Long): Boolean =
+        !overSpeed || speedEmphasisBright(nowMs)
+
+    /** 자동차 아이콘 + 도착 예정 시각 줄의 높이 */
+    const val TRIPLE_ETA_HEIGHT = 26f
+    /** 왼쪽 구역 위에서 도착 시각 줄이 시작하는 오프셋(px) */
+    const val TRIPLE_ETA_TOP = 104f
+    /** 자동차 아이콘 폭(px) */
+    const val TRIPLE_ETA_CAR_W = 26f
+    /** 도착 예정 시각 글자 크기(px) */
+    const val TRIPLE_ETA_TEXT_SIZE = 20f
+
+    /** 자동차 아이콘 + 도착 예정 시각 줄의 사각형 (left, top, right, bottom). */
+    fun tripleEtaRect(w: Float, h: Float): FloatArray {
+        val z = tripleLeftZone(w, h)
+        val left = z[0] + 6f
+        val top = z[1] + TRIPLE_ETA_TOP
+        return floatArrayOf(left, top, z[2] - 4f, top + TRIPLE_ETA_HEIGHT)
+    }
+
+    /**
+     * v3.0: 도착 예정 시각 문자열 `HH:MM` — 지금 시각 + 남은 예상 시간([etaMinutes]) 분.
+     * etaMinutes 가 0 미만이면 `--:--`.
+     */
+    fun tripleArrivalClock(
+        nowMs: Long,
+        etaMinutes: Int,
+        tz: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): String {
+        if (etaMinutes < 0) return "--:--"
+        val cal = java.util.Calendar.getInstance(tz)
+        cal.timeInMillis = nowMs + etaMinutes * 60_000L
+        return String.format(
+            java.util.Locale.US, "%02d:%02d",
+            cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE)
+        )
+    }
+
+    // ── 가운데: 차선 화살표 열 · 회전 아이콘+남은 거리 · 도로/진입 안내명 + 배지 ──
+
+    /** 차선 화살표 한 칸 폭(px) */
+    const val TRIPLE_LANE_CELL_W = 26f
+    /** 차선 화살표 한 칸 높이(px) */
+    const val TRIPLE_LANE_ROW_H = 28f
+    /** 차선 화살표 최대 칸 수 */
+    const val TRIPLE_LANE_MAX = 5
+    /** 차선 줄 위쪽 오프셋(px) */
+    const val TRIPLE_LANE_TOP = 6f
+    /** 활성(회전 차선) 화살표 색 — 밝고 굵은 초록 */
+    const val TRIPLE_LANE_ACTIVE_COLOR = 0xFF00FF66.toInt()
+    /** 비활성(직진) 화살표 색 — 연한 초록. 단색 OLED 에서도 활성과 명암이 확실히 다르다 */
+    const val TRIPLE_LANE_INACTIVE_COLOR = 0xFF2A7A45.toInt()
+    /** 활성 화살표 선 굵기(px) */
+    const val TRIPLE_LANE_ACTIVE_STROKE = 4.2f
+    /** 비활성 화살표 선 굵기(px) */
+    const val TRIPLE_LANE_INACTIVE_STROKE = 2f
+
+    /** 차선 화살표 줄의 사각형 (left, top, right, bottom) — 가운데 구역 안 가로 가운데 정렬. */
+    fun tripleLaneRowRect(w: Float, h: Float, count: Int): FloatArray {
+        val z = tripleCenterZone(w, h)
+        val n = count.coerceIn(0, TRIPLE_LANE_MAX)
+        val rowW = n * TRIPLE_LANE_CELL_W
+        val cx = (z[0] + z[2]) / 2f
+        val top = z[1] + TRIPLE_LANE_TOP
+        return floatArrayOf(cx - rowW / 2f, top, cx + rowW / 2f, top + TRIPLE_LANE_ROW_H)
+    }
+
+    /** 차선 화살표 칸 하나의 사각형. */
+    fun tripleLaneCellRect(row: FloatArray, index: Int): FloatArray {
+        val left = row[0] + index * TRIPLE_LANE_CELL_W
+        return floatArrayOf(left, row[1], left + TRIPLE_LANE_CELL_W, row[3])
+    }
+
+    /**
+     * 이 차선이 회전에 쓰는 활성 차선인가 — `-`(쓰지 않는 차선)와 빈 값이 아니면 활성.
+     * 활성 차선은 밝고 굵게, 비활성 차선은 연하고 얇은 **직진 화살표**로 그린다(사진의 `↑ ↑ ↱`).
+     */
+    fun tripleLaneActive(code: String?): Boolean =
+        code?.trim()?.uppercase()?.let { it == "L" || it == "R" || it == "U" || it == "S" } == true
+
+    /** 차선 칸에 그릴 화살표 종류 — 비활성(`-`)은 직진(`S`). */
+    fun tripleLaneShape(code: String?): String {
+        val c = code?.trim()?.uppercase()
+        return when (c) {
+            "L", "R", "U", "S" -> c
+            else -> "S"
+        }
+    }
+
+    /** `L,L,-,-` 같은 차선 코드 문자열을 칸 목록으로 — 비어 있으면 빈 목록. */
+    fun tripleLaneCodes(laneTurns: String?): List<String> {
+        val raw = laneTurns?.split(',')?.map { it.trim().uppercase() }?.filter { it.isNotEmpty() } ?: emptyList()
+        if (raw.isEmpty()) return emptyList()
+        return if (raw.size > TRIPLE_LANE_MAX) raw.take(TRIPLE_LANE_MAX) else raw
+    }
+
+    /** 회전 아이콘 + 남은 거리 줄의 사각형 (left, top, right, bottom) — 가운데 구역. */
+    const val TRIPLE_MANEUVER_TOP = 40f
+    const val TRIPLE_MANEUVER_H = 50f
+    const val TRIPLE_MANEUVER_ICON = 46f
+    const val TRIPLE_DIST_TEXT_SIZE = 32f
+    fun tripleManeuverRect(w: Float, h: Float): FloatArray {
+        val z = tripleCenterZone(w, h)
+        val top = z[1] + TRIPLE_MANEUVER_TOP
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_MANEUVER_H)
+    }
+
+    /** 도로/진입 안내명 줄 사각형 */
+    const val TRIPLE_ROAD_TOP = 98f
+    const val TRIPLE_ROAD_H = 24f
+    const val TRIPLE_ROAD_TEXT_SIZE = 20f
+    fun tripleRoadRect(w: Float, h: Float): FloatArray {
+        val z = tripleCenterZone(w, h)
+        val top = z[1] + TRIPLE_ROAD_TOP
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_ROAD_H)
+    }
+
+    /** 배지 줄 사각형 */
+    const val TRIPLE_BADGE_TOP = 126f
+    const val TRIPLE_BADGE_H = 18f
+    const val TRIPLE_BADGE_TEXT_SIZE = 12f
+    const val TRIPLE_BADGE_PAD_X = 5f
+    fun tripleBadgeRect(w: Float, h: Float): FloatArray {
+        val z = tripleCenterZone(w, h)
+        val top = z[1] + TRIPLE_BADGE_TOP
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_BADGE_H)
+    }
+
+    /**
+     * 가운데 아래에 한 줄로 띄울 **도로/진입 안내명**.
+     * 지하차도·고속도로 진입 배지가 있으면 그 문구(`문학지하차도 진입`, `고속도로 진입`),
+     * 없으면 지금 안내 문장(예: `원이시루 터널 진입`), 그것도 없으면 도로명(`서인천IC`·`경부고속도로`).
+     */
+    fun tripleRoadLabel(
+        instruction: String?,
+        roadName: String?,
+        underpass: String?,
+        underpassName: String?,
+        highwayEntry: String?
+    ): String {
+        val under = underpassBadgeText(underpass, underpassName.orEmpty())
+        if (under.isNotBlank()) return under
+        val entry = highwayEntryBadgeText(highwayEntry)
+        if (entry.isNotBlank()) return entry
+        val instr = instruction?.trim().orEmpty()
+        if (instr.isNotBlank()) return instr
+        return roadName?.trim().orEmpty()
+    }
+
+    /** 가운데 아래 배지들 — `고속도로`(도로명 있으면 `고속도로 경부`) 와 `진입 주의`. */
+    fun tripleBadges(roadClass: String?, roadName: String?, highwayEntry: String?): List<String> {
+        val out = ArrayList<String>(2)
+        val hw = highwayBadgeText(roadClass, roadName.orEmpty())
+        if (hw.isNotBlank()) out.add(hw)
+        if (isHighwayCaution(highwayEntry)) out.add("진입 주의")
+        return out
+    }
+
+    /** 배지 하나의 폭(px) — 한글 글자 폭을 글자 크기와 같게 보수적으로 잡는다. */
+    fun tripleBadgeWidthPx(text: String, textSize: Float = TRIPLE_BADGE_TEXT_SIZE): Float =
+        if (text.isBlank()) 0f else text.length * textSize + TRIPLE_BADGE_PAD_X * 2
+
+    /** 배지 줄 왼쪽부터 차례로 놓았을 때의 사각형 목록 — 줄 폭을 넘는 배지는 그리지 않는다(겹침 0). */
+    fun tripleBadgeRects(w: Float, h: Float, badges: List<String>): List<FloatArray> {
+        val row = tripleBadgeRect(w, h)
+        val out = ArrayList<FloatArray>(badges.size)
+        var x = row[0]
+        for (badge in badges) {
+            val bw = tripleBadgeWidthPx(badge)
+            if (bw <= 0f) continue
+            if (x + bw > row[2] + 0.01f) break
+            out.add(floatArrayOf(x, row[1], x + bw, row[3]))
+            x += bw + 4f
+        }
+        return out
+    }
+
+    // ── 오른쪽: 초미니 경로 지도 ───────────────────────────────────────────
+
+    /** 초미니 지도 사각형 (left, top, right, bottom) — 오른쪽 구역 안쪽 여백 4px. */
+    const val TRIPLE_MAP_MARGIN = 4f
+    fun tripleMapRect(w: Float, h: Float): FloatArray {
+        val z = tripleRightZone(w, h)
+        return floatArrayOf(z[0] + 2f, z[1] + TRIPLE_MAP_MARGIN, w - TRIPLE_MAP_MARGIN, z[3] - TRIPLE_MAP_MARGIN)
+    }
+
+    /** 초미니 지도 타일 단계 — 차량 지도와 같은 16단계를 축소 배율로 그린다. */
+    const val TRIPLE_MAP_ZOOM = 16
+    /** 초미니 지도 축소 배율 — 도로선이 아주 얇게, 더 넓은 교차로가 한눈에 들어온다. */
+    const val TRIPLE_MAP_SCALE = 0.7f
+    /** 초미니 지도 경로선 굵기(px) — 굵고 선명한 녹색 */
+    const val TRIPLE_MAP_ROUTE_STROKE = 5.5f
+    /** 초미니 지도 자차 화살표 크기(px) */
+    const val TRIPLE_MAP_CAR_SIZE = 15f
+    /** 초미니 지도에 카메라 점을 찍는 거리 범위(m) — 상태의 cameraDistM 과 같은 500m */
+    const val TRIPLE_MAP_CAMERA_RANGE_M = 500
+
+    /**
+     * 경로선을 따라 [aheadM] 만큼 앞선 지점의 (위도, 경도). 경로가 2점 미만이거나 aheadM<0 이면 null.
+     * 초미니 지도에서 **전방 단속카메라 점**을 경로 위에 찍는 데 쓴다(cameraDistM 이 이 거리).
+     */
+    fun pointAlongRoute(
+        waypoints: List<Waypoint>,
+        lat: Double,
+        lng: Double,
+        aheadM: Double
+    ): DoubleArray? {
+        if (waypoints.size < 2 || aheadM < 0.0) return null
+        val hit = nearestRouteSegment(waypoints, lat, lng) ?: return null
+        var remain = aheadM
+        var i = hit.index
+        val a = waypoints[i]
+        val b = waypoints[i + 1]
+        val segLen = distanceM(a.latitude, a.longitude, b.latitude, b.longitude)
+        val toEnd = segLen * (1.0 - hit.t)
+        if (remain <= toEnd) {
+            val t = if (segLen > 0.0) (hit.t + remain / segLen).coerceIn(0.0, 1.0) else hit.t
+            return doubleArrayOf(
+                a.latitude + (b.latitude - a.latitude) * t,
+                a.longitude + (b.longitude - a.longitude) * t
+            )
+        }
+        remain -= toEnd
+        i += 1
+        while (i < waypoints.size - 1) {
+            val s = waypoints[i]
+            val e = waypoints[i + 1]
+            val len = distanceM(s.latitude, s.longitude, e.latitude, e.longitude)
+            if (remain <= len) {
+                val t = if (len > 0.0) remain / len else 0.0
+                return doubleArrayOf(
+                    s.latitude + (e.latitude - s.latitude) * t,
+                    s.longitude + (e.longitude - s.longitude) * t
+                )
+            }
+            remain -= len
+            i += 1
+        }
+        val last = waypoints.last()
+        return doubleArrayOf(last.latitude, last.longitude)
+    }
+
+    /**
+     * 초미니 지도에 찍을 **전방 단속카메라 점**의 (위도, 경도).
+     * cameraDistM 이 1..500m 이고 경로선이 있으면 경로 위 그 거리 지점, 아니면 null.
+     */
+    fun tripleCameraPoint(
+        waypoints: List<Waypoint>,
+        lat: Double,
+        lng: Double,
+        cameraDistM: Int
+    ): DoubleArray? {
+        if (cameraDistM !in 1..TRIPLE_MAP_CAMERA_RANGE_M) return null
+        return pointAlongRoute(waypoints, lat, lng, cameraDistM.toDouble())
+    }
+
+    /** 초미니 지도에 찍을 **신호(다음 회전 교차로) 점** — 회전 지점을 모르면 null. */
+    fun tripleSignalPoint(turnLat: Double, turnLng: Double): DoubleArray? =
+        if (turnLat == 0.0 && turnLng == 0.0) null else doubleArrayOf(turnLat, turnLng)
+
+    /**
+     * 하단 3분할의 모든 요소 사각형 — 겹침 0건·상단 2/3 비움 검사용.
+     * 이름과 사각형을 함께 돌려준다(호출부는 영역별로 검사).
+     */
+    fun tripleElementRects(w: Float, h: Float, laneCount: Int = 4): List<Pair<String, FloatArray>> {
+        val out = ArrayList<Pair<String, FloatArray>>(12)
+        out.add("gauge" to tripleGaugeRect(w, h))
+        out.add("limit" to tripleLimitRect(w, h))
+        out.add("eta" to tripleEtaRect(w, h))
+        if (laneCount > 0) {
+            val row = tripleLaneRowRect(w, h, laneCount)
+            val n = laneCount.coerceIn(0, TRIPLE_LANE_MAX)
+            for (i in 0 until n) out.add("lane$i" to tripleLaneCellRect(row, i))
+        }
+        out.add("maneuver" to tripleManeuverRect(w, h))
+        out.add("road" to tripleRoadRect(w, h))
+        out.add("badge" to tripleBadgeRect(w, h))
+        out.add("map" to tripleMapRect(w, h))
+        out.add("status" to tripleStatusRect(w, h))
+        return out
+    }
+
+    /** 하단 3분할 요소가 모두 상단 2/3 아래(하단 1/3)에 있는가 — 위 2/3 완전 비움 검증. */
+    fun tripleKeepsTopTwoThirdsEmpty(w: Float, h: Float, laneCount: Int = 4): Boolean {
+        val top = tripleBandTop(h)
+        return tripleElementRects(w, h, laneCount).all { (_, r) -> r[1] >= top - 0.01f }
+    }
+
+    /** 하단 3분할 요소끼리 겹치는 쌍이 하나도 없는가(요소는 모두 화면 안). */
+    fun tripleHasNoOverlap(w: Float, h: Float, laneCount: Int = 4): Boolean {
+        val rects = tripleElementRects(w, h, laneCount)
+        for (i in rects.indices) {
+            val a = rects[i].second
+            if (a[0] < -0.01f || a[2] > w + 0.01f || a[1] < -0.01f || a[3] > h + 0.01f) return false
+            for (j in i + 1 until rects.size) {
+                if (rectsIntersect(a, rects[j].second)) return false
+            }
+        }
+        return true
+    }
+
     fun maneuverSign(maneuver: String): Int {
         val m = maneuver.trim().lowercase().replace('_', ' ').replace('-', ' ')
         if (m.isEmpty()) return 0

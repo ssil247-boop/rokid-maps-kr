@@ -207,6 +207,8 @@ class BluetoothClient(
                     underpass = parsed.msg.underpass,
                     underpassName = parsed.msg.underpassName,
                     highwayEntry = parsed.msg.highwayEntry,
+                    // v3.0: 도착까지 남은 예상 시간(분) — 하단 3분할 HUD 도착 예정 시각
+                    etaMinutes = parsed.msg.etaMinutes,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }
@@ -299,11 +301,12 @@ class BluetoothClient(
                 val layoutMode = if (parsed.msg.useMiniMap) {
                     when (parsed.msg.miniMapStyle) {
                         "split" -> MapLayoutMode.MINI_SPLIT
-                        else -> MapLayoutMode.MINI_BOTTOM
+                        "strip" -> MapLayoutMode.MINI_BOTTOM
+                        // v3.0: "triple"(3분할 AR HUD) — 모르는 값도 새 기본인 3분할로 본다
+                        else -> MapLayoutMode.BOTTOM_TRIPLE
                     }
-                } else if (currentState.layoutMode == MapLayoutMode.MINI_SPLIT ||
-                    currentState.layoutMode == MapLayoutMode.MINI_BOTTOM
-                ) {
+                } else if (HudRenderPolicy.isBottomMode(currentState.layoutMode)) {
+                    // 하단 모드를 끄면 전체 모드로 — 그 밖의 모드(전체·코너·요약)는 안경 터치로 고른 것을 유지
                     MapLayoutMode.FULL_SCREEN
                 } else {
                     currentState.layoutMode // keep the layout the wearer cycled to (FULL/CORNER/SUMMARY)
