@@ -55,12 +55,28 @@ class HudView @JvmOverloads constructor(
         private const val ARROW_BOX_MARGIN = 8f
         /** v2.16: 안경 지도에 표시하는 주요 지점(관공서·역·주요 교차로·유명 지점) 라벨 수 상한 */
         private const val MAX_LANDMARK_LABELS = 5
+        /** v2.24: 안내가 끝난 뒤 "경로 안내를 종료했습니다"를 띄우는 시간(ms) */
+        private const val GUIDANCE_ENDED_NOTICE_MS = 3_000L
     }
+
 
     // Monochrome green palette — these glasses only display green
     private val hudBrightGreen = Color.parseColor("#00FF00")
     private val hudGreen = Color.parseColor("#00CC00")
     private val hudDimGreen = Color.parseColor("#008800")
+
+    /** v2.24: 교차로 집중 모드 상태 — 프레임 사이 유지(해제 히스테리시스) */
+    private var focusActive = false
+    /** v2.24: 집중 모드 교차로 표식 — 고리(테두리)와 중심 점 */
+    private val focusMarkerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        color = hudBrightGreen
+    }
+    private val focusMarkerDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = hudBrightGreen
+    }
     private val hudDarkGreen = Color.parseColor("#004400")
     private val hudFaintGreen = Color.parseColor("#003300")
 
@@ -278,6 +294,8 @@ class HudView @JvmOverloads constructor(
         // v2.22: 어린이보호구역 배너 + 주유소 가격 요약은 상태줄 바로 아래에 겹치지 않게 그린다.
         drawSchoolZoneBanner(canvas, w)
         drawTurnAlertOverlay(canvas, w, h)
+        // v2.24: 도착·중지로 안내가 끝났을 때 잠깐 "경로 안내를 종료했습니다"
+        drawGuidanceEndedNotice(canvas, w, h)
         drawOverspeedBadge(canvas, w, h)
         state.closingMessage?.let { drawClosingMessage(canvas, w, h, it) }
         drawVoiceOverlay(canvas, w, h)
@@ -671,6 +689,35 @@ class HudView @JvmOverloads constructor(
         canvas.drawText(message, x, y, msgPaint)
     }
 
+    /**
+     * v2.24: 안내 종료 알림 — 목적지 도착·중지로 경로가 비워진 뒤 [GUIDANCE_ENDED_NOTICE_MS] 동안
+     * 상단 안내 띠에 `경로 안내를 종료했습니다`를 반전 없이 테두리 상자로 띄운다.
+     * (정중앙 운전 시야를 가리지 않도록 상단 띠 안에만 그린다.)
+     */
+    private fun drawGuidanceEndedNotice(canvas: Canvas, w: Float, h: Float) {
+        val at = state.guidanceEndedAtMs
+        if (at <= 0L) return
+        val elapsed = System.currentTimeMillis() - at
+        if (elapsed < 0L || elapsed > GUIDANCE_ENDED_NOTICE_MS) return
+        val text = "경로 안내를 종료했습니다"
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 18f
+            textAlign = Paint.Align.CENTER
+            color = hudBrightGreen
+        }
+        val bandTop = maxOf(CONTENT_TOP, if (isOverspeed()) OVERSPEED_BADGE_BOTTOM + 2f else CONTENT_TOP)
+        val bandBottom = HudRenderPolicy.guidanceBandLimit(h).coerceAtLeast(bandTop + 44f)
+        val boxH = 30f
+        val boxCy = (bandTop + bandBottom) / 2f
+        val halfW = minOf(w / 2f - 10f, p.measureText(text) / 2f + 12f)
+        val rect = RectF(w / 2f - halfW, boxCy - boxH / 2f, w / 2f + halfW, boxCy + boxH / 2f)
+        canvas.drawRect(rect, bgPaint)
+        canvas.drawRect(rect, overspeedBorderPaint)
+        canvas.drawText(text, w / 2f, boxCy + p.textSize * 0.36f, p)
+        postInvalidateDelayed(300L)
+    }
+
     private fun drawTurnAlertOverlay(canvas: Canvas, w: Float, h: Float) {
         if (!state.showTurnAlert) return
         if (state.instruction.isBlank()) return
@@ -1031,20 +1078,30 @@ class HudView @JvmOverloads constructor(
         // v2.11: 도보 안내는 지도를 크게 보여 준다. 차량·대중교통은 16.
         // v2.21: 도보는 타일 줌 19 + 캔버스 1.6배(= v2.20 zoom 18 대비 건물 약 3.2배), 교차로 250m 안에서는 1.25배 더.
         val autoZoom = updateAutoZoom()
-        val zoom = HudRenderPolicy.effectiveZoom(isWalking(), autoZoom)
+        // v2.24: 회전(좌·우회전 등) 150m 안 — 교차로만 보여 주는 집중 모드
+        val focus = updateIntersectionFocus()
+        val zoom = HudRenderPolicy.effectiveZoom(isWalking(), autoZoom, focus)
         // v2.22: 차량은 속도가 빠를수록 배율을 낮춰(0.82·0.68) 지도를 넓게 본다.
-        val speedScale = if (isWalking()) 1f else {
+        // v2.24: 교차로 집중 모드에서는 속도와 무관하게 확대를 유지한다(교차로 형상이 작아지면 안 된다).
+        val speedScale = if (isWalking() || focus) 1f else {
             speedZoom.update(state.speed * 3.6f)
             speedZoom.factor()
         }
-        val scale = HudRenderPolicy.mapScale(isWalking(), autoZoom) * speedScale
+        val scale = HudRenderPolicy.mapScale(isWalking(), autoZoom, focus) * speedScale
         val n = (1 shl zoom).toDouble()
-        val fracX = (state.longitude + 180.0) / 360.0 * n
-        val latRad = Math.toRadians(state.latitude)
+        // 집중 모드에서는 지도 중심을 **플레이어와 교차로의 중간**에 둔다 — 교차로가 화면 가운데,
+        // 내 위치 화살표도 화면 안에 남아 방향을 잃지 않는다.
+        val focusCenter = if (focus) {
+            HudRenderPolicy.focusCenter(state.latitude, state.longitude, state.turnLat, state.turnLng)
+        } else null
+        val centerLat = focusCenter?.get(0) ?: state.latitude
+        val centerLng = focusCenter?.get(1) ?: state.longitude
+        val fracX = (centerLng + 180.0) / 360.0 * n
+        val latRad = Math.toRadians(centerLat)
         val fracY = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * n
         // 도보: 내가 걷는 길(앞쪽 보도·골목)이 위쪽 화면을 채우도록 중심을 진행 방향으로 살짝 밀어 둔다.
         // 화면에서 밀리는 양은 배율과 무관하게 일정해야 하므로 월도 좌표에서는 scale 로 나눈 값을 더한다.
-        val aheadPx = if (isWalking()) h * WALK_AHEAD_FRACTION else 0f
+        val aheadPx = if (isWalking() && !focus) h * WALK_AHEAD_FRACTION else 0f
         val aheadWorld = if (scale > 0f) aheadPx / scale else aheadPx
         val gpxX = if (aheadPx > 0f) {
             fracX * TILE_SIZE + sin(Math.toRadians(state.bearing.toDouble())) * aheadWorld
@@ -1068,21 +1125,83 @@ class HudView @JvmOverloads constructor(
         }
 
         if (state.waypoints.size >= 2) {
-            drawRouteOnTiles(canvas, cx, cy, gpxX, gpxY, n, routeHud, scale)
+            // v2.24: 집중 모드에서는 교차로 반경 밖의 먼 경로선을 그리지 않는다(교차로 형상만 선명하게).
+            drawRouteOnTiles(
+                canvas, cx, cy, gpxX, gpxY, n, routeHud, scale,
+                clipRadiusM = if (focus) HudRenderPolicy.FOCUS_RADIUS_M else 0.0
+            )
         }
 
         canvas.restore() // undo rotation
 
         // Player arrow always points up (direction of travel).
         // (지도를 앞쪽으로 밀었으므로 내 위치는 중심보다 아래에 그린다)
-        drawPlayerArrow(canvas, cx, cy + aheadPx)
-
-        // v2.16: 주요 지점 이름표는 글자가 기울지 않도록 회전을 풀린 화면 좌표에 그린다.
-        drawLandmarkLabels(canvas, cx, cy, gpxX, gpxY, n, left, top, w, h, aheadPx, scale)
-        // v2.22: 주유소 가격 라벨(오피넷 가격이 있을 때만)
-        if (!routeHud) drawFuelPrices(canvas, cx, cy, gpxX, gpxY, n, left, top, w, h, scale)
+        if (focus) {
+            // 집중 모드: 중심이 교차로 쪽으로 옮겨졌으므로 내 위치를 실제 좌표로 투영해 그린다.
+            val player = projectToScreen(
+                state.latitude, state.longitude, gpxX, gpxY, n, scale, cx, cy
+            )
+            drawPlayerArrow(canvas, player[0], player[1])
+            // 교차로 표식 — 회전 지점 자리에 작은 고리(선만)로 "여기가 교차로"를 보여 준다.
+            val turn = projectToScreen(state.turnLat, state.turnLng, gpxX, gpxY, n, scale, cx, cy)
+            if (turn[0] > left && turn[0] < left + w && turn[1] > top && turn[1] < top + h) {
+                drawFocusTurnMarker(canvas, turn[0], turn[1])
+            }
+            // 주변 부가 마커(주요 지점·주유소 가격)는 집중 모드에서 생략한다 — 교차로 형상만 남긴다.
+        } else {
+            drawPlayerArrow(canvas, cx, cy + aheadPx)
+            // v2.16: 주요 지점 이름표는 글자가 기울지 않도록 회전을 풀린 화면 좌표에 그린다.
+            drawLandmarkLabels(canvas, cx, cy, gpxX, gpxY, n, left, top, w, h, aheadPx, scale)
+            // v2.22: 주유소 가격 라벨(오피넷 가격이 있을 때만)
+            if (!routeHud) drawFuelPrices(canvas, cx, cy, gpxX, gpxY, n, left, top, w, h, scale)
+        }
 
         canvas.restore() // undo clip
+    }
+
+    /**
+     * v2.24: 교차로 집중 모드 여부를 이번 프레임에 갱신한다.
+     * 좌·우회전·유턴·분기·램프·회전교차로가 150m 안(유지 190m)이고 교차로 좌표를 받았으면 켠다.
+     */
+    private fun updateIntersectionFocus(): Boolean {
+        // 전체 화면 지도에서만 — 미니 띠·모서리 지도는 너무 좁아 교차로 반경이 들어오지 않는다.
+        if (isWalking() || state.layoutMode != MapLayoutMode.FULL_SCREEN) {
+            focusActive = false
+            return false
+        }
+        val hasGuidance = state.waypoints.isNotEmpty() && state.instruction.isNotBlank()
+        val turnKnown = state.turnLat != 0.0 || state.turnLng != 0.0
+        focusActive = HudRenderPolicy.shouldFocusIntersection(
+            maneuver = activeManeuver(),
+            distM = effectiveStepDistance(),
+            currentlyFocused = focusActive,
+            hasGuidance = hasGuidance,
+            turnKnown = turnKnown
+        )
+        return focusActive
+    }
+
+    /** 위경도를 지금 지도(중심·배율·회전) 기준 화면 좌표로 투영한다. */
+    private fun projectToScreen(
+        lat: Double, lng: Double,
+        gpxX: Double, gpxY: Double, n: Double, scale: Float,
+        cx: Float, cy: Float
+    ): FloatArray {
+        val fx = (lng + 180.0) / 360.0 * n
+        val latRad = Math.toRadians(lat)
+        val fy = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * n
+        val dx = ((fx * TILE_SIZE - gpxX) * scale).toFloat()
+        val dy = ((fy * TILE_SIZE - gpxY) * scale).toFloat()
+        val b = Math.toRadians(state.bearing.toDouble())
+        val cosB = cos(b).toFloat()
+        val sinB = sin(b).toFloat()
+        return floatArrayOf(cx + dx * cosB + dy * sinB, cy - dx * sinB + dy * cosB)
+    }
+
+    /** v2.24: 집중 모드 교차로 표식 — 채우지 않은 고리 두 겹(단색 HUD 에서 눈에 띄지 않게). */
+    private fun drawFocusTurnMarker(canvas: Canvas, x: Float, y: Float) {
+        canvas.drawCircle(x, y, 11f, focusMarkerRingPaint)
+        canvas.drawCircle(x, y, 3f, focusMarkerDotPaint)
     }
 
     /**
@@ -1294,15 +1413,28 @@ class HudView @JvmOverloads constructor(
         return autoZoomed
     }
 
+    /**
+     * @param clipRadiusM 0 보다 크면 이 반경(m) 안의 경로 점만 잇는다 — 교차로 집중 모드에서
+     *        교차로 주변 진입·진출 구간만 남기고 먼 경로선을 지운다(중심은 [state] 의 교차로 좌표).
+     */
     private fun drawRouteOnTiles(
         canvas: Canvas, cx: Float, cy: Float,
         gpxX: Double, gpxY: Double, n: Double,
         routeHud: Boolean = false,
-        scale: Float = 1f
+        scale: Float = 1f,
+        clipRadiusM: Double = 0.0
     ) {
         val path = Path()
         var first = true
         for (wp in state.waypoints) {
+            if (clipRadiusM > 0.0) {
+                val d = HudRenderPolicy.distanceM(state.turnLat, state.turnLng, wp.latitude, wp.longitude)
+                if (d > clipRadiusM) {
+                    // 반경 밖 — 선을 끊고 다음 안쪽 구간을 새로 시작한다(먼 경로선이 화면을 가로지르지 않게).
+                    first = true
+                    continue
+                }
+            }
             val wpFracX = (wp.longitude + 180.0) / 360.0 * n
             val wpLatRad = Math.toRadians(wp.latitude)
             val wpFracY = (1.0 - ln(tan(wpLatRad) + 1.0 / cos(wpLatRad)) / Math.PI) / 2.0 * n

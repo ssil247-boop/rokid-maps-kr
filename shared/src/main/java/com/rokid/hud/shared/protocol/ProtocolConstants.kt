@@ -63,6 +63,10 @@ object ProtocolConstants {
     const val FIELD_OVERSPEED_TOLERANCE = "ovsTol"
     /** v2.22: 안경 HUD 좌우 위치 조정(px, -120~120) */
     const val FIELD_HUD_OFFSET_X = "hudX"
+    /** v2.24: 다음 회전(교차로) 지점 위도 — 안경 교차로 집중 지도의 중심. 모르면 생략 */
+    const val FIELD_TURN_LAT = "tnLat"
+    /** v2.24: 다음 회전(교차로) 지점 경도 */
+    const val FIELD_TURN_LNG = "tnLng"
     /** v2.22: 안경 터치 메뉴·결과 넘기기 동작 (안경 → 폰) */
     const val FIELD_HUD_ACTION = "ha"
     const val FIELD_HUD_ACTION_VALUE = "hv"

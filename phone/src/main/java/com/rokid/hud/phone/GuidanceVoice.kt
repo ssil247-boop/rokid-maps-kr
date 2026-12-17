@@ -18,8 +18,14 @@ class GuidanceVoice {
         /** 안내 시작 때 읽는 문장 */
         const val START_TEXT = "길안내를 시작합니다."
 
-        /** 안내가 끝날 때 읽는 문장 */
+        /** 안내가 끝날 때 읽는 문장 — 사용자가 중지·취소한 경우 */
         const val END_TEXT = "길안내를 마칩니다."
+
+        /** v2.24: 목적지 도착 안내 — 사용자가 지정한 문구 */
+        const val ARRIVAL_TEXT = "목적지에 도착하였습니다."
+
+        /** v2.24: 목적지 도착으로 안내를 끝낼 때 읽는 문장 — 도착 안내 뒤에 이어 읽는다. */
+        const val ARRIVAL_END_TEXT = "안내를 종료합니다."
     }
 
     /**
@@ -43,13 +49,16 @@ class GuidanceVoice {
 
     /**
      * 안내가 끝났다(도착·중지·취소).
-     * @return 이번에 종료 음성을 읽어야 하면 [END_TEXT], 이미 끝난 상태였으면 null.
+     *
+     * @param arrival 목적지에 **도착**해서 끝났는지. 도착이면 [ARRIVAL_END_TEXT]("안내를 종료합니다."),
+     *   사용자가 중지·취소했으면 [END_TEXT]("길안내를 마칩니다.")를 읽는다.
+     * @return 이번에 종료 음성을 읽어야 하면 그 문장, 이미 끝난 상태였으면 null.
      */
     @Synchronized
-    fun onGuidanceEnded(): String? {
+    fun onGuidanceEnded(arrival: Boolean = false): String? {
         if (!isActive) return null
         isActive = false
-        return END_TEXT
+        return if (arrival) ARRIVAL_END_TEXT else END_TEXT
     }
 
     /** 소리 없이 안내 상태만 초기화한다(서비스 종료·연결 해제 등). */

@@ -137,59 +137,21 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         }, 3000)
     }
 
-    fun speak(instruction: String, distance: Double, useImperial: Boolean) {
-        if (!ttsReady) return
-        if (instruction == lastSpokenInstruction) return
-        lastSpokenInstruction = instruction
-
-        val distText = if (useImperial) {
-            val feet = distance * 3.28084
-            val miles = distance / 1609.344
-            when {
-                miles >= 0.1 -> String.format("%.1f마일 후", miles)
-                feet >= 50 -> "${feet.toInt()}피트 후"
-                distance > 0 -> "잠시 후"
-                else -> ""
-            }
-        } else {
-            when {
-                distance >= 1000 -> String.format("%.1f킬로미터 후", distance / 1000)
-                distance >= 50 -> "${distance.toInt()}미터 후"
-                distance > 0 -> "잠시 후"
-                else -> ""
-            }
-        }
-
-        val speech = if (distText.isNotBlank()) "$instruction, $distText" else instruction
-
-        ensureAudioRouted()
-        tts?.speak(speech, followUpQueueMode(), null, "nav_step")
-    }
-
     /**
-     * 도보 안내용 발화: 다음 안내 지점까지 거리를 1m 단위로 정교하게 읽는다.
+     * v2.24: 차량 길안내 음성 — 폰이 만든 **완성 문장**을 그대로 읽는다.
+     *
+     * v2.23까지는 `speak(instruction, distance)` 가 `"우회전, 1.2킬로미터 후"` 처럼 거리를 뒤에 붙이고
+     * `if (instruction == lastSpokenInstruction) return` 으로 한 스텝에 한 번만 막았다.
+     * v2.24부터는 [StepVoiceTracker] 가 `"약 1.2킬로미터 앞, 만수사거리 방면 우회전입니다."` 처럼
+     * 순서가 바른 문장을 스텝·거리 구간마다 만들어 넘긴다(중복 방지도 그쪽에서 한다).
+     * 여기서 문장이 같다고 막으면 연속 두 번 같은 안내문구인 회전까지 사라지므로 막지 않는다.
      */
-    fun speakWalk(instruction: String, distance: Double, useImperial: Boolean) {
+    fun speakDrivingAnnouncement(text: String) {
         if (!ttsReady) return
-        val key = "walk:$instruction@${distance.roundToInt()}"
-        if (key == lastSpokenInstruction) return
-        lastSpokenInstruction = key
-
-        val distText = if (useImperial) {
-            val miles = distance / 1609.344
-            if (miles >= 0.1) String.format("%.1f마일 후", miles)
-            else if (distance > 0) "${(distance * 3.28084).roundToInt()}피트 후" else ""
-        } else {
-            when {
-                distance >= 1000 -> String.format("%.1f킬로미터 후", distance / 1000)
-                distance >= 1 -> "${distance.roundToInt()}미터 후"
-                else -> ""
-            }
-        }
-
-        val speech = if (distText.isNotBlank()) "$instruction, $distText" else instruction
+        if (text.isBlank()) return
+        lastSpokenInstruction = text
         ensureAudioRouted()
-        tts?.speak(speech, followUpQueueMode(), null, "nav_step")
+        tts?.speak(text, followUpQueueMode(), null, "nav_step")
     }
 
     /** Speaks an alert (e.g. overspeed warning) immediately, interrupting the previous utterance. */
@@ -204,7 +166,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      *
      * 시작 안내는 곧바로 이어지는 첫 안내 문장에 끊기면 안 되므로, 읽는 동안에는 뒤따르는 안내를
      * [TextToSpeech.QUEUE_ADD] 로 쌓아 순서대로 들려준다([isGuidanceNoticePlaying] 참고).
-     * 도착 안내("목적지에 도착했습니다.") 뒤에 오는 종료 안내는 [appendAfterCurrent] 로 이어 읽는다.
+     * 도착 안내("목적지에 도착하였습니다.") 뒤에 오는 종료 안내는 [appendAfterCurrent] 로 이어 읽는다.
      */
     fun speakGuidanceNotice(text: String, appendAfterCurrent: Boolean = false) {
         if (!ttsReady) return

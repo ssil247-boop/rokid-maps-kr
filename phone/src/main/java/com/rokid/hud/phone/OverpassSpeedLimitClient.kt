@@ -22,6 +22,12 @@ import kotlin.math.*
  *    같은 예외 값을 처리한다.
  *  - 단속카메라의 1차 소스는 내장 경찰청 공식 DB([KoreaSpeedCameraDb])이고, 이 클래스의 OSM
  *    카메라 조회는 내장 DB 가 비어 있을 때만 쓰인다.
+ * v2.24 변경:
+ *  - **진행 방위 가중치** — [getCachedSpeedLimit] 에 현재 진행 방위(`headingDeg`)를 넘기면, 도로 선분
+ *    방위가 진행 방향과 나란한(각도 차이 ≤ 35°) 도로에 가중치를 준다. 교차로를 건너는 옆 도로나
+ *    골목(30km/h)이 거리만 가까워 채택되던 문제를 줄인다.
+ *  - 캐시는 고른 값이 아니라 **후보 목록**을 셀에 담는다 — 같은 위치라도 진행 방향이 바뀌면(교차로
+ *    회전) 캐시를 다시 받지 않고 그 자리에서 다시 고른다.
  */
 class OverpassSpeedLimitClient {
 
@@ -47,7 +53,15 @@ class OverpassSpeedLimitClient {
         private const val CAMERA_QUERY_INTERVAL_MS = 60_000L
     }
 
-    private data class SpeedCell(val lat: Double, val lng: Double, val limitKmh: Int, val atMs: Long)
+    private data class SpeedCell(
+        val lat: Double,
+        val lng: Double,
+        val candidates: List<WaySpeedCandidate>,
+        val atMs: Long
+    ) {
+        /** 방위를 모를 때(캐시 존재 여부 판단용)의 최선값. */
+        val limitKmh: Int get() = chooseBestWay(candidates)?.speedKmh ?: -1
+    }
     private data class CameraCell(val lat: Double, val lng: Double, val cameras: List<SpeedCamera>, val atMs: Long)
 
     private val speedCells = ConcurrentHashMap<Long, SpeedCell>()
@@ -66,8 +80,10 @@ class OverpassSpeedLimitClient {
     /**
      * 현재 위치 주변의 제한속도(km/h)를 돌려준다. 캐시가 없거나 30분 TTL 이 지났으면 백그라운드로 새로 조회한다.
      * 모르면 -1.
+     *
+     * @param headingDeg 지금 진행 방위(도, 0=북). 넘기면 그 방향과 나란한 도로를 우선 고른다(`null` 이면 거리·등급만).
      */
-    fun getCachedSpeedLimit(lat: Double, lng: Double): Int {
+    fun getCachedSpeedLimit(lat: Double, lng: Double, headingDeg: Double? = null): Int {
         if (lat == 0.0 && lng == 0.0) return -1
         val now = System.currentTimeMillis()
         purgeExpired(now)
@@ -81,7 +97,8 @@ class OverpassSpeedLimitClient {
             lastQueryLng = lng
             executor.execute { querySpeedLimit(lat, lng) }
         }
-        return cell?.limitKmh ?: -1
+        val chosen = chooseBestWay(cell?.candidates ?: emptyList(), headingDeg)
+        return chosen?.speedKmh ?: -1
     }
 
     private fun querySpeedLimit(lat: Double, lng: Double) {
@@ -90,8 +107,8 @@ class OverpassSpeedLimitClient {
                 "[highway][maxspeed];out tags geom;"
             val body = postOverpass(query)
             if (body != null) {
-                val limit = parseOverpassSpeedLimit(body, lat, lng)
-                speedCells[cellKey(lat, lng)] = SpeedCell(lat, lng, limit, System.currentTimeMillis())
+                val candidates = parseOverpassCandidates(body, lat, lng)
+                speedCells[cellKey(lat, lng)] = SpeedCell(lat, lng, candidates, System.currentTimeMillis())
             }
         } catch (e: Exception) {
             Log.w(TAG, "Overpass speed limit query failed: ${e.message}")
@@ -200,10 +217,18 @@ class OverpassSpeedLimitClient {
         return r * 2 * asin(sqrt(a))
     }
 
-    /** Overpass 응답(way + geometry)에서 가장 알맞은 도로 제한속도를 고른다. */
-    internal fun parseOverpassSpeedLimit(body: String, lat: Double, lng: Double): Int {
+    /** Overpass 응답(way + geometry)에서 가장 알맞은 도로 제한속도를 고른다(방위 정보 없이). */
+    internal fun parseOverpassSpeedLimit(body: String, lat: Double, lng: Double): Int =
+        chooseBestWay(parseOverpassCandidates(body, lat, lng))?.speedKmh ?: -1
+
+    /**
+     * Overpass 응답에서 **운전 가능한 도로 후보 목록**을 뽑는다.
+     * 후보마다 현재 위치에서의 최단 거리·도로 등급·제한속도와 함께 **가장 가까운 선분의 방위**를 담는다
+     * (진행 방위 가중치는 고를 때 [chooseBestWay] 가 계산한다).
+     */
+    internal fun parseOverpassCandidates(body: String, lat: Double, lng: Double): List<WaySpeedCandidate> {
         val json = JSONObject(body)
-        val elements = json.optJSONArray("elements") ?: return -1
+        val elements = json.optJSONArray("elements") ?: return emptyList()
         val candidates = ArrayList<WaySpeedCandidate>()
         for (i in 0 until elements.length()) {
             val el = elements.optJSONObject(i) ?: continue
@@ -220,23 +245,45 @@ class OverpassSpeedLimitClient {
             if (speedKmh <= 0) continue
             val geometry = el.optJSONArray("geometry") ?: continue
             var minDist = Double.MAX_VALUE
+            var nearestIdx = -1
+            val pts = ArrayList<Pair<Double, Double>>(geometry.length())
             for (g in 0 until geometry.length()) {
                 val pt = geometry.optJSONObject(g) ?: continue
                 val pLat = pt.optDouble("lat", Double.NaN)
                 val pLng = pt.optDouble("lon", Double.NaN)
                 if (pLat.isNaN() || pLng.isNaN()) continue
+                pts.add(Pair(pLat, pLng))
                 val d = haversineM(lat, lng, pLat, pLng)
-                if (d < minDist) minDist = d
+                if (d < minDist) {
+                    minDist = d
+                    nearestIdx = pts.size - 1
+                }
             }
             if (minDist > WAY_QUERY_RADIUS_M) continue
-            candidates.add(WaySpeedCandidate(minDist, highway, speedKmh))
+            candidates.add(WaySpeedCandidate(minDist, highway, speedKmh, segmentBearingDeg(pts, nearestIdx)))
         }
-        return chooseBestWay(candidates)?.speedKmh ?: -1
+        return candidates
     }
 }
 
-/** Overpass 도로 후보 한 개. */
-internal data class WaySpeedCandidate(val distanceM: Double, val highway: String, val speedKmh: Int)
+/**
+ * 도로 후보가 지나는 선분의 방위(도) — 가장 가까운 점 [idx] 가 속한 선분으로 계산한다.
+ * 점이 하나뿐이라 방위를 알 수 없으면 `NaN`.
+ */
+internal fun segmentBearingDeg(points: List<Pair<Double, Double>>, idx: Int): Double {
+    if (points.size < 2 || idx < 0 || idx >= points.size) return Double.NaN
+    val a = if (idx + 1 < points.size) points[idx] else points[idx - 1]
+    val b = if (idx + 1 < points.size) points[idx + 1] else points[idx]
+    return bearingDeg(a.first, a.second, b.first, b.second)
+}
+
+/** Overpass 도로 후보 한 개. [wayBearingDeg] 는 이 도로 선분의 방위(모르면 NaN). */
+internal data class WaySpeedCandidate(
+    val distanceM: Double,
+    val highway: String,
+    val speedKmh: Int,
+    val wayBearingDeg: Double = Double.NaN
+)
 
 /** 운전에 쓰는 도로 등급인지(보도·자전거도로·계단 등 제외). */
 internal fun isDrivableHighway(highway: String): Boolean = when (highway.lowercase()) {
@@ -262,11 +309,37 @@ internal fun highwayPenalty(highway: String): Double = when (highway.lowercase()
     else -> 15.0
 }
 
-/** 후보 중 `거리 + 도로 등급 가중치` 가 가장 낮은 도로를 고른다. */
-internal fun chooseBestWay(candidates: List<WaySpeedCandidate>): WaySpeedCandidate? {
+/**
+ * 진행 방위와 나란하다고 보는 각도 차이 상한(도). 이보다 크게 꺾인 도로(교차로 옆 골목)는
+ * 거리가 가까워도 후순위로 뺀다.
+ */
+internal const val HEADING_ALIGNED_MAX_DEG = 35.0
+
+/** 진행 방위와 나란하지 않은 도로에 더하는 거리 페널티(m) — 40m 반경 안의 어떤 나란한 도로보다 뒤로 밀린다. */
+internal const val HEADING_MISALIGNED_PENALTY_M = 45.0
+
+/**
+ * 후보 중 `거리 + 도로 등급 가중치 + 진행 방위 페널티` 가 가장 낮은 도로를 고른다.
+ *
+ * @param headingDeg 지금 진행 방위(도). null 이면 거리·등급만 본다.
+ */
+internal fun chooseBestWay(candidates: List<WaySpeedCandidate>, headingDeg: Double? = null): WaySpeedCandidate? {
     return candidates
         .filter { it.distanceM <= 40.0 && it.speedKmh > 0 && highwayPenalty(it.highway) < 100.0 }
-        .minByOrNull { it.distanceM + highwayPenalty(it.highway) }
+        .minByOrNull {
+            it.distanceM + highwayPenalty(it.highway) + headingPenalty(it.wayBearingDeg, headingDeg)
+        }
+}
+
+/**
+ * 진행 방위와 이 도로 선분 방위의 각도 차이(0~90도, 도로는 양방향이므로 축만 본다)로 매기는 페널티.
+ * 방위를 모르면(`wayBearing` = NaN 또는 `headingDeg` = null) 0.
+ */
+internal fun headingPenalty(wayBearingDeg: Double, headingDeg: Double?): Double {
+    if (headingDeg == null || wayBearingDeg.isNaN()) return 0.0
+    var diff = kotlin.math.abs(((wayBearingDeg - headingDeg) % 360.0 + 540.0) % 360.0 - 180.0)
+    if (diff > 90.0) diff = 180.0 - diff
+    return if (diff <= HEADING_ALIGNED_MAX_DEG) 0.0 else HEADING_MISALIGNED_PENALTY_M
 }
 
 /**

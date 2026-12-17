@@ -39,11 +39,19 @@ object TmapClient {
      * (TMAP 경로안내 응답 자체에는 제한속도·단속카메라 필드가 없어, 제한속도는 이 도로 API로 보강한다.
      *  TMAP Open API에는 단속카메라 조회 API가 없다.)
      */
-    fun getNearbyRoadSpeed(lat: Double, lng: Double, appKey: String): RoadSpeedInfo? {
+    /**
+     * v2.24: TMAP 「가까운 도로 찾기」로 현재 위치의 도로 제한속도를 읽는다.
+     *
+     * v2.23까지는 반경 100m 로 받아 옆 골목·고가·램프 링크가 잡혔으므로 기본 반경을 **40m** 로 좁혔다.
+     * 결과의 `roadCategory`(원도로등급)·`roadName` 도 함께 돌려주어 [SpeedLimitResolver] 가 상식 범위를
+     * 검증하고 교차 도로 카메라 오탐을 거를 수 있게 한다.
+     */
+    fun getNearbyRoadSpeed(lat: Double, lng: Double, appKey: String, radius: Int = 40): RoadSpeedInfo? {
         val key = appKey.trim()
         if (key.isBlank()) return null
+        val safeRadius = radius.coerceIn(10, 100)
         val url = "https://apis.openapi.sk.com/tmap/road/nearToRoad?version=1" +
-            "&lat=$lat&lon=$lng&radius=100&opt=0"
+            "&lat=$lat&lon=$lng&radius=$safeRadius&opt=0"
         return try {
             val header = JSONObject(getJson(url, key))
                 .optJSONObject("resultData")?.optJSONObject("header") ?: return null

@@ -107,21 +107,114 @@ object HudRenderPolicy {
     /**
      * 이번 프레임에 쓸 지도 줌(타일 단계) — 자동 줌인이면 기본 줌에서 한 단계 확대한다.
      * 차량·대중교통 16→17, 도보는 이미 최대 단계(19)라 19 그대로이고, 대신 [mapScale] 이 커진다.
+     * v2.24: 교차로 집중 모드면 두 단계 확대(차량 16→18)해 교차로 주변 100~120m 만 보여 준다.
      * 최대 [MAX_ZOOM] 을 넘지 않는다.
      */
-    fun effectiveZoom(walking: Boolean, autoZoomed: Boolean): Int {
+    fun effectiveZoom(walking: Boolean, autoZoomed: Boolean, focused: Boolean = false): Int {
         val base = baseZoom(walking)
-        val zoom = if (autoZoomed) base + AUTO_ZOOM_STEP else base
+        val zoom = when {
+            focused -> base + FOCUS_ZOOM_STEP
+            autoZoomed -> base + AUTO_ZOOM_STEP
+            else -> base
+        }
         return zoom.coerceAtMost(MAX_ZOOM)
     }
 
     /**
      * 이번 프레임에 타일·경로선을 그릴 때 곱할 화면 배율.
      * 차량·대중교통은 1.0(그대로), 도보는 [WALK_MAP_SCALE], 교차로 자동 줌인이면 여기에 [AUTO_ZOOM_SCALE] 을 더 곱한다.
+     * v2.24: 교차로 집중 모드에서도 [AUTO_ZOOM_SCALE] 만큼 더 키운다.
      */
-    fun mapScale(walking: Boolean, autoZoomed: Boolean): Float {
-        if (!walking) return 1f
-        return WALK_MAP_SCALE * if (autoZoomed) AUTO_ZOOM_SCALE else 1f
+    fun mapScale(walking: Boolean, autoZoomed: Boolean, focused: Boolean = false): Float {
+        val extra = if (autoZoomed || focused) AUTO_ZOOM_SCALE else 1f
+        if (!walking) return if (focused) extra else 1f
+        return WALK_MAP_SCALE * extra
+    }
+
+    // ── v2.24 교차로 집중 모드 ──────────────────────────────────────────
+    // 사용자 요구: "교차로 좌,우회전등시 지도는 교차로만 표시하게 수정"
+    //  좌·우회전·유턴·분기 등 회전 기동이 150m 안으로 들어오면 그 교차로 주변만 확대해 보여 주고,
+    //  교차로를 지나 직진 구간으로 넘어가면 원래 주행 지도로 자동 복귀한다.
+
+    /** 교차로 집중 모드로 들어가는 거리(m) */
+    const val FOCUS_RANGE_M = 150.0
+    /** 교차로 집중 모드가 풀리는 거리(m) — 경계 깜빡임 방지 히스테리시스 */
+    const val FOCUS_RELEASE_M = 190.0
+    /** 집중 모드에서 더 확대하는 타일 단계(차량 16 → 18) */
+    const val FOCUS_ZOOM_STEP = 2
+    /** 집중 모드에서 지도에 보여 주는 교차로 주변 반경(m) — 이 밖의 경로·표시는 그리지 않는다. */
+    const val FOCUS_RADIUS_M = 130.0
+
+    /**
+     * 교차로 집중 모드를 켤지.
+     *
+     * @param maneuver 지금 안내 중인 회전 방향(좌·우·유턴·분기·램프·회전교차로만 대상)
+     * @param distM 그 회전 지점까지 남은 거리(m)
+     * @param currentlyFocused 직전 프레임에 집중 모드였는지(해제는 [FOCUS_RELEASE_M] 까지 늦춘다)
+     * @param hasGuidance 경로·안내가 표시 중인지
+     * @param turnKnown 회전 지점 좌표를 폰에서 받았는지(없으면 교차로를 중심에 둘 수 없다)
+     */
+    fun shouldFocusIntersection(
+        maneuver: String,
+        distM: Double,
+        currentlyFocused: Boolean,
+        hasGuidance: Boolean = true,
+        turnKnown: Boolean = true
+    ): Boolean {
+        if (!hasGuidance || !turnKnown) return false
+        if (!isIntersectionTurn(maneuver)) return false
+        if (distM < 0.0) return false
+        val limit = if (currentlyFocused) FOCUS_RELEASE_M else FOCUS_RANGE_M
+        return distM <= limit
+    }
+
+    /** 집중 모드에서 지도 중심을 플레이어와 교차로 **사이**에 둘 때 교차로 쪽으로 두는 비율. */
+    const val FOCUS_CENTER_TURN_WEIGHT = 0.5
+
+    /** 위도 1도당 미터 */
+    private const val METERS_PER_DEG_LAT = 111_320.0
+
+    /** 웹 메르카토르 타일 줌 단계에서의 미터/픽셀 (위도 [latDeg] 기준). */
+    fun metersPerPixel(zoom: Int, latDeg: Double): Double =
+        156_543.03392 * kotlin.math.cos(Math.toRadians(latDeg)) / (1 shl zoom)
+
+    /**
+     * 집중 모드에서 지도 중심(플레이어와 교차로의 중간)이 정해졌을 때,
+     * 플레이어와 교차로가 화면 안에 모두 들어오는지 — 겹침·화면 밖 이탈 검사에 쓴다.
+     *
+     * @param separationM 플레이어와 교차로의 거리(m)
+     * @param h 화면 높이(px)
+     * @param w 화면 폭(px)
+     */
+    fun focusFitsOnScreen(
+        separationM: Double,
+        w: Float,
+        h: Float,
+        latDeg: Double,
+        focused: Boolean = true
+    ): Boolean {
+        val mpp = metersPerPixel(effectiveZoom(walking = false, autoZoomed = false, focused = focused), latDeg) /
+            mapScale(walking = false, autoZoomed = false, focused = focused)
+        if (mpp <= 0.0) return false
+        val halfOffsetM = separationM * FOCUS_CENTER_TURN_WEIGHT
+        // 여유(플레이어 화살표 크기·교차로 표식 반지름) 26px
+        val marginPx = 26.0
+        val maxHalfM = minOf(w / 2.0, h / 2.0) * mpp - marginPx * mpp
+        return halfOffsetM <= maxHalfM
+    }
+
+    /** 집중 모드 중심 좌표 — 플레이어와 교차로의 중간([FOCUS_CENTER_TURN_WEIGHT]). */
+    fun focusCenter(playerLat: Double, playerLng: Double, turnLat: Double, turnLng: Double): DoubleArray =
+        doubleArrayOf(
+            playerLat + (turnLat - playerLat) * FOCUS_CENTER_TURN_WEIGHT,
+            playerLng + (turnLng - playerLng) * FOCUS_CENTER_TURN_WEIGHT
+        )
+
+    /** 두 좌표 사이 거리(m) — 교차로 반경 필터에 쓴다. */
+    fun distanceM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val dLat = (lat2 - lat1) * METERS_PER_DEG_LAT
+        val dLng = (lng2 - lng1) * METERS_PER_DEG_LAT * kotlin.math.cos(Math.toRadians((lat1 + lat2) / 2.0))
+        return kotlin.math.sqrt(dLat * dLat + dLng * dLng)
     }
 
     /**

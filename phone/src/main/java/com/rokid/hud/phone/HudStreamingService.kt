@@ -12,8 +12,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
-import android.media.AudioManager
-import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Binder
 import android.os.Looper
@@ -50,7 +48,7 @@ class HudStreamingService : Service() {
         private const val TAG = "HudStreaming"
         private const val SERVICE_NAME = "RokidHudSPP"
         /** v2.22: 어린이보호구역 안 제한속도(도로교통법 시행규칙 — 시속 30km 이하) */
-        private const val SCHOOL_ZONE_LIMIT_KMH = 30
+        private const val SCHOOL_ZONE_LIMIT_KMH = SpeedLimitResolver.SCHOOL_ZONE_LIMIT_KMH
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         private const val NOTIFICATION_ID = 1
         /** v2.17: 폰 앱 '연결 끊기' 명령 액션 */
@@ -108,8 +106,15 @@ class HudStreamingService : Service() {
         private const val OVERSPEED_TOLERANCE_KMH_F = 3f
         // ── TMAP Road API 제한속도 캐시(메모리만, 약관상 디스크 저장 안 함) ──
         private const val ROAD_LIMIT_TTL_MS = 30L * 60 * 1000
-        private const val ROAD_LIMIT_MOVE_M = 200.0
+        /** v2.24: 캐시 유효 반경(m) — 300m → 80m. 옆 골목 값이 오래 남던 문제 */
+        private const val ROAD_LIMIT_VALID_M = 80.0
+        /** v2.24: 캐시를 새로 받을 이동 거리(m) */
+        private const val ROAD_LIMIT_MOVE_M = 60.0
         private const val ROAD_LIMIT_MIN_INTERVAL_MS = 15_000L
+        /** v2.24: 이 각도 이상 꺾여 진행하면(교차로·램프 진입) TMAP 제한속도 캐시를 버린다. */
+        private const val ROAD_LIMIT_TURN_DEG = 45f
+        /** v2.24: 전방 단속카메라 제한속도를 도로 제한속도로 채택하는 거리(m) */
+        private const val CAMERA_LIMIT_RANGE_M = 300.0
 
         // ── v2.16 주요 지점(관공서·역·주요 교차로·유명 지점) 안경 지도 라벨 ──        /** 틱 주기 — 30초마다 이동·캐시 상태를 보고 필요할 때만 조회한다. */
         private const val LANDMARK_TICK_MS = 30_000L
@@ -195,15 +200,25 @@ class HudStreamingService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
 
-    // ── 제한속도: TMAP Road API(가까운 도로 찾기) 우선, 없으면 OSM Overpass ──
+    // ── 제한속도: v2.24 우선순위 판정기 (보호구역→구간단속→전방카메라→OSM→TMAP) ──
+    private val speedLimitResolver = SpeedLimitResolver()
     @Volatile private var tmapLimitKmh: Int = -1
     @Volatile private var tmapLimitAtMs: Long = 0L
     @Volatile private var tmapLimitLat: Double = 0.0
     @Volatile private var tmapLimitLng: Double = 0.0
     @Volatile private var tmapLimitQuerying: Boolean = false
     @Volatile private var lastTmapLimitQueryMs: Long = 0L
+    /** v2.24: TMAP 값의 원도로등급(0~12) — 상식 범위 검증에 쓴다. */
+    @Volatile private var tmapRoadCategory: Int = -1
+    /** v2.24: TMAP 값을 받을 때의 진행 방위 — 45° 이상 꺾이면 캐시를 버린다. */
+    @Volatile private var tmapLimitHeading: Float? = null
     /** TMAP '가까운 도로 찾기'가 알려 준 현재 도로명 해시 — 교차 도로 카메라 오탐 필터에 쓴다(v2.15) */
     @Volatile private var tmapRoadHash: Int = 0
+    /** v2.24: 진행 방향 전방 300m 이내 경찰청 단속카메라의 제한속도(-1=없음) */
+    @Volatile private var cameraAheadLimitKmh: Int = -1
+    /** v2.24: 제한속도 근거가 바뀔 때만 로그를 남기기 위한 기억값 */
+    private var lastLoggedLimitKmh: Int = -1
+    private var lastLoggedLimitSource: SpeedLimitSource = SpeedLimitSource.NONE
     private val tmapSpeedExecutor = Executors.newSingleThreadExecutor()
 
     // ── 구간단속(경찰청 DB 단속구간위치구분·과속단속구간길이) 상태(v2.15) ──
@@ -261,7 +276,12 @@ class HudStreamingService : Service() {
     private val cameraLastDist = HashMap<String, Double>()
     private val cameraPassedAt = HashMap<String, Long>()
     private var lastCameraChimeMs: Long = 0L
-    private var toneGenerator: ToneGenerator? = null
+    /** v2.24: 티맵 스타일 과속 경고음(AudioTrack PCM 합성, 실패 시 ToneGenerator 대체) */
+    private val warningChime by lazy { TmapWarningChime(applicationContext) }
+    /** v2.24: 목적지 도착 시 안내 자동 종료 정책(도착·종료 안내 뒤 HUD·폰 상태 정리) */
+    private val arrivalPolicy = ArrivalGuidePolicy()
+    /** 안내 세션 번호 — 도착 정리가 새 안내를 지우지 않도록 구분한다. */
+    private var navSession = 0
     private val mainHandler = Handler(Looper.getMainLooper())
 
     var navigationManager: NavigationManager? = null
@@ -374,8 +394,8 @@ class HudStreamingService : Service() {
         stateTickerHandler.removeCallbacksAndMessages(null)
         transitTickHandler.removeCallbacksAndMessages(null)
         mainHandler.removeCallbacksAndMessages(null)
-        try { toneGenerator?.release() } catch (_: Exception) {}
-        toneGenerator = null
+        // v2.24: AudioTrack 경고음 정리
+        try { warningChime.release() } catch (_: Exception) {}
         tmapSpeedExecutor.shutdownNow()
         cameraApiExecutor.shutdownNow()
         fuelExecutor.shutdownNow()
@@ -424,8 +444,7 @@ class HudStreamingService : Service() {
         fuelQuerying = false
         try { voiceNavigator?.release() } catch (_: Exception) {}
         voiceNavigator = null
-        try { toneGenerator?.release() } catch (_: Exception) {}
-        toneGenerator = null
+        try { warningChime.release() } catch (_: Exception) {}
         try { locationCallback?.let { fusedLocationClient?.removeLocationUpdates(it) } } catch (_: Exception) {}
         locationCallback = null
         fusedLocationClient = null
@@ -475,7 +494,19 @@ class HudStreamingService : Service() {
                 uiCallback?.onNavigationError(message)
             }
             override fun onArrived() {
-                sendStep(NavigationStep("목적지에 도착했습니다", "arrive", 0.0, 0.0, lastLat, lastLng))
+                sendStep(NavigationStep(ArrivalGuidePolicy.ARRIVAL_TEXT, "arrive", 0.0, 0.0, lastLat, lastLng))
+                // v2.24: 도착하면 안내를 자동으로 끝낸다 — 안경·폰 화면에 도착 상태를 먼저 보여 주고,
+                //        도착·종료 음성이 끝날 시간(기본 4초) 뒤에 HUD·폰 내비 상태를 정리한다.
+                val plan = arrivalPolicy.onArrived(navSession, System.currentTimeMillis())
+                if (plan != null) {
+                    val session = navSession
+                    mainHandler.postDelayed({
+                        if (arrivalPolicy.shouldTeardown(session, System.currentTimeMillis())) {
+                            Log.i(TAG, "목적지 도착 — 안내 자동 종료(세션 $session)")
+                            stopNavigation(announce = false)
+                        }
+                    }, ArrivalGuidePolicy.DEFAULT_TEARDOWN_DELAY_MS)
+                }
                 uiCallback?.onArrived()
             }
             override fun onRerouting() {
@@ -601,17 +632,23 @@ class HudStreamingService : Service() {
         lastMovingAtMs = System.currentTimeMillis()
         schoolZoneTracker.clear()
         sectionTracker.clear()
+        navSession++
+        arrivalPolicy.onNavigationStarted(navSession)
         navigationManager?.startNavigation(destLat, destLng, lastLat, lastLng, mode, via)
     }
 
     /** 폰의 "대중교통 경로 선택" 목록에서 사용자가 고른 경로로 바로 안내를 시작한다. */
     fun startNavigationWithRoute(destLat: Double, destLng: Double, mode: TravelMode, chosen: RouteResult) {
         voiceNavigator?.cancelSilent()
+        navSession++
+        arrivalPolicy.onNavigationStarted(navSession)
         navigationManager?.startNavigationWithResult(destLat, destLng, mode, chosen)
     }
 
     fun stopNavigation(announce: Boolean = true) {
         // v2.23: 안내가 진행 중이었으면 "길안내를 마칩니다."를 한 번 읽는다(announce=false면 소리 없이).
+        // v2.24: 도착으로 예약된 자동 정리도 함께 취소한다(중복 정리 방지).
+        arrivalPolicy.onNavigationStopped()
         navigationManager?.stopNavigation(announce)
         sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))
         sendRoute(emptyList(), 0.0, 0.0, "driving")
@@ -1647,6 +1684,8 @@ class HudStreamingService : Service() {
         val overSpeed = speedLimit > 0 && speedKmh > speedLimit + overspeedToleranceKmh()
         val camDist = if (driving) cameraDistM else -1
         val camLimit = if (driving) cameraLimitKmh else -1
+        // v2.24: 안경 교차로 집중 지도가 쓸 다음 회전 지점 좌표
+        val turn = if (driving && hasFix) nav?.currentGuidanceTurn(lastLat, lastLng) else null
         return StateMessage(
             lastLat, lastLng, lastBearing, lastSpeed, lastAccuracy,
             speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
@@ -1659,7 +1698,9 @@ class HudStreamingService : Service() {
             sectionAvgKmh = if (driving) sectionAvgKmh else -1f,
             schoolZoneDistM = if (driving) schoolZoneDistM else -1,
             schoolZoneName = if (driving) schoolZoneName else "",
-            inSchoolZone = driving && inSchoolZone
+            inSchoolZone = driving && inSchoolZone,
+            turnLat = turn?.step?.locationLat ?: 0.0,
+            turnLng = turn?.step?.locationLng ?: 0.0
         )
     }
 
@@ -1691,13 +1732,15 @@ class HudStreamingService : Service() {
             val now = System.currentTimeMillis()
             if (now - lastOverspeedWarnTime >= OVERSPEED_COOLDOWN_MS) {
                 lastOverspeedWarnTime = now
-                // v2.14: '경고음만' 설정이면 상세 음성(폰 TTS) 대신 띄링띄링 경고음을 울린다(12초 간격).
-                if (isOverspeedChimeOnly()) playCameraChime()
+                // v2.14: '경고음만' 설정이면 상세 음성(폰 TTS) 대신 티맵식 경고음을 울린다(12초 간격).
+                if (isOverspeedChimeOnly()) playOverspeedNoticeChime()
                 uiCallback?.onOverspeed(speedKmh.roundToInt(), speedLimit)
             }
         }
         // 네비게이션 갱신 후의 최신 거리(시간 추정 포함)를 상태 메시지에 담는다.
         val distToNext = navigationManager?.getDisplayDistanceToNextStep(loc.latitude, loc.longitude) ?: -1.0
+        // v2.24: 안경 교차로 집중 지도가 쓸 다음 회전 지점 좌표
+        val turn = if (driving) navigationManager?.currentGuidanceTurn(loc.latitude, loc.longitude) else null
         // v2.22: 주행 중이면 주변 주유소 가격을 가끔 다시 조회해 안경 지도에 보낸다.
         refreshFuelPricesIfNeeded(loc.latitude, loc.longitude)
         broadcast(ProtocolCodec.encodeState(
@@ -1712,7 +1755,9 @@ class HudStreamingService : Service() {
                 sectionAvgKmh = if (driving) sectionAvgKmh else -1f,
                 schoolZoneDistM = if (driving) schoolZoneDistM else -1,
                 schoolZoneName = if (driving) schoolZoneName else "",
-                inSchoolZone = driving && inSchoolZone)
+                inSchoolZone = driving && inSchoolZone,
+                turnLat = turn?.step?.locationLat ?: 0.0,
+                turnLng = turn?.step?.locationLng ?: 0.0)
         )).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }
@@ -1988,39 +2033,65 @@ class HudStreamingService : Service() {
     fun remainingWaypointSlots(): Int =
         NavigationManager.MaxWaypoints - (navigationManager?.waypoints?.size ?: 0)
 
-    // ── 제한속도: TMAP Road API 우선, 없으면 OSM Overpass ────────────────────
+    // ── 제한속도: v2.24 SpeedLimitResolver (보호구역→구간단속→전방카메라→OSM→TMAP) ──
 
     /**
-     * 현재 위치의 도로 제한속도(km/h).
-     * 1) TMAP appKey 가 있고 최근 30분 안에 받은 TMAP Road API('가까운 도로 찾기') 제한속도가 있으면 그것을 우선 쓴다.
-     * 2) TMAP 값이 없거나 실패하면 OSM Overpass `maxspeed` 값을 쓴다.
-     * (TMAP 경로안내 응답 자체에는 제한속도가 없고, TMAP Open API에는 단속카메라 조회 API가 없어 카메라는 OSM을 쓴다)
+     * 현재 위치의 도로 제한속도(km/h) — [SpeedLimitResolver] 가 우선순위대로 판정한다.
+     * 1) 어린이보호구역 안 30  2) 구간단속 중 구간 제한  3) 전방 300m 경찰청 단속카메라 기준
+     * 4) OSM Overpass(진행 방위 나란한 도로)  5) TMAP nearToRoad(반경 40m·상식 범위 검증)
      */
-    private fun effectiveSpeedLimitKmh(lat: Double, lng: Double): Int {
-        // v2.22: 어린이보호구역 안에서는 도로교통법상 30km/h 이하 — 가장 엄한 값이므로 우선한다.
-        if (inSchoolZone) return SCHOOL_ZONE_LIMIT_KMH
-        // 구간단속 구간 안에서는 그 구간의 제한속도를 우선한다(v2.15).
-        if (sectionRemainingM >= 0 && sectionLimitKmh > 0) return sectionLimitKmh
+    private fun effectiveSpeedLimitKmh(lat: Double, lng: Double): Int =
+        effectiveSpeedLimitChoice(lat, lng).limitKmh
+
+    /** 제한속도와 그 근거(로그·진단용). */
+    private fun effectiveSpeedLimitChoice(lat: Double, lng: Double): SpeedLimitChoice {
+        val heading = lastHeadingDeg
+        val osm = speedLimitClient.getCachedSpeedLimit(lat, lng, heading?.toDouble())
         val tmap = cachedTmapSpeedLimit(lat, lng)
-        if (tmap > 0) return tmap
-        return speedLimitClient.getCachedSpeedLimit(lat, lng)
+        val choice = speedLimitResolver.resolve(
+            SpeedLimitInputs(
+                inSchoolZone = inSchoolZone,
+                sectionActive = sectionRemainingM >= 0,
+                sectionLimitKmh = sectionLimitKmh,
+                cameraAheadLimitKmh = cameraAheadLimitKmh,
+                osmLimitKmh = osm,
+                tmapLimitKmh = tmap,
+                tmapRoadCategory = tmapRoadCategory
+            )
+        )
+        if (choice.limitKmh > 0 && choice.limitKmh != lastLoggedLimitKmh) {
+            lastLoggedLimitKmh = choice.limitKmh
+            lastLoggedLimitSource = choice.source
+            Log.i(TAG, "제한속도 ${choice.limitKmh}km/h (${choice.source}) — OSM=$osm TMAP=$tmap 등급=$tmapRoadCategory 전방카메라=$cameraAheadLimitKmh")
+        }
+        return choice
     }
 
-    /** TMAP Road API 제한속도 캐시(30분 TTL, 메모리만). 없으면 백그라운드 조회를 시작하고 -1 을 돌려준다. */
+    /**
+     * TMAP Road API 제한속도 캐시 — v2.24: 유효 반경 80m · 회전(45°) 시 무효화.
+     * 없거나 무효면 백그라운드로 다시 조회하고 -1 을 돌려준다.
+     */
     private fun cachedTmapSpeedLimit(lat: Double, lng: Double): Int {
         val now = System.currentTimeMillis()
         val dist = haversineM(lat, lng, tmapLimitLat, tmapLimitLng)
-        val valid = tmapLimitAtMs > 0 && now - tmapLimitAtMs <= ROAD_LIMIT_TTL_MS && dist <= 300.0
-        val moved = tmapLimitAtMs == 0L || dist > ROAD_LIMIT_MOVE_M
+        val heading = lastHeadingDeg
+        val turned = heading != null && tmapLimitHeading != null &&
+            angleDelta(heading, tmapLimitHeading!!) >= ROAD_LIMIT_TURN_DEG
+        val valid = tmapLimitAtMs > 0 && now - tmapLimitAtMs <= ROAD_LIMIT_TTL_MS &&
+            dist <= ROAD_LIMIT_VALID_M && !turned
+        val moved = tmapLimitAtMs == 0L || dist > ROAD_LIMIT_MOVE_M || turned
         if (!tmapLimitQuerying && now - lastTmapLimitQueryMs >= ROAD_LIMIT_MIN_INTERVAL_MS && (!valid || moved)) {
             val keys = try { RouteApiSettings.load(applicationContext) } catch (_: Exception) { null }
             if (keys != null && keys.hasTmap) {
                 tmapLimitQuerying = true
                 lastTmapLimitQueryMs = now
                 val key = keys.tmapKey
+                val queryHeading = heading
                 tmapSpeedExecutor.execute {
                     val info = try { TmapClient.getNearbyRoadSpeed(lat, lng, key) } catch (_: Exception) { null }
                     tmapLimitKmh = info?.speedKmh ?: -1
+                    tmapRoadCategory = info?.roadCategory?.takeIf { it in 0..12 } ?: -1
+                    tmapLimitHeading = queryHeading
                     tmapRoadHash = KoreaSpeedCameraDb.roadNameHash(info?.roadName)
                     tmapLimitLat = lat
                     tmapLimitLng = lng
@@ -2044,6 +2115,7 @@ class HudStreamingService : Service() {
         nearestCameraKey = ""
         cameraDistM = -1
         cameraLimitKmh = -1
+        cameraAheadLimitKmh = -1
         lastCameraChimeMs = 0L
         prevFixLat = 0.0
         prevFixLng = 0.0
@@ -2185,9 +2257,14 @@ class HudStreamingService : Service() {
             nearestCameraKey = ""
             cameraDistM = -1
             cameraLimitKmh = -1
+            cameraAheadLimitKmh = -1
             lastCameraChimeMs = 0L
             return
         }
+        // v2.24: 전방 300m 안 제한속도 있는 카메라를 도로 제한속도 판정에도 넣는다(실제 단속 기준).
+        cameraAheadLimitKmh = speedLimitResolver.cameraAheadLimit(
+            allCameras, lat, lng, heading, CAMERA_LIMIT_RANGE_M
+        )
         val limit = when {
             best.maxspeedKmh > 0 -> best.maxspeedKmh
             sectionRemainingM >= 0 && sectionLimitKmh > 0 -> sectionLimitKmh
@@ -2202,29 +2279,37 @@ class HudStreamingService : Service() {
             uiCallback?.onSpeedCameraAlert(bestDist.roundToInt(), limit, best.isMobile)
         }
 
-        // 과속 중이면 지나갈 때까지(또는 속도를 줄일 때까지) 2초 간격 띠링띠링
+        // 과속 중이면 지나갈 때까지(또는 속도를 줄일 때까지) 2초 간격 티맵식 경고음
         val speedKmh = speedMps * 3.6f
         val speeding = limit > 0 && speedKmh > limit + OVERSPEED_TOLERANCE_KMH_F
         if (speeding) {
             if (now - lastCameraChimeMs >= CAMERA_CHIME_INTERVAL_MS) {
                 lastCameraChimeMs = now
-                playCameraChime()
+                playOverspeedWarningChime()
             }
         } else {
             lastCameraChimeMs = 0L
         }
     }
 
-    /** 짧은 고음 두 번(띠링띠링) — ToneGenerator 로 재생. 과속 경고음 전용(v2.8, v2.14 '경고음만' 포함). */
-    private fun playCameraChime() {
+    /**
+     * v2.24: 과속 카메라 접근 + 과속 중 — 티맵처럼 `"삐-비-빅!"` 상승 3연음([WarningChimeSynth]).
+     * (v2.23까지는 ToneGenerator 단조 벨을 두 번 울렸다)
+     */
+    private fun playOverspeedWarningChime() {
         try {
-            val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_MUSIC, 100).also { toneGenerator = it }
-            tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 160)
-            mainHandler.postDelayed({
-                try { toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP2, 160) } catch (_: Exception) {}
-            }, 200L)
+            warningChime.playOverspeedWarning()
         } catch (e: Exception) {
-            Log.w(TAG, "과속카메라 알림음 재생 실패: ${e.message}")
+            Log.w(TAG, "과속 카메라 경고음 재생 실패: ${e.message}")
+        }
+    }
+
+    /** v2.24: 일반 과속 주의 1회 알림 — 2음 `"띠-링!"`. */
+    private fun playOverspeedNoticeChime() {
+        try {
+            warningChime.playOverspeedNotice()
+        } catch (e: Exception) {
+            Log.w(TAG, "과속 주의음 재생 실패: ${e.message}")
         }
     }
 

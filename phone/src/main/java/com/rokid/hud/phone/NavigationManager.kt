@@ -80,6 +80,12 @@ interface NavigationCallback {
      * 폰 앱이 TTS 설정을 확인해 읽을지 결정한다(꺼져 있으면 무시).
      */
     fun onGuidanceAnnouncement(text: String) {}
+
+    /**
+     * v2.24: 차량 단계별 음성 길안내 — `약 1.2킬로미터 앞, 만수사거리 방면 우회전입니다.` 처럼
+     * **이미 다듬어진 문장**을 넘긴다([StepVoiceTracker]). 폰 앱이 TTS 설정을 확인해 읽는다.
+     */
+    fun onStepVoiceAnnouncement(text: String) {}
 }
 
 class NavigationManager(
@@ -235,6 +241,20 @@ class NavigationManager(
     /** v2.21: 도보 음성 안내 상태 기계 — 같은 스텝·같은 단계의 안내를 두 번 말하지 않는다. */
     private val walkVoice = WalkVoiceAnnouncer()
 
+    /** v2.24: 차량 단계별 음성 안내 상태 기계 — 스텝마다 거리 구간(>800m·500·300·100·임박)별 1회. */
+    private val stepVoice = StepVoiceTracker()
+
+    /** v2.24: 지금 안내 중인 회전 지점(교차로) — 번호·스텝·남은 거리. */
+    data class GuidanceTurn(val index: Int, val step: NavigationStep, val distanceM: Double)
+
+    /** v2.24: 회전 지점 선택기(넘어온 회전점을 지날 때까지 유지). */
+    private val turnTracker = GuidanceTurnTracker()
+
+    /** v2.24: 회전 지점 추적을 초기화한다(경로 변경·안내 종료). */
+    private fun resetGuidanceTurn() {
+        turnTracker.reset()
+    }
+
     fun startNavigation(
         destLat: Double,
         destLng: Double,
@@ -254,6 +274,8 @@ class NavigationManager(
         routeGen++
         resetTransitTracking()
         walkVoice.reset()
+        stepVoice.reset()
+        resetGuidanceTurn()
         calculateRoute(currentLat, currentLng, destLat, destLng)
     }
 
@@ -278,6 +300,8 @@ class NavigationManager(
         val gen = routeGen
         resetTransitTracking()
         walkVoice.reset()
+        stepVoice.reset()
+        resetGuidanceTurn()
         val fromLat = lastLat
         val fromLng = lastLng
         Thread {
@@ -319,6 +343,8 @@ class NavigationManager(
         turnPoints.clear()
         turnPointRequested.clear()
         walkVoice.reset()
+        stepVoice.reset()
+        resetGuidanceTurn()
         if (announce && endText != null) {
             mainHandler.post { callback.onGuidanceAnnouncement(endText) }
         }
@@ -336,8 +362,9 @@ class NavigationManager(
             isNavigating = false
             walkingSubNav = false
             resetTransitTracking()
-            // v2.23: 도착은 안내 종료 — 폰이 "목적지에 도착했습니다."를 읽은 뒤 "길안내를 마칩니다."를 이어 읽는다.
-            val endText = guidanceVoice.onGuidanceEnded()
+            // v2.24: 도착하면 폰이 "목적지에 도착하였습니다."를 읽은 뒤 "안내를 종료합니다."를 이어 읽는다
+            //        (사용자가 중지·취소한 경우에는 "길안내를 마칩니다.").
+            val endText = guidanceVoice.onGuidanceEnded(arrival = true)
             mainHandler.post {
                 callback.onArrived()
                 if (endText != null) callback.onGuidanceAnnouncement(endText)
@@ -379,7 +406,8 @@ class NavigationManager(
         }
 
         // v2.21: 도보 안내 — 다음 회전까지 남은 거리로 음성 안내(직진 OO미터 / OO미터 후 회전 / 지금 회전).
-        if (isWalkingGuidance) updateWalkVoice(lat, lng)
+        // v2.24: 차량 안내 — 다음 회전까지 거리 구간별(>800m·500·300·100·임박) 음성 안내.
+        if (isWalkingGuidance) updateWalkVoice(lat, lng) else updateStepVoice(lat, lng)
 
         val nearestDist = nearestRouteDistance(lat, lng)
         if (nearestDist > OFF_ROUTE_RADIUS_M) {
@@ -513,6 +541,9 @@ class NavigationManager(
         resetTransitTracking()
         turnPoints.clear()
         turnPointRequested.clear()
+        // v2.24: 경로가 새로 계산되면 거리 구간 발화 이력을 비워 새 경로의 스텝부터 다시 안내한다.
+        stepVoice.reset()
+        resetGuidanceTurn()
         // 회전 지점 랜드마크·차선 정보를 미리 받아 두면 스텝이 바뀔 때 바로 안내할 수 있다.
         TurnLandmarkClient.prefetch(context, result.steps)
 
@@ -616,6 +647,11 @@ class NavigationManager(
 
     fun getDistanceToNextStep(lat: Double, lng: Double): Double {
         if (!isNavigating || steps.isEmpty()) return -1.0
+        // v2.24: 차량은 지금 안내 중인 **회전 지점**까지의 거리를 준다(스텝이 150m 전에 넘어가도
+        //        회전을 지날 때까지 같은 지점을 가리키므로 화면·음성·교차로 집중 지도가 일치한다).
+        if (travelMode == TravelMode.DRIVING) {
+            currentGuidanceTurn(lat, lng)?.let { return it.distanceM }
+        }
         val idx = if (currentStepIndex < steps.size - 1) currentStepIndex + 1 else currentStepIndex
         val step = steps[idx]
         return haversineM(lat, lng, step.locationLat, step.locationLng)
@@ -1107,6 +1143,57 @@ class NavigationManager(
      * 위치가 갱신될 때마다 다음 회전까지 남은 거리로 도보 음성 안내를 고른다.
      * 같은 스텝·같은 단계(120m / 50m / 18m / 100m 단위 곧은 길)는 [WalkVoiceAnnouncer] 가 한 번만 내보낸다.
      */
+    /**
+     * v2.24: 지금 안내해야 할 **회전 지점(교차로)**.
+     *
+     * 스텝은 회전 **150m 전**에 미리 넘어가므로([STEP_ADVANCE_RADIUS_M]), 넘어간 뒤에도 그 회전점을
+     * 아직 지나지 않았으면 계속 그 회전을 가리킨다. 그래야 100m·임박 음성 안내가 사라지지 않고,
+     * 안경의 교차로 집중 지도·회전 경고도 교차로를 지날 때까지 유지된다.
+     * 지나갔는지는 그 지점까지의 **최소 거리**를 기억해 판정한다(거리가 다시 늘면 지나간 것).
+     *
+     * @return 회전 지점 번호·스텝·남은 거리. 없으면 null.
+     */
+    fun currentGuidanceTurn(lat: Double, lng: Double): GuidanceTurn? {
+        if (!isNavigating || steps.isEmpty()) return null
+        val idx = turnTracker.select(
+            currentStepIndex = currentStepIndex,
+            stepCount = steps.size,
+            hasPoint = { i ->
+                val s = steps.getOrNull(i)
+                s != null && (s.locationLat != 0.0 || s.locationLng != 0.0)
+            },
+            distanceAt = { i ->
+                val s = steps[i]
+                haversineM(lat, lng, s.locationLat, s.locationLng)
+            }
+        ) ?: return null
+        val step = steps.getOrNull(idx) ?: return null
+        return GuidanceTurn(idx, step, haversineM(lat, lng, step.locationLat, step.locationLng))
+    }
+
+    /** v2.24: 차량 단계별 음성 안내 — 다음 회전까지 남은 거리로 구간별 한 번씩 말한다. */
+    private fun updateStepVoice(lat: Double, lng: Double) {
+        if (!isNavigating) return
+        val turn = currentGuidanceTurn(lat, lng) ?: return
+        val index = turn.index
+        val target = turn.step
+        val dist = turn.distanceM
+
+        val landmark = target.landmark.ifBlank {
+            try { TurnLandmarkClient.cached(target.locationLat, target.locationLng)?.landmark.orEmpty() }
+            catch (_: Exception) { "" }
+        }
+        val text = stepVoice.announce(
+            index = index,
+            instruction = target.instruction,
+            maneuver = target.maneuver,
+            distM = dist,
+            landmark = landmark,
+            imperial = useImperialForVoice
+        ) ?: return
+        mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(text) }
+    }
+
     private fun updateWalkVoice(lat: Double, lng: Double) {
         if (!isWalkingGuidance || !isNavigating) return
         val next = nextStep ?: return

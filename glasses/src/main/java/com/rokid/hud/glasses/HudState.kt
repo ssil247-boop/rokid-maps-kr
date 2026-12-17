@@ -122,6 +122,12 @@ data class HudState(
      * 폰이 현재 위치 주변에서 골라 보낸 최대 5곳이 중요도 순으로 들어온다.
      */
     val landmarks: List<LandmarkItem> = emptyList(),
+    /** v2.24: 다음 회전(교차로) 지점 위도 — 교차로 집중 지도 중심. 모르면 0 */
+    val turnLat: Double = 0.0,
+    /** v2.24: 다음 회전(교차로) 지점 경도 */
+    val turnLng: Double = 0.0,
+    /** v2.24: 안내가 끝난 시각(ms) — 도착·중지로 경로가 지워질 때 채워 "경로 안내를 종료했습니다"를 잠깐 띄운다. */
+    val guidanceEndedAtMs: Long = 0L,
     /** 마지막으로 위치 상태를 받은 시각 — 오래되면 GPS 수신불량으로 본다. */
     val lastStateAtMs: Long = 0L,
     /** When set, shown prominently (e.g. "Rokid Maps is closing") before app exits. */

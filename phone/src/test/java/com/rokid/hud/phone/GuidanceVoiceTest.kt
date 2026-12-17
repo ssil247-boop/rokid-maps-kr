@@ -69,5 +69,30 @@ class GuidanceVoiceTest {
     fun `문장은 요구한 문구 그대로다`() {
         assertEquals("길안내를 시작합니다.", GuidanceVoice.START_TEXT)
         assertEquals("길안내를 마칩니다.", GuidanceVoice.END_TEXT)
+        // v2.24: 사용자가 지정한 도착 문구
+        assertEquals("목적지에 도착하였습니다.", GuidanceVoice.ARRIVAL_TEXT)
+        assertEquals("안내를 종료합니다.", GuidanceVoice.ARRIVAL_END_TEXT)
+        assertEquals(GuidanceVoice.ARRIVAL_TEXT, ArrivalGuidePolicy.ARRIVAL_TEXT)
+    }
+
+    @Test
+    fun `목적지 도착이면 안내를 종료합니다를 읽는다`() {
+        val voice = GuidanceVoice()
+        voice.onGuidanceStarted()
+
+        assertEquals(GuidanceVoice.ARRIVAL_END_TEXT, voice.onGuidanceEnded(arrival = true))
+        assertFalse(voice.isActive)
+        // 도착 뒤 중지·취소는 다시 읽지 않는다
+        assertNull(voice.onGuidanceEnded())
+        assertNull(voice.onGuidanceEnded(arrival = true))
+    }
+
+    @Test
+    fun `도착과 사용자 중지는 서로 다른 종료 문장을 쓴다`() {
+        val arrival = GuidanceVoice().apply { onGuidanceStarted() }
+        assertEquals("안내를 종료합니다.", arrival.onGuidanceEnded(arrival = true))
+
+        val manual = GuidanceVoice().apply { onGuidanceStarted() }
+        assertEquals("길안내를 마칩니다.", manual.onGuidanceEnded())
     }
 }

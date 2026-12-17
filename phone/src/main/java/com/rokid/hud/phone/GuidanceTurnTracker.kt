@@ -1,0 +1,68 @@
+package com.rokid.hud.phone
+
+/**
+ * v2.24: 지금 안내해야 할 **회전 지점(교차로)** 선택기 — 순수 계산이라 단위 테스트로 검증한다.
+ *
+ * 내비게이션은 회전 **150m 전**에 다음 스텝으로 미리 넘어간다(안경 HUD 가 미리 다음 안내를 보여 주도록).
+ * 그래서 `currentStepIndex` 만 보고 "다음 지점"을 고르면, 회전 100m·임박 안내와 안경 교차로 집중 지도가
+ * 회전을 지나가기도 전에 사라진다.
+ *
+ * 이 선택기는 넘어온 회전점을 **아직 지나지 않았으면 계속 그 지점**을 고르고, 지나간 뒤에만 다음 지점으로
+ * 넘어간다. 지나갔는지는 그 지점까지의 **최소 거리**를 기억해 판정한다 — 거리가 다시 늘어나면 지나간 것.
+ */
+class GuidanceTurnTracker {
+
+    companion object {
+        /** 최소 거리보다 이만큼 멀어지면 "지나갔다"로 본다(m). */
+        const val PASSED_MARGIN_M = 20.0
+    }
+
+    private var trackedIndex = -1
+    private var minDistM = Double.MAX_VALUE
+
+    /** 경로가 바뀌거나 안내가 끝나면 초기화한다. */
+    fun reset() {
+        trackedIndex = -1
+        minDistM = Double.MAX_VALUE
+    }
+
+    /** 지금 추적 중인 스텝 번호(테스트·디버그용). */
+    fun trackedStepIndex(): Int = trackedIndex
+
+    /**
+     * @param currentStepIndex 지금 스텝 번호
+     * @param stepCount 전체 스텝 수
+     * @param hasPoint 그 스텝에 좌표가 있는지
+     * @param distanceAt 그 스텝 지점까지 남은 거리(m, 부호는 무시)
+     * @return 안내할 회전 지점 번호. 없으면 null.
+     */
+    fun select(
+        currentStepIndex: Int,
+        stepCount: Int,
+        hasPoint: (Int) -> Boolean,
+        distanceAt: (Int) -> Double
+    ): Int? {
+        var idx = if (currentStepIndex == 0) 1 else currentStepIndex
+        while (idx < stepCount) {
+            if (!hasPoint(idx)) {
+                idx++
+                continue
+            }
+            // 부호 있는 거리를 넘겨도 되도록 절댓값으로 다룬다(지나면 음수 → 여전히 "가까움").
+            val d = kotlin.math.abs(distanceAt(idx))
+            if (idx == currentStepIndex) {
+                if (trackedIndex != idx) {
+                    trackedIndex = idx
+                    minDistM = d
+                } else if (d < minDistM) {
+                    minDistM = d
+                }
+                if (d <= minDistM + PASSED_MARGIN_M) return idx
+                idx++
+                continue
+            }
+            return idx
+        }
+        return null
+    }
+}

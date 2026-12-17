@@ -64,6 +64,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var btAudioRouter: BluetoothAudioRouter
+    /** v2.24: 목적지 도착으로 안내가 자동 종료되는 중인지 — 대중교통 목록 재표시를 막는다. */
+    private var arrivedCleanupPending = false
 
     // Header & status
     private lateinit var btnStart: Button
@@ -651,18 +653,9 @@ class MainActivity : AppCompatActivity() {
                     navTransitText.text = ""
                     navTransitText.visibility = View.GONE
                 }
-                // v2.21: 도보 구간은 "직진 80미터 후 우회전" 식 도보 전용 음성 안내가 따로 있다.
-                // (스텝이 바뀜과 동시에 읽으면 같은 회전을 두 번 말하게 되므로 도보 스텝은 건너뛴다)
-                if (!isWalkStep(step)) {
-                    speakNavInstruction(
-                        buildString {
-                            append(step.instruction)
-                            if (step.landmark.isNotBlank()) append(", ").append(step.landmark).append(" 앞")
-                            if (step.realtime.isNotBlank()) append(". ").append(step.realtime)
-                        },
-                        step.distance
-                    )
-                }
+                // v2.24: 차량 안내는 스텝이 바뀔 때가 아니라 **남은 거리 구간**마다 읽는다
+                // (StepVoiceTracker 가 >800m·500·300·100·잃박 다섯 번). 여기서 읽으면 거꾸로 된
+                // "우회전, 1.2킬로미터 후" 와 중복되므로 스텝 전환 읽기를 없앴다(화면 문구만 갱신).
             }
         }
 
@@ -693,16 +686,22 @@ class MainActivity : AppCompatActivity() {
         }
         override fun onArrived() {
             runOnUiThread {
+                // v2.24: 도착하면 안내를 자동 종료한다 — 서비스가 4초 뒤 stopNavigation(false)로
+                //        안경·폰 상태를 정리하고 onNavigationStopped()가 온다. 그때 대중교통 목록을
+                //        다시 띄우지 않도록 도착 표시를 남긴다.
+                arrivedCleanupPending = true
                 stopWalkDistanceTicker()
-                navInstructionText.text = "목적지에 도착했습니다"
+                navInstructionText.text = GuidanceVoice.ARRIVAL_TEXT
                 navDistanceText.text = ""
                 navTransitText.text = ""
                 navTransitText.visibility = View.GONE
                 navOverspeedText.visibility = View.GONE
-                if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) {
-                    btAudioRouter.speakAlert("목적지에 도착했습니다.")
+                // v2.24: 도착 안내 — "목적지에 도착하였습니다." 이어서 "안내를 종료합니다."를 읽는다
+                //        (종료 문장은 onGuidanceAnnouncement 로 큐에 이어 붙는다).
+                if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) {
+                    btAudioRouter.speakAlert(GuidanceVoice.ARRIVAL_TEXT)
                 }
-                Toast.makeText(this@MainActivity, "목적지에 도착했습니다!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, GuidanceVoice.ARRIVAL_TEXT, Toast.LENGTH_SHORT).show()
             }
         }
         override fun onRerouting() {
@@ -719,8 +718,19 @@ class MainActivity : AppCompatActivity() {
         override fun onWalkAnnouncement(text: String) {
             runOnUiThread {
                 if (text.isBlank()) return@runOnUiThread
-                if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) return@runOnUiThread
+                if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
                 btAudioRouter.speakWalkAnnouncement(text)
+            }
+        }
+        /**
+         * v2.24: 차량 단계별 음성 안내 — `약 1.2킬로미터 앞, 만수사거리 방면 우회전입니다.`
+         * 이미 다듬어진 문장을 그대로 읽는다(폰 설정의 음성 안내가 꺼져 있으면 읽지 않는다).
+         */
+        override fun onStepVoiceAnnouncement(text: String) {
+            runOnUiThread {
+                if (text.isBlank()) return@runOnUiThread
+                if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
+                btAudioRouter.speakDrivingAnnouncement(text)
             }
         }
         /**
@@ -730,9 +740,10 @@ class MainActivity : AppCompatActivity() {
         override fun onGuidanceAnnouncement(text: String) {
             runOnUiThread {
                 if (text.isBlank()) return@runOnUiThread
-                if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) return@runOnUiThread
-                // 도착 안내("목적지에 도착했습니다.")를 끊지 않도록 종료 안내는 그 뒤에 이어 읽는다.
-                btAudioRouter.speakGuidanceNotice(text, appendAfterCurrent = text == GuidanceVoice.END_TEXT)
+                if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
+                // 도착 안내("목적지에 도착하였습니다.")를 끊지 않도록 종료 안내는 그 뒤에 이어 읽는다.
+                val append = text == GuidanceVoice.END_TEXT || text == GuidanceVoice.ARRIVAL_END_TEXT
+                btAudioRouter.speakGuidanceNotice(text, appendAfterCurrent = append)
             }
         }
         /** v2.21: 안경 연결 수 변화 — 연결되면 안경 버전·업데이트 상태를 다시 읽는다. */
@@ -759,7 +770,7 @@ class MainActivity : AppCompatActivity() {
                     navTransitText.visibility = View.VISIBLE
                 }
                 if (!announcement.isNullOrBlank() &&
-                    getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)
+                    getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)
                 ) {
                     btAudioRouter.speakTransit(announcement)
                 }
@@ -769,8 +780,11 @@ class MainActivity : AppCompatActivity() {
         override fun onNavigationStopped() {
             runOnUiThread {
                 resetNavUi()
-                // 안내를 끝낸 뒤 대중교통 모드면 경로 선택 목록을 다시 보여 준다.
-                if (selectedDest != null && travelMode == TravelMode.TRANSIT) loadTransitOptions()
+                // v2.24: 목적지 도착으로 끝난 안내면 대중교통 목록을 다시 띄우지 않는다(도착 화면 유지).
+                val arrived = arrivedCleanupPending
+                arrivedCleanupPending = false
+                // 중지 버튼·음성 취소로 끝낸 대중교통 안내면 경로 선택 목록을 다시 보여 준다.
+                if (!arrived && selectedDest != null && travelMode == TravelMode.TRANSIT) loadTransitOptions()
             }
         }
         override fun onOverspeed(speedKmh: Int, limitKmh: Int) {
@@ -782,7 +796,7 @@ class MainActivity : AppCompatActivity() {
                 // v2.14: '경고음만' 설정이면 카메라 접근 TTS 안내 없이 서비스가 울리는 경고음만 남긴다.
                 val chimeOnly = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
                     .getBoolean(PREF_OVERSPEED_CHIME_ONLY, true)
-                if (!chimeOnly && getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) {
+                if (!chimeOnly && getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) {
                     val rounded = ((distanceM + 25) / 50 * 50).coerceAtLeast(50)
                     val speech = buildString {
                         if (isMobile) append("전방 ${rounded}미터 이동식 단속 카메라 제보가 있습니다.")
@@ -797,7 +811,7 @@ class MainActivity : AppCompatActivity() {
         /** v2.22: 어린이보호구역 진입 전 경고 — TTS 설정이 켜져 있을 때만 읽는다. */
         override fun onSchoolZoneAlert(distanceM: Int, name: String, inZone: Boolean) {
             runOnUiThread {
-                if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) return@runOnUiThread
+                if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
                 val speech = if (inZone) "어린이보호구역입니다. 시속 30킬로미터 이하로 서행하세요."
                 else {
                     val dist = if (distanceM >= 1000) "${distanceM / 1000}킬로미터" else "${(distanceM / 10) * 10}미터"
@@ -812,7 +826,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 statusText.text = text
                 Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
-                if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) btAudioRouter.speakAlert(text)
+                if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) btAudioRouter.speakAlert(text)
             }
         }
 
@@ -820,7 +834,7 @@ class MainActivity : AppCompatActivity() {
         override fun onArrivalParking(text: String) {
             runOnUiThread {
                 statusText.text = text
-                if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) btAudioRouter.speakAlert(text)
+                if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) btAudioRouter.speakAlert(text)
             }
         }
 
@@ -939,7 +953,7 @@ class MainActivity : AppCompatActivity() {
         btnNotifAccess = findViewById(R.id.btnNotifAccess)
         switchStreamNotifications = findViewById(R.id.switchStreamNotifications)
 
-        switchTts.isChecked = getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)
+        switchTts.isChecked = getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)
         switchUnits.isChecked = getPreferences(MODE_PRIVATE).getBoolean(PREF_IMPERIAL, false)
         switchMiniMap.isChecked = getPreferences(MODE_PRIVATE).getBoolean(PREF_MINI_MAP, false)
         val savedStyle = getPreferences(MODE_PRIVATE).getString(PREF_MINI_MAP_STYLE, "strip")
@@ -2439,7 +2453,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun speakRouteSummary(result: RouteResult) {
-        if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) return
+        if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return
         // v2.23: 방금 "길안내를 시작합니다."를 읽기 시작했다면 경로 요약은 건너뛰다 —
         // 첫 안내 문장이 요약 뒤로 밀리지 않게 한다(요약은 화면에 그대로 있다).
         if (btAudioRouter.isGuidanceNoticePlaying()) return
@@ -2807,20 +2821,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun speakNavInstruction(instruction: String, distance: Double) {
-        if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) return
-        if (isWalkingRoute()) {
-            btAudioRouter.speakWalk(instruction, distance, isImperial())
-        } else {
-            btAudioRouter.speak(instruction, distance, isImperial())
-        }
-    }
-
     private fun sendCurrentSettings() {
         val prefs = getPreferences(MODE_PRIVATE)
         val hudPrefs = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
         service?.sendSettings(
-            ttsEnabled = prefs.getBoolean(PREF_TTS, false),
+            ttsEnabled = prefs.getBoolean(PREF_TTS, true),
             useImperial = prefs.getBoolean(PREF_IMPERIAL, false),
             useMiniMap = prefs.getBoolean(PREF_MINI_MAP, false),
             miniMapStyle = prefs.getString(PREF_MINI_MAP_STYLE, "strip") ?: "strip",

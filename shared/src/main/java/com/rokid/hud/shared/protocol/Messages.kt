@@ -28,7 +28,11 @@ data class StateMessage(
     /** v2.22: 전방/현재 어린이보호구역 대상시설명 (예: "효제초등학교") */
     val schoolZoneName: String = "",
     /** v2.22: 지금 어린이보호구역 안인지 */
-    val inSchoolZone: Boolean = false
+    val inSchoolZone: Boolean = false,
+    /** v2.24: 다음 회전(교차로) 지점 위도 — 안경 교차로 집중 지도 중심. 모르면 0 */
+    val turnLat: Double = 0.0,
+    /** v2.24: 다음 회전(교차로) 지점 경도 */
+    val turnLng: Double = 0.0
 )
 
 data class Waypoint(

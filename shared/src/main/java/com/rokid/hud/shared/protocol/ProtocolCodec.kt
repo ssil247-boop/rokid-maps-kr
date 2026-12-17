@@ -57,6 +57,10 @@ object ProtocolCodec {
         if (msg.schoolZoneDistM >= 0) put(ProtocolConstants.FIELD_SCHOOL_DIST, msg.schoolZoneDistM)
         if (msg.schoolZoneName.isNotEmpty()) put(ProtocolConstants.FIELD_SCHOOL_NAME, msg.schoolZoneName)
         if (msg.inSchoolZone) put(ProtocolConstants.FIELD_IN_SCHOOL_ZONE, true)
+        if (msg.turnLat != 0.0 || msg.turnLng != 0.0) {
+            put(ProtocolConstants.FIELD_TURN_LAT, msg.turnLat)
+            put(ProtocolConstants.FIELD_TURN_LNG, msg.turnLng)
+        }
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -368,7 +372,9 @@ object ProtocolCodec {
                         sectionAvgKmh = json.optDouble(ProtocolConstants.FIELD_SECTION_AVG, -1.0).toFloat(),
                         schoolZoneDistM = json.optInt(ProtocolConstants.FIELD_SCHOOL_DIST, -1),
                         schoolZoneName = json.optString(ProtocolConstants.FIELD_SCHOOL_NAME, ""),
-                        inSchoolZone = json.optBoolean(ProtocolConstants.FIELD_IN_SCHOOL_ZONE, false)
+                        inSchoolZone = json.optBoolean(ProtocolConstants.FIELD_IN_SCHOOL_ZONE, false),
+                        turnLat = json.optDouble(ProtocolConstants.FIELD_TURN_LAT, 0.0),
+                        turnLng = json.optDouble(ProtocolConstants.FIELD_TURN_LNG, 0.0)
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {

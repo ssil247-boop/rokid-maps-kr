@@ -22,7 +22,8 @@ class GuidanceVoiceSimulationTest {
     private companion object {
         const val START = GuidanceVoice.START_TEXT      // "길안내를 시작합니다."
         const val END = GuidanceVoice.END_TEXT          // "길안내를 마칩니다."
-        const val ARRIVAL = "목적지에 도착했습니다."
+        const val ARRIVAL = GuidanceVoice.ARRIVAL_TEXT          // "목적지에 도착하였습니다."
+        const val ARRIVAL_END = GuidanceVoice.ARRIVAL_END_TEXT  // "안내를 종료합니다."
     }
 
     /** 서비스·매니저·음성 모듈이 부르는 순서를 그대로 옮긴 미니 하네스. */
@@ -43,11 +44,11 @@ class GuidanceVoiceSimulationTest {
             return true
         }
 
-        /** 목적지 도착 판정 — 도착 안내 뒤에 종료 안내가 이어진다. */
+        /** 목적지 도착 판정 — 도착 안내 뒤에 "안내를 종료합니다."가 이어진다. */
         fun arrive(): Boolean {
             if (!navigating) return false
             navigating = false
-            val end = voice.onGuidanceEnded()
+            val end = voice.onGuidanceEnded(arrival = true)
             spoken += ARRIVAL
             if (end == null) return false
             spoken += end
@@ -94,7 +95,7 @@ class GuidanceVoiceSimulationTest {
         h.stopByUser()                      // 도착 뒤 폰 중지 버튼
         h.stopByUser()
 
-        assertEquals(listOf(START, ARRIVAL, END), h.spoken)
+        assertEquals(listOf(START, ARRIVAL, ARRIVAL_END), h.spoken)
     }
 
     @Test
@@ -159,7 +160,7 @@ class GuidanceVoiceSimulationTest {
         h.routeReady()
         h.arrive()
 
-        assertEquals(listOf(START, ARRIVAL, END), h.spoken)
+        assertEquals(listOf(START, ARRIVAL, ARRIVAL_END), h.spoken)
     }
 
     @Test
@@ -187,7 +188,7 @@ class GuidanceVoiceSimulationTest {
         h.stopByVoiceCommand()
 
         assertEquals(
-            listOf(START, ARRIVAL, END, START, END, START, END),
+            listOf(START, ARRIVAL, ARRIVAL_END, START, END, START, END),
             h.spoken
         )
         assertFalse(h.navigating)

@@ -197,6 +197,8 @@ class BluetoothClient(
                     schoolZoneDistM = parsed.msg.schoolZoneDistM,
                     schoolZoneName = parsed.msg.schoolZoneName,
                     inSchoolZone = parsed.msg.inSchoolZone,
+                    turnLat = parsed.msg.turnLat,
+                    turnLng = parsed.msg.turnLng,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }
@@ -204,11 +206,14 @@ class BluetoothClient(
                 // 폰에서 내비가 시작/종료됐다 — 자동으로 떠 있던 음성 질문(듣는 중·오류) 오버레이를 걷어 낸다.
                 // (사용자가 방금 탭해서 연 음성 명령 세션은 그대로 둔다.)
                 val clearVoice = shouldClearVoicePrompt()
+                // v2.24: 안내 중이던 경로가 비워지면(도착·중지) "경로 안내를 종료했습니다"를 잠깐 띄운다.
+                val ended = parsed.msg.waypoints.isEmpty() && currentState.waypoints.isNotEmpty()
                 currentState = currentState.copy(
                     waypoints = parsed.msg.waypoints,
                     totalDistance = parsed.msg.totalDistance,
                     totalDuration = parsed.msg.totalDuration,
                     travelMode = parsed.msg.mode,
+                    guidanceEndedAtMs = if (ended) System.currentTimeMillis() else currentState.guidanceEndedAtMs,
                     voiceState = if (clearVoice) "idle" else currentState.voiceState,
                     voiceMessage = if (clearVoice) "" else currentState.voiceMessage
                 )
