@@ -642,7 +642,8 @@
 
 - 전체 단위 테스트 **222개 통과(실패 0)**: `:shared:` 18 · `:phone:` 154 · `:glasses:` 50
   - 신규 29개: `NavigationDemoTest` 13 · `VoiceNavigatorTest` 6 · `HudWarningLayoutTest` 10
-- release APK 2종 빌드·서명(debug 키), `aapt2` badging `versionCode='27' versionName='2.25'`.
+- release APK 2종 빌드·서명(debug 키), `aapt2` badging `versionCode='27' versionName='2.25'`, apksigner 인증서 SHA-256 `e1044484…`(이전 릴리스와 동일 키).
+- sha256 — phone `c273752e349431dde5965f2a3d67aef390418aef0e0c0253ff65700c74954b3a` (16,412,074 bytes) / glasses `32693408166ca5174479b17d333f9520cd3424215b2ab0cce87379b434f10190` (6,465,707 bytes). 릴리스 `apk-latest` 에서 다시 내려받아 `sha256sum -c` 로 확인했습니다.
 
 ## v2.24 — 티맵식 음성 안내·제한속도·과속 경고음·교차로 지도·도착 종료 (versionCode 26, 2026-12-17)
 
