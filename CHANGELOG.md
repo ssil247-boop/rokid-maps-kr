@@ -547,7 +547,7 @@
   - `HudRenderPolicyTest`: 도보 줌 19·배율 1.6/2.0·3.2배, 다음 회전 우선, 5개 뷰포트 화살표 상자 경계·정중앙 40% 비움.
 - 도보 HUD 미리보기 `downloads/rokid-maps-kr/preview_v2_21_walking.png`(실제 OSM 타일 z18/z19, `tools/hud_walk_preview.py`).
 - `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL, aapt2 badging `versionCode='23' versionName='2.21'`.
-- sha256 phone `57fd1cb1bae0c7d90ebf594c5906e5b9bcda0a847f4dcbd22ac031e452549d89` / glasses `466602b86f21362919c3d137e6b39144f5b4c443367b6a41cd309847f182307d`.
+- sha256 phone `c8b5a707d3fa886137cc5b4f677408323e9840764c515cd31698c2ad61cee52c` / glasses `466602b86f21362919c3d137e6b39144f5b4c443367b6a41cd309847f182307d`.
 - **실기기 확인 필요**: 확대 배율 체감, 화살표 상자 위치, 도보 음성 출력, 폰 자체 설치·안경 자동 펌업(안경의 출처 불명 앱 설치 허용 포함).
 
 ## v2.19 — 우리집·회사 저장 수정 · 최근 검색 10개 (versionCode 21, 2026-12-17)

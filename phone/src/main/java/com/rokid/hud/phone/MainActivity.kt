@@ -2430,17 +2430,21 @@ class MainActivity : AppCompatActivity() {
         val text = svc.updateStatus
         if (text.isNotBlank()) updateStatusText.text = text
         updateStatusHandler.removeCallbacks(updateStatusRunnable)
+        updatePollLeft = 180
         updateStatusHandler.postDelayed(updateStatusRunnable, 1000L)
     }
 
     private val updateStatusHandler = Handler(Looper.getMainLooper())
+    /** 진행 문구를 따라가는 폴링 횟수 상한(약 3분) — 업데이트가 끝난 뒤 계속 돌지 않게 한다. */
+    private var updatePollLeft = 0
+
     private val updateStatusRunnable = object : Runnable {
         override fun run() {
             val svc = service ?: return
             if (::updateStatusText.isInitialized && svc.updateStatus.isNotBlank()) {
                 updateStatusText.text = svc.updateStatus
             }
-            updateStatusHandler.postDelayed(this, 1000L)
+            if (updatePollLeft-- > 0) updateStatusHandler.postDelayed(this, 1000L)
         }
     }
 
