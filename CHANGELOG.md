@@ -618,7 +618,7 @@
 - 구역 안에서는 도로교통법상 제한속도인 **30km/h**를 제한속도로 씁니다(도로 API 값보다 우선 — 가장 엄한 값).
 
 **③ 과속 경고 허용 속도** (`MainActivity.kt` `spinnerOverspeedTolerance`, `SettingsMessage.overspeedToleranceKmh`)
-- 폰 설정에 `제한속도 그대로(+0)` / `+10` / `+15` / `+20 km/h` 선택을 추가했습니다(기본 `+3`은 기존 v2.15 동작과 같습니다).
+- 폰 설정에 `제한속도 그대로(+0)` / `+10` / `+15` / `+20 km/h` 선택을 추가했습니다(기본 **+10** — 선택지에 없는 옛 값 3이 저장돼 있으면 처음 열 때 +10으로 맞춰 화면과 실제 판정이 어긋나지 않게 합니다).
 - 폰의 과속 판정·경고음·안경 과속 배지(`HudView.isOverspeed`)가 모두 이 값 하나를 따릅니다(안경은 `settings.ovsTol`로 받음).
 
 **④ 주유소 최저가·LPG·전기차 충전소** (`FuelStationClient.kt` 신규, `KatecConverter.kt` 신규, 폰 설정 UI)
@@ -678,5 +678,5 @@
 - `:phone:assembleRelease :glasses:assembleRelease` BUILD SUCCESSFUL — aapt2 badging 폰·안경 모두 `versionCode='24' versionName='2.22'`, apksigner 인증서 지문 동일(debug 키 `e1044484…`).
 - APK 안 `assets/kr_school_zones.bin` 396,283바이트가 원본 `kr_school_zones.bin.gz`(171,024바이트)를 푼 것과 **바이트 일치** 확인.
 - dex 문자열: 폰 `school_zones`·`opinet`·`camera_report`·`hud_action`·`overspeed_tolerance_kmh`·`passList`·`휴게소`·`도착 전 주차장`, 안경 `경로 취소`·`카메라 제보`·`voice_cancel`·`secAvg`·`szDist`·`hudOffsetX`·`배터리`.
-- sha256 (release) phone `07b27679e854f4e68fc87914f5ef1a4f8b9743eb2275ca762b13085afaa1db70` / glasses `ade36724e6b5794393a967544e5a21f3da03bce871442d942d6f5d21fda5457e`.
+- sha256 (release) phone `1c9b3426f7b346879a7ac0d90623ebe5e84b514a8359aefcaa8653452c8ee586` / glasses `ade36724e6b5794393a967544e5a21f3da03bce871442d942d6f5d21fda5457e`.
 - **실기기 확인 필요**: ① 실제 GPS 주행에서 구간단속 평균 속도·어린이보호구역 경고가 도로에서 맞게 뜨는지 ② 오피넷 인증키를 넣었을 때 가격이 실제 주유소와 맞는지(키가 없으면 TMAP 결과만) ③ 안경 터치패드 스와이프가 fling·scroll 중 어느 이벤트로 오는지(둘 다 처리하지만 실기기 확인 필요) ④ 배터리 부족 음성이 20%에서 한 번만 나는지. 작업 환경에 폰·안경 실기기가 없어 직접 확인하지 못했습니다.

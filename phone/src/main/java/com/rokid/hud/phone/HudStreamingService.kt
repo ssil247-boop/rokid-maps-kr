@@ -62,8 +62,10 @@ class HudStreamingService : Service() {
         /** 과속 시 상세 음성 안내 없이 '띠링띠링' 경고음만 울리는 설정(v2.14). MainActivity 의 PREFS_HUD/PREF_OVERSPEED_CHIME_ONLY 와 같은 이름. */
         private const val PREFS_HUD = "rokid_hud_prefs"
         private const val PREF_OVERSPEED_CHIME_ONLY = "overspeed_chime_only"
-        /** v2.22: 과속 경고 허용 속도(제한속도 +N km/h) — 기본 3km/h(단속 여유) */
+        /** v2.22: 과속 경고 허용 속도(제한속도 +N km/h) — 폰 설정 선택지 +0/+10/+15/+20, 기본 +10 */
         const val PREF_OVERSPEED_TOLERANCE = "overspeed_tolerance_kmh"
+        /** v2.22: 선택지에 없는 값이 저장돼 있을 때(예전 기본 3) 쓰는 기본 허용 속도 */
+        private const val DEFAULT_OVERSPEED_TOLERANCE_KMH = 10
         /** v2.22: 안경 HUD 좌우 오프셋(px) */
         const val PREF_HUD_OFFSET_X = "hud_offset_x"
         /** v2.22: 주유소 가격 라벨·최저가 주유소를 안경 지도에 표시할지 */
@@ -1712,7 +1714,7 @@ class HudStreamingService : Service() {
     /** v2.22: 과속 경고 허용 속도(제한속도 +0/+10/+15/+20) — 폰 설정값. */
     fun overspeedToleranceKmh(): Int {
         val v = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
-            .getInt(PREF_OVERSPEED_TOLERANCE, OVERSPEED_TOLERANCE_KMH)
+            .getInt(PREF_OVERSPEED_TOLERANCE, DEFAULT_OVERSPEED_TOLERANCE_KMH)
         return v.coerceIn(0, 30)
     }
 

@@ -1006,12 +1006,15 @@ class MainActivity : AppCompatActivity() {
             this, android.R.layout.simple_spinner_dropdown_item, toleranceLabels
         )
         val savedTolerance = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
-            .getInt(HudStreamingService.PREF_OVERSPEED_TOLERANCE, 3)
+            .getInt(HudStreamingService.PREF_OVERSPEED_TOLERANCE, 10)
         val tolIndex = toleranceOptions.indexOf(savedTolerance).let { if (it < 0) toleranceOptions.indexOf(10) else it }
+        // 선택지에 없는 값이 저장돼 있으면(예전 기본 3) 보이는 값과 실제 판정 값을 맞춘다.
+        getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit()
+            .putInt(HudStreamingService.PREF_OVERSPEED_TOLERANCE, toleranceOptions[tolIndex]).apply()
         spinnerOverspeedTolerance.setSelection(tolIndex, false)
         spinnerOverspeedTolerance.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                val v = toleranceOptions.getOrElse(position) { 3 }
+                val v = toleranceOptions.getOrElse(position) { 10 }
                 getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit()
                     .putInt(HudStreamingService.PREF_OVERSPEED_TOLERANCE, v).apply()
                 sendCurrentSettings()
