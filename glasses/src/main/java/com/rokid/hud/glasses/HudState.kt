@@ -126,6 +126,13 @@ data class HudState(
     val turnLat: Double = 0.0,
     /** v2.24: 다음 회전(교차로) 지점 경도 */
     val turnLng: Double = 0.0,
+    /**
+     * v2.27: 지금 주행 중인 도로 구분 — `highway`(고속도로·자동차전용도로) | `general`(일반도로) | "".
+     * `highway` 이면 HUD 상단에 `고속도로` 배지를 띄우고 교차로 집중 확대를 완만하게 한다.
+     */
+    val roadClass: String = "",
+    /** v2.27: 지금 주행 중인 도로명(예: `경부고속도로`) — 배지 옆 표시. 모르면 빈 문자열 */
+    val roadName: String = "",
     /** v2.24: 안내가 끝난 시각(ms) — 도착·중지로 경로가 지워질 때 채워 "경로 안내를 종료했습니다"를 잠깐 띄운다. */
     val guidanceEndedAtMs: Long = 0L,
     /** 마지막으로 위치 상태를 받은 시각 — 오래되면 GPS 수신불량으로 본다. */

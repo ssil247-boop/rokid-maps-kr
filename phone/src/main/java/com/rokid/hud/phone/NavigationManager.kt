@@ -99,11 +99,27 @@ interface NavigationCallback {
     fun onDemoVoice(text: String) {}
 }
 
+/**
+ * v2.27: 화면·안경에 보낼 매칭 위치.
+ * - `bearingDeg`: 지도 회전·화살표에 쓸 방위(경로 접선 우선). 모르면 음수.
+ * - `roadClass`/`roadName`: 지금 주행 중인 도로 구분·도로명(고속도로 배지)
+ * - `offRoute`: 경로선에서 50m 넘게 벗어남(재탐색 대상)
+ */
+data class NavDisplay(
+    val lat: Double,
+    val lng: Double,
+    val bearingDeg: Double,
+    val speedMps: Float,
+    val accuracyM: Float,
+    val roadClass: RoadClass,
+    val roadName: String,
+    val offRoute: Boolean
+)
+
 class NavigationManager(
     private val context: Context,
     private val callback: NavigationCallback
 ) {
-
     companion object {
         private const val TAG = "NavManager"
         private const val STEP_ADVANCE_RADIUS_M = 150.0
@@ -239,6 +255,39 @@ class NavigationManager(
         get() = steps.getOrNull(currentStepIndex)
 
     /**
+     * v2.27: 지금 주행 중인 구간의 도로 구분(고속도로 / 일반도로).
+     * 차량 안내 중일 때만 판단하고, 그 밖에는 일반도로로 둔다.
+     */
+    val currentRoadClass: RoadClass
+        get() = if (isNavigating && travelMode == TravelMode.DRIVING && steps.isNotEmpty()) {
+            HighwayClassifier.roadClassAt(steps, currentStepIndex)
+        } else RoadClass.GENERAL
+
+    /** v2.27: 지금 주행 중인 도로명(모르면 빈 문자열) — `경부고속도로`, `인주대로` */
+    val currentRoadName: String
+        get() = if (isNavigating && travelMode == TravelMode.DRIVING && steps.isNotEmpty()) {
+            HighwayClassifier.roadNameAt(steps, currentStepIndex)
+        } else ""
+
+    /**
+     * v2.27: 화면·안경에 보낼 매칭 위치 한 벌.
+     * 스냅 좌표와 방위(경로 접선), 도로 구분을 함께 돌려줘 지도 회전·화살표·배지가 같은 값을 쓴다.
+     */
+    fun displayState(): NavDisplay {
+        val fix = lastFix
+        return NavDisplay(
+            lat = fix?.lat ?: lastLat,
+            lng = fix?.lng ?: lastLng,
+            bearingDeg = fix?.bearingDeg ?: -1.0,
+            speedMps = fix?.speedMps ?: lastSpeed,
+            accuracyM = fix?.accuracyM ?: lastAccuracy,
+            roadClass = currentRoadClass,
+            roadName = currentRoadName,
+            offRoute = fix?.offRoute ?: false
+        )
+    }
+
+    /**
      * v2.21: 다음 스텝(앞으로 갈 회전) — 걷는 동안 화살표·음성 안내가 가리켜야 하는 지점이다.
      * 스텝의 maneuver 는 그 스텝이 시작되는 지점의 회전이라, 현재 스텝의 방향을 그대로 쓰면 지나온 회전이 된다.
      * 마지막 스텝이면 null.
@@ -260,6 +309,16 @@ class NavigationManager(
 
     /** v2.24: 회전 지점 선택기(넘어온 회전점을 지날 때까지 유지). */
     private val turnTracker = GuidanceTurnTracker()
+
+    /**
+     * v2.27: GPS 정밀 필터 + 경로선 맵 매칭 — 화면 위치·남은 거리·지도 회전(방위)의 기준.
+     * 경로가 새로 계산되면 [applyRouteCalculationResult] 에서 [GpsMapMatcher.setRoute] 로 경로선을 넘긴다.
+     */
+    private val matcher = GpsMapMatcher()
+
+    /** v2.27: 마지막으로 매칭된 위치(필터에서 걸러진 fix 는 반영하지 않는다). */
+    @Volatile
+    private var lastFix: MatchedFix? = null
 
     /** v2.24: 회전 지점 추적을 초기화한다(경로 변경·안내 종료). */
     private fun resetGuidanceTurn() {
@@ -287,6 +346,8 @@ class NavigationManager(
         walkVoice.reset()
         stepVoice.reset()
         resetGuidanceTurn()
+        lastFix = null
+        matcher.reset()
         calculateRoute(currentLat, currentLng, destLat, destLng)
     }
 
@@ -313,6 +374,8 @@ class NavigationManager(
         walkVoice.reset()
         stepVoice.reset()
         resetGuidanceTurn()
+        lastFix = null
+        matcher.reset()
         val fromLat = lastLat
         val fromLng = lastLng
         Thread {
@@ -356,19 +419,53 @@ class NavigationManager(
         walkVoice.reset()
         stepVoice.reset()
         resetGuidanceTurn()
+        lastFix = null
+        matcher.reset()
         if (announce && endText != null) {
             mainHandler.post { callback.onGuidanceAnnouncement(endText) }
         }
     }
 
-    fun onLocationUpdate(lat: Double, lng: Double, accuracy: Float = 0f, speed: Float = -1f, gpsGood: Boolean = true) {
+    fun onLocationUpdate(
+        lat: Double,
+        lng: Double,
+        accuracy: Float = 0f,
+        speed: Float = -1f,
+        gpsGood: Boolean = true,
+        /** v2.27: GPS 진행 방위(도). 모르면 음수 */
+        bearingDeg: Float = -1f,
+        /** v2.27: GPS 가 방위를 실제로 주는지 */
+        hasBearing: Boolean = false,
+        /** v2.27: fix 시각(ms). 0이면 지금 시각 */
+        timeMs: Long = 0L
+    ) {
         lastLat = lat
         lastLng = lng
         lastAccuracy = accuracy
         lastSpeed = speed
+
+        // v2.27: 원시 좌표 대신 **경로선 위로 스냅한 위치**를 쓴다.
+        //  - 정확도 나쁜 fix·순간 점프는 버린다(직전 표시 유지)
+        //  - 정차 중에는 직전/경로 접선 방위를 유지해 지도·화살표가 돌지 않게 한다
+        val fix = matcher.onFix(
+            GpsSample(
+                lat = lat,
+                lng = lng,
+                accuracyM = accuracy,
+                speedMps = speed,
+                bearingDeg = if (bearingDeg >= 0f) bearingDeg else 0f,
+                hasBearing = hasBearing,
+                timeMs = if (timeMs > 0L) timeMs else System.currentTimeMillis()
+            )
+        )
+        if (fix != null) lastFix = fix
         if (!isNavigating || steps.isEmpty()) return
 
-        val distToDest = haversineM(lat, lng, destLat, destLng)
+        // 이후 판단(도착·스텝 전진·거리·음성·이탈)은 모두 매칭된 위치를 쓴다.
+        val posLat = lastFix?.lat ?: lat
+        val posLng = lastFix?.lng ?: lng
+
+        val distToDest = haversineM(posLat, posLng, destLat, destLng)
         if (distToDest < ARRIVAL_RADIUS_M && currentStepIndex >= steps.size - 2) {
             isNavigating = false
             walkingSubNav = false
@@ -390,7 +487,7 @@ class NavigationManager(
             val rideWithPoorGps = travelMode == TravelMode.TRANSIT && cur != null && isRideStep(cur) && !gpsGood
             if (!rideWithPoorGps) {
                 val next = steps[currentStepIndex + 1]
-                val distToNext = haversineM(lat, lng, next.locationLat, next.locationLng)
+                val distToNext = haversineM(posLat, posLng, next.locationLat, next.locationLng)
                 if (distToNext < stepAdvanceRadius(cur)) {
                     advanceStep()
                     return
@@ -402,14 +499,14 @@ class NavigationManager(
             // Transit routes follow fixed lines; do not reroute off the (sparse) station polyline.
             val step = steps.getOrNull(currentStepIndex)
             if (walkingSubNav || isWalkStep(step)) {
-                updateWalkLegProgress(lat, lng)
+                updateWalkLegProgress(posLat, posLng)
                 // v2.21: 대중교통 경로의 도보 구간도 같은 도보 음성 안내를 쓴다.
-                updateWalkVoice(lat, lng)
+                updateWalkVoice(posLat, posLng)
             } else if (step != null && isRideStep(step)) {
                 if (gpsGood) {
                     // GPS 회복: 시간 추정 상태만 끄고(커서·안내 이력은 유지) GPS 기반 정류장 추적을 그대로 이어 간다.
                     timeBasedTransit = false
-                    updateTransitProgress(lat, lng)
+                    updateTransitProgress(posLat, posLng)
                 }
                 // GPS 수신불량 구간에서는 updateTimeBasedTransit() 틱이 시간 기반으로 추정한다.
             }
@@ -417,17 +514,20 @@ class NavigationManager(
         }
 
         // v2.21: 도보 안내 — 다음 회전까지 남은 거리로 음성 안내(직진 OO미터 / OO미터 후 회전 / 지금 회전).
-        // v2.24: 차량 안내 — 다음 회전까지 거리 구간별(>800m·500·300·100·임박) 음성 안내.
-        if (isWalkingGuidance) updateWalkVoice(lat, lng) else updateStepVoice(lat, lng)
+        // v2.27: 차량 안내 — 방향전환이 있는 스텝만 딱 두 번(사전·시점) 읽는다.
+        if (isWalkingGuidance) updateWalkVoice(posLat, posLng) else updateStepVoice(posLat, posLng)
 
-        val nearestDist = nearestRouteDistance(lat, lng)
-        if (nearestDist > OFF_ROUTE_RADIUS_M) {
+        // v2.27: 경로 이탈은 **스냅 후 옆으로 벗어난 거리**(crossTrack)로 판단한다(예: 50m+).
+        // 원시 좌표의 15~30m 오차로는 재탐색하지 않고, 스냅이 불가능할 때만 옛 기준을 쓴다.
+        val fixNow = lastFix
+        val offRoute = if (fixNow != null) fixNow.offRoute else nearestRouteDistance(posLat, posLng) > OFF_ROUTE_RADIUS_M
+        if (offRoute) {
             val now = System.currentTimeMillis()
             if (now - lastRerouteTime > REROUTE_COOLDOWN_MS) {
                 lastRerouteTime = now
-                Log.i(TAG, "Off route (${nearestDist.toInt()}m), rerouting...")
+                Log.i(TAG, "Off route (${(fixNow?.crossTrackM ?: nearestRouteDistance(posLat, posLng)).toInt()}m), rerouting...")
                 mainHandler.post { callback.onRerouting() }
-                calculateRoute(lat, lng, destLat, destLng)
+                calculateRoute(posLat, posLng, destLat, destLng)
             }
         }
     }
@@ -552,9 +652,12 @@ class NavigationManager(
         resetTransitTracking()
         turnPoints.clear()
         turnPointRequested.clear()
-        // v2.24: 경로가 새로 계산되면 거리 구간 발화 이력을 비워 새 경로의 스텝부터 다시 안내한다.
+        // v2.27: 경로가 새로 계산되면 거리 구간 발화 이력을 비워 새 경로의 스텝부터 다시 안내한다.
         stepVoice.reset()
         resetGuidanceTurn()
+        // v2.27: GPS 맵 매칭도 새 경로선으로 다시 시작한다(이전 경로 위로 스냅하지 않게).
+        lastFix = null
+        matcher.setRoute(result.waypoints)
         // 회전 지점 랜드마크·차선 정보를 미리 받아 두면 스텝이 바뀔 때 바로 안내할 수 있다.
         TurnLandmarkClient.prefetch(context, result.steps)
 
@@ -1158,14 +1261,17 @@ class NavigationManager(
      * v2.24: 지금 안내해야 할 **회전 지점(교차로)**.
      *
      * 스텝은 회전 **150m 전**에 미리 넘어가므로([STEP_ADVANCE_RADIUS_M]), 넘어간 뒤에도 그 회전점을
-     * 아직 지나지 않았으면 계속 그 회전을 가리킨다. 그래야 100m·임박 음성 안내가 사라지지 않고,
-     * 안경의 교차로 집중 지도·회전 경고도 교차로를 지날 때까지 유지된다.
-     * 지나갔는지는 그 지점까지의 **최소 거리**를 기억해 판정한다(거리가 다시 늘면 지나간 것).
+     * 아직 지나지 않았으면 계속 그 회전을 가리킨다. 그래야 사전·시점 음성 안내가 사라지지 않고,
+     * 안경의 교차로 집중 지도·화살표 회전도 교차로를 지날 때까지 유지된다.
+     *
+     * v2.27: 거리는 **경로선을 따라** 잰다([GpsMapMatcher]) — GPS 오차·정차 흔들림으로 1초마다
+     * 거리가 튀지 않고, 화면·음성·안내 거리가 같은 값을 쓴다.
      *
      * @return 회전 지점 번호·스텝·남은 거리. 없으면 null.
      */
     fun currentGuidanceTurn(lat: Double, lng: Double): GuidanceTurn? {
         if (!isNavigating || steps.isEmpty()) return null
+        val pos = matchedLatLng() ?: Pair(lat, lng)
         val idx = turnTracker.select(
             currentStepIndex = currentStepIndex,
             stepCount = steps.size,
@@ -1175,20 +1281,38 @@ class NavigationManager(
             },
             distanceAt = { i ->
                 val s = steps[i]
-                haversineM(lat, lng, s.locationLat, s.locationLng)
+                val straight = haversineM(pos.first, pos.second, s.locationLat, s.locationLng)
+                alongRouteDistanceTo(s.locationLat, s.locationLng, straight)
             }
         ) ?: return null
         val step = steps.getOrNull(idx) ?: return null
-        return GuidanceTurn(idx, step, haversineM(lat, lng, step.locationLat, step.locationLng))
+        val straight = haversineM(pos.first, pos.second, step.locationLat, step.locationLng)
+        return GuidanceTurn(idx, step, alongRouteDistanceTo(step.locationLat, step.locationLng, straight))
     }
 
-    /** v2.24: 차량 단계별 음성 안내 — 다음 회전까지 남은 거리로 구간별 한 번씩 말한다. */
+    /** v2.27: 매칭된 현재 위치(없으면 null). */
+    private fun matchedLatLng(): Pair<Double, Double>? =
+        lastFix?.let { Pair(it.lat, it.lng) }
+
+    /**
+     * 회전 지점까지 **경로선을 따라** 잰 거리. 이미 지나갔거나 경로선이 없으면 직선거리를 돌려준다.
+     */
+    private fun alongRouteDistanceTo(turnLat: Double, turnLng: Double, straightM: Double): Double {
+        val fix = lastFix ?: return straightM
+        if (fix.progressM < 0.0 || !matcher.snapper.hasRoute()) return straightM
+        val turnProgress = matcher.snapper.progressOf(turnLat, turnLng) ?: return straightM
+        val d = turnProgress - fix.progressM
+        return if (d >= 0.0) d else straightM
+    }
+
+    /** v2.27: 차량 단계별 음성 안내 — 방향전환마다 사전 안내·시점 안내 두 번만 말한다. */
     private fun updateStepVoice(lat: Double, lng: Double) {
         if (!isNavigating) return
         val turn = currentGuidanceTurn(lat, lng) ?: return
         val index = turn.index
         val target = turn.step
         val dist = turn.distanceM
+        val roadClass = currentRoadClass
 
         val landmark = target.landmark.ifBlank {
             try { TurnLandmarkClient.cached(target.locationLat, target.locationLng)?.landmark.orEmpty() }
@@ -1199,8 +1323,9 @@ class NavigationManager(
             instruction = target.instruction,
             maneuver = target.maneuver,
             distM = dist,
-            landmark = landmark,
-            imperial = useImperialForVoice
+            roadClass = roadClass,
+            fork = StepVoiceRules.isHighwayFork(target.maneuver, target.instruction),
+            landmark = landmark
         ) ?: return
         mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(text) }
     }
@@ -1386,6 +1511,7 @@ class NavigationManager(
 
         val routeChanged = walkWaypoints.isNotEmpty() &&
             mergeWalkWaypoints(walkWaypoints, original.locationLat, original.locationLng, toLat, toLng)
+        if (routeChanged) matcher.setRoute(routeWaypoints)
         val refined = RouteResult(
             waypoints = routeWaypoints,
             steps = steps,

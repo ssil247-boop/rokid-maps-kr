@@ -108,24 +108,26 @@ class NavigationDemoTest {
     // ── 차량 ──────────────────────────────────────────────────────────────
 
     @Test
-    fun `차량은 우회전 사백오십 삼백 백이십 사십미터로 접근한다`() {
+    fun `차량은 우회전을 사전 안내와 시점 안내 두 번만 읽는다`() {
         val demo = player(TravelMode.DRIVING)
-        // 3초: 450m 부근에서 "약 500미터 앞 … 우회전입니다."
+        // 3초: 450m 부근 — 사전 안내는 일반도로 300m 기준 문구
         val t3 = demo.frameAt(3_000)
         assertEquals("right", t3.maneuver)
         assertTrue("3초 거리 ${t3.distToNextStep}", t3.distToNextStep in 440.0..455.0)
         assertTrue(t3.instruction.contains("우회전"))
-        assertTrue(demo.segments.first { it.key == "turn_500" }.voice!!.contains("약 500미터 앞"))
-        // 6초: 300m, 8.5초: 120m, 11초: 40m
+        assertEquals(
+            "약 300미터 앞 우회전입니다.",
+            demo.segments.first { it.key == "turn_500" }.voice
+        )
+        // 6초: 300m, 8.5초: 120m, 11초: 40m — 화면 거리는 그대로 보여 준다
         assertTrue(demo.frameAt(6_000).distToNextStep in 295.0..305.0)
         assertTrue(demo.frameAt(8_500).distToNextStep in 118.0..125.0)
         assertTrue(demo.frameAt(11_000).distToNextStep in 38.0..45.0)
-        // 구간별 음성 문구 — 500 / 300 / 100 / 잠시 후
-        val voices = demo.segments.mapNotNull { it.voice }
-        assertTrue(voices.any { it.contains("약 500미터 앞") })
-        assertTrue(voices.any { it.contains("300미터 앞") })
-        assertTrue(voices.any { it.contains("100미터 앞") })
-        assertTrue(voices.any { it.contains("잠시 후") })
+        // v2.27: 방향전환 음성은 딱 두 번(사전 + 시점)
+        val voices = demo.segments.filter { it.key.startsWith("turn_") }.mapNotNull { it.voice }
+        assertEquals("음성 문장: $voices", 2, voices.size)
+        assertEquals("약 300미터 앞 우회전입니다.", voices[0])
+        assertEquals("우회전입니다.", voices[1])
         // 거리는 시간이 갈수록 줄어든다(주행 흐름)
         var last = Double.MAX_VALUE
         for (t in 3_000..12_750 step 250) {

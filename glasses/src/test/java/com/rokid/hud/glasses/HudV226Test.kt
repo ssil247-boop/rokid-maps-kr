@@ -87,7 +87,7 @@ class HudV226Test {
             travelHeadingDeg = 0.0,
             turnExitHeadingDeg = 0.0,
             distToTurnM = 50.0,
-            turning = true
+            maneuver = "straight"
         )
         assertEquals(0.0, angle, 0.001)
     }
@@ -98,14 +98,14 @@ class HudV226Test {
         val angle = HudRenderPolicy.playerArrowAngleDeg(
             mapBearingDeg = 0.0,
             travelHeadingDeg = 90.0,
-            turning = false
+            maneuver = ""
         )
         assertEquals(90.0, angle, 0.001)
         // 지도가 진행 방위(90°)로 돌아가 있으면 다시 위(0°)
         val rotated = HudRenderPolicy.playerArrowAngleDeg(
             mapBearingDeg = 90.0,
             travelHeadingDeg = 90.0,
-            turning = false
+            maneuver = ""
         )
         assertEquals(0.0, rotated, 0.001)
     }
@@ -118,19 +118,22 @@ class HudV226Test {
             mapBearingDeg = 0.0,
             travelHeadingDeg = 0.0,
             turnExitHeadingDeg = 90.0,
-            distToTurnM = 150.0
+            distToTurnM = 150.0,
+            maneuver = "right"
         )
         val near = HudRenderPolicy.playerArrowAngleDeg(
             mapBearingDeg = 0.0,
             travelHeadingDeg = 0.0,
             turnExitHeadingDeg = 90.0,
-            distToTurnM = 60.0
+            distToTurnM = 60.0,
+            maneuver = "right"
         )
         val atTurn = HudRenderPolicy.playerArrowAngleDeg(
             mapBearingDeg = 0.0,
             travelHeadingDeg = 0.0,
             turnExitHeadingDeg = 90.0,
-            distToTurnM = 0.0
+            distToTurnM = 0.0,
+            maneuver = "right"
         )
         assertEquals("150m — 아직 꺾지 않는다", 0.0, far, 0.001)
         assertTrue("60m — 오른쪽으로 꺾인다($near)", near > 5.0)
@@ -146,18 +149,20 @@ class HudV226Test {
             mapBearingDeg = 0.0,
             travelHeadingDeg = 0.0,
             turnExitHeadingDeg = 270.0,
-            distToTurnM = 40.0
+            distToTurnM = 40.0,
+            maneuver = "left"
         )
         val atTurn = HudRenderPolicy.playerArrowAngleDeg(
             mapBearingDeg = 0.0,
             travelHeadingDeg = 0.0,
             turnExitHeadingDeg = 270.0,
-            distToTurnM = 0.0
+            distToTurnM = 0.0,
+            maneuver = "left"
         )
         assertTrue("40m — 왼쪽으로 꺾인다($near)", near < -5.0)
         assertEquals("회전 지점에서 최대 좌회전", -HudRenderPolicy.ARROW_MAX_SWING_DEG, atTurn, 0.001)
         // 좌우가 뒤집히지 않는다 — 좌회전은 음수, 우회전은 양수
-        val right = HudRenderPolicy.playerArrowAngleDeg(0.0, 0.0, 90.0, 0.0)
+        val right = HudRenderPolicy.playerArrowAngleDeg(0.0, 0.0, 90.0, 0.0, maneuver = "right")
         assertTrue(right > 0.0)
     }
 
@@ -168,7 +173,8 @@ class HudV226Test {
             travelHeadingDeg = 0.0,
             turnExitHeadingDeg = 90.0,
             distToTurnM = -1.0,
-            focused = true
+            focused = true,
+            maneuver = "right"
         )
         assertEquals(HudRenderPolicy.ARROW_MAX_SWING_DEG, angle, 0.001)
     }
@@ -180,7 +186,7 @@ class HudV226Test {
             travelHeadingDeg = 0.0,
             turnExitHeadingDeg = 90.0,
             distToTurnM = 20.0,
-            turning = false
+            maneuver = "straight"
         )
         assertEquals(0.0, angle, 0.001)
     }
@@ -191,10 +197,11 @@ class HudV226Test {
             mapBearingDeg = 0.0,
             travelHeadingDeg = 0.0,
             turnExitHeadingDeg = 180.0,
-            distToTurnM = 0.0
+            distToTurnM = 0.0,
+            maneuver = "uturn"
         )
         assertTrue("최대 각도 이하($angle)", abs(angle) <= HudRenderPolicy.ARROW_MAX_SWING_DEG + 0.001)
-        assertTrue("유턴은 오른쪽으로 꺾인다($angle)", angle > 0.0)
+        assertTrue("유턴은 왼쪽 계열로 꺾인다($angle)", angle < 0.0)
     }
 
     @Test
@@ -257,7 +264,8 @@ class HudV226Test {
                 offset(baseLat, baseLng, 150.0, 0.0).longitude
             ),
             turnExitHeadingDeg = HudRenderPolicy.turnExitHeadingDeg(right, turn.latitude, turn.longitude),
-            distToTurnM = 50.0
+            distToTurnM = 50.0,
+            maneuver = "right"
         )
         assertTrue("우회전은 오른쪽($rightAngle)", rightAngle > 5.0)
 
@@ -269,7 +277,8 @@ class HudV226Test {
                 offset(baseLat, baseLng, 150.0, 0.0).longitude
             ),
             turnExitHeadingDeg = HudRenderPolicy.turnExitHeadingDeg(left, turn.latitude, turn.longitude),
-            distToTurnM = 50.0
+            distToTurnM = 50.0,
+            maneuver = "left"
         )
         assertTrue("좌회전은 왼쪽($leftAngle)", leftAngle < -5.0)
     }

@@ -140,6 +140,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var navChainText: TextView
     private lateinit var navInstructionText: TextView
     private lateinit var navDistanceText: TextView
+    /** v2.27: `고속도로` 배지 (고속도로·자동차전용도로 구간에서만 보인다) */
+    private lateinit var navRoadClassText: TextView
     private lateinit var navTransitText: TextView
     private lateinit var navFullStepsPanel: LinearLayout
     private lateinit var navFullStepsList: ListView
@@ -264,7 +266,21 @@ class MainActivity : AppCompatActivity() {
                 val dist = service?.distanceToNextStep() ?: -1.0
                 if (dist >= 0.0) navDistanceText.text = formatPreciseDist(dist)
             }
+            // v2.27: 안경 HUD와 같은 `고속도로` 배지를 폰 화면에도 1초마다 맞춘다.
+            updateRoadClassBadge()
             walkDistanceHandler.postDelayed(this, 1000L)
+        }
+    }
+
+    /** v2.27: 고속도로 구간이면 폰 화면에 `고속도로` 배지를 띄운다(일반도로에서는 숨김). */
+    private fun updateRoadClassBadge() {
+        if (!::navRoadClassText.isInitialized) return
+        val badge = service?.roadClassBadge().orEmpty()
+        if (badge.isBlank()) {
+            navRoadClassText.visibility = View.GONE
+        } else {
+            navRoadClassText.text = badge
+            navRoadClassText.visibility = View.VISIBLE
         }
     }
 
@@ -966,6 +982,7 @@ class MainActivity : AppCompatActivity() {
         navChainText = findViewById(R.id.navChainText)
         navInstructionText = findViewById(R.id.navInstructionText)
         navDistanceText = findViewById(R.id.navDistanceText)
+        navRoadClassText = findViewById(R.id.navRoadClassText)
         navTransitText = findViewById(R.id.navTransitText)
         navFullStepsPanel = findViewById(R.id.navFullStepsPanel)
         navFullStepsList = findViewById(R.id.navFullStepsList)
@@ -2540,6 +2557,11 @@ class MainActivity : AppCompatActivity() {
         navStatus.visibility = View.GONE
         navInstructionText.text = ""
         navDistanceText.text = ""
+        // v2.27: 안내가 끝나면 고속도로 배지도 감춘다.
+        if (::navRoadClassText.isInitialized) {
+            navRoadClassText.text = ""
+            navRoadClassText.visibility = View.GONE
+        }
         navTransitText.text = ""
         navTransitText.visibility = View.GONE
         navOverspeedText.visibility = View.GONE

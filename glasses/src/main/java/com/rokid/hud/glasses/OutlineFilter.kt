@@ -34,9 +34,18 @@ object OutlineFilter {
     const val EDGE_PERCENTILE = 0.88
     /** 아무리 평평한 타일이어도 이 값보다 약한 기울기는 선으로 보지 않는다(노이즈 차단). */
     const val EDGE_MIN_GRADIENT = 26
-    /** 윤곽선 최소/최대 밝기 — 너무 어두우면 도파관에서 안 보이고, 안쪽 음영은 남기지 않는다. */
-    const val EDGE_MIN_VALUE = 190
-    const val EDGE_FULL_VALUE = 255
+    /**
+     * 기본 지도층(건물·보조도로) 밝기 — v2.27에서 **저대비 은은한 톤**으로 낮췄다.
+     *
+     * 사용자 요청(2026-12-18): *"기존 외국 안경앱 내 건물등 표시 벤치마킹해서 단순하면서 볼 때 눈이
+     * 어지럽지 않게 재정리"* — 해외 스마트글래스 HUD(Rokid·Vuzix·미니멀 AR HUD)는 배경 지도를
+     * 어두운 한 톤으로만 깔고 **경로선·화살표·다음 회전만 고대비**로 띄운다.
+     *
+     * 그래서 건물 윤곽선은 110~165(예전 190~255)로 낮춰 "보조 정보"로 물러나게 하고,
+     * 경로선(#00FF66, 7~10px)과 화살표(255)는 그대로 밝게 남긴다.
+     */
+    const val EDGE_MIN_VALUE = 110
+    const val EDGE_FULL_VALUE = 165
 
     /** majorOnly: 저대비 경계를 거르기 위한 기울기 임계값의 하한/상한. */
     const val MAJOR_MIN_GRADIENT = 90
@@ -57,6 +66,17 @@ object OutlineFilter {
 
     /** 세선화 최대 반복 횟수(가로·세로 한 번씩 도는 1회를 1로 센다). */
     private const val THIN_MAX_ITERATIONS = 8
+
+    // ── v2.27 건물 솎아 내기 ─────────────────────────────────────────────
+    /**
+     * 이보다 작은(가로·세로 모두) 윤곽선 덩어리는 **건물로 그리지 않는다** — 골목 안 잔건물·파편·글자 조각.
+     *
+     * 사용자 요청(2026-12-18): *"꼭 건물 모두를 현출하려 하지 말구"*, *"작은 건물·골목 안 건물·멀리 있는
+     * 건물은 아예 제외하고 규모가 큰 주요 건물만"* — 도보 지도이므로 타일 픽셀 기준 24px(≈ 15m) 미만은 지운다.
+     */
+    const val MIN_BUILDING_BBOX_PX = 24
+    /** 한 타일에서 남기는 윤곽선 덩어리 최대 개수 — 주요 건물·도로망 몇 개만 남긴다. */
+    const val MAX_OUTLINE_COMPONENTS = 10
 
     // ── v2.17 지도 글자·아이콘 억제 ──
     /** 이보다 밝은 타일에서만 글자 억제를 한다(어두운 스타일 타일 보호). */
@@ -92,8 +112,21 @@ object OutlineFilter {
     private const val ROAD_MIN_COMPONENT_PX = 20
     /** 바운딩 박스 가로·세로가 모두 이 값(px) 이하인 덩어리는 지운다. */
     private const val ROAD_SMALL_BBOX_PX = 8
-    /** 도로 단선 밝기 — 균일하게 밝혀 도파관에서 또렷하게 보이게 한다. */
-    private const val ROAD_LINE_VALUE = 235
+    /**
+     * v2.27: 이보다 좁은 도로(절반 폭 px)는 주행 지도에서 그리지 않는다 — 골목·주택가 잔도로.
+     * 4~5px 폭 미만의 실타래 같은 골목을 걷어 내고 **큰길만** 남겨 "건물·도로를 모두 그리지 않는" 화면을 만든다.
+     * (테스트의 6px 흰 도로는 남는다)
+     */
+    private const val MIN_ROAD_HALF_WIDTH = 1
+
+    /** 도로 단선 밝기 — v2.27: 보조 정보로 물러나도록 낮춘다(경로선 255와 확실히 구분). */
+    private const val ROAD_LINE_VALUE = 120
+    /**
+     * v2.27 **2단 대비(minimal wireframe)** — 간선급 도로는 조금 밝게(140), 주택가·골목은 더 은은하게(88).
+     * 평이 좋은 글래스 내비 HUD 들처럼 "길 구조는 보이되 경로선을 이기지 않는" 계층을 만든다.
+     */
+    private const val ROAD_LINE_VALUE_MAJOR = 132
+    private const val ROAD_LINE_VALUE_MINOR = 62
 
     /**
      * [pixels] (ARGB, 길이 w*h) 를 윤곽선 픽셀로 바꾼다.
@@ -131,9 +164,19 @@ object OutlineFilter {
         // 1) 도로 위 글자·아이콘 잉크 메우기
         val src = inpaintLabels(pixels, w, h)
 
-        // 2) 도로 채움색만 골라 마스크로
+        // 2) 도로 채움색만 골라 마스크로 (v2.27: 간선급은 따로 표시해 2단 대비로 그린다)
         val mask = BooleanArray(n)
-        for (i in 0 until n) mask[i] = isRoadColor(src[i])
+        val majorSeed = BooleanArray(n)
+        for (i in 0 until n) {
+            mask[i] = isRoadColor(src[i])
+            majorSeed[i] = isMajorRoadColor(src[i])
+        }
+
+        // 2-b) v2.27: 좁은 골목·잔도로 제외 — 큰길만 남긴다.
+        val thickness = maskThickness(mask, w, h)
+        for (i in 0 until n) {
+            if (mask[i] && thickness[i] < MIN_ROAD_HALF_WIDTH) mask[i] = false
+        }
 
         // 3) 주차장·광장 같은 넓은 흰 영역 제거
         dropWideAreas(mask, w, h)
@@ -155,10 +198,30 @@ object OutlineFilter {
         trimBorder(mask, w, h)
 
         // 8) 초록 단선으로 그린다(안쪽 채움 없음, 알파 0 = 도파관 OFF).
-        val v = ROAD_LINE_VALUE
-        val line = (0xFF shl 24) or (v shl 8) or ((v * 102) / 255)
-        for (i in 0 until n) if (mask[i]) out[i] = line
+        //    v2.27: 간선급(2px 이내)은 140, 골목·주택가 흰 도로는 88 로 그려 경로선을 이기지 않게 한다.
+        val fromMajor = distanceFrom(majorSeed, w, h)
+        for (i in 0 until n) {
+            if (!mask[i]) continue
+            val v = if (fromMajor[i] <= 2) ROAD_LINE_VALUE_MAJOR else ROAD_LINE_VALUE_MINOR
+            out[i] = (0xFF shl 24) or (v shl 8) or ((v * 102) / 255)
+        }
         return out
+    }
+
+    /**
+     * v2.27: 간선급 도로 색(보조간선·주간선·간선·고속도로)인가 — 흰 주택가·골목보다 밝게 그린다.
+     * 흰 도로는 도로 중에서도 가장 잔잔한 배경으로 물러나게 해 "2단 대비" 지도를 만든다.
+     */
+    internal fun isMajorRoadColor(c: Int): Boolean {
+        if (((c ushr 24) and 0xFF) < 8) return false
+        val r = (c ushr 16) and 0xFF
+        val g = (c ushr 8) and 0xFF
+        val b = c and 0xFF
+        if (r >= 243 && g >= 244 && b in 150..205) return true  // 보조간선 #F7FABF
+        if (r >= 244 && g in 190..235 && b in 140..195) return true // 주간선 #FCD6A4
+        if (r >= 244 && g in 150..199 && b in 130..180) return true // 간선 #F9B29C
+        if (r in 215..246 && g in 120..168 && b in 140..190) return true // 고속도로 #E892A2
+        return false
     }
 
     /** 도로 채움색인가 — OSM Carto 의 도로 색만 통과시킨다(건물·바탕·공원·물은 제외). */
@@ -600,6 +663,13 @@ object OutlineFilter {
             minPx = (WALK_MIN_COMPONENT_PX * scale * scale).toInt().coerceAtLeast(WALK_MIN_COMPONENT_PX),
             maxBbox = (WALK_SMALL_BBOX_PX * scale).toInt().coerceAtLeast(WALK_SMALL_BBOX_PX)
         )
+        // 8-b) v2.27 건물 솎아 내기 — 잔건물·골목 안 건물을 버리고 큰 덩어리(주요 건물·간선 도로)만 남긴다.
+        //      최대 [MAX_OUTLINE_COMPONENTS] 개까지만 그려 "건물을 모두 그리려 하지 않는" 화면을 만든다.
+        keepLargestComponents(
+            keep, w, h,
+            maxCount = MAX_OUTLINE_COMPONENTS,
+            minBboxPx = (MIN_BUILDING_BBOX_PX * scale).toInt().coerceAtLeast(MIN_BUILDING_BBOX_PX)
+        )
         // 세선화·파편 제거 뒤에 다시 생긴 1px 끊김을 한 번 더 잇는다.
         bridgeGaps(keep, w, h)
 
@@ -851,6 +921,76 @@ object OutlineFilter {
             }
         }
         for (i in add) keep[i] = true
+    }
+
+    /**
+     * v2.27: 윤곽선 덩어리 중 **작은 것(잔건물·파편)은 지우고, 큰 것만 [maxCount] 개까지** 남긴다.
+     * 가로·세로 어느 한 변이라도 [minBboxPx] 보다 길면 "큰 건물·도로"로 본다(긴 도로 선은 살아남는다).
+     * 남길 때는 바운딩 박스 면적이 큰 순서다 — 눈에 들어오는 주요 건물부터 남는다.
+     */
+    private fun keepLargestComponents(
+        keep: BooleanArray,
+        w: Int,
+        h: Int,
+        maxCount: Int,
+        minBboxPx: Int
+    ) {
+        val n = w * h
+        val seen = BooleanArray(n)
+        val queue = IntArray(n)
+        val component = IntArray(n)
+        val sizes = ArrayList<Int>()
+        val kept = ArrayList<IntArray>()
+        for (start in 0 until n) {
+            if (seen[start] || !keep[start]) continue
+            var qh = 0
+            var qt = 0
+            var count = 0
+            seen[start] = true
+            queue[qt++] = start
+            var minX = w; var maxX = -1; var minY = h; var maxY = -1
+            while (qh < qt) {
+                val idx = queue[qh++]
+                component[count++] = idx
+                val x = idx % w
+                val y = idx / w
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+                for (dy in -1..1) {
+                    val ny = y + dy
+                    if (ny < 0 || ny >= h) continue
+                    for (dx in -1..1) {
+                        if (dx == 0 && dy == 0) continue
+                        val nx = x + dx
+                        if (nx < 0 || nx >= w) continue
+                        val ni = ny * w + nx
+                        if (!seen[ni] && keep[ni]) {
+                            seen[ni] = true
+                            queue[qt++] = ni
+                        }
+                    }
+                }
+            }
+            val bw = maxX - minX + 1
+            val bh = maxY - minY + 1
+            // 잔건물·파편은 아예 그리지 않는다.
+            if (bw < minBboxPx && bh < minBboxPx) {
+                for (k in 0 until count) keep[component[k]] = false
+                continue
+            }
+            val pixels = component.copyOf(count)
+            kept.add(pixels)
+            sizes.add(bw * bh)
+        }
+        if (kept.size <= maxCount) return
+        // 넓은 것부터 남기고 나머지는 지운다.
+        val order = kept.indices.sortedByDescending { sizes[it] }
+        for (rank in order.indices) {
+            if (rank < maxCount) continue
+            for (idx in kept[order[rank]]) keep[idx] = false
+        }
     }
 
     /**

@@ -199,6 +199,9 @@ class BluetoothClient(
                     inSchoolZone = parsed.msg.inSchoolZone,
                     turnLat = parsed.msg.turnLat,
                     turnLng = parsed.msg.turnLng,
+                    // v2.27: 고속도로 구분·도로명 — 일반도로(빈 값)는 기본값 유지
+                    roadClass = parsed.msg.roadClass.ifBlank { currentState.roadClass },
+                    roadName = parsed.msg.roadName,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }

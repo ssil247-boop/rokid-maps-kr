@@ -309,6 +309,9 @@ object TmapClient {
         val points = ArrayList<PointFeature>()
         val lineDist = DoubleArray(features.length())
         val lineTime = DoubleArray(features.length())
+        // v2.27: 스텝별 도로명·도로 구분(고속도로 판별) 근거 — LineString properties
+        val lineRoadName = arrayOfNulls<String>(features.length())
+        val lineRoadClass = arrayOfNulls<RoadClass>(features.length())
         var totalDistance = 0.0
         var totalDuration = 0.0
         var hasTotalDistance = false
@@ -345,6 +348,10 @@ object TmapClient {
                     }
                     lineDist[i] = props.optDouble("distance", 0.0)
                     lineTime[i] = props.optDouble("time", 0.0)
+                    // v2.27: `name` 은 도로명, `roadType` 은 `고속도로`/`도시고속도로`/`일반도로` 같은 도로 종류다.
+                    lineRoadName[i] = props.optString("name", "").trim().ifBlank { null }
+                    lineRoadClass[i] = HighwayClassifier.fromTmapRoadType(props.optString("roadType", ""))
+                        ?: HighwayClassifier.fromRoadName(props.optString("name", ""))
                 }
             }
         }
@@ -361,6 +368,29 @@ object TmapClient {
             for (fi in p.featureIndex + 1 until nextIdx) {
                 segDist += lineDist[fi]
                 segTime += lineTime[fi]
+            }
+            // v2.27: 이 스텝 구간의 도로명·도로 구분(거리 가중 다수결)
+            var highwayM = 0.0
+            var generalM = 0.0
+            var nameBestM = -1.0
+            var nameBest = ""
+            for (fi in p.featureIndex + 1 until nextIdx) {
+                val d = lineDist[fi]
+                when (lineRoadClass[fi]) {
+                    RoadClass.HIGHWAY -> highwayM += d
+                    RoadClass.GENERAL -> generalM += d
+                    null -> {}
+                }
+                val nm = lineRoadName[fi] ?: continue
+                if (d > nameBestM) {
+                    nameBestM = d
+                    nameBest = nm
+                }
+            }
+            val stepRoadClass = when {
+                highwayM > 0.0 && highwayM >= generalM -> RoadClass.HIGHWAY.key
+                generalM > 0.0 -> RoadClass.GENERAL.key
+                else -> ""
             }
             val pointType = p.props.optString("pointType", "")
             val turnType = p.props.optInt("turnType", 0)
@@ -391,7 +421,9 @@ object TmapClient {
                     distance = if (isEnd) 0.0 else segDist,
                     duration = if (isEnd) 0.0 else segTime,
                     locationLat = p.lat,
-                    locationLng = p.lng
+                    locationLng = p.lng,
+                    roadName = nameBest,
+                    roadClass = stepRoadClass
                 )
             )
         }

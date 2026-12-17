@@ -58,28 +58,34 @@ class StepVoiceSimulationTest {
     }
 
     @Test
-    fun `주행하면 교차로마다 다섯 번씩 순서대로 안내한다`() {
+    fun `주행하면 교차로마다 딱 두 번씩 순서대로 안내한다`() {
         val announcements = drive()
         val byTurn = announcements.groupBy({ it.first }, { it.second })
 
-        // 세 안내 지점(우회전·우회전·도착) 모두 다섯 구간
-        assertEquals(setOf(1, 2, 3), byTurn.keys)
-        assertEquals(15, announcements.size)
+        // 회전 두 곳만 안내한다(도착은 GuidanceVoice 담당)
+        assertEquals(setOf(1, 2), byTurn.keys)
+        assertEquals(4, announcements.size)
 
-        val expectedPrefixes = listOf("약", "약 500미터 앞", "300미터 앞", "100미터 앞", "잠시 후")
-        for (turn in listOf(1, 2, 3)) {
+        for (turn in listOf(1, 2)) {
             val texts = byTurn[turn]!!
-            assertEquals("교차로 $turn 안내 횟수: $texts", 5, texts.size)
-            assertTrue(texts[0].startsWith("약 "))
-            assertEquals(expectedPrefixes.drop(1), texts.drop(1).map { it.substringBefore(",") })
-            // 거리 순서가 가까워진다(먼 구간 → 임박)
-            assertTrue("turn=$turn first=${texts[0]} all=$texts", texts[0].contains("킬로미터 앞"))
+            assertEquals("교차로 $turn 안내 횟수: $texts", 2, texts.size)
+            // 1) 사전 안내 → 2) 시점 안내(거리 없이 동작만)
+            assertTrue("turn=$turn first=${texts[0]}", texts[0].startsWith("약 "))
+            assertTrue("turn=$turn first=${texts[0]}", texts[0].endsWith("우회전입니다."))
+            assertEquals("우회전입니다.", texts[1])
         }
+    }
 
-        // 같은 안내문구(우회전 — 만수사거리)가 스텝마다 다시 읽힌다
-        assertTrue(byTurn[1]!!.all { it.contains("만수사거리 방면 우회전입니다") })
-        assertTrue(byTurn[2]!!.all { it.contains("만수사거리 방면 우회전입니다") })
-        assertTrue(byTurn[3]!!.last().contains("목적지에 도착합니다"))
+    @Test
+    fun `직진 구간에서는 음성이 나오지 않는다`() {
+        val voice = StepVoiceTracker()
+        // 3km 직진 경로 — 방향전환이 없으면 아무 말도 없다
+        var pos = 0.0
+        while (pos < 3000.0) {
+            assertNull(voice.announce(1, "직진 — 경인로", "straight", 3000.0 - pos))
+            pos += 16.67
+        }
+        assertTrue(voice.spokenKeys().isEmpty())
     }
 
     @Test
@@ -98,11 +104,12 @@ class StepVoiceSimulationTest {
     }
 
     @Test
-    fun `안내 시작 직후에도 출발 스텝은 읽지 않는다`() {
+    fun `안내 시작 직후에도 출발 스텝은 읽지 않고 교차로도 300m 안에서만 읽는다`() {
         val voice = StepVoiceTracker()
         assertNull(voice.announce(0, "출발 — 인천시청", "depart", 1000.0))
-        // 다음 교차로는 정상
-        assertTrue(voice.announce(1, "우회전 — 만수사거리", "right", 1000.0)!!.startsWith("약 1.0킬로미터 앞"))
+        // 1km 밖에서는 아직 조용하고, 300m 안에서 사전 안내를 읽는다
+        assertNull(voice.announce(1, "우회전 — 만수사거리", "right", 1000.0))
+        assertEquals("약 300미터 앞 우회전입니다.", voice.announce(1, "우회전 — 만수사거리", "right", 300.0))
     }
 
     @Test
@@ -110,8 +117,8 @@ class StepVoiceSimulationTest {
         val voice = StepVoiceTracker()
         drive()
         voice.reset()
-        val text = voice.announce(1, "좌회전 — 구월로", "left", 400.0)
-        assertEquals("약 500미터 앞, 구월로 방면 좌회전입니다.", text)
+        val text = voice.announce(1, "좌회전 — 구월로", "left", 300.0)
+        assertEquals("약 300미터 앞 좌회전입니다.", text)
     }
 
     // ── 제한속도 전환 시나리오 ──────────────────────────────────────────────

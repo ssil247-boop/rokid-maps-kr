@@ -67,6 +67,13 @@ object ProtocolConstants {
     const val FIELD_TURN_LAT = "tnLat"
     /** v2.24: 다음 회전(교차로) 지점 경도 */
     const val FIELD_TURN_LNG = "tnLng"
+    /**
+     * v2.27: 지금 주행 중인 도로 구분 — `highway`(고속도로·자동차전용도로) | `general`(일반도로).
+     * 일반도로는 생략한다(안경 기본값 일반도로).
+     */
+    const val FIELD_ROAD_CLASS = "rdCls"
+    /** v2.27: 지금 주행 중인 도로명(예: `경부고속도로`) — 고속도로 배지 옆 표시 */
+    const val FIELD_ROAD_NAME = "rdNm"
     /** v2.22: 안경 터치 메뉴·결과 넘기기 동작 (안경 → 폰) */
     const val FIELD_HUD_ACTION = "ha"
     const val FIELD_HUD_ACTION_VALUE = "hv"

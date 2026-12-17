@@ -60,6 +60,22 @@ class ProtocolV222Test {
     }
 
     @Test
+    fun `v2_27 고속도로 구분 왕복 highway 실림과 일반도로 생략`() {
+        val msg = StateMessage(37.5, 127.0, 0f, 28f, 6f, roadClass = "highway", roadName = "경부고속도로")
+        val s = (ProtocolCodec.decode(ProtocolCodec.encodeState(msg)) as ParsedMessage.State).msg
+        assertEquals("highway", s.roadClass)
+        assertEquals("경부고속도로", s.roadName)
+        // 일반도로는 필드를 싣지 않는다(안경 기본값 = 일반도로)
+        val plain = StateMessage(37.5, 127.0, 0f, 5f, 5f)
+        val json = ProtocolCodec.encodeState(plain)
+        assertFalse("rdCls", json.contains("rdCls"))
+        assertFalse("rdNm", json.contains("rdNm"))
+        val decoded = ProtocolCodec.decode(json) as ParsedMessage.State
+        assertEquals("", decoded.msg.roadClass)
+        assertEquals("", decoded.msg.roadName)
+    }
+
+    @Test
     fun `settings 왕복 - 과속 허용속도와 HUD 오프셋`() {
         val msg = SettingsMessage(
             ttsEnabled = true, overspeedToleranceKmh = 15, hudOffsetX = -40

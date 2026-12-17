@@ -1,85 +1,113 @@
 package com.rokid.hud.phone
 
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * v2.24: 차량 길안내 **단계별 거리 구간 음성 안내** 규칙 — 티맵·네이버내비처럼 다음 회전까지 남은
- * 거리에 따라 여러 번 미리 알려 준다.
+ * v2.27 **방향전환 2단계 음성 안내** — 방향전환이 필요한 곳에서만, 딱 두 번.
  *
- * 사용자 피드백(2026-12-17): *"내비앱 티맵이나 네이버내비처럼 음성 길안내해야지"*
+ * 사용자 요청(2026-12-18):
+ *  - *"안내가 너무 많아. 방향전환 필요시만 - 방향전환 전, 시점안내"*
+ *  - *"좌회전시 등 방향전환시 `좌회전입니다.`로 수정"*
  *
- * v2.23까지는 스텝이 **바뀌는 순간에만** `안내문구, 1.2킬로미터 후`를 한 번 읽었다. 그래서
- *  - 한 스텝(회전)마다 한 번만 들리고,
- *  - `"우회전, 1.2킬로미터 후"` 처럼 거리가 뒤에 붙어 말이 거꾸로였으며,
- *  - 회전이 코앞일 때 다시 말해 주지 않았다.
+ * v2.24~v2.26 은 회전 하나에 다섯 번(`약 1.2킬로미터 앞` → `약 500미터 앞` → `300미터 앞` →
+ * `100미터 앞` → `잠시 후`) 읽었고, `직진입니다` 같은 곧은 길 안내까지 읽어 시끄러웠다.
  *
- * v2.24부터는 다음 회전까지 남은 거리로 다섯 구간에서 **각각 한 번씩** 읽는다.
+ * v2.27 부터는
+ *  1. **방향전환(좌·우회전·유턴·분기·합류·IC/JC 진출·회전교차로)이 있는 스텝에서만** 읽는다.
+ *     직진·출발·도착 스텝은 읽지 않는다(출발 `길안내를 시작합니다.`·도착 `목적지에 도착하였습니다.`는
+ *     [GuidanceVoice] 가 따로 읽는다).
+ *  2. 각 방향전환마다 **두 번만** 읽는다.
  *
- * | 구간 | 남은 거리 | 문장 예 |
- * | --- | --- | --- |
- * | [Band.FAR] | 800m 초과(새 스텝 진입 때 1회) | `약 1.2킬로미터 앞, 만수사거리 방면 우회전입니다.` |
- * | [Band.NEAR_500] | 350m 초과 ~ 550m 이하 | `약 500미터 앞, 만수사거리 방면 우회전입니다.` |
- * | [Band.NEAR_300] | 180m 초과 ~ 350m 이하 | `300미터 앞, 만수사거리 방면 우회전입니다.` |
- * | [Band.NEAR_100] | 60m 초과 ~ 180m 이하 | `100미터 앞, 만수사거리 방면 우회전입니다.` |
- * | [Band.IMMINENT] | 60m 이하 | `잠시 후, 만수사거리 방면 우회전입니다.` |
+ * | 단계 | 일반도로 | 고속도로 | 고속도로 분기(IC·JC) |
+ * | --- | --- | --- | --- |
+ * | 사전 안내 | 약 300m 전 `약 300미터 앞 좌회전입니다.` | 약 500m 전 | 약 1km 전 |
+ * | 시점 안내 | 50m 안 `좌회전입니다.` | 150m 안 | 150m 안 |
  *
  * 안드로이드에 의존하지 않는 순수 규칙·상태라 JVM 단위 테스트에서 그대로 검증한다
- * (`StepVoiceTrackerTest`, `DrivingSimulationTest`).
+ * (`StepVoiceTrackerTest`, `StepVoiceSimulationTest`).
  */
 object StepVoiceRules {
 
-    /** 새 스텝에서 미리 알려 주는 거리(m) — 이보다 멀면 안읽고 기다린다. */
-    const val FAR_M = 800.0
+    /** 사전 안내 단계 키 */
+    const val STAGE_ADVANCE = "advance"
+    /** 시점 안내 단계 키 */
+    const val STAGE_AT_TURN = "at_turn"
 
-    /** 500m 구간 상한(m) */
-    const val NEAR_500_MAX_M = 550.0
-    /** 500m 구간 하한(m) */
-    const val NEAR_500_MIN_M = 350.0
-    /** 300m 구간 상한(m) */
-    const val NEAR_300_MAX_M = 350.0
-    /** 300m 구간 하한(m) */
-    const val NEAR_300_MIN_M = 180.0
-    /** 100m 구간 상한(m) */
-    const val NEAR_100_MAX_M = 180.0
-    /** 100m 구간 하한(m) */
-    const val NEAR_100_MIN_M = 60.0
-    /** "잠시 후"로 읽는 거리(m) */
-    const val IMMINENT_M = 60.0
-
-    /** 거리 구간 — 가까운 순서(작을수록 회전에 가깝다). */
-    enum class Band(val key: String) {
-        IMMINENT("imminent"),
-        NEAR_100("100"),
-        NEAR_300("300"),
-        NEAR_500("500"),
-        FAR("far")
-    }
-
-    /** 남은 거리로 지금 알려야 할 구간. 어느 구간에도 들지 않으면 null(550m 초과 ~ 800m 이하). */
-    fun bandFor(distM: Double): Band? = when {
-        distM.isNaN() || distM < 0.0 -> null
-        distM <= IMMINENT_M -> Band.IMMINENT
-        distM <= NEAR_100_MAX_M -> Band.NEAR_100
-        distM <= NEAR_300_MAX_M -> Band.NEAR_300
-        distM <= NEAR_500_MAX_M -> Band.NEAR_500
-        distM > FAR_M -> Band.FAR
-        else -> null
-    }
-
-    /** 거리 문구 — `약 1.2킬로미터 앞`, `약 900미터 앞`, `300미터 앞`, `잠시 후`. */
-    fun distancePhrase(band: Band, distM: Double, imperial: Boolean = false): String = when (band) {
-        Band.FAR -> "약 " + DistancePhrase.approx(distM, imperial) + " 앞"
-        Band.NEAR_500 -> if (imperial) "약 0.3마일 앞" else "약 500미터 앞"
-        Band.NEAR_300 -> DistancePhrase.fixed(300.0, imperial) + " 앞"
-        Band.NEAR_100 -> DistancePhrase.fixed(100.0, imperial) + " 앞"
-        Band.IMMINENT -> "잠시 후"
+    /** 음성 안내 단계 */
+    enum class Stage(val key: String) {
+        /** 방향전환 전 사전 안내 — `약 300미터 앞 좌회전입니다.` */
+        ADVANCE(STAGE_ADVANCE),
+        /** 방향전환 시점 안내 — `좌회전입니다.` */
+        AT_TURN(STAGE_AT_TURN)
     }
 
     /**
-     * 안내문구를 말로 다듬는다.
-     * - `"우회전 — 만수사거리"` → `("우회전", "만수사거리")` (TMAP·네이버는 `회전 — 지점명` 형태)
-     * - 안내문구가 없으면 maneuver 로 회전 이름을 만든다.
+     * 음성 안내가 필요한 방향전환인가.
+     * 좌·우회전, 급·완만한 회전, 유턴, 회전교차로, 갈림길(fork), 진입로·진출로(ramp), 합류(merge), 출구(exit).
+     * 직진·출발·도착·차선 유지(keep)는 false — 곧은 길에서는 아무 말도 하지 않는다.
      */
+    fun isGuidanceTurn(maneuver: String): Boolean {
+        val m = maneuver.trim().lowercase().replace('_', ' ').replace('-', ' ')
+        if (m.isEmpty()) return false
+        if (m.contains("arrive") || m.contains("depart") || m.contains("start")) return false
+        if (m.contains("straight") || m.contains("continue")) return false
+        if (m.contains("keep")) return false
+        return m.contains("left") || m.contains("right") || m.contains("uturn") || m.contains("u turn") ||
+            m.contains("roundabout") || m.contains("rotary") || m.contains("fork") || m.contains("ramp") ||
+            m.contains("merge") || m.contains("exit")
+    }
+
+    /** 고속도로 분기·진출(IC·JC·분기점·램프·갈림길)인지 — 사전 안내를 1km 로 넓힌다. */
+    fun isHighwayFork(maneuver: String, instruction: String): Boolean {
+        val m = maneuver.trim().lowercase()
+        if (m.contains("fork") || m.contains("ramp") || m.contains("exit") || m.contains("merge")) return true
+        val text = instruction.trim()
+        return text.contains("IC") || text.contains("JC") || text.contains("TG") ||
+            text.contains("분기") || text.contains("나들목") || text.contains("출구") ||
+            text.contains("진출") || text.contains("진입")
+    }
+
+    /**
+     * 지금 남은 거리 [distM] 에서 읽어야 할 단계.
+     * 해당 단계가 아니면 null(아무 말도 하지 않는다).
+     *
+     * @param roadClass 지금 구간의 도로 구분(고속도로면 500m/150m)
+     * @param fork 고속도로 분기·진출인지
+     */
+    fun stageFor(distM: Double, roadClass: RoadClass, fork: Boolean): Stage? {
+        if (distM.isNaN() || distM < 0.0) return null
+        val bands = HighwayClassifier.voiceDistances(roadClass, fork)
+        return when {
+            distM <= bands.atTurnM -> Stage.AT_TURN
+            distM <= bands.advanceM -> Stage.ADVANCE
+            else -> null
+        }
+    }
+
+    /** 사전 안내 거리 상한(m) — 이보다 멀면 조용히 기다린다. */
+    fun advanceRangeM(roadClass: RoadClass, fork: Boolean): Double =
+        HighwayClassifier.voiceDistances(roadClass, fork).advanceM
+
+    /** 시점 안내 거리(m) */
+    fun atTurnRangeM(roadClass: RoadClass, fork: Boolean): Double =
+        HighwayClassifier.voiceDistances(roadClass, fork).atTurnM
+
+    /**
+     * 방향전환 이름 — `좌회전`, `우회전`, `유턴`, `오른쪽 방향`, `갈림길`, `진입로`.
+     * 갈림길·진입로·진출로는 안내문구의 구체 이름(`고속도로 출구`, `고속도로 진입`)을 우선한다.
+     */
+    fun turnPhrase(instruction: String, maneuver: String): String {
+        val (label, _) = splitInstruction(instruction, maneuver)
+        val word = WalkVoiceRules.turnWord(maneuver)
+        if (word == "갈림길" || word == "진입로") {
+            if (label.isNotBlank() && label != word && label != "직진") return label
+        }
+        if (word == "회전교차로" && label.contains("회전교차로")) return label
+        return word
+    }
+
+    /** 안내문구를 `동작`, `지점명` 으로 나눈다 — TMAP·네이버는 `회전 — 지점명` 형태로 준다. */
     fun splitInstruction(instruction: String, maneuver: String): Pair<String, String> {
         val raw = instruction.trim()
         if (raw.isEmpty()) return Pair(WalkVoiceRules.turnWord(maneuver), "")
@@ -98,7 +126,7 @@ object StepVoiceRules {
         return label.contains("목적지") || label.contains("도착")
     }
 
-    /** 출발 스텝인지 — 출발할 때는 "약 1킬로미터 앞, 출발입니다"를 읽지 않는다. */
+    /** 출발 스텝인지 — 출발할 때는 아무 말도 하지 않는다. */
     fun isDeparture(instruction: String, maneuver: String): Boolean {
         val m = maneuver.trim().lowercase()
         if (m == "depart" || m.contains("depart")) return true
@@ -106,32 +134,43 @@ object StepVoiceRules {
     }
 
     /**
-     * 한 구간의 안내 문장.
+     * 사전 안내 문장 — `약 300미터 앞 좌회전입니다.`
      *
-     * @param band 지금 알려야 할 거리 구간
-     * @param instruction 다음 안내 지점의 안내문구(예: `우회전 — 만수사거리`)
-     * @param maneuver 다음 안내 지점의 방향 표기(예: `right`)
-     * @param landmark 회전 지점 대표 상점·건물(없으면 빈 문자열)
-     * @param distM 남은 거리(m) — [Band.FAR] 에서만 실제 거리를 읽는다
+     * 거리는 남은 거리를 100m 단위로 어림하되 사전 안내 상한(일반 300m·고속 500m·분기 1km)을 넘지 않는다.
      */
-    fun announcement(
-        band: Band,
+    fun advanceText(
         instruction: String,
         maneuver: String,
-        landmark: String = "",
-        distM: Double = 0.0,
-        imperial: Boolean = false
+        distM: Double,
+        roadClass: RoadClass,
+        fork: Boolean = false
     ): String {
-        val dist = distancePhrase(band, distM, imperial)
-        if (isArrival(instruction, maneuver)) {
-            return if (band == Band.IMMINENT) "$dist, 목적지에 도착합니다."
-            else "$dist, 목적지입니다."
+        val phrase = turnPhrase(instruction, maneuver)
+        val band = advanceRangeM(roadClass, fork)
+        val shown = min(distM.coerceAtLeast(0.0), band)
+        return "약 ${advanceDistancePhrase(shown)} 앞 ${phrase}입니다."
+    }
+
+    /**
+     * 시점 안내 문장 — `좌회전입니다.` / `우회전입니다.` / `유턴입니다.` / `오른쪽 방향입니다.`
+     * 사용자가 지정한 문구대로 거리 없이 동작만 읽는다.
+     */
+    fun atTurnText(instruction: String, maneuver: String): String {
+        val phrase = turnPhrase(instruction, maneuver)
+        return "$phrase 입니다.".replace(" 입니다", "입니다")
+    }
+
+    /** 사전 안내 거리 문구 — `300미터`, `500미터`, `1킬로미터`, `1.2킬로미터`. */
+    fun advanceDistancePhrase(meters: Double): String {
+        val rounded = (meters / 100.0).roundToInt() * 100.0
+        if (rounded >= 1000.0) {
+            return if (rounded % 1000.0 == 0.0) {
+                "${(rounded / 1000.0).roundToInt()}킬로미터"
+            } else {
+                String.format(java.util.Locale.US, "%.1f킬로미터", rounded / 1000.0)
+            }
         }
-        val (label, place) = splitInstruction(instruction, maneuver)
-        // 방면: 안내문구의 지점명을 우선하고, 없으면 회전 지점 대표 건물을 쓴다.
-        val toward = place.ifBlank { landmark.trim() }
-        val core = if (toward.isNotBlank()) "$toward 방면 $label" else label
-        return "$dist, ${core}입니다."
+        return "${rounded.roundToInt()}미터"
     }
 }
 
@@ -146,8 +185,6 @@ internal object DistancePhrase {
             if (miles >= 0.2) return String.format(java.util.Locale.US, "%.1f마일", miles)
             return "${((d * 3.28084 / 50.0).roundToInt() * 50)}피트"
         }
-        // 100m 단위로 어림한 값이 1,000m 이상이면 킬로미터로 읽는다("약 1000미터" 대신 "약 1.0킬로미터").
-        // 휴대폰 로케일이 쉼표 소수점을 쓰는 지역이어도 "1.0킬로미터"가 되도록 Locale.US 를 고정한다.
         val rounded = (d / 100.0).roundToInt() * 100.0
         if (rounded >= 1000.0) {
             return String.format(java.util.Locale.US, "%.1f킬로미터", rounded / 1000.0)
@@ -167,23 +204,29 @@ internal object DistancePhrase {
 }
 
 /**
- * v2.24: 차량 안내 스텝별 거리 구간 발화 상태 기계.
+ * v2.27 방향전환 2단계 발화 상태 기계.
  *
- * - 스텝([announce] 의 `index`)이 바뀌면 발화 이력을 지우므로, **연속으로 같은 안내문구**인
- *   두 회전(예: `우회전 — 하나은행` → `우회전 — 하나은행`)도 각각 안내된다.
- * - 같은 스텝 안에서는 구간마다 한 번만 말한다. 더 가까운 구간을 읽으면 지난 구간은 모두
- *   읽은 것으로 표시해, GPS 흔들림으로 거리가 잠깐 늘어나도 먼 구간을 다시 읽지 않는다.
- * - 리라우팅·경로 재계산·안내 종료 때 [reset] 으로 초기화한다.
+ * - 스텝([announce] 의 `index`)이 바뀌면 발화 이력을 지운다 → 연속으로 같은 안내문구인 두 회전도 각각 안내된다.
+ * - 같은 스텝에서는 [StepVoiceRules.Stage.ADVANCE]·[StepVoiceRules.Stage.AT_TURN] 각각 **한 번만** 말한다.
+ * - 시점 안내를 읽으면 사전 안내는 이미 지난 것으로 표시해, GPS 흔들림으로 거리가 늘어나도 되돌아 읽지 않는다.
+ * - 방향전환이 없는 스텝(직진)·출발·도착은 아무것도 돌려주지 않는다.
+ * - 리라우팅·경로 재계산·안내 종료 때 [reset] 한다.
  */
 class StepVoiceTracker {
 
-    /** 지금 안내 중인 스텝 번호 — 바뀌면 구간 이력을 지운다. */
+    /** 지금 안내 중인 스텝 번호 — 바뀌면 발화 이력을 지운다. */
     private var stepIndex: Int = -1
     private val spoken = HashSet<String>()
 
     /** 마지막으로 만든 문장(디버그·테스트용). */
     var lastText: String = ""
         private set
+
+    /** 지금까지 이 스텝에서 읽은 단계 키(테스트·디버그용). */
+    fun spokenKeys(): Set<String> = spoken.toSet()
+
+    /** 현재 기억하는 스텝 번호(테스트·디버그용). */
+    fun currentStepIndex(): Int = stepIndex
 
     /** 경로가 새로 계산되거나 안내가 끝날 때 초기화한다. */
     fun reset() {
@@ -192,28 +235,23 @@ class StepVoiceTracker {
         lastText = ""
     }
 
-    /** 지금까지 이 스텝에서 읽은 구간 키(테스트·디버그용). */
-    fun spokenKeys(): Set<String> = spoken.toSet()
-
-    /** 현재 기억하는 스텝 번호(테스트·디버그용). */
-    fun currentStepIndex(): Int = stepIndex
-
     /**
-     * 다음 안내 지점까지 [distM] 남았을 때 말할 문장. 없으면 null.
+     * 다음 방향전환까지 [distM] 남았을 때 읽을 문장. 없으면 null.
      *
-     * @param index 현재 스텝 번호(바뀌면 발화 이력 초기화)
-     * @param instruction 다음 안내 지점의 안내문구
-     * @param maneuver 다음 안내 지점의 방향 표기
-     * @param distM 다음 안내 지점까지 남은 거리(m)
-     * @param landmark 다음 안내 지점의 대표 상점·건물(없으면 빈 문자열)
+     * @param index 현재 안내 중인 회전(교차로) 번호 — 바뀌면 발화 이력이 초기화된다
+     * @param instruction 방향전환 안내문구(예: `우회전 — 만수사거리`)
+     * @param maneuver 방향 표기(예: `right`)
+     * @param distM 방향전환 지점까지 남은 거리(m)
+     * @param roadClass 지금 구간의 도로 구분 — 고속도로면 500m/150m 기준
      */
     fun announce(
         index: Int,
         instruction: String,
         maneuver: String,
         distM: Double,
-        landmark: String = "",
-        imperial: Boolean = false
+        roadClass: RoadClass = RoadClass.GENERAL,
+        fork: Boolean = StepVoiceRules.isHighwayFork(maneuver, instruction),
+        landmark: String = ""
     ): String? {
         if (index != stepIndex) {
             stepIndex = index
@@ -221,15 +259,26 @@ class StepVoiceTracker {
         }
         if (distM.isNaN() || distM < 0.0) return null
         if (StepVoiceRules.isDeparture(instruction, maneuver)) return null
+        // 도착은 [GuidanceVoice] 가 읽는다("목적지에 도착하였습니다. 안내를 종료합니다.").
+        if (StepVoiceRules.isArrival(instruction, maneuver)) return null
+        // 방향전환이 없는 스텝(직진)은 아무 말도 하지 않는다 — 사용자 요청의 핵심.
+        if (!StepVoiceRules.isGuidanceTurn(maneuver)) return null
 
-        val band = StepVoiceRules.bandFor(distM) ?: return null
-        if (!spoken.add(band.key)) return null
-        // 더 먼 구간은 이미 지난 것으로 표시 — 뒤늦게 거리가 늘어나도 다시 읽지 않는다.
-        for (b in StepVoiceRules.Band.values()) {
-            if (b.ordinal > band.ordinal) spoken.add(b.key)
+        val stage = StepVoiceRules.stageFor(distM, roadClass, fork) ?: return null
+        when (stage) {
+            StepVoiceRules.Stage.AT_TURN -> {
+                if (!spoken.add(StepVoiceRules.STAGE_AT_TURN)) return null
+                spoken.add(StepVoiceRules.STAGE_ADVANCE)
+                val text = StepVoiceRules.atTurnText(instruction, maneuver)
+                lastText = text
+                return text
+            }
+            StepVoiceRules.Stage.ADVANCE -> {
+                if (!spoken.add(StepVoiceRules.STAGE_ADVANCE)) return null
+                val text = StepVoiceRules.advanceText(instruction, maneuver, distM, roadClass, fork)
+                lastText = text
+                return text
+            }
         }
-        val text = StepVoiceRules.announcement(band, instruction, maneuver, landmark, distM, imperial)
-        lastText = text
-        return text
     }
 }

@@ -42,7 +42,17 @@ data class NavigationStep(
     val walkEndLat: Double = 0.0,
     val walkEndLng: Double = 0.0,
     /** 대중교통 경로의 도보 구간을 자동 도보 내비로 펼친(턴바이턴) 스텝인지 */
-    val walkExpanded: Boolean = false
+    val walkExpanded: Boolean = false,
+    /**
+     * v2.27: 이 스텝에서 실제로 달리는 도로 이름(예: `경부고속도로`, `인주대로`).
+     * TMAP LineString `name`, OSRM `step.name` 에서 채운다. 고속도로 구분([RoadClass])의 근거가 된다.
+     */
+    val roadName: String = "",
+    /**
+     * v2.27: 이 스텝 도로의 구분 — `highway`(고속도로·자동차전용도로) | `general`(일반도로) | ""(모름).
+     * TMAP LineString `roadType` 을 [HighwayClassifier.fromTmapRoadType] 로 해석해 채운다.
+     */
+    val roadClass: String = ""
 )
 
 data class RouteResult(
@@ -177,7 +187,10 @@ object OsrmClient {
                     duration = s.getDouble("duration"),
                     locationLat = loc.getDouble(1),
                     locationLng = loc.getDouble(0),
-                    lanes = parseLanes(s)
+                    lanes = parseLanes(s),
+                    // v2.27: 고속도로 구분 근거 — OSRM 은 도로명(`name`)만 준다.
+                    roadName = name.trim(),
+                    roadClass = HighwayClassifier.fromRoadName(name)?.key ?: ""
                 ))
             }
         }

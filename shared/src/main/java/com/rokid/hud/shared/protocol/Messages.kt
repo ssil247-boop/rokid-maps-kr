@@ -32,7 +32,14 @@ data class StateMessage(
     /** v2.24: 다음 회전(교차로) 지점 위도 — 안경 교차로 집중 지도 중심. 모르면 0 */
     val turnLat: Double = 0.0,
     /** v2.24: 다음 회전(교차로) 지점 경도 */
-    val turnLng: Double = 0.0
+    val turnLng: Double = 0.0,
+    /**
+     * v2.27: 지금 주행 중인 도로 구분 — `highway`(고속도로·자동차전용도로) | `general`(일반도로).
+     * 안경 HUD·폰 화면의 `고속도로` 배지와 고속도로 기준 음성 안내 거리에 쓴다.
+     */
+    val roadClass: String = "",
+    /** v2.27: 지금 주행 중인 도로명(예: `경부고속도로`) — 모르면 빈 문자열 */
+    val roadName: String = ""
 )
 
 data class Waypoint(

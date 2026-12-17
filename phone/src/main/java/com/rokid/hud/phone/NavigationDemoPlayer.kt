@@ -660,8 +660,16 @@ class NavigationDemoPlayer(
                 else -> WalkVoiceRules.straightText(distM, first = distM > WalkVoiceRules.STRAIGHT_MIN_ANNOUNCE_M)
             }
         }
-        val band = StepVoiceRules.bandFor(distM) ?: StepVoiceRules.Band.NEAR_500
-        return StepVoiceRules.announcement(band, next.instruction, next.maneuver, next.landmark, distM)
+        // v2.27: 차량은 방향전환이 있는 스텝만 사전·시점 두 번 말한다(직진·도착은 침몹).
+        if (!StepVoiceRules.isGuidanceTurn(next.maneuver)) return null
+        val roadClass = HighwayClassifier.classifyStep(next) ?: RoadClass.GENERAL
+        val fork = StepVoiceRules.isHighwayFork(next.maneuver, next.instruction)
+        return when (StepVoiceRules.stageFor(distM, roadClass, fork)) {
+            StepVoiceRules.Stage.AT_TURN -> StepVoiceRules.atTurnText(next.instruction, next.maneuver)
+            StepVoiceRules.Stage.ADVANCE ->
+                StepVoiceRules.advanceText(next.instruction, next.maneuver, distM, roadClass, fork)
+            null -> null
+        }
     }
 
     /** 안내 문구 — 비어 있으면 방향 표기로 만든다. */
@@ -762,9 +770,9 @@ class NavigationDemoPlayer(
                 distStartM = 450.0, distEndM = 300.0,
                 speedStartKmh = 45f, speedEndKmh = 45f, speedLimitKmh = 50,
                 cameraDistStartM = 480, cameraDistEndM = 470, cameraLimitKmh = 50,
-                voice = StepVoiceRules.announcement(
-                    StepVoiceRules.Band.NEAR_500, turnInstruction, "right",
-                    landmark = "만수사거리", distM = 450.0
+                // v2.27: 사전 안내 1회(약 300미터 앞) — 이후 300m·100m 구간은 읽지 않는다.
+                voice = StepVoiceRules.advanceText(
+                    turnInstruction, "right", 450.0, RoadClass.GENERAL
                 )
             ),
             DemoSegment(
@@ -773,10 +781,7 @@ class NavigationDemoPlayer(
                 distStartM = 300.0, distEndM = 120.0,
                 speedStartKmh = 45f, speedEndKmh = 35f, speedLimitKmh = 50,
                 cameraDistStartM = 300, cameraDistEndM = 260, cameraLimitKmh = 50,
-                voice = StepVoiceRules.announcement(
-                    StepVoiceRules.Band.NEAR_300, turnInstruction, "right",
-                    landmark = "만수사거리", distM = 300.0
-                )
+                voice = null
             ),
             DemoSegment(
                 key = "turn_100", startMs = 8_500, endMs = 11_000,
@@ -784,10 +789,7 @@ class NavigationDemoPlayer(
                 distStartM = 120.0, distEndM = 40.0,
                 speedStartKmh = 35f, speedEndKmh = 25f, speedLimitKmh = 50,
                 cameraDistStartM = 200, cameraDistEndM = 160, cameraLimitKmh = 50,
-                voice = StepVoiceRules.announcement(
-                    StepVoiceRules.Band.NEAR_100, turnInstruction, "right",
-                    landmark = "만수사거리", distM = 120.0
-                )
+                voice = null
             ),
             DemoSegment(
                 key = "turn_now", startMs = 11_000, endMs = 13_000,
@@ -795,10 +797,8 @@ class NavigationDemoPlayer(
                 distStartM = 40.0, distEndM = 0.0,
                 speedStartKmh = 25f, speedEndKmh = 25f, speedLimitKmh = 50,
                 cameraDistStartM = 150, cameraDistEndM = 140, cameraLimitKmh = 50,
-                voice = StepVoiceRules.announcement(
-                    StepVoiceRules.Band.IMMINENT, turnInstruction, "right",
-                    landmark = "만수사거리", distM = 40.0
-                )
+                // v2.27: 시점 안내 — 사용자가 지정한 "우회전입니다."
+                voice = StepVoiceRules.atTurnText(turnInstruction, "right")
             ),
             DemoSegment(
                 key = "zone_ahead", startMs = 13_000, endMs = 16_000,

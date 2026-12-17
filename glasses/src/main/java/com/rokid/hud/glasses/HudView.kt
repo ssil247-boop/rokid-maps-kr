@@ -49,9 +49,13 @@ class HudView @JvmOverloads constructor(
         private const val ARROW_BOX_RADIUS = 6f
         private const val ARROW_BOX_MARGIN = 8f
         /** v2.16: 안경 지도에 표시하는 주요 지점(관공서·역·주요 교차로·유명 지점) 라벨 수 상한 */
-        private const val MAX_LANDMARK_LABELS = 5
+        private const val MAX_LANDMARK_LABELS = 4
         /** v2.24: 안내가 끝난 뒤 "경로 안내를 종료했습니다"를 띄우는 시간(ms) */
         private const val GUIDANCE_ENDED_NOTICE_MS = 3_000L
+        /** v2.27: 고속도로 배지 높이(px) — 배치 규칙은 HudRenderPolicy 한 곳에 모또다. */
+        val ROAD_BADGE_HEIGHT = HudRenderPolicy.ROAD_BADGE_HEIGHT
+        /** v2.27: 고속도로 배지 좌우 여백(px) */
+        val ROAD_BADGE_PAD_X = HudRenderPolicy.ROAD_BADGE_PAD_X
     }
 
 
@@ -74,6 +78,15 @@ class HudView @JvmOverloads constructor(
     }
     private val hudDarkGreen = Color.parseColor("#004400")
     private val hudFaintGreen = Color.parseColor("#003300")
+
+    // v2.27: 고속도로 배지 — 테두리 상자 + 굵은 글자(단색 HUD에서 눈에 띄게)
+    private val roadBadgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 1.5f; color = hudBrightGreen
+    }
+    private val roadBadgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 13f
+        textAlign = Paint.Align.LEFT
+    }
 
     // v2.11 윤곽선 모드: 타일 비트맵은 TileManager 가 이미 '초록 윤곽선 + 완전 투명 바탕'으로 가공해 둔다.
     // 여기에 초록 휘도 필터를 다시 씌우면 선이 어두워지고 안쪽 음영이 되살아나므로 필터 없이 그대로 그린다.
@@ -136,7 +149,7 @@ class HudView @JvmOverloads constructor(
     // v2.18: 마름모는 채우지 않고 **단선(1.5px 테두리)** 으로만 그린다(건물을 다 그리지 않는 대신
     //        주요 지점만 얇은 선 아이콘 + 짧은 이름으로 표시).
     private val landmarkTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 12f
+        color = hudDimGreen; typeface = Typeface.MONOSPACE; textSize = 12f
     }
     private val landmarkMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 1.5f
@@ -1037,14 +1050,14 @@ class HudView @JvmOverloads constructor(
         val autoZoom = updateAutoZoom()
         // v2.24: 회전(좌·우회전 등) 150m 안 — 교차로만 보여 주는 집중 모드
         val focus = updateIntersectionFocus()
-        val zoom = HudRenderPolicy.effectiveZoom(isWalking(), autoZoom, focus)
+        val zoom = HudRenderPolicy.effectiveZoom(isWalking(), autoZoom, focus, state.roadClass)
         // v2.22: 차량은 속도가 빠를수록 배율을 낮춰(0.82·0.68) 지도를 넓게 본다.
         // v2.24: 교차로 집중 모드에서는 속도와 무관하게 확대를 유지한다(교차로 형상이 작아지면 안 된다).
         val speedScale = if (isWalking() || focus) 1f else {
             speedZoom.update(state.speed * 3.6f)
             speedZoom.factor()
         }
-        val scale = HudRenderPolicy.mapScale(isWalking(), autoZoom, focus) * speedScale
+        val scale = HudRenderPolicy.mapScale(isWalking(), autoZoom, focus, state.roadClass) * speedScale
         val n = (1 shl zoom).toDouble()
         // 집중 모드에서는 지도 중심을 **플레이어와 교차로의 중간**에 둔다 — 교차로가 화면 가운데,
         // 내 위치 화살표도 화면 안에 남아 방향을 잃지 않는다.
@@ -1436,13 +1449,19 @@ class HudView @JvmOverloads constructor(
     }
 
     /**
-     * v2.26: 자차 화살표 회전각 — 진행 방향 대비 다음에 빠져나가는 길(좌·우회전) 방향.
-     * 경로선이 있으면 그 접선을, 없으면 GPS 방위를 진행 방향으로 쓴다.
+     * v2.27: 자차 화살표 회전각 — **내비 안내 방향과 일치**.
+     * 방위는 폰이 보내 준 **맵 매칭 방위(경로 접선)** 를 그대로 쓰고, 다음 안내의 방향 표기(left/right)로만 꺾는다.
+     * 그래야 heading-up 지도에서 직진 중에는 화살표가 경로선 위 정면(0°)을 가리키고,
+     * 회전 구간에서는 안내 아이콘(좌·우회전)과 같은 쪽으로 꺾인다.
      */
     private fun playerArrowAngleDeg(): Float {
-        val travel = HudRenderPolicy.routeTangentHeadingDeg(
-            state.waypoints, state.latitude, state.longitude
-        ) ?: state.bearing.toDouble()
+        val travel = if (state.bearing.isFinite() && state.bearing != 0f) {
+            state.bearing.toDouble()
+        } else {
+            HudRenderPolicy.routeTangentHeadingDeg(
+                state.waypoints, state.latitude, state.longitude
+            ) ?: state.bearing.toDouble()
+        }
         val turnKnown = state.turnLat != 0.0 || state.turnLng != 0.0
         val exit = if (turnKnown) {
             HudRenderPolicy.turnExitHeadingDeg(state.waypoints, state.turnLat, state.turnLng)
@@ -1453,7 +1472,7 @@ class HudView @JvmOverloads constructor(
             turnExitHeadingDeg = exit,
             distToTurnM = effectiveStepDistance(),
             focused = focusActive,
-            turning = HudRenderPolicy.isIntersectionTurn(activeManeuver())
+            maneuver = activeManeuver()
         ).toFloat()
     }
 
@@ -1542,6 +1561,8 @@ class HudView @JvmOverloads constructor(
         val distPaint = Paint(textPaint).apply { textSize = 18f; textAlign = Paint.Align.RIGHT }
         val textLeft = left + arrowSize + 6f
         val statusText = transitStatusLine(includeStopInfo = compact)
+        // v2.27: 고속도로 구분 배지 — 전체화면은 따로 한 줄(테두리 상자), 미니 띠는 상태줄에 붙인다.
+        val highwayBadge = HudRenderPolicy.highwayBadgeText(state.roadClass, state.roadName)
         val stopLine = if (compact) "" else state.transitStopInfo
         val landmarkName = if (isWalking()) state.nextLandmark.ifBlank { state.landmark } else state.landmark
         val landmarkLine = landmarkName.takeIf { it.isNotBlank() }?.let { "$it 앞" } ?: ""
@@ -1553,6 +1574,11 @@ class HudView @JvmOverloads constructor(
         canvas.drawText(dist, left + maxWidth, top + 18f, distPaint)
 
         var y = top + 36f
+        // v2.27: `고속도로` 배지 — 일반도로에서는 아무것도 그리지 않는다(화면 변화 없음).
+        if (highwayBadge.isNotBlank() && !compact) {
+            drawRoadClassBadge(canvas, left, top + 22f, highwayBadge)
+            y = top + 22f + ROAD_BADGE_HEIGHT + 6f
+        }
         var compactLaneRight = left
         // v2.13: 미니 하단 띠는 두 줄뿐이라 차선 박스를 둘째 줄 왼쪽에 두고 상태 글자는 그 오른쪽에 쓴다.
         if (compact) {
@@ -1561,12 +1587,17 @@ class HudView @JvmOverloads constructor(
                 compactLaneRight = drawLaneBox(canvas, left, top + LANE_BOX_COMPACT_TOP, maxWidth, laneLabel) + 6f
             }
         }
-        if (hasStatus) {
+        if (hasStatus || (compact && highwayBadge.isNotBlank())) {
             val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = hudBrightGreen; typeface = Typeface.MONOSPACE; textSize = 13f
             }
             val statusMaxW = left + maxWidth - compactLaneRight
-            canvas.drawText(truncateText(statusText, statusPaint, statusMaxW), compactLaneRight, y, statusPaint)
+            val line = when {
+                compact && highwayBadge.isNotBlank() && hasStatus -> "$statusText · $highwayBadge"
+                compact && highwayBadge.isNotBlank() -> highwayBadge
+                else -> statusText
+            }
+            canvas.drawText(truncateText(line, statusPaint, statusMaxW), compactLaneRight, y, statusPaint)
             y += 16f
         }
         if (hasStop) {
@@ -1670,6 +1701,18 @@ class HudView @JvmOverloads constructor(
      * 작은 테두리 상자 하나에 차선 문구를 그린다(안경 단색 녹색).
      * 반환값은 상자의 오른쪽 x — 옆에 다른 글자를 이어 쓸 때 쓴다.
      */
+    /**
+     * v2.27: 고속도로 배지 — `고속도로`(도로명이 있으면 `고속도로 경부`) 테두리 상자.
+     * 일반도로에서는 호출하지 않는다. 상자는 상단 안내 띠(30% 위) 안에 들어온다.
+     */
+    private fun drawRoadClassBadge(canvas: Canvas, left: Float, top: Float, text: String) {
+        val textW = roadBadgeTextPaint.measureText(text)
+        val w = textW + ROAD_BADGE_PAD_X * 2
+        val rect = RectF(left, top, left + w, top + ROAD_BADGE_HEIGHT)
+        canvas.drawRoundRect(rect, 4f, 4f, roadBadgePaint)
+        canvas.drawText(text, left + ROAD_BADGE_PAD_X, top + ROAD_BADGE_HEIGHT - 4f, roadBadgeTextPaint)
+    }
+
     private fun drawLaneBox(
         canvas: Canvas,
         left: Float,
@@ -1848,7 +1891,8 @@ class HudView @JvmOverloads constructor(
                     (state.speedLimitKmh / 1.60934).toInt()
                 } else state.speedLimitKmh
                 val limitUnit = if (state.useImperial) "mph" else "km/h"
-                p.color = hudDimGreen
+                // v2.27: 고속도로 구간 제한속도는 밝게(단속 기준 확정) 표시한다
+                p.color = if (HudRenderPolicy.isHighwayRoad(state.roadClass)) hudBrightGreen else hudDimGreen
                 val limitLabel = "제한:$limitVal$limitUnit"
                 canvas.drawText(limitLabel, x, y, p)
             }

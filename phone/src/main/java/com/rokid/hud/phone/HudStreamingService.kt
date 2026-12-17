@@ -54,6 +54,11 @@ class HudStreamingService : Service() {
         /** v2.17: 폰 앱 '연결 끊기' 명령 액션 */
         const val ACTION_DISCONNECT = "com.rokid.hud.phone.action.DISCONNECT"
         private const val LOCATION_INTERVAL_MS = 1000L
+        /**
+         * v2.27: 차량 안내는 일반 내비 앱처럼 **500~1000ms 간격·최소 이동거리 0m**의 고정밀 위치를 받는다.
+         * 800ms 는 100km/h 에서 22m 간격이라 회전 거리·화살표가 끊기지 않고 배터리 부담도 크지 않다.
+         */
+        private const val LOCATION_HIGH_ACCURACY_INTERVAL_MS = 800L
         private const val MAX_TILE_BYTES = 512 * 1024 // 512KB cap to avoid OOM on bad/corrupt responses
         private const val OVERSPEED_COOLDOWN_MS = 12_000L
         private const val OVERSPEED_TOLERANCE_KMH = 3
@@ -1054,8 +1059,22 @@ class HudStreamingService : Service() {
     /** 다음 안내 지점까지 남은 거리(m). 도보 안내에서 1m 단위로 표시하는 데 쓴다. 대중교통 시간 추정 중이면 추정 거리. */
     fun distanceToNextStep(): Double {
         val nav = navigationManager ?: return -1.0
-        if (lastLat == 0.0 && lastLng == 0.0) return nav.timeBasedRemainingDistanceM() ?: -1.0
-        return nav.getDisplayDistanceToNextStep(lastLat, lastLng)
+        val pos = nav.displayState()
+        if (pos.lat == 0.0 && pos.lng == 0.0) return nav.timeBasedRemainingDistanceM() ?: -1.0
+        return nav.getDisplayDistanceToNextStep(pos.lat, pos.lng)
+    }
+
+    /**
+     * v2.27: 폰 화면 `고속도로` 배지용 — 지금 주행 중인 도로 구분과 도로명.
+     * 안경 HUD 와 같은 값([NavigationManager.currentRoadClass])을 쓴다.
+     */
+    fun roadClassBadge(): String {
+        val nav = navigationManager ?: return ""
+        if (!nav.isNavigating) return ""
+        val pos = nav.displayState()
+        if (!pos.roadClass.isHighway) return ""
+        val name = pos.roadName.trim()
+        return if (name.isBlank()) "고속도로" else "고속도로 · $name"
     }
 
     /** 현재 안내 중인 스텝(도보 여부·안내 문장 확인용). */
@@ -1895,8 +1914,12 @@ class HudStreamingService : Service() {
 
         // 2) 정밀(GPS) + 균형(Wi-Fi·기지국 실내 위치) 요청을 함께 등록한다.
         //    높은 정확도만 요청하면 실내에서 GPS fix 가 없을 때 위치가 0 으로 남는다.
-        val highAccuracy = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, LOCATION_INTERVAL_MS)
-            .setMinUpdateIntervalMillis(LOCATION_INTERVAL_MS / 2)
+        //    v2.27: 최고 정밀도(PRIORITY_HIGH_ACCURACY) · 800ms · 최소 이동거리 0m — 일반 내비 앱과 같은 수준.
+        val highAccuracy = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, LOCATION_HIGH_ACCURACY_INTERVAL_MS)
+            .setMinUpdateIntervalMillis(LOCATION_HIGH_ACCURACY_INTERVAL_MS / 2)
+            .setMaxUpdateDelayMillis(LOCATION_HIGH_ACCURACY_INTERVAL_MS * 2)
+            .setMinUpdateDistanceMeters(0f)
+            .setWaitForAccurateLocation(false)
             .setGranularity(Granularity.GRANULARITY_PERMISSION_LEVEL)
             .build()
         val balanced = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, LOCATION_INTERVAL_MS * 2)
@@ -1967,7 +1990,7 @@ class HudStreamingService : Service() {
                 try {
                     lm.requestLocationUpdates(
                         android.location.LocationManager.GPS_PROVIDER,
-                        LOCATION_INTERVAL_MS, 0f, listener, android.os.Looper.getMainLooper()
+                        LOCATION_HIGH_ACCURACY_INTERVAL_MS, 0f, listener, android.os.Looper.getMainLooper()
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "GPS_PROVIDER 위치 요청 실패: ${e.message}")
@@ -1992,23 +2015,32 @@ class HudStreamingService : Service() {
         val hasFix = lastLat != 0.0 || lastLng != 0.0
         // 좌표가 한 번도 없어도 대중교통 시간 추정 안내가 있으면 상태를 보낸다(터널 진입 직후 등).
         if (!hasFix && (nav == null || !nav.isNavigating || nav.transitStopInfo.isEmpty())) return null
+        // v2.27: 스냅된 위치·방위·도로 구분을 쓴다.
+        val pos = nav?.displayState()
+        val lat = pos?.lat ?: lastLat
+        val lng = pos?.lng ?: lastLng
+        val bearing = if (pos != null && pos.bearingDeg >= 0.0) pos.bearingDeg.toFloat() else lastBearing
         val distToNext = if (hasFix) {
-            nav?.getDisplayDistanceToNextStep(lastLat, lastLng) ?: -1.0
+            nav?.getDisplayDistanceToNextStep(lat, lng) ?: -1.0
         } else {
             nav?.timeBasedRemainingDistanceM() ?: -1.0
         }
         val driving = isDrivingGuidance()
-        var speedLimit = if (hasFix) effectiveSpeedLimitKmh(lastLat, lastLng) else -1
+        val roadClass = if (driving) pos?.roadClass ?: RoadClass.GENERAL else RoadClass.GENERAL
+        val roadName = if (driving) pos?.roadName.orEmpty() else ""
+        var speedLimit = if (hasFix) effectiveSpeedLimitKmh(lat, lng) else -1
         // 도로 제한속도를 모를 때는 전방 카메라 제한속도로 보완한다(모순 방지: 도로 값이 있으면 그대로).
         if (speedLimit <= 0 && driving && cameraLimitKmh > 0) speedLimit = cameraLimitKmh
+        // v2.27: 고속도로 구간 제한속도 보정(옆 일반도로 오인 방지)
+        if (driving) speedLimit = HighwayClassifier.effectiveSpeedLimitKmh(speedLimit, roadClass)
         val speedKmh = lastSpeed.coerceAtLeast(0f) * 3.6f
         val overSpeed = speedLimit > 0 && speedKmh > speedLimit + overspeedToleranceKmh()
         val camDist = if (driving) cameraDistM else -1
         val camLimit = if (driving) cameraLimitKmh else -1
         // v2.24: 안경 교차로 집중 지도가 쓸 다음 회전 지점 좌표
-        val turn = if (driving && hasFix) nav?.currentGuidanceTurn(lastLat, lastLng) else null
+        val turn = if (driving && hasFix) nav?.currentGuidanceTurn(lat, lng) else null
         return StateMessage(
-            lastLat, lastLng, lastBearing, lastSpeed, lastAccuracy,
+            lat, lng, bearing, lastSpeed, lastAccuracy,
             speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
             transitStopInfo = nav?.transitStopInfo ?: "",
             travelMode = nav?.activeModeKey ?: "",
@@ -2021,7 +2053,9 @@ class HudStreamingService : Service() {
             schoolZoneName = if (driving) schoolZoneName else "",
             inSchoolZone = driving && inSchoolZone,
             turnLat = turn?.step?.locationLat ?: 0.0,
-            turnLng = turn?.step?.locationLng ?: 0.0
+            turnLng = turn?.step?.locationLng ?: 0.0,
+            roadClass = if (driving) roadClass.key else "",
+            roadName = roadName
         )
     }
 
@@ -2039,16 +2073,29 @@ class HudStreamingService : Service() {
         // GPS 품질이 GOOD일 때만 GPS 기반 정류장 매칭을 하고, POOR/NONE이면 시간 기반 추정이 우선한다.
         navigationManager?.onLocationUpdate(
             loc.latitude, loc.longitude, loc.accuracy, loc.speed,
-            gpsGood = gpsQuality() == GpsQuality.GOOD
+            gpsGood = gpsQuality() == GpsQuality.GOOD,
+            // v2.27: GPS 진행 방위·fix 시각을 넘겨 정차 중 방위 고정·튐 필터를 하게 한다.
+            bearingDeg = if (loc.hasBearing()) loc.bearing else -1f,
+            hasBearing = loc.hasBearing(),
+            timeMs = loc.time
         )
+        // v2.27: 화면·안경·거리는 **경로선에 스냅된 위치**를 쓴다(원시 GPS 오차 15~30m 흡수).
+        val pos = navigationManager?.displayState()
+        val outLat = pos?.lat ?: loc.latitude
+        val outLng = pos?.lng ?: loc.longitude
+        val outBearing = if (pos != null && pos.bearingDeg >= 0.0) pos.bearingDeg.toFloat() else loc.bearing
+        val roadClass = if (isDrivingGuidance()) pos?.roadClass ?: RoadClass.GENERAL else RoadClass.GENERAL
+        val roadName = if (isDrivingGuidance()) pos?.roadName.orEmpty() else ""
         // 전방 과속 단속 카메라·구간단속·어린이보호구역·과속 알림음은 상태 메시지보다 먼저 갱신한다.
         updateSpeedCameraState(loc)
         updateSchoolZoneState(loc)
         updateRestAndParking(loc)
         val driving = isDrivingGuidance()
-        var speedLimit = effectiveSpeedLimitKmh(loc.latitude, loc.longitude)
+        var speedLimit = effectiveSpeedLimitKmh(outLat, outLng)
         // 도로 제한속도를 모를 때(-1)는 전방 카메라 제한속도로 보완한다(v2.15).
         if (speedLimit <= 0 && driving && cameraLimitKmh > 0) speedLimit = cameraLimitKmh
+        // v2.27: 고속도로 구간에서는 옆 일반도로의 낮은 제한속도를 쓰지 않고 고속도로 기본값으로 보정한다.
+        if (driving) speedLimit = HighwayClassifier.effectiveSpeedLimitKmh(speedLimit, roadClass)
         val speedKmh = loc.speed.coerceAtLeast(0f) * 3.6f
         val overSpeed = speedLimit > 0 && speedKmh > speedLimit + overspeedToleranceKmh()
         if (overSpeed) {
@@ -2061,13 +2108,13 @@ class HudStreamingService : Service() {
             }
         }
         // 네비게이션 갱신 후의 최신 거리(시간 추정 포함)를 상태 메시지에 담는다.
-        val distToNext = navigationManager?.getDisplayDistanceToNextStep(loc.latitude, loc.longitude) ?: -1.0
+        val distToNext = navigationManager?.getDisplayDistanceToNextStep(outLat, outLng) ?: -1.0
         // v2.24: 안경 교차로 집중 지도가 쓸 다음 회전 지점 좌표
-        val turn = if (driving) navigationManager?.currentGuidanceTurn(loc.latitude, loc.longitude) else null
+        val turn = if (driving) navigationManager?.currentGuidanceTurn(outLat, outLng) else null
         // v2.22: 주행 중이면 주변 주유소 가격을 가끔 다시 조회해 안경 지도에 보낸다.
         refreshFuelPricesIfNeeded(loc.latitude, loc.longitude)
         broadcast(ProtocolCodec.encodeState(
-            StateMessage(loc.latitude, loc.longitude, loc.bearing, loc.speed, loc.accuracy,
+            StateMessage(outLat, outLng, outBearing, loc.speed, loc.accuracy,
                 speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
                 transitStopInfo = navigationManager?.transitStopInfo ?: "",
                 travelMode = navigationManager?.activeModeKey ?: "",
@@ -2080,7 +2127,9 @@ class HudStreamingService : Service() {
                 schoolZoneName = if (driving) schoolZoneName else "",
                 inSchoolZone = driving && inSchoolZone,
                 turnLat = turn?.step?.locationLat ?: 0.0,
-                turnLng = turn?.step?.locationLng ?: 0.0)
+                turnLng = turn?.step?.locationLng ?: 0.0,
+                roadClass = if (driving) roadClass.key else "",
+                roadName = roadName)
         )).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }
@@ -2503,6 +2552,10 @@ class HudStreamingService : Service() {
         if (loc.hasBearing() && loc.speed > 2.0f) {
             heading = ((loc.bearing % 360f) + 360f) % 360f
         }
+        // v2.27: 차량 안내 중에는 맵 매칭 방위(경로 접선)를 쓴다 — 정차·저속에서도 흔들리지 않고,
+        //        지도·화살표·카메라 전방 판정이 같은 방위를 공유한다.
+        val navBearing = navigationManager?.displayState()?.bearingDeg ?: -1.0
+        if (navBearing >= 0.0) heading = navBearing.toFloat()
         lastHeadingDeg = heading
         prevFixLat = lat
         prevFixLng = lng

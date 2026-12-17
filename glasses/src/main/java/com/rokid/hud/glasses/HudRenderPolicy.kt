@@ -111,12 +111,19 @@ object HudRenderPolicy {
      * 이번 프레임에 쓸 지도 줌(타일 단계) — 자동 줌인이면 기본 줌에서 한 단계 확대한다.
      * 차량·대중교통 16→17, 도보는 이미 최대 단계(19)라 19 그대로이고, 대신 [mapScale] 이 커진다.
      * v2.24: 교차로 집중 모드면 두 단계 확대(차량 16→18)해 교차로 주변 100~120m 만 보여 준다.
+     * v2.27: **고속도로 IC/JC 분기**는 두 단계(4배) 대신 한 단계(2배)만 확대한다 — 고속에서 5배로
+     *        당기면 분기 방향이 오히려 읽기 어렵고 차선이 화면 밖으로 밀린다.
      * 최대 [MAX_ZOOM] 을 넘지 않는다.
      */
-    fun effectiveZoom(walking: Boolean, autoZoomed: Boolean, focused: Boolean = false): Int {
+    fun effectiveZoom(
+        walking: Boolean,
+        autoZoomed: Boolean,
+        focused: Boolean = false,
+        roadClass: String = ""
+    ): Int {
         val base = baseZoom(walking)
         val zoom = when {
-            focused -> base + FOCUS_ZOOM_STEP
+            focused -> base + focusZoomStep(roadClass)
             autoZoomed -> base + AUTO_ZOOM_STEP
             else -> base
         }
@@ -127,11 +134,23 @@ object HudRenderPolicy {
      * 이번 프레임에 타일·경로선을 그릴 때 곱할 화면 배율.
      * 차량·대중교통은 1.0(그대로), 도보는 [WALK_MAP_SCALE], 교차로 자동 줌인이면 여기에 [AUTO_ZOOM_SCALE] 을 더 곱한다.
      * v2.24: 교차로 집중 모드에서도 [AUTO_ZOOM_SCALE] 만큼 더 키운다.
+     * v2.27: 고속도로 IC/JC 집중 모드는 화면 배율을 더 키우지 않는다(타일 한 단계 확대만).
      */
-    fun mapScale(walking: Boolean, autoZoomed: Boolean, focused: Boolean = false): Float {
+    fun mapScale(
+        walking: Boolean,
+        autoZoomed: Boolean,
+        focused: Boolean = false,
+        roadClass: String = ""
+    ): Float {
+        if (!walking) {
+            return when {
+                focused -> focusMapExtraScale(roadClass)
+                autoZoomed -> 1f
+                else -> 1f
+            }
+        }
         val extra = if (autoZoomed || focused) AUTO_ZOOM_SCALE else 1f
-        if (!walking) return if (focused) extra else 1f
-        return WALK_MAP_SCALE * extra
+        return WALK_MAP_SCALE * if (focused) focusMapExtraScale(roadClass) else extra
     }
 
     // ── v2.24 교차로 집중 모드 ──────────────────────────────────────────
@@ -173,6 +192,68 @@ object HudRenderPolicy {
 
     /** 집중 모드에서 지도 중심을 플레이어와 교차로 **사이**에 둘 때 교차로 쪽으로 두는 비율. */
     const val FOCUS_CENTER_TURN_WEIGHT = 0.5
+
+    // ── v2.27 고속도로 구분 ───────────────────────────────────────────────
+    // 사용자 요청(2026-12-18): "고속도로 구분"
+    //  폰이 보내 준 `roadClass`(highway|general)로 안경 HUD 상단에 `고속도로` 배지를 띄우고,
+    //  IC/JC 분기에서는 과도한 근접 확대(4배 타일 × 1.25 배율 = 5배) 대신 한 단계(2배)만 확대한다.
+
+    const val ROAD_CLASS_HIGHWAY = "highway"
+    const val ROAD_CLASS_GENERAL = "general"
+
+    /** 이번 프레임 도로가 고속도로(자동차전용도로 포함)인가. */
+    fun isHighwayRoad(roadClass: String?): Boolean =
+        roadClass?.trim()?.lowercase() == ROAD_CLASS_HIGHWAY
+
+    /**
+     * 안경 상단에 띄울 고속도로 배지 문구. 고속도로가 아니면 빈 문자열(배지를 그리지 않는다).
+     * 도로명이 있고 배지와 겹치지 않으면 `고속도로 · 경부`처럼 짧게 붙인다.
+     */
+    fun highwayBadgeText(roadClass: String?, roadName: String): String {
+        if (!isHighwayRoad(roadClass)) return ""
+        val name = roadName.trim()
+            .replace("고속도로", "")
+            .replace("고속국도", "")
+            .replace("자동차전용도로", "")
+            .replace("도시고속화도로", "")
+            .trim()
+        return if (name.isBlank()) "고속도로" else "고속도로 $name"
+    }
+
+    /** 집중 모드에서 더 확대하는 타일 단계 — 일반도로 2단계(4배), 고속도로 1단계(2배). */
+    fun focusZoomStep(roadClass: String?): Int =
+        if (isHighwayRoad(roadClass)) FOCUS_ZOOM_STEP_HIGHWAY else FOCUS_ZOOM_STEP
+
+    /** 집중 모드의 화면 배율 — 일반도로는 1.25배 더, 고속도로는 그대로. */
+    fun focusMapExtraScale(roadClass: String?): Float =
+        if (isHighwayRoad(roadClass)) 1f else AUTO_ZOOM_SCALE
+
+    /** 고속도로 IC/JC 집중 모드의 타일 확대 단계(2배) */
+    const val FOCUS_ZOOM_STEP_HIGHWAY = 1
+
+    /** 고속도로 배지 상자 높이(px) */
+    const val ROAD_BADGE_HEIGHT = 18f
+    /** 고속도로 배지 좌우 여백(px) */
+    const val ROAD_BADGE_PAD_X = 6f
+    /** 배지 글자 폭 어림값(px) — 13px 고정폭 글꼴의 한글 글자 폭. 배치 검사용 순수 계산 */
+    const val ROAD_BADGE_CHAR_PX = 13f
+
+    /** 배지 상자 폭(px) — 글자 수 × 글자 폭 + 좌우 여백. */
+    fun roadBadgeWidthPx(text: String): Float =
+        if (text.isBlank()) 0f else text.length * ROAD_BADGE_CHAR_PX + ROAD_BADGE_PAD_X * 2
+
+    /**
+     * 고속도로 배지 사각형 (left, top, right, bottom).
+     * 상단 띠 왼쪽에 놓여 오른쪽의 남은 거리 글자·정중앙 보호 구간을 침범하지 않는다.
+     */
+    fun roadBadgeRect(left: Float, top: Float, text: String, textSizePx: Float = 13f): FloatArray {
+        val charPx = if (textSizePx > 0f) textSizePx else ROAD_BADGE_CHAR_PX
+        val w = if (text.isBlank()) 0f else text.length * charPx + ROAD_BADGE_PAD_X * 2
+        return floatArrayOf(left, top, left + w, top + ROAD_BADGE_HEIGHT)
+    }
+
+    /** 안경 지도에 이름표를 다는 주요 지점 최대 개수 — 건물·라벨이 시야를 덮지 않게 4곳. */
+    fun maxLandmarkLabels(): Int = 4
 
     /** 위도 1도당 미터 */
     private const val METERS_PER_DEG_LAT = 111_320.0
@@ -573,14 +654,22 @@ object HudRenderPolicy {
     /**
      * 자차 화살표를 화면에서 몇 도 돌려 그릴지.
      *
-     * - [mapBearingDeg] : 지도를 돌린 방위(안경 `state.bearing`)
-     * - [travelHeadingDeg] : 지금 달리는 길의 방위(경로 접선, 없으면 GPS 방위)
-     * - [turnExitHeadingDeg] : 다음 회전을 빠져나가는 길의 방위(모르면 null → 꺾지 않는다)
-     * - [distToTurnM] : 회전 지점까지 남은 거리(m), 모르면 -1
-     * - [focused] : 교차로 집중 모드(거리와 무관하게 회전 방향으로 꺾는다)
-     * - [turning] : 다음 안내가 좌·우회전 등 회전 기동인가(직진·도착이면 꺾지 않는다)
+     * v2.27: **화살표를 내비 안내 방향과 일치**시킨다.
+     *  - heading-up 지도에서는 지도가 [mapBearingDeg] 만큼 돌아가 있으므로, 화살표의 기준은 `0°`(화면 위)다.
+     *    폰이 보내는 [mapBearingDeg] 는 **경로 접선(맵 매칭) 방위**라 직진 중이면 [travelHeadingDeg] 와 같고,
+     *    화살표는 경로선 위 정면을 똑바로 가리킨다(흔들리지 않는다).
+     *  - 방향전환 구간에서는 **안내 아이콘(좌회전·우회전·유턴)이 가리키는 방향**으로 꺾는다.
+     *    방향 표기([maneuver])의 좌/우를 우선하고, 경로선에서 읽은 진출 방위([turnExitHeadingDeg])는
+     *    각도 크기만 정한다 — 둘이 어긋나면 **안내 방향**을 따른다(반대로 꺾이지 않게).
      *
-     * 반환값 0이면 화면 위(진행 방향), 음수면 왼쪽, 양수면 오른쪽.
+     * @param mapBearingDeg 지도를 돌린 방위(폰이 보낸 매칭 방위)
+     * @param travelHeadingDeg 지금 달리는 길의 방위(경로 접선, 없으면 GPS 방위)
+     * @param turnExitHeadingDeg 다음 회전을 빠져나가는 길의 방위(모르면 null → 방향 표기로만 꺾는다)
+     * @param distToTurnM 회전 지점까지 남은 거리(m), 모르면 -1
+     * @param focused 교차로 집중 모드(거리와 무관하게 회전 방향으로 꺾는다)
+     * @param maneuver 다음 안내의 방향 표기(`left`·`right`·`uturn`·`slight_left` …). 직진·도착이면 꺾지 않는다.
+     *
+     * 반환값 0이면 화면 위(경로선·안내 방향), 음수면 왼쪽, 양수면 오른쪽.
      */
     fun playerArrowAngleDeg(
         mapBearingDeg: Double,
@@ -588,19 +677,43 @@ object HudRenderPolicy {
         turnExitHeadingDeg: Double? = null,
         distToTurnM: Double = -1.0,
         focused: Boolean = false,
-        turning: Boolean = true
+        maneuver: String = ""
     ): Double {
         val travel = travelHeadingDeg ?: mapBearingDeg
         // 1) 지도가 돌아간 만큼 되돌린 진행 방향 — 곧은 길에서는 0(위쪽)이 된다.
         val base = signedDeltaDeg(mapBearingDeg, travel)
-        if (!turning) return base
-        val exit = turnExitHeadingDeg ?: return base
-        val swing = signedDeltaDeg(travel, exit)
+        if (!isIntersectionTurn(maneuver) && maneuverSign(maneuver) == 0) return base
+        val sign = maneuverSign(maneuver)
+        val geometric = turnExitHeadingDeg?.let { signedDeltaDeg(travel, it) }
+        val swing = when {
+            // 안내 방향(좌/우)이 있으면 그 부호를 쓴다 — 아이콘과 화살표가 반대로 꺾이지 않게.
+            sign != 0 -> if (geometric != null && geometric * sign > 0.0) geometric else sign * ARROW_MAX_SWING_DEG
+            geometric != null && abs(geometric) >= ARROW_STRAIGHT_TOLERANCE_DEG -> geometric
+            else -> 0.0
+        }
         if (abs(swing) < ARROW_STRAIGHT_TOLERANCE_DEG) return base
         val weight = turnSwingWeight(distToTurnM, focused)
         if (weight <= 0.0) return base
         // 2) 회전 방향으로 조금씩 꺾는다 — 0m에서 최대 [ARROW_MAX_SWING_DEG].
         val turnPart = swing.coerceIn(-ARROW_MAX_SWING_DEG, ARROW_MAX_SWING_DEG) * weight
-        return base + turnPart
+        val angle = base + turnPart
+        // 3° 미만은 흔들림으로 보고 곧은 길(위쪽)로 둔다 — 직진 중 화살표가 미세하게 떨리지 않게.
+        return if (abs(angle) < 3.0) 0.0 else angle
+    }
+
+    /**
+     * 방향 표기의 좌/우 부호 — 좌회전 계열 −1, 우회전 계열 +1, 그 밖(직진·분기·도착) 0.
+     * 유턴은 왼쪽 유턴을 기준(−1)으로 본다(진출 방위가 있으면 크기는 그쪽을 따른다).
+     */
+    fun maneuverSign(maneuver: String): Int {
+        val m = maneuver.trim().lowercase().replace('_', ' ').replace('-', ' ')
+        if (m.isEmpty()) return 0
+        if (m.contains("arrive") || m.contains("depart") || m.contains("straight") || m.contains("continue")) return 0
+        return when {
+            m.contains("uturn") || m.contains("u turn") -> -1
+            m.contains("sharp left") || m.contains("slight left") || m.contains("keep left") || m.contains("left") -> -1
+            m.contains("sharp right") || m.contains("slight right") || m.contains("keep right") || m.contains("right") -> 1
+            else -> 0
+        }
     }
 }

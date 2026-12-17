@@ -61,6 +61,8 @@ object ProtocolCodec {
             put(ProtocolConstants.FIELD_TURN_LAT, msg.turnLat)
             put(ProtocolConstants.FIELD_TURN_LNG, msg.turnLng)
         }
+        if (msg.roadClass.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_CLASS, msg.roadClass)
+        if (msg.roadName.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_NAME, msg.roadName)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -374,7 +376,9 @@ object ProtocolCodec {
                         schoolZoneName = json.optString(ProtocolConstants.FIELD_SCHOOL_NAME, ""),
                         inSchoolZone = json.optBoolean(ProtocolConstants.FIELD_IN_SCHOOL_ZONE, false),
                         turnLat = json.optDouble(ProtocolConstants.FIELD_TURN_LAT, 0.0),
-                        turnLng = json.optDouble(ProtocolConstants.FIELD_TURN_LNG, 0.0)
+                        turnLng = json.optDouble(ProtocolConstants.FIELD_TURN_LNG, 0.0),
+                        roadClass = json.optString(ProtocolConstants.FIELD_ROAD_CLASS, ""),
+                        roadName = json.optString(ProtocolConstants.FIELD_ROAD_NAME, "")
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {
