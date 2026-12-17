@@ -17,8 +17,8 @@ class HudView @JvmOverloads constructor(
     companion object {
         private const val TILE_SIZE = 256
         private const val MAP_ZOOM = 16
-        /** 도보 안내 지도 확대 단계 — 보도·골목·건물 윤곽선을 4배 크게 */
-        private const val WALK_MAP_ZOOM = 18
+        /** v2.21: 도보 지도 확대 — 타일 줌 19 + 캔버스 1.6배(교차로에서는 1.25배 더). 규칙은 HudRenderPolicy. */
+        private const val WALK_MAP_ZOOM = HudRenderPolicy.WALK_ZOOM
         /** 도보 안내에서 지도 중심을 진행 방향으로 미는 비율(지도 높이 기준) — 걸어갈 길이 위쪽에 보인다 */
         private const val WALK_AHEAD_FRACTION = 0.18f
         private const val GPS_BAD = "GPS:수신불량"
@@ -214,8 +214,10 @@ class HudView @JvmOverloads constructor(
             MapLayoutMode.MINI_BOTTOM -> drawMiniBottomLayout(canvas, w, h)
             MapLayoutMode.MINI_SPLIT -> drawMiniSplitLayout(canvas, w, h)
         }
-        // v2.14: 차량 내비 — 안내 교차로 300m 안에서만 화면 하단에 작은 테두리 박스로 회전 화살표만.
+        // v2.20: 차량 내비 — 안내 교차로 300m 안에서만 화면 하단에 작은 테두리 박스로 회전 화살표만.
         drawBottomIntersectionArrowIfNeeded(canvas, w, h, mode)
+        // v2.21: 도보 내비 — 화면 하단 가운데에 큰 회전 화살표 상자를 늘 띄운다(걷는 길은 비워 둔다).
+        drawWalkArrowIfNeeded(canvas, w, h, mode)
         drawStatusBar(canvas, w)
         drawModeIndicator(canvas, w)
         drawTurnAlertOverlay(canvas, w, h)
@@ -268,6 +270,83 @@ class HudView @JvmOverloads constructor(
         if (mode != MapLayoutMode.FULL_SCREEN && mode != MapLayoutMode.SMALL_CORNER) return
         if (!shouldShowBottomIntersectionArrow()) return
         drawBottomIntersectionArrowBox(canvas, w, h)
+    }
+
+    // ── 도보 회전 화살표 상자 (v2.21) ─────────────────────────────────────
+
+    /**
+     * 도보 화면에서 화살표·안내 문장에 쓸 방향.
+     * 스텝의 maneuver 는 그 스텝 **시작** 지점의 회전이라, 걷는 동안 그대로 쓰면 이미 지나온 회전이 된다.
+     * 그래서 폰이 함께 보내 준 **다음 회전**([HudState.nextManeuver])이 있으면 그것을 쓴다.
+     */
+    private fun activeManeuver(): String =
+        if (isWalking()) HudRenderPolicy.walkingManeuver(state.maneuver, state.nextManeuver) else state.maneuver
+
+    /** 도보 화면의 안내 문장 — 다음 회전 문장이 있으면 그것을 쓴다. */
+    private fun activeInstruction(): String =
+        if (isWalking()) HudRenderPolicy.walkingInstruction(state.instruction, state.nextInstruction) else state.instruction
+
+    /** 도착 화면인가(도착 안내 + 남은 거리 0). */
+    private fun isArrivedScreen(): Boolean =
+        activeManeuver().contains("arrive", true) && state.stepDistance <= 0.0
+
+    /**
+     * 도보 회전 화살표 상자를 띄울 조건 — **전체 화면** 도보 안내 중이고 도착 화면이 아닐 때.
+     * 상자는 화면 아래 가장자리 가운데에 두므로 정중앙 40% 걷는 길을 가리지 않는다.
+     */
+    private fun shouldShowWalkArrow(mode: MapLayoutMode): Boolean {
+        if (mode != MapLayoutMode.FULL_SCREEN) return false
+        if (!isWalking()) return false
+        return HudRenderPolicy.showsWalkArrow(
+            walking = true,
+            hasGuidance = state.instruction.isNotBlank() && state.waypoints.isNotEmpty(),
+            arrived = isArrivedScreen()
+        )
+    }
+
+    /** 도보 화살표 상자가 차지하는 세로 공간(거리 글자 포함) — 정보 영역을 그만큼 비워 둔다. */
+    private fun walkArrowReserveHeight(mode: MapLayoutMode): Float =
+        if (shouldShowWalkArrow(mode)) {
+            HudRenderPolicy.WALK_ARROW_BOX_SIZE + HudRenderPolicy.WALK_ARROW_BOX_MARGIN +
+                HudRenderPolicy.WALK_ARROW_LABEL_HEIGHT
+        } else 0f
+
+    /**
+     * 도보 화면 하단 가운데의 큰 회전 화살표 상자(v2.21).
+     * 78x78 테두리 상자 안에 다음 회전 화살표를 크게 그리고, 바로 위에 남은 거리를 쓴다.
+     * 바탕을 검정으로 덮어 지도 선과 겹쳐도 화살표가 또렷하게 보인다.
+     */
+    private fun drawWalkArrowBox(canvas: Canvas, w: Float, h: Float) {
+        val box = HudRenderPolicy.walkArrowBoxRect(w, h)
+        val rect = RectF(box[0], box[1], box[2], box[3])
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 2f
+        }
+        canvas.drawRoundRect(rect, 9f, 9f, bgPaint)
+        canvas.drawRoundRect(rect, 9f, 9f, border)
+        drawManeuverArrow(canvas, rect.centerX(), rect.centerY(), rect.width() * 0.68f, activeManeuver())
+
+        val distText = formatDistance(effectiveStepDistance())
+        if (distText.isNotBlank()) {
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudBrightGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = 16f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawRect(
+                rect.centerX() - HudRenderPolicy.WALK_ARROW_LABEL_HALF_WIDTH,
+                rect.top - HudRenderPolicy.WALK_ARROW_LABEL_HEIGHT + 1f,
+                rect.centerX() + HudRenderPolicy.WALK_ARROW_LABEL_HALF_WIDTH,
+                rect.top - 1f, bgPaint
+            )
+            canvas.drawText(distText, rect.centerX(), rect.top - 5f, p)
+        }
+    }
+
+    private fun drawWalkArrowIfNeeded(canvas: Canvas, w: Float, h: Float, mode: MapLayoutMode) {
+        if (!shouldShowWalkArrow(mode)) return
+        drawWalkArrowBox(canvas, w, h)
     }
 
     // ── 안전운전 모드: 목적지가 없을 때 — 지도는 그대로, 아래는 속도·제한속도·카메라 패널 ──
@@ -563,8 +642,12 @@ class HudView @JvmOverloads constructor(
         if (!routeHud) {
             // 알림·다음 단계는 하단 가장자리(70% 아래)에만. 하단 화살표 상자 자리는 비워 둔다.
             val arrowReserve = if (shouldShowBottomIntersectionArrow()) ARROW_BOX_SIZE + ARROW_BOX_MARGIN else 0f
+            val walkReserve = walkArrowReserveHeight(MapLayoutMode.FULL_SCREEN)
             val bottomTop = HudRenderPolicy.bottomElementsTop(h)
-            drawInfoArea(canvas, pad, bottomTop, w - 2 * pad, h - bottomTop - pad - arrowReserve)
+            drawInfoArea(
+                canvas, pad, bottomTop, w - 2 * pad,
+                h - bottomTop - pad - maxOf(arrowReserve, walkReserve)
+            )
         }
     }
 
@@ -832,21 +915,24 @@ class HudView @JvmOverloads constructor(
             return
         }
 
-        // v2.11: 도보 안내에서는 골목·보도·건물이 4배 크게 보이도록 확대(zoom 18), 차량·대중교통은 16.
-        // v2.20: 다음 회전 교차로까지 250m 이내면 자동으로 한 단계 확대(16→17, 도보 18→19).
-        val zoom = computeMapZoom()
+        // v2.11: 도보 안내는 지도를 크게 보여 준다. 차량·대중교통은 16.
+        // v2.21: 도보는 타일 줌 19 + 캔버스 1.6배(= v2.20 zoom 18 대비 건물 약 3.2배), 교차로 250m 안에서는 1.25배 더.
+        val autoZoom = updateAutoZoom()
+        val zoom = HudRenderPolicy.effectiveZoom(isWalking(), autoZoom)
+        val scale = HudRenderPolicy.mapScale(isWalking(), autoZoom)
         val n = (1 shl zoom).toDouble()
         val fracX = (state.longitude + 180.0) / 360.0 * n
         val latRad = Math.toRadians(state.latitude)
         val fracY = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * n
         // 도보: 내가 걷는 길(앞쪽 보도·골목)이 위쪽 화면을 채우도록 중심을 진행 방향으로 살짝 밀어 둔다.
-        // (gpxX/gpxY 는 월드 타일 픽셀 좌표이므로 화면 픽셀 오프셋을 그대로 더하면 된다)
+        // 화면에서 밀리는 양은 배율과 무관하게 일정해야 하므로 월도 좌표에서는 scale 로 나눈 값을 더한다.
         val aheadPx = if (isWalking()) h * WALK_AHEAD_FRACTION else 0f
+        val aheadWorld = if (scale > 0f) aheadPx / scale else aheadPx
         val gpxX = if (aheadPx > 0f) {
-            fracX * TILE_SIZE + sin(Math.toRadians(state.bearing.toDouble())) * aheadPx
+            fracX * TILE_SIZE + sin(Math.toRadians(state.bearing.toDouble())) * aheadWorld
         } else fracX * TILE_SIZE
         val gpxY = if (aheadPx > 0f) {
-            fracY * TILE_SIZE - cos(Math.toRadians(state.bearing.toDouble())) * aheadPx
+            fracY * TILE_SIZE - cos(Math.toRadians(state.bearing.toDouble())) * aheadWorld
         } else fracY * TILE_SIZE
 
         // Rotate map so heading points up
@@ -860,11 +946,11 @@ class HudView @JvmOverloads constructor(
             val diag = sqrt(w * w + h * h)
             canvas.drawRect(cx - diag, cy - diag, cx + diag, cy + diag, mapBackgroundPaint)
         } else {
-            drawTiles(canvas, cx, cy, gpxX, gpxY, w, h, n, zoom, majorOnly = !isWalking())
+            drawTiles(canvas, cx, cy, gpxX, gpxY, w, h, n, zoom, majorOnly = !isWalking(), scale = scale)
         }
 
         if (state.waypoints.size >= 2) {
-            drawRouteOnTiles(canvas, cx, cy, gpxX, gpxY, n, routeHud)
+            drawRouteOnTiles(canvas, cx, cy, gpxX, gpxY, n, routeHud, scale)
         }
 
         canvas.restore() // undo rotation
@@ -874,7 +960,7 @@ class HudView @JvmOverloads constructor(
         drawPlayerArrow(canvas, cx, cy + aheadPx)
 
         // v2.16: 주요 지점 이름표는 글자가 기울지 않도록 회전을 풀린 화면 좌표에 그린다.
-        drawLandmarkLabels(canvas, cx, cy, gpxX, gpxY, n, left, top, w, h, aheadPx)
+        drawLandmarkLabels(canvas, cx, cy, gpxX, gpxY, n, left, top, w, h, aheadPx, scale)
 
         canvas.restore() // undo clip
     }
@@ -892,7 +978,7 @@ class HudView @JvmOverloads constructor(
     private fun drawLandmarkLabels(
         canvas: Canvas, cx: Float, cy: Float,
         gpxX: Double, gpxY: Double, n: Double,
-        left: Float, top: Float, w: Float, h: Float, aheadPx: Float
+        left: Float, top: Float, w: Float, h: Float, aheadPx: Float, scale: Float = 1f
     ) {
         val items = state.landmarks
         if (items.isEmpty()) return
@@ -910,8 +996,8 @@ class HudView @JvmOverloads constructor(
             val fracX = (lm.lng + 180.0) / 360.0 * n
             val latRad = Math.toRadians(lm.lat)
             val fracY = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * n
-            val dx = (fracX * TILE_SIZE - gpxX).toFloat()
-            val dy = (fracY * TILE_SIZE - gpxY).toFloat()
+            val dx = ((fracX * TILE_SIZE - gpxX) * scale).toFloat()
+            val dy = ((fracY * TILE_SIZE - gpxY) * scale).toFloat()
             val sx = cx + dx * cosB + dy * sinB
             val sy = cy - dx * sinB + dy * cosB
             if (sx < left + 6f || sx > left + w - 6f || sy < top + 6f || sy > top + h - 6f) continue
@@ -946,14 +1032,16 @@ class HudView @JvmOverloads constructor(
     private fun drawTiles(
         canvas: Canvas, cx: Float, cy: Float,
         gpxX: Double, gpxY: Double, viewW: Float, viewH: Float, n: Double, zoom: Int = MAP_ZOOM,
-        majorOnly: Boolean = true
+        majorOnly: Boolean = true, scale: Float = 1f
     ) {
         // 윤곽선 모드: 지도 바탕은 완전 검정(#000000)으로 고정한다 — 도파관에서 완전히 꺼진 상태.
         // (회전된 캔버스라 대각선 절반만큼 채우면 지도 영역 전체가 덮인다. 실제 표시는 clipRect 로 제한된다.)
         val diag = sqrt(viewW * viewW + viewH * viewH)
         canvas.drawRect(cx - diag, cy - diag, cx + diag, cy + diag, mapBackgroundPaint)
-        val margin = (diag / 2 + TILE_SIZE).toInt()
-        val tilesMargin = margin / TILE_SIZE + 1
+        // 타일 한 장이 화면에서 차지하는 크기 — 도보는 배율만큼 키워 그린다(윤곽선 비트맵도 그 배율로 미리 키워 둔 것).
+        val tileSizeOnScreen = TILE_SIZE * scale
+        val margin = (diag / 2 + tileSizeOnScreen).toInt()
+        val tilesMargin = (margin / tileSizeOnScreen).toInt() + 1
         val centerTileX = floor(gpxX / TILE_SIZE).toInt()
         val centerTileY = floor(gpxY / TILE_SIZE).toInt()
         val maxTile = n.toInt()
@@ -965,15 +1053,15 @@ class HudView @JvmOverloads constructor(
                 if (ty < 0 || ty >= maxTile) continue
                 val wrappedTx = ((tx % maxTile) + maxTile) % maxTile
 
-                val screenX = (tx * TILE_SIZE - gpxX + cx).toFloat()
-                val screenY = (ty * TILE_SIZE - gpxY + cy).toFloat()
+                val screenX = ((tx * TILE_SIZE - gpxX) * scale + cx).toFloat()
+                val screenY = ((ty * TILE_SIZE - gpxY) * scale + cy).toFloat()
 
                 // v2.14: 주행·일반은 주요 건물만(majorOnly=true), 도보는 주변 건물까지 모두(majorOnly=false).
                 val bmp = tileManager?.getTile(zoom, wrappedTx, ty, majorOnly)
                 if (bmp != null && !bmp.isRecycled) {
                     tileDestRect.set(
                         screenX.toInt(), screenY.toInt(),
-                        (screenX + TILE_SIZE).toInt(), (screenY + TILE_SIZE).toInt()
+                        (screenX + tileSizeOnScreen).toInt() + 1, (screenY + tileSizeOnScreen).toInt() + 1
                     )
                     canvas.drawBitmap(bmp, null, tileDestRect, tilePaint)
                 }
@@ -982,25 +1070,26 @@ class HudView @JvmOverloads constructor(
     }
 
     /**
-     * v2.20: 이번 프레임의 지도 줌을 정한다.
-     * 주요 교차로(좌·우회전·유턴·분기·램프·회전교차로)가 250m 안으로 들어오면 한 단계 확대하고,
-     * 교차로를 지나 직진 구간으로 돌아오면(또는 280m 밖으로 멀어지면) 원래 줌으로 되돌린다.
+     * v2.20 → v2.21: 이번 프레임에 교차로 자동 줌인을 유지할지 갱신한다.
+     * 주요 교차로(좌·우회전·유턴·분기·램프·회전교차로)가 250m 안으로 들어오면 확대하고,
+     * 교차로를 지나 직진 구간으로 돌아오면(또는 280m 밖으로 멀어지면) 원래 배율로 되돌린다.
      */
-    private fun computeMapZoom(): Int {
+    private fun updateAutoZoom(): Boolean {
         val hasGuidance = state.waypoints.isNotEmpty() && state.instruction.isNotBlank()
         autoZoomed = HudRenderPolicy.shouldAutoZoom(
-            maneuver = state.maneuver,
+            maneuver = activeManeuver(),
             distM = effectiveStepDistance(),
             currentlyZoomed = autoZoomed,
             hasGuidance = hasGuidance
         )
-        return HudRenderPolicy.effectiveZoom(isWalking(), autoZoomed)
+        return autoZoomed
     }
 
     private fun drawRouteOnTiles(
         canvas: Canvas, cx: Float, cy: Float,
         gpxX: Double, gpxY: Double, n: Double,
-        routeHud: Boolean = false
+        routeHud: Boolean = false,
+        scale: Float = 1f
     ) {
         val path = Path()
         var first = true
@@ -1008,8 +1097,8 @@ class HudView @JvmOverloads constructor(
             val wpFracX = (wp.longitude + 180.0) / 360.0 * n
             val wpLatRad = Math.toRadians(wp.latitude)
             val wpFracY = (1.0 - ln(tan(wpLatRad) + 1.0 / cos(wpLatRad)) / Math.PI) / 2.0 * n
-            val sx = (wpFracX * TILE_SIZE - gpxX + cx).toFloat()
-            val sy = (wpFracY * TILE_SIZE - gpxY + cy).toFloat()
+            val sx = ((wpFracX * TILE_SIZE - gpxX) * scale + cx).toFloat()
+            val sy = ((wpFracY * TILE_SIZE - gpxY) * scale + cy).toFloat()
             if (first) { path.moveTo(sx, sy); first = false } else { path.lineTo(sx, sy) }
         }
         if (routeHud) {
@@ -1054,7 +1143,8 @@ class HudView @JvmOverloads constructor(
     }
 
     private fun drawDirections(canvas: Canvas, left: Float, top: Float, maxWidth: Float, compact: Boolean = false): Float {
-        if (state.instruction.isBlank()) {
+        val instruction = activeInstruction()
+        if (instruction.isBlank()) {
             val p = Paint(textPaint).apply { textSize = 18f; color = hudBrightGreen }
             canvas.drawText(truncateText(BRAND_TITLE, p, maxWidth), left, top + 20f, p)
             val wait = Paint(smallTextPaint).apply { textSize = 13f }
@@ -1066,7 +1156,7 @@ class HudView @JvmOverloads constructor(
             return 46f
         }
 
-        val isArrived = state.maneuver.contains("arrive", true) && state.stepDistance <= 0.0
+        val isArrived = isArrivedScreen()
 
         if (isArrived) {
             val arrivedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1084,7 +1174,7 @@ class HudView @JvmOverloads constructor(
         }
 
         val arrowSize = 24f
-        drawManeuverArrow(canvas, left + arrowSize / 2f, top + 13f, arrowSize, state.maneuver)
+        drawManeuverArrow(canvas, left + arrowSize / 2f, top + 13f, arrowSize, activeManeuver())
 
         val dist = formatDistance(effectiveStepDistance())
         val instrPaint = Paint(textPaint).apply { textSize = 20f }
@@ -1092,11 +1182,12 @@ class HudView @JvmOverloads constructor(
         val textLeft = left + arrowSize + 6f
         val statusText = transitStatusLine(includeStopInfo = compact)
         val stopLine = if (compact) "" else state.transitStopInfo
-        val landmarkLine = state.landmark.takeIf { it.isNotBlank() }?.let { "$it 앞" } ?: ""
+        val landmarkName = if (isWalking()) state.nextLandmark.ifBlank { state.landmark } else state.landmark
+        val landmarkLine = landmarkName.takeIf { it.isNotBlank() }?.let { "$it 앞" } ?: ""
         val hasStatus = statusText.isNotBlank()
         val hasStop = stopLine.isNotBlank()
         val hasLandmark = landmarkLine.isNotBlank()
-        val instrTrunc = truncateText(state.instruction, instrPaint, (left + maxWidth) - textLeft - 72f)
+        val instrTrunc = truncateText(instruction, instrPaint, (left + maxWidth) - textLeft - 72f)
         canvas.drawText(instrTrunc, textLeft, top + 18f, instrPaint)
         canvas.drawText(dist, left + maxWidth, top + 18f, distPaint)
 

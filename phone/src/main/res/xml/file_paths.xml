@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v2.21: 내려받은 업데이트 APK(files/updates/)를 패키지 설치 화면에 넘길 때 쓰는 경로 -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="updates" path="updates/" />
+    <cache-path name="cache" path="." />
+</paths>

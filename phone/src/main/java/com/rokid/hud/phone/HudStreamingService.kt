@@ -27,6 +27,7 @@ import com.google.android.gms.location.*
 import com.rokid.hud.shared.protocol.*
 import java.io.ByteArrayOutputStream
 import java.io.BufferedReader
+import java.io.File
 import java.io.BufferedWriter
 import java.io.InputStream
 import java.io.InputStreamReader
@@ -59,6 +60,15 @@ class HudStreamingService : Service() {
         /** 과속 시 상세 음성 안내 없이 '띠링띠링' 경고음만 울리는 설정(v2.14). MainActivity 의 PREFS_HUD/PREF_OVERSPEED_CHIME_ONLY 와 같은 이름. */
         private const val PREFS_HUD = "rokid_hud_prefs"
         private const val PREF_OVERSPEED_CHIME_ONLY = "overspeed_chime_only"
+        // ── v2.21: 업데이트·안경 자동 펌업 (MainActivity 와 같은 이름) ──
+        const val PREF_AUTO_GLASSES_UPDATE = "glasses_auto_update"
+        const val PREF_GLASSES_VERSION_CODE = "glasses_version_code"
+        const val PREF_GLASSES_VERSION_NAME = "glasses_version_name"
+        const val PREF_LAST_PUSHED_GLASSES = "last_pushed_glasses_version"
+        /** 안경 연결 뒤 version_info 가 도착할 시간을 주는 지연(ms) */
+        private const val AUTO_PUSH_GRACE_MS = 3_000L
+        /** 자동 펌업 판단은 1분에 한 번만 */
+        private const val AUTO_PUSH_COOLDOWN_MS = 60_000L
         /** 이 정확도(m)보다 나쁘면 실내·음영으로 보고 "GPS 수신불량"으로 표시한다. (창가 실내 Wi-Fi 위치 ~100m 오탐 방지) */
         private const val GPS_POOR_ACCURACY_M = 200f
         /** 마지막 fix 후 이 시간(ms)이 지나도 새 위치가 없으면 수신불량으로 본다. (정지 시 Fused 갱신이 뜸해져도 오탐하지 않도록 1분) */
@@ -432,6 +442,10 @@ class HudStreamingService : Service() {
                 broadcastStateNow()
                 uiCallback?.onRouteRefined(result)
             }
+            /** v2.21: 도보 음성 안내 문장 — 폰 앱이 TTS 설정을 확인해 말한다. */
+            override fun onWalkAnnouncement(text: String) {
+                uiCallback?.onWalkAnnouncement(text)
+            }
         })
     }
 
@@ -592,6 +606,8 @@ class HudStreamingService : Service() {
             travelMode, overspeedAlert, overspeedChimeOnly, mapStyle
         )
         cachedSettings = msg
+        // v2.21: 도보 음성 안내도 피트·마일 설정을 따른다.
+        navigationManager?.useImperialForVoice = useImperial
         broadcast(ProtocolCodec.encodeSettings(msg))
     }
 
@@ -604,6 +620,208 @@ class HudStreamingService : Service() {
         val msg = WifiCredsMessage(ssid, passphrase, enabled)
         cachedWifiCreds = msg
         broadcast(ProtocolCodec.encodeWifiCreds(msg))
+    }
+
+    // ── v2.21: 업데이트 확인 · 안경 자동 펌업 ─────────────────────────────
+
+    private val updateManager by lazy { UpdateManager(applicationContext) }
+    private val updateHandler = Handler(Looper.getMainLooper())
+
+    /** 안경이 `version_info` 로 알려 준 앱 버전 (-1 = 아직 모름: v2.20 이하 안경) */
+    @Volatile var glassesAppVersionCode: Int = -1
+        private set
+    @Volatile var glassesAppVersionName: String = ""
+        private set
+
+    /** 안경 앱 전송·업데이트 확인 진행 문구 — 폰 화면이 읽어 간다. */
+    @Volatile var updateStatus: String = ""
+        private set
+
+    @Volatile private var apkPushRunning = false
+    @Volatile private var lastAutoPushCheckAt = 0L
+
+    /** `연결 시 안경 자동 펌업` 설정(기본 켜짐). */
+    val autoGlassesUpdateEnabled: Boolean
+        get() = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+            .getBoolean(PREF_AUTO_GLASSES_UPDATE, true)
+
+    /** 같은 원격 버전을 이미 밀었는지 — 연결할 때마다 반복 전송하지 않는다. */
+    val lastPushedGlassesVersionCode: Int
+        get() = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+            .getInt(PREF_LAST_PUSHED_GLASSES, 0)
+
+    private fun setUpdateStatus(text: String) {
+        updateStatus = text
+        Log.i(TAG, "업데이트: $text")
+    }
+
+    /** 안경이 보낸 버전 보고 — 저장하고 자동 펌업 여부를 본다. */
+    private fun onGlassesVersionReported(versionCode: Int, versionName: String) {
+        // 버전을 모른 채(0) 보내는 예전 앱은 "미확인"으로 본다.
+        glassesAppVersionCode = if (versionCode > 0) versionCode else -1
+        glassesAppVersionName = versionName
+        getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit()
+            .putInt(PREF_GLASSES_VERSION_CODE, glassesAppVersionCode)
+            .putString(PREF_GLASSES_VERSION_NAME, versionName)
+            .apply()
+        uiCallback?.onGlassesVersion(glassesAppVersionCode, versionName)
+        maybeAutoPushGlasses("안경 버전 보고")
+    }
+
+    /** 안경이 연결된 직후 — version_info 가 도착할 시간을 조금 주고 자동 펌업을 판단한다. */
+    private fun scheduleAutoPushCheck() {
+        updateHandler.removeCallbacks(autoPushCheckRunnable)
+        updateHandler.postDelayed(autoPushCheckRunnable, AUTO_PUSH_GRACE_MS)
+    }
+
+    private val autoPushCheckRunnable = Runnable { maybeAutoPushGlasses("안경 연결") }
+
+    /**
+     * `연결 시 안경 자동 펌업` 이 켜져 있고, 안경 앱이 새 버전보다 낮을 때만 APK 를 밀어 준다.
+     * 릴리스 확인은 네트워크를 쓰므로 워커 스레드에서 한다.
+     */
+    fun maybeAutoPushGlasses(reason: String) {
+        if (apkPushRunning) return
+        if (!autoGlassesUpdateEnabled) return
+        if (clientSessions.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (now - lastAutoPushCheckAt < AUTO_PUSH_COOLDOWN_MS) return
+        lastAutoPushCheckAt = now
+        Thread {
+            val release = try { updateManager.fetchReleaseBlocking() } catch (_: Exception) { null } ?: return@Thread
+            val should = com.rokid.hud.shared.update.UpdatePolicy.shouldPushGlasses(
+                glassesVersionCode = glassesAppVersionCode.takeIf { it > 0 },
+                remoteVersionCode = release.versionCode,
+                autoPushEnabled = autoGlassesUpdateEnabled,
+                glassesConnected = clientSessions.isNotEmpty(),
+                alreadyPushedVersionCode = lastPushedGlassesVersionCode
+            )
+            Log.i(
+                TAG,
+                "자동 펌업 판단($reason): 안경=${glassesAppVersionCode} 원격=${release.versionCode} " +
+                    "이미보냄=$lastPushedGlassesVersionCode → $should"
+            )
+            if (should) pushGlassesUpdate(manual = false)
+        }.start()
+    }
+
+    /**
+     * 안경 앱 APK 를 준비(필요하면 내려받기)해 블루투스 SPP 로 조각내어 보낸다.
+     * 안경이 크기·SHA-256 을 검증하고 `apk_result` 로 결과를 알려 온다.
+     */
+    fun pushGlassesUpdate(manual: Boolean = true) {
+        if (apkPushRunning) {
+            setUpdateStatus("이미 안경 앱을 보내는 중입니다")
+            return
+        }
+        if (clientSessions.isEmpty()) {
+            setUpdateStatus("안경이 연결되지 않았습니다 — 스트리밍을 먼저 시작하세요")
+            return
+        }
+        apkPushRunning = true
+        setUpdateStatus(if (manual) "안경 앱 준비 중…" else "새 안경 앱 자동 펌업 준비 중…")
+        Thread {
+            var ok = false
+            var message = ""
+            try {
+                val release = updateManager.fetchReleaseBlocking()
+                val code = release?.versionCode ?: 0
+                if (release == null || code <= 0) {
+                    message = "릴리스 정보를 확인하지 못했습니다"
+                } else {
+                    val download = updateManager.downloadBlocking(
+                        com.rokid.hud.shared.update.ReleaseInfo.GLASSES_ASSET
+                    ) { sent, total ->
+                        setUpdateStatus(com.rokid.hud.shared.update.UpdatePolicy.downloadProgressText(sent, total))
+                    }
+                    if (!download.ok || download.file == null) {
+                        message = download.message
+                    } else {
+                        message = streamApkToGlasses(download.file, code, release.versionName, download.sha256)
+                        ok = message.isBlank()
+                        if (ok) {
+                            getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit()
+                                .putInt(PREF_LAST_PUSHED_GLASSES, code).apply()
+                            message = com.rokid.hud.shared.update.UpdatePolicy.transferDoneText("v${release.versionName}")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "안경 펌업 실패", e)
+                message = e.message ?: "알 수 없는 오류"
+            } finally {
+                apkPushRunning = false
+                setUpdateStatus(
+                    if (ok) message
+                    else com.rokid.hud.shared.update.UpdatePolicy.transferFailedText(message)
+                )
+            }
+        }.start()
+    }
+
+    /** APK 파일을 조각내어 보낸다 — 성공하면 빈 문자열, 실패하면 이유 */
+    private fun streamApkToGlasses(
+        file: File,
+        versionCode: Int,
+        versionName: String,
+        sha256: String
+    ): String {
+        val bytes = try { file.readBytes() } catch (e: Exception) { return "APK 를 읽지 못했습니다: ${e.message}" }
+        if (bytes.isEmpty()) return "APK 파일이 비어 있습니다"
+        val total = com.rokid.hud.shared.update.ApkTransfer.totalChunks(bytes.size.toLong())
+        val sha = sha256.ifBlank { com.rokid.hud.shared.update.ApkTransfer.sha256Hex(bytes) }
+        val start = ProtocolCodec.encodeApkStart(
+            ApkStartMessage(
+                totalSize = bytes.size.toLong(),
+                totalChunks = total,
+                versionCode = versionCode,
+                versionName = versionName,
+                sha256 = sha
+            )
+        )
+        if (broadcast(start) <= 0) return "안경이 연결되어 있지 않습니다"
+        setUpdateStatus(com.rokid.hud.shared.update.UpdatePolicy.transferProgressText(0, total))
+        var index = 0
+        while (index < total) {
+            val chunk = com.rokid.hud.shared.update.ApkTransfer.encodeChunk(bytes, index)
+            if (broadcast(ProtocolCodec.encodeApkChunk(ApkChunkMessage(index, chunk))) <= 0) {
+                return "안경 연결이 끊겼습니다 ($index/$total)"
+            }
+            index++
+            if (index % 20 == 0 || index == total) {
+                setUpdateStatus(com.rokid.hud.shared.update.UpdatePolicy.transferProgressText(index, total))
+            }
+            // SPP 송신 버퍼가 차지 않도록 조금씩 쉰다(약 3KB × 20조각마다).
+            if (index % 20 == 0) {
+                try { Thread.sleep(20) } catch (_: InterruptedException) { return "전송 중단" }
+            }
+        }
+        broadcast(
+            ProtocolCodec.encodeApkEnd(
+                ApkEndMessage(totalChunks = total, sha256 = sha)
+            )
+        )
+        setUpdateStatus("안경 앱 전송 완료 — 안경의 SHA-256 검증을 기다리는 중…")
+        return ""
+    }
+
+    /** 최신 릴리스를 확인한다(워커 스레드에서 HTTP). 결과 문구는 updateStatus 로 들어간다. */
+    fun checkUpdateAsync(onDone: ((String) -> Unit)? = null) {
+        setUpdateStatus("업데이트 확인 중…")
+        updateManager.checkAsync(force = true) { result ->
+            val remote = result.remote
+            val newer = remote != null &&
+                com.rokid.hud.shared.update.UpdatePolicy.isNewer(remote.versionCode, BuildConfig.VERSION_CODE)
+            val glassesBehind = remote != null && remote.versionCode > 0 &&
+                (glassesAppVersionCode <= 0 || glassesAppVersionCode < remote.versionCode)
+            val text = when {
+                remote == null -> "업데이트 정보를 확인하지 못했습니다 (네트워크·릴리스 확인)"
+                newer -> "새 버전 있음 (${remote.displayVersion()}) → 지금 업데이트"
+                else -> "최신 버전 사용 중 (v${BuildConfig.VERSION_NAME})"
+            } + if (glassesBehind) " · 안경 앱도 새 버전 있음" else ""
+            setUpdateStatus(text)
+            onDone?.invoke(text)
+        }
     }
 
     private val apkHandler = Handler(android.os.Looper.getMainLooper())
@@ -672,6 +890,8 @@ class HudStreamingService : Service() {
     }
 
     fun sendStep(step: NavigationStep) {
+        // v2.21: 도보 화면·음성 안내가 쓸 **다음 회전** 정보를 함께 보낸다.
+        val next = navigationManager?.nextStep
         broadcast(ProtocolCodec.encodeStep(StepMessage(
             instruction = step.instruction,
             maneuver = step.maneuver,
@@ -685,7 +905,10 @@ class HudStreamingService : Service() {
             arriveTime = step.arriveTime,
             realtime = step.realtime,
             landmark = step.landmark,
-            lanes = step.lanes
+            lanes = step.lanes,
+            nextManeuver = next?.maneuver ?: "",
+            nextInstruction = next?.instruction ?: "",
+            nextLandmark = next?.landmark ?: ""
         )))
     }
 
@@ -1044,6 +1267,21 @@ class HudStreamingService : Service() {
                             )
                             is ParsedMessage.VoiceStart -> handleVoiceStart()
                             is ParsedMessage.VoiceAction -> handleVoiceAction(parsed.msg.action, parsed.msg.mode)
+                            // v2.21: 안경 앱 버전 보고 → 자동 펌업 판단
+                            is ParsedMessage.VersionInfo ->
+                                onGlassesVersionReported(parsed.msg.versionCode, parsed.msg.versionName)
+                            // v2.21: 안경 앱 펌업 수신·검증 결과
+                            is ParsedMessage.ApkResult -> {
+                                setUpdateStatus(
+                                    if (parsed.msg.ok) {
+                                        val v = lastPushedGlassesVersionCode
+                                        "안경 앱 도착 — 안경 화면에서 설치를 확인하세요" +
+                                            if (v > 0) " (v$v)" else ""
+                                    } else {
+                                        "안경 앱 확인 실패: ${parsed.msg.message.ifBlank { "다시 시도해 주세요" }}"
+                                    }
+                                )
+                            }
                             else -> { /* ignore other inbound */ }
                         }
                     } catch (e: Exception) {
@@ -1058,6 +1296,7 @@ class HudStreamingService : Service() {
                 try { session.socket.close() } catch (_: Exception) {}
                 clientSessions.remove(session)
                 clients.remove(session.writer)
+                uiCallback?.onGlassesLinkChanged(clientSessions.size)
             }
         }.start()
     }
@@ -1086,6 +1325,9 @@ class HudStreamingService : Service() {
                         resendCachedState(writer)
                         // 안경이 막 연결됐으면 주요 지점을 바로 한 번 채워 준다(다음 틱을 기다리지 않게).
                         landmarkTickHandler.post { refreshLandmarks() }
+                        // v2.21: 안경 앱 자동 펌업 판단(version_info 가 도착할 시간을 조금 준다).
+                        uiCallback?.onGlassesLinkChanged(clientSessions.size)
+                        scheduleAutoPushCheck()
                         runClientReader(session)
                     } catch (e: Exception) {
                         if (running) Log.w(TAG, "$label accept failed: ${e.message}")

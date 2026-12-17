@@ -15,6 +15,10 @@ sealed class ParsedMessage {
     data class ApkStart(val msg: ApkStartMessage) : ParsedMessage()
     data class ApkChunk(val msg: ApkChunkMessage) : ParsedMessage()
     data class ApkEnd(val msg: ApkEndMessage) : ParsedMessage()
+    /** v2.21: 안경 앱 버전 보고 (안경 → 폰) */
+    data class VersionInfo(val msg: GlassesVersionMessage) : ParsedMessage()
+    /** v2.21: 안경 앱 펌업 수신·검증 결과 (안경 → 폰) */
+    data class ApkResult(val msg: ApkResultMessage) : ParsedMessage()
     data class StepsList(val msg: StepsListMessage) : ParsedMessage()
     data class Summary(val msg: SummaryMessage) : ParsedMessage()
     data class VoiceStart(val msg: VoiceActionMessage) : ParsedMessage()
@@ -77,6 +81,10 @@ object ProtocolCodec {
         )
         if (msg.landmark.isNotEmpty()) put(ProtocolConstants.FIELD_LANDMARK, msg.landmark)
         putLanes(msg.lanes)
+        // v2.21: 도보 화살표·음성 안내용 다음 회전 정보(빈 값이면 싣지 않는다 — 예전 프로토콜과 동일).
+        if (msg.nextManeuver.isNotEmpty()) put(ProtocolConstants.FIELD_NEXT_MANEUVER, msg.nextManeuver)
+        if (msg.nextInstruction.isNotEmpty()) put(ProtocolConstants.FIELD_NEXT_INSTRUCTION, msg.nextInstruction)
+        if (msg.nextLandmark.isNotEmpty()) put(ProtocolConstants.FIELD_NEXT_LANDMARK, msg.nextLandmark)
     }.toString()
 
     private fun JSONObject.putTransitFields(
@@ -202,6 +210,9 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.APK_START)
         put(ProtocolConstants.FIELD_APK_SIZE, msg.totalSize)
         put(ProtocolConstants.FIELD_APK_CHUNKS, msg.totalChunks)
+        if (msg.versionCode > 0) put(ProtocolConstants.FIELD_APK_VERSION_CODE, msg.versionCode)
+        if (msg.versionName.isNotEmpty()) put(ProtocolConstants.FIELD_APK_VERSION_NAME, msg.versionName)
+        if (msg.sha256.isNotEmpty()) put(ProtocolConstants.FIELD_APK_SHA256, msg.sha256)
     }.toString()
 
     fun encodeApkChunk(msg: ApkChunkMessage): String = JSONObject().apply {
@@ -210,8 +221,24 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_TILE_DATA, msg.data)
     }.toString()
 
-    fun encodeApkEnd(): String = JSONObject().apply {
+    fun encodeApkEnd(msg: ApkEndMessage = ApkEndMessage()): String = JSONObject().apply {
         put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.APK_END)
+        if (msg.totalChunks > 0) put(ProtocolConstants.FIELD_APK_CHUNKS, msg.totalChunks)
+        if (msg.sha256.isNotEmpty()) put(ProtocolConstants.FIELD_APK_SHA256, msg.sha256)
+    }.toString()
+
+    /** v2.21: 안경 → 폰 버전 보고 */
+    fun encodeVersionInfo(msg: GlassesVersionMessage): String = JSONObject().apply {
+        put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.VERSION_INFO)
+        put(ProtocolConstants.FIELD_APK_VERSION_CODE, msg.versionCode)
+        put(ProtocolConstants.FIELD_APK_VERSION_NAME, msg.versionName)
+    }.toString()
+
+    /** v2.21: 안경 → 폰 펌업 수신 결과 */
+    fun encodeApkResult(msg: ApkResultMessage): String = JSONObject().apply {
+        put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.APK_RESULT)
+        put(ProtocolConstants.FIELD_APK_OK, msg.ok)
+        put(ProtocolConstants.FIELD_APK_MESSAGE, msg.message)
     }.toString()
 
     fun encodeStepsList(msg: StepsListMessage): String = JSONObject().apply {
@@ -328,7 +355,10 @@ object ProtocolCodec {
                         arriveTime = json.optString(ProtocolConstants.FIELD_ARRIVE_TIME, ""),
                         realtime = json.optString(ProtocolConstants.FIELD_REALTIME, ""),
                         landmark = json.optString(ProtocolConstants.FIELD_LANDMARK, ""),
-                        lanes = json.readLanes()
+                        lanes = json.readLanes(),
+                        nextManeuver = json.optString(ProtocolConstants.FIELD_NEXT_MANEUVER, ""),
+                        nextInstruction = json.optString(ProtocolConstants.FIELD_NEXT_INSTRUCTION, ""),
+                        nextLandmark = json.optString(ProtocolConstants.FIELD_NEXT_LANDMARK, "")
                     )
                 )
                 ProtocolConstants.MessageType.NOTIFICATION -> ParsedMessage.Notification(
@@ -381,7 +411,10 @@ object ProtocolCodec {
                 ProtocolConstants.MessageType.APK_START -> ParsedMessage.ApkStart(
                     ApkStartMessage(
                         totalSize = json.getLong(ProtocolConstants.FIELD_APK_SIZE),
-                        totalChunks = json.getInt(ProtocolConstants.FIELD_APK_CHUNKS)
+                        totalChunks = json.getInt(ProtocolConstants.FIELD_APK_CHUNKS),
+                        versionCode = json.optInt(ProtocolConstants.FIELD_APK_VERSION_CODE, 0),
+                        versionName = json.optString(ProtocolConstants.FIELD_APK_VERSION_NAME, ""),
+                        sha256 = json.optString(ProtocolConstants.FIELD_APK_SHA256, "")
                     )
                 )
                 ProtocolConstants.MessageType.APK_CHUNK -> ParsedMessage.ApkChunk(
@@ -390,7 +423,24 @@ object ProtocolCodec {
                         data = json.getString(ProtocolConstants.FIELD_TILE_DATA)
                     )
                 )
-                ProtocolConstants.MessageType.APK_END -> ParsedMessage.ApkEnd(ApkEndMessage())
+                ProtocolConstants.MessageType.APK_END -> ParsedMessage.ApkEnd(
+                    ApkEndMessage(
+                        totalChunks = json.optInt(ProtocolConstants.FIELD_APK_CHUNKS, 0),
+                        sha256 = json.optString(ProtocolConstants.FIELD_APK_SHA256, "")
+                    )
+                )
+                ProtocolConstants.MessageType.VERSION_INFO -> ParsedMessage.VersionInfo(
+                    GlassesVersionMessage(
+                        versionCode = json.optInt(ProtocolConstants.FIELD_APK_VERSION_CODE, 0),
+                        versionName = json.optString(ProtocolConstants.FIELD_APK_VERSION_NAME, "")
+                    )
+                )
+                ProtocolConstants.MessageType.APK_RESULT -> ParsedMessage.ApkResult(
+                    ApkResultMessage(
+                        ok = json.optBoolean(ProtocolConstants.FIELD_APK_OK, false),
+                        message = json.optString(ProtocolConstants.FIELD_APK_MESSAGE, "")
+                    )
+                )
                 ProtocolConstants.MessageType.STEPS_LIST -> {
                     val stepsArr = json.getJSONArray(ProtocolConstants.FIELD_STEPS)
                     val steps = (0 until stepsArr.length()).map { i ->

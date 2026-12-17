@@ -71,10 +71,20 @@ object ProtocolConstants {
     const val FIELD_TRANSIT_STOP_INFO = "tStop"
     /** 회전 지점 주변 대표 상점/건물 이름 */
     const val FIELD_LANDMARK = "lm"
+    /** v2.21: 안경 앱 펌업 — 버전·SHA-256·결과 */
+    const val FIELD_APK_VERSION_CODE = "avc"
+    const val FIELD_APK_VERSION_NAME = "avn"
+    const val FIELD_APK_SHA256 = "asha"
+    const val FIELD_APK_OK = "aok"
+    const val FIELD_APK_MESSAGE = "amsg"
     /** 차선 안내 — [{d:[방향...], v:true/false}] */
     const val FIELD_LANES = "lanes"
     const val FIELD_LANE_DIRS = "d"
     const val FIELD_LANE_VALID = "v"
+    /** v2.21: 다음 스텝(다음 회전)의 방향·안내 문장·랜드마크 — 도보 화살표·음성 안내가 쓴다. */
+    const val FIELD_NEXT_MANEUVER = "nMv"
+    const val FIELD_NEXT_INSTRUCTION = "nIn"
+    const val FIELD_NEXT_LANDMARK = "nLm"
 
     // Voice destination flow
     const val FIELD_VOICE_STATE = "vState"
@@ -112,6 +122,9 @@ object ProtocolConstants {
         const val APK_START = "apk_start"
         const val APK_CHUNK = "apk_chunk"
         const val APK_END = "apk_end"
+        /** v2.21: 안경 앱 버전 보고(안경 → 폰) / 수신·검증 결과(안경 → 폰) */
+        const val VERSION_INFO = "version_info"
+        const val APK_RESULT = "apk_result"
         const val STEPS_LIST = "steps_list"
         const val SUMMARY = "summary"
         const val VOICE_START = "voice_start"

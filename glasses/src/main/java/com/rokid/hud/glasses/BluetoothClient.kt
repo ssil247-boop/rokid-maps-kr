@@ -9,6 +9,8 @@ import android.content.Context
 import android.util.Base64
 import android.util.Log
 import com.rokid.hud.shared.protocol.*
+import com.rokid.hud.shared.update.ApkTransfer
+import com.rokid.hud.shared.update.ReleaseManifest
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
@@ -20,7 +22,10 @@ import java.util.UUID
 class BluetoothClient(
     private val context: Context,
     private val onStateUpdate: (HudState) -> Unit,
-    private val onWifiCreds: ((String, String, Boolean) -> Unit)? = null
+    private val onWifiCreds: ((String, String, Boolean) -> Unit)? = null,
+    /** v2.21: 안경 앱 versionCode/versionName — 접속할 때 `version_info` 로 폰에 알린다(자동 펌업 판단). */
+    private val appVersionCode: Int = 0,
+    private val appVersionName: String = ""
 ) {
     companion object {
         private const val TAG = "HudBtClient"
@@ -28,6 +33,8 @@ class BluetoothClient(
         private const val RECONNECT_DELAY_MS = 3000L
         /** 안경 탭으로 시작한 음성 명령 세션을 자동 정리 대상에서 보호하는 시간 */
         private const val USER_VOICE_HOLD_MS = 90_000L
+        /** v2.21: 폰이 밀어 준 안경 앱 APK 파일 이름(캐시) */
+        private const val UPDATE_FILE_NAME = "glasses_update.apk"
     }
 
     @Volatile private var running = false
@@ -39,9 +46,18 @@ class BluetoothClient(
     @Volatile private var userVoiceAtMs = 0L
     var onTileReceived: ((id: String, data: String?) -> Unit)? = null
     var onApkReceived: ((File) -> Unit)? = null
+    /** v2.21: APK 수신 실패(크기·SHA-256 불일치 등) — 로그·화면 안내용 */
+    var onApkFailed: ((String) -> Unit)? = null
+    /** v2.21: APK 수신 진행(받은 조각, 전체 조각) */
+    var onApkProgress: ((Int, Int) -> Unit)? = null
 
     private var apkOutputStream: FileOutputStream? = null
     private var apkFile: File? = null
+    /** v2.21: 받는 중인 APK 정보 — apk_start 에서 받은 크기·조각 수·SHA-256 */
+    private var apkExpectedSize: Long = 0L
+    private var apkExpectedChunks: Int = 0
+    private var apkExpectedSha: String = ""
+    private var apkReceivedChunks: Int = 0
 
     fun start() {
         if (running) return
@@ -90,6 +106,8 @@ class BluetoothClient(
                     btConnected = true
                     currentState = currentState.copy(btConnected = true)
                     onStateUpdate(currentState)
+                    // v2.21: 접속하면 내 앱 버전을 먼저 알려 폰이 안경 펌업 여부를 판단하게 한다.
+                    sendVersionInfo()
                     try {
                         readFromSocket(s)
                     } catch (_: Exception) {}
@@ -234,6 +252,9 @@ class BluetoothClient(
                     realtime = parsed.msg.realtime,
                     landmark = parsed.msg.landmark,
                     lanes = parsed.msg.lanes,
+                    nextManeuver = parsed.msg.nextManeuver,
+                    nextInstruction = parsed.msg.nextInstruction,
+                    nextLandmark = parsed.msg.nextLandmark,
                     voiceState = if (clearVoice) "idle" else currentState.voiceState,
                     voiceMessage = if (clearVoice) "" else currentState.voiceMessage
                 )
@@ -297,34 +318,43 @@ class BluetoothClient(
                 try {
                     apkOutputStream?.close()
                 } catch (_: Exception) {}
-                apkFile = File(context.cacheDir, "glasses_update.apk")
-                apkOutputStream = FileOutputStream(apkFile)
-                Log.i(TAG, "APK receive started, ${parsed.msg.totalChunks} chunks")
+                apkExpectedSize = parsed.msg.totalSize
+                apkExpectedChunks = parsed.msg.totalChunks
+                apkExpectedSha = parsed.msg.sha256
+                apkReceivedChunks = 0
+                val file = File(context.cacheDir, UPDATE_FILE_NAME)
+                apkFile = file
+                apkOutputStream = try {
+                    FileOutputStream(file)
+                } catch (e: Exception) {
+                    Log.w(TAG, "APK 파일을 열지 못했습니다: ${e.message}")
+                    null
+                }
+                Log.i(
+                    TAG,
+                    "APK receive started — ${parsed.msg.totalSize}B / ${parsed.msg.totalChunks}조각 " +
+                        "(v${parsed.msg.versionName.ifBlank { parsed.msg.versionCode.toString() }})"
+                )
+                onApkProgress?.invoke(0, apkExpectedChunks)
             }
             is ParsedMessage.ApkChunk -> {
                 try {
                     val bytes = Base64.decode(parsed.msg.data, Base64.DEFAULT)
                     apkOutputStream?.write(bytes)
+                    apkReceivedChunks++
+                    if (apkReceivedChunks % 20 == 0 || apkReceivedChunks == apkExpectedChunks) {
+                        onApkProgress?.invoke(apkReceivedChunks, apkExpectedChunks)
+                    }
                 } catch (e: Exception) {
                     Log.w(TAG, "APK chunk ${parsed.msg.index} failed: ${e.message}")
                 }
             }
-            is ParsedMessage.ApkEnd -> {
-                try {
-                    apkOutputStream?.close()
-                } catch (_: Exception) {}
-                apkOutputStream = null
-                val file = apkFile
-                apkFile = null
-                if (file != null && file.exists()) {
-                    Log.i(TAG, "APK receive complete: ${file.length()} bytes")
-                    onApkReceived?.invoke(file)
-                } else {
-                    Log.w(TAG, "APK file missing after receive")
-                }
-            }
+            is ParsedMessage.ApkEnd -> finishApkReceive(parsed.msg)
             is ParsedMessage.VoiceStart, is ParsedMessage.VoiceAction -> {
                 /* 안경 → 폰 방향 메시지: 폰이 보낼 일은 없음 */
+            }
+            is ParsedMessage.VersionInfo, is ParsedMessage.ApkResult -> {
+                /* 안경 → 폰 방향 메시지(안경이 보내는 version_info·apk_result): 폰이 보낼 일은 없음 */
             }
             is ParsedMessage.Unknown -> {
                 Log.w(TAG, "Unknown message: $line")
@@ -394,5 +424,94 @@ class BluetoothClient(
         } catch (e: Exception) {
             Log.w(TAG, "Send tile req failed: ${e.message}")
         }
+    }
+
+    // ── v2.21: 안경 앱 펌업 수신 ─────────────────────────────────────
+
+    /** 접속 직후 내 앱 버전을 폰에 알린다 — 폰이 새 버전을 밑어 줄지 판단한다. */
+    fun sendVersionInfo() {
+        val w = writer
+        if (w == null) {
+            Log.w(TAG, "version_info: writer 없음(아직 연결 전)")
+            return
+        }
+        try {
+            val json = ProtocolCodec.encodeVersionInfo(GlassesVersionMessage(appVersionCode, appVersionName))
+            synchronized(w) {
+                w.write(json)
+                w.newLine()
+                w.flush()
+            }
+            Log.i(TAG, "version_info 전송: v$appVersionName ($appVersionCode)")
+        } catch (e: Exception) {
+            Log.w(TAG, "version_info 전송 실패: ${e.message}")
+        }
+    }
+
+    private fun sendApkResult(ok: Boolean, message: String) {
+        val w = writer ?: return
+        try {
+            val json = ProtocolCodec.encodeApkResult(ApkResultMessage(ok, message))
+            synchronized(w) {
+                w.write(json)
+                w.newLine()
+                w.flush()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "apk_result 전송 실패: ${e.message}")
+        }
+    }
+
+    /**
+     * `apk_end` — 받은 APK 의 크기·SHA-256 을 원본과 대조한다.
+     * 검증을 통과하면 `apk_result(ok)` 를 폰에 보내고 [onApkReceived] 로 설치 화면을 연다.
+     * 실패하면 파일을 지우고 `apk_result(false)` 를 보낸다(다시 밑어 달라고 폰이 알 수 있게).
+     */
+    private fun finishApkReceive(end: ApkEndMessage) {
+        try { apkOutputStream?.flush() } catch (_: Exception) {}
+        try { apkOutputStream?.close() } catch (_: Exception) {}
+        apkOutputStream = null
+        val file = apkFile
+        apkFile = null
+        val expectedSize = apkExpectedSize
+        val expectedSha = end.sha256.ifBlank { apkExpectedSha }
+        apkExpectedSize = 0L
+        apkExpectedChunks = 0
+        apkExpectedSha = ""
+        apkReceivedChunks = 0
+
+        if (file == null || !file.exists() || file.length() <= 0L) {
+            Log.w(TAG, "APK file missing after receive")
+            sendApkResult(false, "받은 파일이 없습니다")
+            onApkFailed?.invoke("받은 파일이 없습니다")
+            return
+        }
+        if (expectedSize > 0L && file.length() != expectedSize) {
+            val reason = "크기가 다릅니다 (${file.length()}/$expectedSize)"
+            Log.w(TAG, reason)
+            file.delete()
+            sendApkResult(false, reason)
+            onApkFailed?.invoke(reason)
+            return
+        }
+        if (expectedSha.isNotBlank()) {
+            val actual = try {
+                java.io.FileInputStream(file).use { ApkTransfer.sha256Hex(it) }
+            } catch (e: Exception) {
+                Log.w(TAG, "해시 계산 실패: ${e.message}")
+                ""
+            }
+            if (!ReleaseManifest.sha256Matches(expectedSha, actual)) {
+                val reason = "SHA-256 불일치"
+                Log.w(TAG, "$reason (기대 ${expectedSha.take(12)}… / 실제 ${actual.take(12)}…)")
+                file.delete()
+                sendApkResult(false, reason)
+                onApkFailed?.invoke("$reason — 다시 받아 주세요")
+                return
+            }
+        }
+        Log.i(TAG, "APK 수신·검증 완료: ${file.length()}B")
+        sendApkResult(true, "안경 앱 준비 완료 (${file.length()}B)")
+        onApkReceived?.invoke(file)
     }
 }

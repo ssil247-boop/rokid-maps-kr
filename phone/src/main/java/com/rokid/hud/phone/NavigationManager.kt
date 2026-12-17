@@ -26,6 +26,12 @@ interface NavigationCallback {
     /** 현재 스텝의 회전 지점 대표 상점/건물이 나중에(비동기) 확인됐을 때 — 같은 스텝을 다시 전달한다. */
     fun onStepLandmark(step: NavigationStep) {}
 
+    /** v2.21: 안경 연결 수가 바뀌었을 때(0=미연결) — 폰 화면 업데이트 상태줄이 쓴다. */
+    fun onGlassesLinkChanged(connectedCount: Int) {}
+
+    /** v2.21: 안경이 알려 준 앱 버전 — 폰 화면 `안경 v2.21` 표시용 */
+    fun onGlassesVersion(versionCode: Int, versionName: String) {}
+
     /**
      * 대중교통 경로 안의 도보 구간을 실제 보행자 경로(턴바이턴)로 펼친 뒤 경로선·스텝 목록이 바뀌었을 때.
      * 요약 음성은 다시 읽지 않고 지도 경로선·스텝 목록만 갱신한다.
@@ -37,6 +43,12 @@ interface NavigationCallback {
 
     /** 전방 500m 안 과속 단속 카메라에 처음 접근할 때 1회 — TTS 안내용 */
     fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int) {}
+
+    /**
+     * v2.21: 도보 안내 음성 문장 — "직진 80미터 후 우회전입니다" 처럼 **이미 다듬어진 문장**을 넘긴다.
+     * 폰 앱이 TTS 설정을 확인해 말할지 결정한다(꺼져 있으면 무시).
+     */
+    fun onWalkAnnouncement(text: String) {}
 }
 
 class NavigationManager(
@@ -159,6 +171,20 @@ class NavigationManager(
     val currentStep: NavigationStep?
         get() = steps.getOrNull(currentStepIndex)
 
+    /**
+     * v2.21: 다음 스텝(앞으로 갈 회전) — 걷는 동안 화살표·음성 안내가 가리켜야 하는 지점이다.
+     * 스텝의 maneuver 는 그 스텝이 시작되는 지점의 회전이라, 현재 스텝의 방향을 그대로 쓰면 지나온 회전이 된다.
+     * 마지막 스텝이면 null.
+     */
+    val nextStep: NavigationStep?
+        get() = steps.getOrNull(currentStepIndex + 1)
+
+    /** 도보 음성 안내를 피트·마일로 읽을지(폰 설정). */
+    var useImperialForVoice: Boolean = false
+
+    /** v2.21: 도보 음성 안내 상태 기계 — 같은 스텝·같은 단계의 안내를 두 번 말하지 않는다. */
+    private val walkVoice = WalkVoiceAnnouncer()
+
     fun startNavigation(
         destLat: Double,
         destLng: Double,
@@ -175,6 +201,7 @@ class NavigationManager(
         lastWalkFetchAttempt = 0L
         routeGen++
         resetTransitTracking()
+        walkVoice.reset()
         calculateRoute(currentLat, currentLng, destLat, destLng)
     }
 
@@ -198,6 +225,7 @@ class NavigationManager(
         routeGen++
         val gen = routeGen
         resetTransitTracking()
+        walkVoice.reset()
         val fromLat = lastLat
         val fromLng = lastLng
         Thread {
@@ -230,6 +258,7 @@ class NavigationManager(
         resetTransitTracking()
         turnPoints.clear()
         turnPointRequested.clear()
+        walkVoice.reset()
     }
 
     fun onLocationUpdate(lat: Double, lng: Double, accuracy: Float = 0f, speed: Float = -1f, gpsGood: Boolean = true) {
@@ -268,6 +297,8 @@ class NavigationManager(
             val step = steps.getOrNull(currentStepIndex)
             if (walkingSubNav || isWalkStep(step)) {
                 updateWalkLegProgress(lat, lng)
+                // v2.21: 대중교통 경로의 도보 구간도 같은 도보 음성 안내를 쓴다.
+                updateWalkVoice(lat, lng)
             } else if (step != null && isRideStep(step)) {
                 if (gpsGood) {
                     // GPS 회복: 시간 추정 상태만 끄고(커서·안내 이력은 유지) GPS 기반 정류장 추적을 그대로 이어 간다.
@@ -278,6 +309,9 @@ class NavigationManager(
             }
             return
         }
+
+        // v2.21: 도보 안내 — 다음 회전까지 남은 거리로 음성 안내(직진 OO미터 / OO미터 후 회전 / 지금 회전).
+        if (isWalkingGuidance) updateWalkVoice(lat, lng)
 
         val nearestDist = nearestRouteDistance(lat, lng)
         if (nearestDist > OFF_ROUTE_RADIUS_M) {
@@ -411,6 +445,8 @@ class NavigationManager(
                 if (startedWithWalk || isWalkStep(steps.getOrNull(0))) {
                     onWalkStepEntered(0, announce = true)
                 }
+                // v2.21: 도보 경로면 첫 회전까지 거리를 읽어 주며 안내를 시작한다.
+                announceWalkLegStart()
             }
         }
     }
@@ -953,6 +989,46 @@ class NavigationManager(
             lastTransitInfo = info
             mainHandler.post { callback.onTransitProgress(info, ann) }
         }
+        // v2.21: 환승 등으로 도보 구간에 새로 들어가면 도보 음성 안내를 다시 시작한다.
+        if (announce) announceWalkLegStart()
+    }
+
+    // ── v2.21: 도보 음성 안내 문장 고르기 ──────────────────────────────────
+
+    /**
+     * 도보 구간을 시작할 때 한 번 — "도보 안내를 시작합니다. 직진 80미터 후 우회전입니다".
+     * 길게 걷기 시작하는 순간이라, 앞으로 갈 회전까지 거리를 함께 알려 준다.
+     */
+    private fun announceWalkLegStart() {
+        if (!isWalkingGuidance) return
+        val next = nextStep ?: return
+        walkVoice.reset()
+        val dist = if (lastLat != 0.0 || lastLng != 0.0) {
+            haversineM(lastLat, lastLng, next.locationLat, next.locationLng)
+        } else next.distance
+        val text = WalkVoiceRules.legStartText(next.maneuver, dist, next.landmark, useImperialForVoice)
+        // 방금 읽은 거리를 다시 읽지 않도록(“직진 200미터 후 우회전” 바로 뒤에 “직진 200미터 가세요”) 미리 표시한다.
+        walkVoice.primeLegStart(next.maneuver, dist, useImperialForVoice, currentStepIndex)
+        mainHandler.post { if (isNavigating) callback.onWalkAnnouncement(text) }
+    }
+
+    /**
+     * 위치가 갱신될 때마다 다음 회전까지 남은 거리로 도보 음성 안내를 고른다.
+     * 같은 스텝·같은 단계(120m / 50m / 18m / 100m 단위 곧은 길)는 [WalkVoiceAnnouncer] 가 한 번만 내보낸다.
+     */
+    private fun updateWalkVoice(lat: Double, lng: Double) {
+        if (!isWalkingGuidance || !isNavigating) return
+        val next = nextStep ?: return
+        if (next.locationLat == 0.0 && next.locationLng == 0.0) return
+        val dist = haversineM(lat, lng, next.locationLat, next.locationLng)
+        val text = walkVoice.announce(
+            index = currentStepIndex,
+            maneuver = next.maneuver,
+            distM = dist,
+            landmark = next.landmark,
+            imperial = useImperialForVoice
+        ) ?: return
+        mainHandler.post { if (isNavigating) callback.onWalkAnnouncement(text) }
     }
 
     private fun buildWalkEntryAnnouncement(index: Int, step: NavigationStep): String {
@@ -1112,6 +1188,8 @@ class NavigationManager(
         updated.addAll(walkSteps)
         updated.addAll(steps.subList(end + 1, steps.size))
         steps = updated
+        // 스텝 번호가 바뀌었으니 도보 음성 안내 이력도 새로 시작한다(v2.21).
+        walkVoice.reset()
 
         turnPoints.clear()
         turnPointRequested.clear()

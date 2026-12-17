@@ -1,0 +1,265 @@
+package com.rokid.hud.phone
+
+import kotlin.math.floor
+import kotlin.math.roundToInt
+
+/**
+ * v2.21: 도보 음성 안내 문장 규칙 — 안드로이드에 의존하지 않는 순수 계산이라 단위 테스트로 검증한다.
+ *
+ * 사용자 요청(2026-12-17): *"도보일 때 음성 안내 추가해줘. 직진 몇미터, 우회전 이런거"*
+ *
+ * 기존 v2.20까지 도보 음성은 **스텝이 바뀌는 순간에만** `안내문장, 스텝길이`를 읽었다. 스텝의 maneuver 는
+ * 그 스텝이 **시작되는** 지점의 회전이라, 걷는 동안 들리는 말은 이미 지나온 회전이었고 "직진 80미터 후 우회전"
+ * 같은 **앞으로 갈 회전 안내**가 없었다.
+ *
+ * v2.21 부터는 **다음 회전까지 남은 거리**를 기준으로 세 지점에서 말한다.
+ *  - 120m 안: `직진 80미터 후 우회전입니다`
+ *  - 50m 안 : `30미터 앞 좌회전입니다`
+ *  - 18m 안 : `지금 우회전하세요`
+ * 그리고 곧은 길에서는 100m 단위로 `직진 200미터 더 가세요`를 한 번씩 읽는다.
+ *
+ * 같은 스텝 안에서 같은 안내를 두 번 말하지 않도록 [WalkVoiceAnnouncer] 가 단계별로 한 번만 내보낸다.
+ */
+object WalkVoiceRules {
+
+    /** "직진 OO미터 후 회전"을 미리 알려 주는 거리(m) */
+    const val FAR_M = 120.0
+    /** "OO미터 앞 회전입니다"로 짧게 알려 주는 거리(m) */
+    const val MID_M = 50.0
+    /** "지금 회전하세요" — 도보 스텝 전진 반경(15m)보다 조금 넓게 잡아 회전 직전에 반드시 들리게 한다. */
+    const val NOW_M = 18.0
+    /** 곧은 길 거리 안내를 다시 읽는 간격(m) */
+    const val STRAIGHT_BUCKET_M = 100.0
+    /** 곧은 길이라도 이보다 짧으면 거리 안내를 하지 않는다(짧은 스텝마다 말하면 시끄럽다). */
+    const val STRAIGHT_MIN_ANNOUNCE_M = 60.0
+    /** 회전이 시야에 들어오기 전(120m 밖)엦은 + 여유분 — 경계에서 "직진 120미터"와 "110미터 후 회전"이 겹치지 않게. */
+    const val STRAIGHT_MARGIN_M = 10.0
+    /** 목적지 안내 거리(m) */
+    const val ARRIVE_M = 40.0
+
+    /** 방향 표기(OSRM·TMAP·네이버·구글)를 한국어 회전 이름으로 바꾼다. */
+    fun turnWord(maneuver: String): String {
+        val m = normalize(maneuver)
+        return when {
+            m.isEmpty() -> "직진"
+            m.contains("arrive") -> "목적지"
+            m.contains("uturn") || m.contains("u turn") || m.contains("reverse") -> "유턴"
+            m.contains("roundabout") || m.contains("rotary") -> "회전교차로"
+            m.contains("sharp left") -> "급좌회전"
+            m.contains("sharp right") -> "급우회전"
+            m.contains("slight left") || m.contains("keep left") || m.contains("bear left") -> "왼쪽 방향"
+            m.contains("slight right") || m.contains("keep right") || m.contains("bear right") -> "오른쪽 방향"
+            m.contains("left") -> "좌회전"
+            m.contains("right") -> "우회전"
+            m.contains("fork") -> "갈림길"
+            m.contains("ramp") -> "진입로"
+            m.contains("depart") || m.contains("start") -> "출발"
+            else -> "직진"
+        }
+    }
+
+    /** 회전(좌·우·급·유턴·회전교차로·갈림길·진입로·대각선)인가 — 직진·출발·도착은 false. */
+    fun isTurnManeuver(maneuver: String): Boolean {
+        val m = normalize(maneuver)
+        if (m.isEmpty()) return false
+        if (isArriveManeuver(m)) return false
+        val word = turnWord(m)
+        return word != "직진" && word != "출발"
+    }
+
+    /** 도착 안내인가. */
+    fun isArriveManeuver(maneuver: String): Boolean = normalize(maneuver).contains("arrive")
+
+    /** 직진·출발(곧은 길) 안내인가. */
+    fun isStraightManeuver(maneuver: String): Boolean = !isTurnManeuver(maneuver) && !isArriveManeuver(maneuver)
+
+    /**
+     * 말로 읽을 거리 — "80미터", "1.2킬로미터", "30미터", "12미터".
+     * 걸으면서 듣기 좋게 100m 이상은 10m, 30m 이상은 5m, 그 아래는 1m 단위로 반올림한다.
+     */
+    fun distancePhrase(meters: Double, imperial: Boolean = false): String {
+        val d = meters.coerceAtLeast(0.0)
+        if (imperial) {
+            val miles = d / 1609.344
+            if (miles >= 0.1) return String.format("%.1f마일", miles)
+            return "${(d * 3.28084).roundToInt()}피트"
+        }
+        return when {
+            d >= 1000.0 -> String.format("%.1f킬로미터", d / 1000.0)
+            d >= 100.0 -> "${((d / 10.0).roundToInt() * 10)}미터"
+            d >= 30.0 -> "${((d / 5.0).roundToInt() * 5)}미터"
+            else -> "${d.roundToInt()}미터"
+        }
+    }
+
+    /** 120m 안에서 미리 알려 주는 문장 — "직진 80미터 후 우회전입니다" (+ "스타벅스 앞에서"). */
+    fun farText(maneuver: String, distM: Double, landmark: String = "", imperial: Boolean = false): String {
+        val word = turnWord(maneuver)
+        val dist = distancePhrase(distM, imperial)
+        val place = landmark.trim()
+        return if (place.isNotEmpty()) "직진 $dist 후 $place 앞에서 ${word}입니다"
+        else "직진 $dist 후 ${word}입니다"
+    }
+
+    /** 50m 안에서 짧게 알려 주는 문장 — "30미터 앞 좌회전입니다". */
+    fun nearText(maneuver: String, distM: Double, imperial: Boolean = false): String {
+        val word = turnWord(maneuver)
+        return "${distancePhrase(distM, imperial)} 앞 ${word}입니다"
+    }
+
+    /** 회전 직전 문장 — "지금 우회전하세요". */
+    fun nowText(maneuver: String): String = "지금 ${turnWord(maneuver)}하세요"
+
+    /** 곧은 길 거리 안내 — 처음 "직진 300미터 가세요", 이후 "직진 200미터 더 가세요". */
+    fun straightText(distM: Double, imperial: Boolean = false, first: Boolean = true): String {
+        val dist = distancePhrase(distM, imperial)
+        return if (first) "직진 $dist 가세요" else "직진 $dist 더 가세요"
+    }
+
+    /** 목적지가 가까울 때 — "40미터 앞이 목적지입니다". */
+    fun arriveText(distM: Double, imperial: Boolean = false): String =
+        "${distancePhrase(distM, imperial)} 앞이 목적지입니다"
+
+    /**
+     * 도보 안내를 시작할 때 — "도보 안내를 시작합니다. 직진 80미터 후 우회전입니다".
+     * 곧은 길이면 "도보 안내를 시작합니다. 직진 300미터 이동하세요".
+     */
+    fun legStartText(
+        maneuver: String,
+        distM: Double,
+        landmark: String = "",
+        imperial: Boolean = false
+    ): String {
+        val head = "도보 안내를 시작합니다."
+        if (distM <= 0.0) return head
+        return when {
+            isArriveManeuver(maneuver) -> "$head ${arriveText(distM, imperial)}"
+            isTurnManeuver(maneuver) -> "$head ${farText(maneuver, distM, landmark, imperial)}"
+            else -> "$head 직진 ${distancePhrase(distM, imperial)} 이동하세요"
+        }
+    }
+
+    /** 방향 표기 정규화 — 소문자, '-'/'_'를 공백으로. */
+    private fun normalize(maneuver: String): String =
+        maneuver.trim().lowercase().replace('-', ' ').replace('_', ' ').replace(Regex("\\s+"), " ")
+}
+
+/**
+ * 도보 음성 안내 상태 기계 — 같은 스텝 안에서 같은 단계의 안내를 두 번 말하지 않는다.
+ *
+ * 호출 순서:
+ *  1. 경로가 시작되거나 스텝이 바뀌면 [onStep] 으로 알린다(새 스텝이면 안내 이력이 초기화된다).
+ *  2. 위치가 갱신될 때마다 [announce] 에 **다음 회전까지 남은 거리**를 넣는다. 말할 문장이 있으면 돌려준다.
+ */
+class WalkVoiceAnnouncer {
+
+    /** 지금 안내 중인 스텝 번호 — 바뀌면 단계별 발화 이력을 지운다. */
+    private var stepIndex: Int = -1
+    private val spoken = HashSet<String>()
+    private var straightCount = 0
+    /** 마지막으로 "직진 OO미터"를 읽은 100m 구간과 숫자 — 같은 거리를 두 번 읽지 않는다. */
+    private var lastStraightBucket = Int.MAX_VALUE
+    private var lastStraightDigits = ""
+
+    /** 경로가 새로 계산되거나 안내가 끝날 때 초기화한다. */
+    fun reset() {
+        stepIndex = -1
+        spoken.clear()
+        straightCount = 0
+        lastStraightBucket = Int.MAX_VALUE
+        lastStraightDigits = ""
+    }
+
+    /** 스텝이 바뀌었음을 알린다 — 새 스텝이면 발화 이력을 지운다. */
+    fun onStep(index: Int) {
+        if (index != stepIndex) {
+            stepIndex = index
+            spoken.clear()
+            straightCount = 0
+            lastStraightBucket = Int.MAX_VALUE
+            lastStraightDigits = ""
+        }
+    }
+
+    /**
+     * 도보 안내를 시작할 때 이미 같은 거리를 읽었음을 알린다 —
+     * "도보 안내를 시작합니다. 직진 200미터 후 우회전입니다" 바로 뒤에 "직진 200미터 가세요"나
+     * "직진 200미터 후 우회전입니다"가 또 붙지 않도록.
+     */
+    fun primeLegStart(maneuver: String, distM: Double, imperial: Boolean = false, index: Int = 0) {
+        if (distM.isNaN() || distM < 0.0) return
+        // 시작 안내는 그 스텝(기본 0번)에서 나온 것이다 — 첫 announce 가 이력을 지우지 않도록 맞춰 둔다.
+        stepIndex = index
+        // 회전이 이미 120m 안이라면 시작 안내가 그 회전을 미리 말했다.
+        if (WalkVoiceRules.isTurnManeuver(maneuver) && distM <= WalkVoiceRules.FAR_M) spoken.add("far")
+        if (distM < WalkVoiceRules.STRAIGHT_MIN_ANNOUNCE_M) return
+        lastStraightBucket = floor(distM / WalkVoiceRules.STRAIGHT_BUCKET_M).toInt()
+        lastStraightDigits = digitsOf(WalkVoiceRules.straightText(distM, imperial, first = true))
+    }
+
+    private fun digitsOf(text: String): String = text.filter { it.isDigit() }
+
+    /** 지금까지 이 스텝에서 읽은 단계 키들(테스트·디버그용). */
+    fun spokenKeys(): Set<String> = spoken.toSet()
+
+    /**
+     * 다음 회전까지 [distM] 남았을 때 말할 문장. 없으면 null.
+     *
+     * @param index 스텝 번호(바뀌면 이력 초기화)
+     * @param maneuver 다음 회전의 방향 표기
+     * @param distM 다음 회전(또는 목적지)까지 남은 거리
+     * @param landmark 다음 회전 지점의 대표 상점/건물(없으면 빈 문자열)
+     */
+    fun announce(
+        index: Int,
+        maneuver: String,
+        distM: Double,
+        landmark: String = "",
+        imperial: Boolean = false
+    ): String? {
+        onStep(index)
+        if (distM.isNaN() || distM < 0.0) return null
+
+        // 1) 목적지 — 40m 안에서 한 번만.
+        if (WalkVoiceRules.isArriveManeuver(maneuver)) {
+            if (distM > WalkVoiceRules.ARRIVE_M) return null
+            return if (spoken.add("arrive")) WalkVoiceRules.arriveText(distM, imperial) else null
+        }
+
+        // 2) 회전 — 가까운 단계부터. 더 가까운 단계를 읽으면 먼 단계는 이미 지난 것으로 표시한다.
+        if (WalkVoiceRules.isTurnManeuver(maneuver)) {
+            if (distM <= WalkVoiceRules.NOW_M) {
+                val announce = spoken.add("now")
+                spoken.add("mid"); spoken.add("far")
+                return if (announce) WalkVoiceRules.nowText(maneuver) else null
+            }
+            if (distM <= WalkVoiceRules.MID_M) {
+                val announce = spoken.add("mid")
+                spoken.add("far")
+                return if (announce) WalkVoiceRules.nearText(maneuver, distM, imperial) else null
+            }
+            if (distM <= WalkVoiceRules.FAR_M) {
+                return if (spoken.add("far")) WalkVoiceRules.farText(maneuver, distM, landmark, imperial) else null
+            }
+            // 회전이 아직 120m 밖이면(곧은 길) 100m 단위로 "직진 OO미터 더 가세요"를 읽어 준다.
+        }
+
+        // 3) 곧은 길 거리 — 100m 단위로 한 번씩. 너무 짧은 구간은 조용히 넘긴다.
+        //    (회전이 120m 밖일 때도 읽지만, 회전 안내 구간과 겹치지 않도록 여유를 둔다)
+        val minStraight = if (WalkVoiceRules.isTurnManeuver(maneuver)) {
+            WalkVoiceRules.FAR_M + WalkVoiceRules.STRAIGHT_MARGIN_M
+        } else WalkVoiceRules.STRAIGHT_MIN_ANNOUNCE_M
+        if (distM < minStraight) return null
+        // 이미 회전 직전 안내를 읽었으면 거리 안내로 되돌아가지 않는다(GPS 흔들림 방지).
+        if (spoken.contains("mid") || spoken.contains("now")) return null
+        val bucket = floor(distM / WalkVoiceRules.STRAIGHT_BUCKET_M).toInt()
+        if (bucket >= lastStraightBucket) return null
+        lastStraightBucket = bucket
+        val text = WalkVoiceRules.straightText(distM, imperial, first = straightCount == 0)
+        val digits = digitsOf(text)
+        if (digits == lastStraightDigits) return null
+        lastStraightDigits = digits
+        straightCount++
+        return text
+    }
+}

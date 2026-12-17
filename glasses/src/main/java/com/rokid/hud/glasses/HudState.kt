@@ -49,6 +49,14 @@ data class HudState(
     val transitStopInfo: String = "",
     /** 회전 지점 주변 대표 상점/건물 이름 */
     val landmark: String = "",
+    /**
+     * v2.21: **다음 회전** 정보 — 스텝의 maneuver 는 그 스텝 시작 지점의 회전이라 걷는 동안 쓰면 지나온 회전이 된다.
+     * 폰이 다음 스텝의 방향·안내 문장·랜드마크를 함께 보내 주면 도보 화면은 그것을 화살표·문장으로 보여 준다.
+     * (비어 있으면 기존처럼 현재 스텝 값을 그대로 쓴다 — 구버전 폰과도 같이 동작한다)
+     */
+    val nextManeuver: String = "",
+    val nextInstruction: String = "",
+    val nextLandmark: String = "",
     /** 차선 안내 (진입 차선 순서) */
     val lanes: List<LaneInfo> = emptyList(),
     val notifications: List<NotificationItem> = emptyList(),

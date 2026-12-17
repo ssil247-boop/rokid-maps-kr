@@ -7,8 +7,11 @@ package com.rokid.hud.glasses
  *   순수 경로선 HUD에서는 배경 지도 타일을 **한 장도** 그리지(요청하지) 않고, 완전 검정(투명) 바탕 위에
  *   경로선·현재 위치 화살표·주요 지점·회전 안내·속도만 띄운다.
  * - 교차로 접근 시 자동 줌인(885rokidOS Auto-Zoom 방식): 다음 회전 교차로까지 [AUTO_ZOOM_RANGE_M] 250m 이내면
- *   지도·경로선을 한 단계 확대(차량 16→17, 도보 18→19)하고, 교차로를 지나 직진 구간으로 돌아오면 원래 줌으로 복귀한다.
+ *   지도·경로선을 확대(차량 16→17, 도보는 추가 배율)하고, 교차로를 지나 직진 구간으로 돌아오면 원래 줌으로 복귀한다.
  *   경계에서 깜빡이지 않도록 복귀는 [AUTO_ZOOM_RELEASE_M] 280m 로 조금 늦춘 히스테리시스를 둔다.
+ * - v2.21 도보 지도 확대: 타일 줌을 18 → **19**(OSM/CartoDB 최대 단계)로 올리고, 그 위에 [WALK_MAP_SCALE] 1.6배
+ *   캔버스 확대를 더해 v2.20(zoom 18)보다 건물이 **약 3.2배** 크게 보이게 한다. 도보 타일은 [WALK_MAP_SCALE] 로
+ *   미리 키운 해상도에서 윤곽선을 뽑아 선이 뭉개지지 않는다. 차량·대중교통은 그대로(배율 1.0).
  * - 시선 정중앙 비우기(Even G1 / BMW Peripheral HUD 배치): 글자·회전 화살표·속도·상태줄은 상단 띠(화면 30% 위)와
  *   하단 가장자리(화면 70% 아래)에만 두고, 정중앙 40% 구간에는 아무 글자·상자도 두지 않는다.
  */
@@ -19,8 +22,20 @@ object HudRenderPolicy {
 
     /** 차량·대중교통 기본 지도 줌 */
     const val DRIVE_ZOOM = 16
-    /** 도보 기본 지도 줌 (보도·골목·건물 윤곽선을 4배 크게) */
-    const val WALK_ZOOM = 18
+    /**
+     * 도보 기본 타일 줌 — v2.21 에서 18 → 19 로 한 단계 더 확대했다.
+     * 19 는 OSM/CartoDB 무료 타일이 제공하는 최대 단계라, 그보다 더 키울 때는 [WALK_MAP_SCALE] 캔버스 확대로 그린다.
+     */
+    const val WALK_ZOOM = 19
+    /**
+     * 도보 지도 캔버스 추가 확대 배율 — 타일 줌 위에 한 번 더 키워 건물을 크게 보여 준다.
+     * v2.20(zoom 18) 대비 건물 크기는 `2 × WALK_MAP_SCALE` = 약 3.2배.
+     */
+    const val WALK_MAP_SCALE = 1.6f
+    /** 교차로 자동 줌인 때 도보 추가 배율(타일 줌은 19에서 더 올릴 수 없어 화면 배율로 확대한다). */
+    const val AUTO_ZOOM_SCALE = 1.25f
+    /** 도보 확대 배율 하한 — 문서·단위 테스트에서 "v2.20보다 확실히 크다"를 검증하는 기준. */
+    const val MIN_WALK_MAP_SCALE = 1.5f
     /** 교차로 자동 줌인이 켜지는 거리(m) */
     const val AUTO_ZOOM_RANGE_M = 250.0
     /** 자동 줌인이 풀리는 거리(m) — 250m 경계 깜빡임 방지용 히스테리시스 */
@@ -90,14 +105,38 @@ object HudRenderPolicy {
     }
 
     /**
-     * 이번 프레임에 쓸 지도 줌 — 자동 줌인이면 기본 줌에서 한 단계 확대한다.
-     * 차량·대중교통 16→17, 도보 18→19. 최대 [MAX_ZOOM] 을 넘지 않는다.
+     * 이번 프레임에 쓸 지도 줌(타일 단계) — 자동 줌인이면 기본 줌에서 한 단계 확대한다.
+     * 차량·대중교통 16→17, 도보는 이미 최대 단계(19)라 19 그대로이고, 대신 [mapScale] 이 커진다.
+     * 최대 [MAX_ZOOM] 을 넘지 않는다.
      */
     fun effectiveZoom(walking: Boolean, autoZoomed: Boolean): Int {
         val base = baseZoom(walking)
         val zoom = if (autoZoomed) base + AUTO_ZOOM_STEP else base
         return zoom.coerceAtMost(MAX_ZOOM)
     }
+
+    /**
+     * 이번 프레임에 타일·경로선을 그릴 때 곱할 화면 배율.
+     * 차량·대중교통은 1.0(그대로), 도보는 [WALK_MAP_SCALE], 교차로 자동 줌인이면 여기에 [AUTO_ZOOM_SCALE] 을 더 곱한다.
+     */
+    fun mapScale(walking: Boolean, autoZoomed: Boolean): Float {
+        if (!walking) return 1f
+        return WALK_MAP_SCALE * if (autoZoomed) AUTO_ZOOM_SCALE else 1f
+    }
+
+    /**
+     * 차량 기본 지도(zoom 16) 대비 이번 프레임 지도의 실제 확대 배율 —
+     * 타일 단계(2^zoom)와 화면 배율([mapScale])을 함께 곱한 값이다(문서·테스트용).
+     */
+    fun magnificationVsDrive(walking: Boolean, autoZoomed: Boolean): Double {
+        val tileFactor = (1 shl effectiveZoom(walking, autoZoomed)).toDouble() / (1 shl DRIVE_ZOOM)
+        return tileFactor * mapScale(walking, autoZoomed)
+    }
+
+    /** v2.20(도보 zoom 18, 배율 1.0 = 차량 대비 4배) 대비 건물이 몇 배 커 보이는지 — 회귀 확인용. */
+    fun magnificationVsV220Walking(): Double =
+        magnificationVsDrive(walking = true, autoZoomed = false) /
+            ((1 shl 18).toDouble() / (1 shl DRIVE_ZOOM))
 
     // ── 시선 정중앙 비우기 배치 ─────────────────────────────────────────
     // 480x640 안경 화면 기준: 정중앙 구간 y=192..448(30%~70%)에는
@@ -117,4 +156,54 @@ object HudRenderPolicy {
     /** 상단 띠 끝과 하단 요소 시작이 정중앙 구간(30%~70%)을 비웠는지. */
     fun centerKeptClear(topBandBottom: Float, bottomBandTop: Float, h: Float): Boolean =
         topBandBottom <= guidanceBandLimit(h) + 0.5f && bottomBandTop >= bottomElementsTop(h) - 0.5f
+
+    // ── v2.21 도보 회전 화살표 상자 배치 ─────────────────────────────────
+
+    /** 도보 회전 화살표 상자 한 변 길이(px) — 차량 하단 박스(44)보다 큰 78. */
+    const val WALK_ARROW_BOX_SIZE = 78f
+    /** 상자와 화면 아래 끝 사이 여백(px). */
+    const val WALK_ARROW_BOX_MARGIN = 8f
+    /** 상자 위 거리 글자 한 줄이 차지하는 높이(px). */
+    const val WALK_ARROW_LABEL_HEIGHT = 18f
+    /** 상자 위 거리 글자 영역의 가로 반폭(px) — 상자 가운데 정렬. */
+    const val WALK_ARROW_LABEL_HALF_WIDTH = 34f
+
+    /**
+     * 도보 회전 화살표 상자의 사각형 (left, top, right, bottom).
+     * 화면 아래 가장자리 가운데에 두어 **정중앙 40% 걷는 길을 가리지 않는다**.
+     * 480x640 · 640x480 · 480x480 어느 화면에서도 화면 밖으로 나가지 않고,
+     * 상자 위쪽(거리 글자 포함)도 [bottomElementsTop] 아래에 머문다.
+     */
+    fun walkArrowBoxRect(w: Float, h: Float): FloatArray {
+        val size = WALK_ARROW_BOX_SIZE
+        val cx = w / 2f
+        val bottom = h - WALK_ARROW_BOX_MARGIN
+        val top = bottom - size
+        return floatArrayOf(cx - size / 2f, top, cx + size / 2f, bottom)
+    }
+
+    /** 도보 거리 글자가 놓이는 영역 (상자 바로 위 한 줄) — 상자와 겹치지 않는지 검사에 쓴다. */
+    fun walkArrowLabelRect(w: Float, h: Float): FloatArray {
+        val box = walkArrowBoxRect(w, h)
+        val cx = w / 2f
+        return floatArrayOf(cx - WALK_ARROW_LABEL_HALF_WIDTH, box[1] - WALK_ARROW_LABEL_HEIGHT, cx + WALK_ARROW_LABEL_HALF_WIDTH, box[1])
+    }
+
+    /**
+     * 도보 회전 화살표를 띄우는가 — 도보 안내 중이고 안내 문장이 있을 때.
+     * 도착 화면(목적지 도착)에서는 띄우지 않는다.
+     */
+    fun showsWalkArrow(walking: Boolean, hasGuidance: Boolean, arrived: Boolean): Boolean =
+        walking && hasGuidance && !arrived
+
+    /**
+     * 도보 화면에서 화살표·안내 문장에 쓸 방향 — 폰이 보내 준 "다음 회전"이 있으면 그것을 쓴다.
+     * (스텝의 maneuver 는 그 스텝 **시작** 지점의 회전이라, 걷는 동안 화면에 띄우면 이미 지나온 회전이 된다.)
+     */
+    fun walkingManeuver(current: String, next: String): String =
+        if (next.isNotBlank()) next else current
+
+    /** 도보 화면에서 안내 문장 — "다음 회전" 문장이 있으면 그것을 쓴다. 없으면 지금 스텝 문장. */
+    fun walkingInstruction(current: String, next: String): String =
+        if (next.isNotBlank()) next else current
 }

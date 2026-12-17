@@ -123,6 +123,13 @@ class MainActivity : AppCompatActivity() {
     // Settings
     private lateinit var switchUnits: Switch
     private lateinit var switchTts: Switch
+    // v2.21: 업데이트 확인 · 안경 자동 펌업
+    private lateinit var updateStatusText: TextView
+    private lateinit var glassesVersionText: TextView
+    private lateinit var btnUpdateCheck: Button
+    private lateinit var btnGlassesFirmware: Button
+    private lateinit var switchAutoGlassesUpdate: Switch
+    private val updateManager by lazy { UpdateManager(this) }
     private lateinit var switchMiniMap: Switch
     private lateinit var miniMapStyleGroup: RadioGroup
     private lateinit var radioStrip: RadioButton
@@ -519,6 +526,15 @@ class MainActivity : AppCompatActivity() {
         return t.isNotEmpty() && t != "WALK" && t != "CAR"
     }
 
+    /**
+     * 도보 스텝(걷는 구간)인가 — 도보 경로 전체, 또는 대중교통 경로 안의 WALK 구간.
+     * v2.21 부터 이런 스텝은 도보 전용 음성 안내([onWalkAnnouncement])가 맡는다.
+     */
+    private fun isWalkStep(step: NavigationStep): Boolean {
+        if (isWalkingRoute()) return true
+        return step.transitType.equals("WALK", true)
+    }
+
     /** 현재 안내 문구 + 출도착 시각 + 회전 지점 상점/건물 + 차선 안내 */
     private fun stepDisplayText(step: NavigationStep): String = buildString {
         append(step.instruction)
@@ -613,14 +629,18 @@ class MainActivity : AppCompatActivity() {
                     navTransitText.text = ""
                     navTransitText.visibility = View.GONE
                 }
-                speakNavInstruction(
-                    buildString {
-                        append(step.instruction)
-                        if (step.landmark.isNotBlank()) append(", ").append(step.landmark).append(" 앞")
-                        if (step.realtime.isNotBlank()) append(". ").append(step.realtime)
-                    },
-                    step.distance
-                )
+                // v2.21: 도보 구간은 "직진 80미터 후 우회전" 식 도보 전용 음성 안내가 따로 있다.
+                // (스텝이 바뀜과 동시에 읽으면 같은 회전을 두 번 말하게 되므로 도보 스텝은 건너뛴다)
+                if (!isWalkStep(step)) {
+                    speakNavInstruction(
+                        buildString {
+                            append(step.instruction)
+                            if (step.landmark.isNotBlank()) append(", ").append(step.landmark).append(" 앞")
+                            if (step.realtime.isNotBlank()) append(". ").append(step.realtime)
+                        },
+                        step.distance
+                    )
+                }
             }
         }
 
@@ -669,6 +689,31 @@ class MainActivity : AppCompatActivity() {
                 navDistanceText.text = ""
             }
         }
+
+        /**
+         * v2.21: 도보 음성 안내 — 폰이 만든 문장("직진 80미터 후 우회전입니다", "지금 좌회전하세요")을 읽는다.
+         * 사용자가 TTS를 꺼 두었으면 아무것도 하지 않는다.
+         */
+        override fun onWalkAnnouncement(text: String) {
+            runOnUiThread {
+                if (text.isBlank()) return@runOnUiThread
+                if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, false)) return@runOnUiThread
+                btAudioRouter.speakWalkAnnouncement(text)
+            }
+        }
+        /** v2.21: 안경 연결 수 변화 — 연결되면 안경 버전·업데이트 상태를 다시 읽는다. */
+        override fun onGlassesLinkChanged(connectedCount: Int) {
+            runOnUiThread {
+                refreshGlassesVersionText()
+                if (connectedCount > 0) pollUpdateStatus()
+            }
+        }
+
+        /** v2.21: 안경이 알려 준 앱 버전 */
+        override fun onGlassesVersion(versionCode: Int, versionName: String) {
+            runOnUiThread { refreshGlassesVersionText() }
+        }
+
         /** 대중교통 승차 중 현재 정류장/역 · 하차까지 남은 정거장 (음성 안내는 정류장당 1회) */
         override fun onTransitProgress(info: String, announcement: String?) {
             runOnUiThread {
@@ -787,6 +832,11 @@ class MainActivity : AppCompatActivity() {
 
         switchUnits = findViewById(R.id.switchUnits)
         switchTts = findViewById(R.id.switchTts)
+        updateStatusText = findViewById(R.id.updateStatusText)
+        glassesVersionText = findViewById(R.id.glassesVersionText)
+        btnUpdateCheck = findViewById(R.id.btnUpdateCheck)
+        btnGlassesFirmware = findViewById(R.id.btnGlassesFirmware)
+        switchAutoGlassesUpdate = findViewById(R.id.switchAutoGlassesUpdate)
         switchMiniMap = findViewById(R.id.switchMiniMap)
         miniMapStyleGroup = findViewById(R.id.miniMapStyleGroup)
         radioStrip = findViewById(R.id.radioStrip)
@@ -918,6 +968,32 @@ class MainActivity : AppCompatActivity() {
         switchTts.setOnCheckedChangeListener { _, isChecked ->
             getPreferences(MODE_PRIVATE).edit().putBoolean(PREF_TTS, isChecked).apply()
             sendCurrentSettings()
+        }
+
+        // v2.21: 업데이트 확인 · 안경 자동 펌업
+        switchAutoGlassesUpdate.isChecked = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+            .getBoolean(HudStreamingService.PREF_AUTO_GLASSES_UPDATE, true)
+        // 앱을 열 때 백그라운드로 최신 버전을 확인해 상태만 보여 준다(설치는 사용자가 누를 때).
+        updateManager.checkAsync(force = false) { result ->
+            val remote = result.remote
+            updateStatusText.text = updateManager.statusText(remote)
+            refreshGlassesVersionText()
+        }
+        switchAutoGlassesUpdate.setOnCheckedChangeListener { _, isChecked ->
+            getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit()
+                .putBoolean(HudStreamingService.PREF_AUTO_GLASSES_UPDATE, isChecked).apply()
+            updateStatusText.text = if (isChecked) "연결 시 안경 자동 펌업 켜짐" else "연결 시 안경 자동 펌업 꺼짐"
+        }
+        btnUpdateCheck.setOnClickListener { runUpdateCheck() }
+        btnGlassesFirmware.setOnClickListener {
+            val svc = service
+            if (svc == null || svc.connectedClientCount <= 0) {
+                updateStatusText.text = "안경이 연결되지 않았습니다 — 스트리밍을 먼저 시작하세요"
+            } else {
+                updateStatusText.text = "안경 앱 준비 중…"
+                svc.pushGlassesUpdate(manual = true)
+                pollUpdateStatus()
+            }
         }
 
         switchUnits.setOnCheckedChangeListener { _, isChecked ->
@@ -2274,6 +2350,98 @@ class MainActivity : AppCompatActivity() {
     private fun hideKeyboard() {
         val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
         imm.hideSoftInputFromWindow(searchInput.windowToken, 0)
+    }
+
+    // ── v2.21: 업데이트 확인 · 안경 자동 펌업 ─────────────────────────────
+
+    /**
+     * `업데이트 확인 · 자동 펌업` — GitHub Release apk-latest 를 확인해 폰 상태를 보여 주고,
+     * 새 폰 앱이 있으면 APK 를 내려받아 SHA-256 검증 후 설치 화면을 연다(사용자가 설치 확인).
+     * 안경이 연결돼 있으면 자동 펌업 판단도 이어서 한다.
+     */
+    private fun runUpdateCheck() {
+        updateStatusText.text = "업데이트 확인 중…"
+        updateManager.checkAsync(force = true) { result ->
+            val remote = result.remote
+            if (remote == null) {
+                updateStatusText.text = "업데이트 정보를 확인하지 못했습니다 (네트워크·릴리스 확인)"
+                return@checkAsync
+            }
+            val newer = com.rokid.hud.shared.update.UpdatePolicy.isNewer(
+                remote.versionCode, BuildConfig.VERSION_CODE
+            )
+            val glassesBehind = remote.versionCode > 0 &&
+                (service?.glassesAppVersionCode ?: -1) < remote.versionCode
+            updateStatusText.text = buildString {
+                append(
+                    if (newer) "새 버전 있음 (${remote.displayVersion()}) → 지금 업데이트"
+                    else "최신 버전 사용 중 (v${BuildConfig.VERSION_NAME})"
+                )
+                if (glassesBehind) append(" · 안경 앱도 새 버전 있음")
+            }
+            refreshGlassesVersionText()
+            if (newer) downloadAndInstallPhoneUpdate()
+            // 안경이 연결돼 있으면 새 안경 앱도 밀어 준다(설정이 켜져 있을 때만).
+            service?.let { svc ->
+                if (svc.connectedClientCount > 0 && svc.autoGlassesUpdateEnabled) {
+                    svc.maybeAutoPushGlasses("업데이트 확인")
+                    pollUpdateStatus()
+                }
+            }
+        }
+    }
+
+    private fun downloadAndInstallPhoneUpdate() {
+        updateManager.downloadAsync(
+            assetName = com.rokid.hud.shared.update.ReleaseInfo.PHONE_ASSET,
+            onProgress = { sent, total ->
+                runOnUiThread {
+                    updateStatusText.text =
+                        com.rokid.hud.shared.update.UpdatePolicy.downloadProgressText(sent, total)
+                }
+            },
+            done = { result ->
+                if (!result.ok || result.file == null) {
+                    updateStatusText.text = "폰 앱 업데이트 실패: ${result.message}"
+                } else {
+                    updateStatusText.text = result.message
+                    val error = updateManager.install(result.file)
+                    if (error != null) {
+                        updateStatusText.text = error
+                        updateManager.openInstallPermissionSettings()
+                    }
+                }
+            }
+        )
+    }
+
+    /** 안경이 알려 준 버전 표시 — `안경 v2.21` / `안경 버전 미확인` */
+    private fun refreshGlassesVersionText() {
+        val code = service?.glassesAppVersionCode ?: -1
+        val name = service?.glassesAppVersionName.orEmpty()
+        glassesVersionText.text = com.rokid.hud.shared.update.UpdatePolicy.glassesVersionText(
+            if (code > 0) code else null, name
+        )
+    }
+
+    /** 안경 전송 진행 문구를 화면에 반영한다(서비스가 상태 문구를 갱신). */
+    private fun pollUpdateStatus() {
+        val svc = service ?: return
+        val text = svc.updateStatus
+        if (text.isNotBlank()) updateStatusText.text = text
+        updateStatusHandler.removeCallbacks(updateStatusRunnable)
+        updateStatusHandler.postDelayed(updateStatusRunnable, 1000L)
+    }
+
+    private val updateStatusHandler = Handler(Looper.getMainLooper())
+    private val updateStatusRunnable = object : Runnable {
+        override fun run() {
+            val svc = service ?: return
+            if (::updateStatusText.isInitialized && svc.updateStatus.isNotBlank()) {
+                updateStatusText.text = svc.updateStatus
+            }
+            updateStatusHandler.postDelayed(this, 1000L)
+        }
     }
 
     private fun speakNavInstruction(instruction: String, distance: Double) {

@@ -173,6 +173,21 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "overspeed_alert")
     }
 
+    /**
+     * v2.21: 도보 음성 안내 — 폰이 만든 완성 문장을 그대로 읽는다.
+     * "직진 80미터 후 우회전입니다" · "30미터 앞 좌회전입니다" · "지금 우회전하세요" 처럼 이미 다듬어진 문장이라
+     * [speak] 처럼 거리 문구를 뒤에 붙이지 않는다. 도보 안내는 최신 문장이 중요하므로 앞 문장을 끊고 읽는다.
+     */
+    fun speakWalkAnnouncement(text: String) {
+        if (!ttsReady) return
+        if (text.isBlank()) return
+        // 중복 방지는 문장을 만든 쪽(WalkVoiceAnnouncer)이 스텝·단계별로 한다 —
+        // 여기서 문장이 같다고 막으면 연속 두 번 우회전 같은 정당한 안내까지 사라진다.
+        lastSpokenInstruction = text
+        ensureAudioRouted()
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "walk_step")
+    }
+
     /** Queues a summary announcement after the current instruction. */
     fun speakSummary(text: String) {
         if (!ttsReady) return

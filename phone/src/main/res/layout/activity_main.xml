@@ -916,6 +916,91 @@
                 android:layout_height="1dp"
                 android:background="#2A2A2A" />
 
+            <!-- v2.21: 업데이트 확인 · 자동 펌업 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingLeft="16dp"
+                android:paddingRight="16dp"
+                android:paddingTop="12dp"
+                android:paddingBottom="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="앱 업데이트"
+                    android:textColor="#E0E0E0"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/updateStatusText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="업데이트 확인 전"
+                    android:textColor="#00E676"
+                    android:textSize="13sp"
+                    android:layout_marginTop="4dp" />
+
+                <TextView
+                    android:id="@+id/glassesVersionText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="안경 버전 미확인"
+                    android:textColor="#757575"
+                    android:textSize="12sp"
+                    android:layout_marginTop="2dp" />
+
+                <Button
+                    android:id="@+id/btnUpdateCheck"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:background="#1B5E20"
+                    android:text="업데이트 확인 · 자동 펌업"
+                    android:textColor="#FFFFFF"
+                    android:textSize="14sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:layout_marginTop="8dp">
+
+                    <Button
+                        android:id="@+id/btnGlassesFirmware"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_weight="1"
+                        android:background="#263238"
+                        android:text="안경 자동 펌업"
+                        android:textColor="#FFFFFF"
+                        android:textSize="13sp" />
+
+                    <Switch
+                        android:id="@+id/switchAutoGlassesUpdate"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginLeft="8dp"
+                        android:thumbTint="#00E676"
+                        android:trackTint="#424242" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="연결 시 안경 자동 펌업 (새 안경 앱을 블루투스로 보내고 SHA-256 검증 후 설치 화면을 엽니다)"
+                    android:textColor="#757575"
+                    android:textSize="11sp"
+                    android:layout_marginTop="4dp" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#2A2A2A" />
+
             <!-- Units toggle (Imperial / Metric) -->
             <LinearLayout style="@style/ToggleRow">
 

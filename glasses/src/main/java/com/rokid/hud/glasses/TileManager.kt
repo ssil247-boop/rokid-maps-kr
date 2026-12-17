@@ -34,6 +34,10 @@ import java.util.concurrent.Executors
  *    타일이 아니라 폰이 보내 준 랜드마크를 HudView 가 단선 마름모 + 이름으로 그린다.
  *  - `majorOnly = false` (**도보**, 캐시 키 `walk:z/x/y`) : v2.17 처럼 주변 건물 윤곽선까지 그려
  *    골목·상점을 확인한다(보행 중에는 건물 윤곽이 방향 파악에 도움이 된다).
+ *    **v2.21 부터 도보 타일은 [HudRenderPolicy.WALK_MAP_SCALE] 배로 미리 키운 해상도에서 윤곽선을 뽑는다** —
+ *    원본 256px 타일을 1.6배(410px)로 늘린 뒤 Sobel·NMS 를 돌리므로, 화면에서 건물이 커져도 선이
+ *    뭉개지지 않고 1~2px 로 매끈하게 유지된다(그냥 그린 비트맵을 늘리면 선이 계단처럼 굵어진다).
+ *    캐시는 픽셀 수가 늘어난 만큼 **바이트 기준(40MB)** 으로 관리한다.
  */
 class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLoaded: () -> Unit) {
 
@@ -52,7 +56,10 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
             "https://basemaps.cartocdn.com/dark_all/%d/%d/%d.png"
         )
         private const val USER_AGENT = "RokidHudMaps/1.0 (Android; Rokid Glasses)"
-        private const val CACHE_SIZE = 200
+        /** 메모리 캐시 상한(Byte) — 도보 타일은 1.6배 해상도라 장당 4배 가까이 커져 바이트 기준으로 센다. */
+        private const val CACHE_BYTES = 40L * 1024 * 1024
+        /** 도보 타일 윤곽선을 뽑을 때 원본을 늘리는 배율(화면 확대 배율과 같게 둔다). */
+        private val WALK_OUTLINE_SCALE = HudRenderPolicy.WALK_MAP_SCALE
 
         /** 메모리 캐시·폰 타일 요청 id 키 — 주행(drive)과 도보(walk)를 분리한다. */
         fun tileKey(zoom: Int, x: Int, y: Int, majorOnly: Boolean): String =
@@ -72,8 +79,8 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
         }
     }
 
-    private val cache = object : LruCache<String, Bitmap>(CACHE_SIZE) {
-        override fun sizeOf(key: String, value: Bitmap) = 1
+    private val cache = object : LruCache<String, Bitmap>(CACHE_BYTES.toInt()) {
+        override fun sizeOf(key: String, value: Bitmap) = (value.byteCount / 1024).coerceAtLeast(1)
     }
 
     private val pending = ConcurrentHashMap<String, Boolean>()
@@ -173,17 +180,35 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
      * 주행([majorOnly] = true)은 도로 단선만, 도보는 모든 건물 윤곽선을 남긴다.
      */
     private fun toOutline(src: Bitmap, majorOnly: Boolean): Bitmap {
-        val w = src.width
-        val h = src.height
-        if (w < 3 || h < 3) return src
+        // 도보(v2.21): 원본 타일을 화면 확대 배율만큼 먼저 늘린 뒤 윤곽선을 뽑는다 —
+        // 늘린 화면에서 선이 계단처럼 굵어지지 않고 매끈한 1~2px 로 유지된다.
+        val source = if (majorOnly) src else upscale(src, WALK_OUTLINE_SCALE)
+        val w = source.width
+        val h = source.height
+        if (w < 3 || h < 3) return source
 
         val pixels = IntArray(w * h)
-        src.getPixels(pixels, 0, w, 0, 0, w, h)
-        val out = OutlineFilter.toOutlinePixels(pixels, w, h, majorOnly)
+        source.getPixels(pixels, 0, w, 0, 0, w, h)
+        val out = OutlineFilter.toOutlinePixels(pixels, w, h, majorOnly, if (majorOnly) 1f else WALK_OUTLINE_SCALE)
 
         val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         result.setPixels(out, 0, w, 0, 0, w, h)
+        if (source !== src && source !== result) source.recycle()
         return result
+    }
+
+    /** 원본 타일을 [scale] 배로 늘린다(양선형 보간). 이미 같으면 원본을 그대로 돌려준다. */
+    private fun upscale(src: Bitmap, scale: Float): Bitmap {
+        if (scale <= 1f) return src
+        val w = (src.width * scale).toInt().coerceAtLeast(3)
+        val h = (src.height * scale).toInt().coerceAtLeast(3)
+        if (w == src.width && h == src.height) return src
+        return try {
+            Bitmap.createScaledBitmap(src, w, h, true)
+        } catch (e: Exception) {
+            Log.w(TAG, "타일 확대 실패: ${e.message}")
+            src
+        }
     }
 
     private fun fetchTile(zoom: Int, x: Int, y: Int, key: String, majorOnly: Boolean) {

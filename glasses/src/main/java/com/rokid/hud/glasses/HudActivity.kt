@@ -122,6 +122,9 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     }
                 }
             },
+            // v2.21: 접속할 때 내 앱 버전을 폰에 알린다(폰이 자동 펌업 여부를 판단).
+            appVersionCode = BuildConfig.VERSION_CODE,
+            appVersionName = BuildConfig.VERSION_NAME,
             onWifiCreds = { ssid, pass, enabled ->
                 if (enabled && ssid.isNotBlank()) {
                     Log.i(TAG, "Auto-connecting to Wi-Fi: $ssid")
@@ -133,6 +136,17 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         )
         btClient.onTileReceived = { id, data -> tileManager.deliverTile(id, data) }
+        // v2.21: 폰이 밀어 준 새 안경 앱 APK — SHA-256 검증을 통과한 파일만 설치 화면으로 넘어온다.
+        btClient.onApkReceived = { file ->
+            Log.i(TAG, "새 안경 앱 APK 수신: ${file.name} (${file.length()}B)")
+            runOnUiThread { installReceivedApk(file) }
+        }
+        btClient.onApkFailed = { reason -> Log.w(TAG, "안경 앱 펌업 실패: $reason") }
+        btClient.onApkProgress = { got, total ->
+            if (total > 0 && (got == 0 || got == total)) {
+                Log.i(TAG, "안경 앱 수신 진행 $got/$total")
+            }
+        }
 
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

@@ -23,6 +23,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- v2.21: 폰 앱 자체 업데이트 설치 (GitHub Release apk-latest) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- 음성 인식 서비스(구글/제조사) 검색: Android 11+ 패키지 가시성 -->
     <queries>
         <intent>
@@ -56,6 +59,17 @@
             android:name=".HudStreamingService"
             android:exported="false"
             android:foregroundServiceType="location|connectedDevice|microphone" />
+
+        <!-- v2.21: 내려받은 업데이트 APK 를 패키지 설치 화면에 넘긴다 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <service
             android:name=".HudNotificationListenerService"

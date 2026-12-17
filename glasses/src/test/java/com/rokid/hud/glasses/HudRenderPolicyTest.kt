@@ -68,15 +68,85 @@ class HudRenderPolicyTest {
     }
 
     @Test
-    fun walkingAutoZoomGoes18to19AndNeverExceedsMaxZoom() {
-        assertEquals(18, HudRenderPolicy.baseZoom(walking = true))
-        assertEquals(18, HudRenderPolicy.effectiveZoom(walking = true, autoZoomed = false))
+    fun walkingZoomIs19AndAutoZoomOnlyAddsRenderScale() {
+        // v2.21: 도보 기본 타일 줌은 19(최대), 교차로 자동 줌인은 타일을 더 올릴 수 없어 화면 배율로 확대한다.
+        assertEquals(19, HudRenderPolicy.baseZoom(walking = true))
+        assertEquals(19, HudRenderPolicy.effectiveZoom(walking = true, autoZoomed = false))
         assertEquals(19, HudRenderPolicy.effectiveZoom(walking = true, autoZoomed = true))
         assertEquals(HudRenderPolicy.MAX_ZOOM, HudRenderPolicy.effectiveZoom(walking = true, autoZoomed = true))
         // 안내가 없으면(안전운전 모드) 자동 줌인하지 않는다
         assertFalse(HudRenderPolicy.shouldAutoZoom("turn-left", 100.0, false, hasGuidance = false))
         // 거리 미확정(-1)이면 켜지 않는다
         assertFalse(HudRenderPolicy.shouldAutoZoom("turn-left", -1.0, false))
+    }
+
+    @Test
+    fun walkingMapIsMuchBiggerThanV220() {
+        // 도보는 타일 줌 19 + 캔버스 1.6배 → v2.20(zoom 18)보다 건물이 3.2배 크게 보인다.
+        assertEquals(1.6f, HudRenderPolicy.mapScale(walking = true, autoZoomed = false))
+        assertTrue(HudRenderPolicy.mapScale(walking = true, autoZoomed = false) >= HudRenderPolicy.MIN_WALK_MAP_SCALE)
+        // 교차로에서는 1.25배 더(19 + 2.0배 화면 확대 → v2.20 대비 4배)
+        assertEquals(
+            HudRenderPolicy.WALK_MAP_SCALE * HudRenderPolicy.AUTO_ZOOM_SCALE,
+            HudRenderPolicy.mapScale(walking = true, autoZoomed = true), 0.001f
+        )
+        assertEquals(2.0f, HudRenderPolicy.mapScale(walking = true, autoZoomed = true), 0.001f)
+        // 차량·대중교통은 v2.20 그대로(줌 16·배율 1.0)
+        assertEquals(1f, HudRenderPolicy.mapScale(walking = false, autoZoomed = false))
+        assertEquals(1f, HudRenderPolicy.mapScale(walking = false, autoZoomed = true))
+        assertEquals(16, HudRenderPolicy.effectiveZoom(walking = false, autoZoomed = false))
+        assertEquals(17, HudRenderPolicy.effectiveZoom(walking = false, autoZoomed = true))
+        // 배율 종합: 도보 12.8배(차량 대비) / v2.20 도보 4배 → 약 3.2배 커졌다
+        assertEquals(12.8, HudRenderPolicy.magnificationVsDrive(walking = true, autoZoomed = false), 0.01)
+        // 차량은 v2.20 그대로(1.0배 기준)
+        assertEquals(1.0, HudRenderPolicy.magnificationVsDrive(walking = false, autoZoomed = false), 0.01)
+        assertEquals(3.2, HudRenderPolicy.magnificationVsV220Walking(), 0.01)
+        assertEquals(16.0, HudRenderPolicy.magnificationVsDrive(walking = true, autoZoomed = true), 0.01)
+    }
+
+    @Test
+    fun walkingArrowShowsNextManeuverNotThePassedOne() {
+        // 폰이 다음 회전(우회전)을 보내면 그 방향을 쓴다 — 스텝의 maneuver(출발)는 이미 지나온 회전이다.
+        assertEquals("right", HudRenderPolicy.walkingManeuver("depart", "right"))
+        assertEquals("우회전 — 인천대로", HudRenderPolicy.walkingInstruction("출발", "우회전 — 인천대로"))
+        // 구버전 폰처럼 다음 회전 정보가 비어 있으면 현재 스텝 값을 그대로 쓴다.
+        assertEquals("depart", HudRenderPolicy.walkingManeuver("depart", ""))
+        assertEquals("출발", HudRenderPolicy.walkingInstruction("출발", ""))
+        // 도착 화면에서는 화살표 상자를 띄우지 않는다
+        assertTrue(HudRenderPolicy.showsWalkArrow(walking = true, hasGuidance = true, arrived = false))
+        assertFalse(HudRenderPolicy.showsWalkArrow(walking = true, hasGuidance = true, arrived = true))
+        assertFalse(HudRenderPolicy.showsWalkArrow(walking = true, hasGuidance = false, arrived = false))
+        assertFalse(HudRenderPolicy.showsWalkArrow(walking = false, hasGuidance = true, arrived = false))
+    }
+
+    @Test
+    fun walkingArrowBoxFitsEveryGlassesViewportAndKeepsCenterClear() {
+        // 로키드 안경 화면은 기기·회전에 따라 480x640·640x480·480x480 등으로 들어온다.
+        val viewports = listOf(480f to 640f, 640f to 480f, 480f to 480f, 600f to 600f, 384f to 480f)
+        for ((w, h) in viewports) {
+            val box = HudRenderPolicy.walkArrowBoxRect(w, h)
+            val label = HudRenderPolicy.walkArrowLabelRect(w, h)
+            val name = "${w.toInt()}x${h.toInt()}"
+            // 1) 화면 안에 들어온다
+            assertTrue("$name box left", box[0] >= 0f)
+            assertTrue("$name box right", box[2] <= w)
+            assertTrue("$name box top", box[1] >= 0f)
+            assertTrue("$name box bottom", box[3] <= h)
+            assertTrue("$name label top", label[1] >= 0f)
+            // 2) 정중앙 40% 걷는 길을 가리지 않는다 — 상자·거리 글자 모두 70% 아래에서 시작
+            assertTrue("$name center", box[1] >= HudRenderPolicy.bottomElementsTop(h) - 0.5f)
+            assertTrue("$name label center", label[1] >= HudRenderPolicy.bottomElementsTop(h) - 0.5f)
+            assertTrue(
+                "$name centerClear",
+                HudRenderPolicy.centerKeptClear(HudRenderPolicy.guidanceBandLimit(h), label[1], h)
+            )
+            // 3) 가로 가운데 정렬
+            assertEquals(name, w / 2f, (box[0] + box[2]) / 2f, 0.01f)
+            // 4) 상자 크기·거리 글자 자리가 겹치지 않는다
+            assertEquals(name, HudRenderPolicy.WALK_ARROW_BOX_SIZE, box[3] - box[1], 0.01f)
+            assertEquals(name, box[1], label[3], 0.01f)
+            assertEquals(name, w / 2f + HudRenderPolicy.WALK_ARROW_LABEL_HALF_WIDTH, label[2], 0.01f)
+        }
     }
 
     @Test

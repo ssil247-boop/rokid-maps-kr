@@ -61,7 +61,15 @@ data class StepMessage(
     /** 회전 지점 주변 대표 상점/건물 이름 */
     val landmark: String = "",
     /** 차선 안내 (진입 차선 순서) */
-    val lanes: List<LaneInfo> = emptyList()
+    val lanes: List<LaneInfo> = emptyList(),
+    /**
+     * v2.21: **다음 스텝(다음 회전)** 의 방향·안내 문장·랜드마크.
+     * 스텝의 maneuver 는 그 스텝이 시작되는 지점의 회전이라, 도보 중 화면·음성에 그대로 쓰면 이미 지나온 회전이 된다.
+     * 폰이 다음 스텝 정보를 함께 보내 주면 도보 화살표와 음성 안내가 앞으로 갈 회전을 가리킨다.
+     */
+    val nextManeuver: String = "",
+    val nextInstruction: String = "",
+    val nextLandmark: String = ""
 )
 
 data class NotificationMessage(
@@ -176,6 +184,23 @@ data class LandmarkItem(
 /** 폰 → 안경: 현재 위치 주변 주요 지점 목록(가까운·중요한 순, 최대 5개) */
 data class LandmarksMessage(val items: List<LandmarkItem>)
 
-data class ApkStartMessage(val totalSize: Long, val totalChunks: Int)
+data class ApkStartMessage(
+    val totalSize: Long,
+    val totalChunks: Int,
+    /** v2.21: 안경에 밑어 줄 앱 버전 — 안경이 받은 뒤 설치 확인·중복 방지에 쓴다. */
+    val versionCode: Int = 0,
+    val versionName: String = "",
+    /** v2.21: 원본 APK 의 SHA-256 — 안경이 받은 파일과 대조해 검증한다. */
+    val sha256: String = ""
+)
 data class ApkChunkMessage(val index: Int, val data: String)
-data class ApkEndMessage(val placeholder: Boolean = true)
+data class ApkEndMessage(
+    val totalChunks: Int = 0,
+    val sha256: String = ""
+)
+
+/** v2.21: 안경 → 폰 — 안경 앱 버전 보고(접속 직후 1회). 폰이 자동 펌업 여부를 판단한다. */
+data class GlassesVersionMessage(val versionCode: Int = 0, val versionName: String = "")
+
+/** v2.21: 안경 → 폰 — APK 수신·검증 결과. ok=false 면 reason 에 이유가 들어 있다. */
+data class ApkResultMessage(val ok: Boolean, val message: String = "")

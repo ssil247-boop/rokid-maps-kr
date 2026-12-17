@@ -99,10 +99,10 @@ object OutlineFilter {
      * [pixels] (ARGB, 길이 w*h) 를 윤곽선 픽셀로 바꾼다.
      * 결과는 입력과 같은 길이의 ARGB 배열이며, 윤곽선이 아닌 픽셀은 0(완전 투명 = 도파관 OFF)이다.
      */
-    fun toOutlinePixels(pixels: IntArray, w: Int, h: Int, majorOnly: Boolean): IntArray {
+    fun toOutlinePixels(pixels: IntArray, w: Int, h: Int, majorOnly: Boolean, scale: Float = 1f): IntArray {
         // v2.18: 주행(차량)은 건물을 전혀 그리지 않는 도로 단선 모드로 위임한다.
         if (majorOnly) return toRoadLinePixels(pixels, w, h)
-        return toEdgeOutlinePixels(pixels, w, h)
+        return toEdgeOutlinePixels(pixels, w, h, scale.coerceAtLeast(1f))
     }
 
     /**
@@ -492,8 +492,12 @@ object OutlineFilter {
 
     /**
      * v2.17 윤곽선 모드(도보) — 모든 건물·도로의 1px 윤곽선을 뽑는다.
+     *
+     * [scale] 은 입력 타일을 미리 늘린 배율(v2.21 도보 1.6배)이다. 글자·파편 판정에 쓰는
+     * 픽셀 크기 기준은 늘어난 만큼 함께 키워야, 확대된 타일에서도 도로명 글자가 지도 윤곽선으로
+     * 되살아나지 않는다.
      */
-    private fun toEdgeOutlinePixels(pixels: IntArray, w: Int, h: Int): IntArray {
+    private fun toEdgeOutlinePixels(pixels: IntArray, w: Int, h: Int, scale: Float = 1f): IntArray {
         val n = w * h
         val out = IntArray(n)
         if (w < 3 || h < 3) return out
@@ -513,7 +517,7 @@ object OutlineFilter {
 
         // 1-b) v2.17: 지도 글자·아이콘(어두운 획)을 지우고 배경색으로 메운다.
         //      글자는 획 둘레에 구슬 같은 가짜 윤곽선을 만들어 지도를 읽기 어렵게 한다.
-        suppressDarkLabels(lum, w, h)
+        suppressDarkLabels(lum, w, h, scale)
 
         // 2) Sobel 기울기
         val gxArr = IntArray(n)
@@ -593,8 +597,8 @@ object OutlineFilter {
         // 8) 작은 고립 덩어리 제거 — 도보는 아주 작은 글자 파편만 걷어 낸다.
         removeSmallComponents(
             keep, w, h,
-            minPx = WALK_MIN_COMPONENT_PX,
-            maxBbox = WALK_SMALL_BBOX_PX
+            minPx = (WALK_MIN_COMPONENT_PX * scale * scale).toInt().coerceAtLeast(WALK_MIN_COMPONENT_PX),
+            maxBbox = (WALK_SMALL_BBOX_PX * scale).toInt().coerceAtLeast(WALK_SMALL_BBOX_PX)
         )
         // 세선화·파편 제거 뒤에 다시 생긴 1px 끊김을 한 번 더 잇는다.
         bridgeGaps(keep, w, h)
@@ -630,7 +634,10 @@ object OutlineFilter {
      *
      * 어두운 스타일(CARTO dark 등)에서는 타일 평균 밝기 조건이 먼저 걸러 내 아무것도 지우지 않는다.
      */
-    private fun suppressDarkLabels(lum: IntArray, w: Int, h: Int) {
+    private fun suppressDarkLabels(lum: IntArray, w: Int, h: Int, scale: Float = 1f) {
+        val maxBboxW = (LABEL_MAX_BBOX_W * scale).toInt().coerceAtLeast(LABEL_MAX_BBOX_W)
+        val maxBboxH = (LABEL_MAX_BBOX_H * scale).toInt().coerceAtLeast(LABEL_MAX_BBOX_H)
+        val labelRadius = (LABEL_RADIUS * scale).toInt().coerceAtLeast(LABEL_RADIUS)
         val n = w * h
         val pw = w + 1
         val integral = LongArray(pw * (h + 1))
@@ -699,7 +706,7 @@ object OutlineFilter {
             val bw = maxX - minX + 1
             val bh = maxY - minY + 1
             // 글자 한 줄·아이콘 크기(가로·세로 모두 작음)만 글자로 본다 — 긴 도로·철도 선은 건드리지 않는다.
-            if (bw <= LABEL_MAX_BBOX_W && bh <= LABEL_MAX_BBOX_H) {
+            if (bw <= maxBboxW && bh <= maxBboxH) {
                 for (k in 0 until count) mask[members[k]] = true
                 any = true
             }
@@ -727,7 +734,7 @@ object OutlineFilter {
                             sum += work[ni]; cnt++
                         }
                     }
-                    work[i] = if (cnt > 0) sum / cnt else boxMean(x, y, LABEL_RADIUS)
+                    work[i] = if (cnt > 0) sum / cnt else boxMean(x, y, labelRadius)
                 }
             }
         }
