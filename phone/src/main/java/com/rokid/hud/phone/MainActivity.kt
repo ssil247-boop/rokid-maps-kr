@@ -654,7 +654,7 @@ class MainActivity : AppCompatActivity() {
                     navTransitText.visibility = View.GONE
                 }
                 // v2.24: 차량 안내는 스텝이 바뀔 때가 아니라 **남은 거리 구간**마다 읽는다
-                // (StepVoiceTracker 가 >800m·500·300·100·잃박 다섯 번). 여기서 읽으면 거꾸로 된
+                // (StepVoiceTracker 가 >800m·500·300·100·임박 다섯 번). 여기서 읽으면 거꾸로 된
                 // "우회전, 1.2킬로미터 후" 와 중복되므로 스텝 전환 읽기를 없앴다(화면 문구만 갱신).
             }
         }
