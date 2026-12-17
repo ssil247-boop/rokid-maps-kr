@@ -538,5 +538,5 @@
 ### 검증
 - `:phone:testDebugUnitTest` **25개 통과**(실패 0) — 신규 `RecentSearchesManagerTest` **8개**: 최대 10개 유지·최신순, 같은 장소 재검색 시 중복 없이 맨 위, 이름이 같아도 50m 넘으면 별도 항목, 한 기록 삭제(순서 유지·재삭제 안전), 저장 문자열 인코딩/복원, 구분자가 섞인 텍스트, 빈 값, 목록 문구(`검색어 → 결과`). 기존 `HomeWorkVoiceMatcherTest`(4)·`KoreaSpeedCameraDbTest`(6)·`MajorLandmarkRankerTest`(5)·`SpeedLimitRulesTest`(2) 유지.
 - `:glasses:testDebugUnitTest` **12개 통과**(`OutlineFilterTest`), `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL — aapt2 badging 폰·안경 모두 `versionCode='21' versionName='2.19'`.
-- sha256 — phone `9824700435a3f92bf5d6dc3e370ccda7f260346e3090443dabc57d84f7535259`, glasses `e9424d09a818bb47bdff32a71d71bd2b0e4292d38c6a6e85b4b3bd491329f19f`.
+- sha256 — phone `307f12dd83d19b65180005443cec0d99b453b918e9e1f73228049e1ad40b395c`, glasses `e9424d09a818bb47bdff32a71d71bd2b0e4292d38c6a6e85b4b3bd491329f19f`.
 - **실기기 확인 필요**: 저장 시트 항목 표시·탭, 스트리밍 전 저장, 최근 검색 목록 표시·탭·길게 눌러 삭제는 폰 실기기에서 확인해야 합니다(작업 환경에 기기가 없어 UI 동작은 직접 확인하지 못했습니다).

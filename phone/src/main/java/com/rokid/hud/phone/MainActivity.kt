@@ -1474,7 +1474,8 @@ class MainActivity : AppCompatActivity() {
         refreshRecentButton()
         setResultsList(recentSearchesList.map { it.displayName() }, false, isRecent = true)
         searchResults.visibility = View.VISIBLE
-        adjustListHeight()
+        // v2.19: 최근 검색은 최대 10개까지 한 화면 목록으로 보여 준다(더 길면 목록 안에서 스크롤).
+        adjustListHeight(RecentSearchStore.MAX_ITEMS)
         setSearchStatus("최근 검색 ${recentSearchesList.size}개 — 탭하면 목적지 선택, 길게 누르면 삭제", false)
         statusText.text = "최근 검색 ${recentSearchesList.size}개"
         searchResults.setOnItemLongClickListener { _, _, pos, _ ->
@@ -1890,10 +1891,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun adjustListHeight() {
+    /** 검색 결과/저장된 장소/최근 검색 목록의 높이를 보이는 행 수에 맞게 잡는다(바깥 ScrollView 가 페이지를 굴린다). */
+    private fun adjustListHeight(maxVisible: Int = 5) {
         val count = searchResults.adapter?.count ?: 0
-        val maxItems = minOf(count, 5)
-        val itemH = (52 * resources.displayMetrics.density).toInt()
+        val maxItems = minOf(count, maxVisible)
+        // 행 높이: 아이콘 32dp + 위아래 패딩 28dp ≈ 60dp
+        val itemH = (60 * resources.displayMetrics.density).toInt()
         val params = searchResults.layoutParams
         params.height = maxItems * itemH
         searchResults.layoutParams = params
