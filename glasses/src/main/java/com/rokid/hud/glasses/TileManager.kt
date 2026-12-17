@@ -28,9 +28,12 @@ import java.util.concurrent.Executors
  * `HudView.drawLiveMap()` 의 `onDraw` 는 매 프레임 비트맵을 그리기만 한다(프레임 지연 0).
  *
  * v2.14 부터는 `majorOnly` 로 두 모드를 나눈다.
- *  - `majorOnly = true` (**주행/일반**, 캐시 키 `drive:z/x/y`) : 자잘한 주택·상가 건물을 거르고 도로선과
- *    큰 주요 건물/랜드마크 윤곽선만 남긴다(운전 시야 방해 제거).
- *  - `majorOnly = false` (**도보**, 캐시 키 `walk:z/x/y`) : 기존처럼 주변 건물도 그려 골목·상점을 확인한다.
+ *  - `majorOnly = true` (**주행/일반**, 캐시 키 `drive:z/x/y`) : **v2.18 부터 건물을 한 개도 그리지 않고
+ *    도로 채움색만 골라 1px 단선(중심선)으로 그린다**. 자잘한 주택·상가 사각형과 도로 양쪽 테두리
+ *    (이중선)·지도 글자가 모두 사라져 운전 시야가 깔끔해진다. 경찰서·소방서·구청 같은 주요 지점은
+ *    타일이 아니라 폰이 보내 준 랜드마크를 HudView 가 단선 마름모 + 이름으로 그린다.
+ *  - `majorOnly = false` (**도보**, 캐시 키 `walk:z/x/y`) : v2.17 처럼 주변 건물 윤곽선까지 그려
+ *    골목·상점을 확인한다(보행 중에는 건물 윤곽이 방향 파악에 도움이 된다).
  */
 class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLoaded: () -> Unit) {
 
@@ -84,7 +87,7 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
     var onTileRequestViaProxy: ((z: Int, x: Int, y: Int, id: String) -> Unit)? = null
 
     /**
-     * [majorOnly] = true(기본) → 주행용: 도로 + 큰 주요 건물만. false → 도보용: 자잘한 건물까지 모두.
+     * [majorOnly] = true(기본) → 주행용: **도로 단선만**(건물 없음). false → 도보용: 자잘한 건물까지 윤곽선.
      * 두 모드의 결과는 따로 캐시된다(`drive:z/x/y` vs `walk:z/x/y`). 원본 타일 디스크 캐시는 공유한다.
      */
     fun getTile(zoom: Int, x: Int, y: Int, majorOnly: Boolean = true): Bitmap? {
@@ -165,9 +168,9 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
     }
 
     /**
-     * 밝기 기울기(Sobel) 기반 윤곽선 추출 — 실제 계산은 [OutlineFilter] 에 둔다.
+     * 밝기 기울기·도로색 분류 기반 변환 — 실제 계산은 [OutlineFilter] 에 둔다.
      * 바탕·건물·도로·공원의 **안쪽은 알파 0**(완전 투명 = 도파관에서 완전 검정)으로 남기고,
-     * 윤곽선 픽셀만 초록으로 켠다. [majorOnly] = true 면 도로 + 큰 주요 건물만 남긴다.
+     * 주행([majorOnly] = true)은 도로 단선만, 도보는 모든 건물 윤곽선을 남긴다.
      */
     private fun toOutline(src: Bitmap, majorOnly: Boolean): Bitmap {
         val w = src.width

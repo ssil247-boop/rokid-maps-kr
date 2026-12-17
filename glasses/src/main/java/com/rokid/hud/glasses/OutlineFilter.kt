@@ -12,11 +12,16 @@ import kotlin.math.sqrt
  * 두 가지 모드:
  *  - [majorOnly] = false (도보 등): 윤곽선 모드 — 모든 건물·도로의 1px 윤곽선. 단 v2.17 부터
  *    아주 작은 글자·아이콘 파편(8px 이하 고립 요소)만 걷어 내고 선을 매끄럽게 정돈한다.
- *  - [majorOnly] = true (차량 주행): 운전 시야를 가리는 자잘한 주택·상가 건물과 글자를 걷어 내고
- *    **도로선과 큰 주요 건물/랜드마크 윤곽선만** 남긴다.
+ *  - [majorOnly] = true (차량 주행): **v2.18 도로 단선 모드** — 건물은 한 개도 그리지 않고,
+ *    OSM 타일의 도로 채움색만 골라 1px 중심선(단선)으로 남긴다. 자세한 것은 [toRoadLinePixels].
  *
- * v2.17 에서 사람이 보기 편하게 다듬은 것:
- *  1) **세선화(세선화/Zhang-Suen)** — 2px 이상 뭉개진 굵은 테두리를 1px 중심선으로 정돈한다.
+ * v2.18 (사용자 요청 "건물을 단선으로만 표시… 소방서·경찰서처럼 특징 건물만, 눈이 어지러워"):
+ *  주행 모드에서 Sobel 윤곽선(건물 사각형 포함)을 아예 쓰지 않고, 도로 픽셀 분류 → 넓은 영역 제거 →
+ *  세선화 순서로 **도로 단선만** 남긴다. 경찰서·소방서·구청 같은 주요 지점은 타일이 아니라
+ *  폰이 보내 준 `state.landmarks` 를 HudView 가 단선 마름모 + 짧은 이름으로 그린다.
+ *
+ * v2.17 에서 사람이 보기 편하게 다듬은 것(도보 윤곽선 모드):
+ *  1) **세선화(Zhang-Suen)** — 2px 이상 뭉개진 굵은 테두리를 1px 중심선으로 정돈한다.
  *  2) **끊김 보간(gap bridging)** — 선이 1px 비어 점선처럼 끊겨 보이는 곳을 이어 준다
  *     (양쪽 이웃이 있고 수직 방향이 비어 있는 "구멍"만 메워, 나란한 두 선 사이를 막지 않는다).
  *  3) **작은 파편 정리** — 주행은 48px·14px 박스 미만, 도보는 6px·8px 박스 이하 고립 덩어리 제거.
@@ -64,11 +69,431 @@ object OutlineFilter {
     private const val LABEL_RADIUS = 3
     private const val LABEL_INPAINT_PASSES = 2
 
+    // ── v2.18 도로 단선(road-only) 모드 ──
+    /** 흰 도로로 볼 최소 밝기(채널 최솟값) — 이보다 어두우면 바탕·건물이다. */
+    private const val ROAD_WHITE_MIN = 232
+    /** 흰 도로로 볼 최대 채도 — 바탕(#F2EFE9)·건물(#D9D0C9)은 이보다 누렇게/붉게 뜬다. */
+    private const val ROAD_WHITE_MAX_SAT = 7
+    /** 도로로 볼 수 있는 최대 절반 폭(px) — 이보다 두꺼운 흰 영역(주차장·광장)은 비운다. */
+    private const val ROAD_MAX_HALF_WIDTH = 10
+    /** 이보다 큰 '두꺼운 속' 덩어리는 광장·주차장으로 보고 지운다(작은 것은 넓은 교차로). */
+    private const val ROAD_WIDE_AREA_MIN_PX = 200
+    /** 도로 마스크 닫기(구멍 메우기) 반지름. */
+    private const val ROAD_CLOSE_RADIUS = 2
+    /** 1px 구멍 메우기 반복 횟수. */
+    private const val ROAD_HOLE_FILL_ROUNDS = 3
+    /** 도로 위 글자 잉크를 메울 때 잉크 영역을 불리는 반경(안티에일리어싱 번짐 포함). */
+    private const val ROAD_LABEL_DILATE = 2
+    /** 글자 잉크 메우기 반복 횟수. */
+    private const val ROAD_LABEL_INPAINT_PASSES = 3
+    /** 짧은 가시(spur) 제거 반복 횟수. */
+    private const val ROAD_PRUNE_ITERATIONS = 4
+    /** 이보다 작은 고립 선 덩어리는 지운다(픽셀 수). */
+    private const val ROAD_MIN_COMPONENT_PX = 20
+    /** 바운딩 박스 가로·세로가 모두 이 값(px) 이하인 덩어리는 지운다. */
+    private const val ROAD_SMALL_BBOX_PX = 8
+    /** 도로 단선 밝기 — 균일하게 밝혀 도파관에서 또렷하게 보이게 한다. */
+    private const val ROAD_LINE_VALUE = 235
+
     /**
      * [pixels] (ARGB, 길이 w*h) 를 윤곽선 픽셀로 바꾼다.
      * 결과는 입력과 같은 길이의 ARGB 배열이며, 윤곽선이 아닌 픽셀은 0(완전 투명 = 도파관 OFF)이다.
      */
     fun toOutlinePixels(pixels: IntArray, w: Int, h: Int, majorOnly: Boolean): IntArray {
+        // v2.18: 주행(차량)은 건물을 전혀 그리지 않는 도로 단선 모드로 위임한다.
+        if (majorOnly) return toRoadLinePixels(pixels, w, h)
+        return toEdgeOutlinePixels(pixels, w, h)
+    }
+
+    /**
+     * v2.18 도로 단선(road-only) 모드 — 주행용.
+     *
+     * 사용자 요청("건물을 단선으로만 표시", "건물을 하나하나 표시하지 말고 소방서·경찰서 같은 주요 지점만",
+     * "눈이 어지러워")에 맞춰 **건물은 한 개도 그리지 않는다**. OSM 타일에서 도로 채움색만 골라
+     * 1px 중심선(단선)으로 남기므로, 건물 사각형·도로 양쪽 테두리(이중선)·지도 글자가 모두 사라진다.
+     * 경찰서·소방서·구청 같은 특징 지점은 타일이 아니라 폰이 보낸 `state.landmarks` 로 HudView 가 그린다.
+     *
+     * 순서:
+     *  1) 도로 위 도로명·아이콘(어두운 잉크)을 주변색으로 메운다 — 글자를 지우지 않으면 도로 흰색이
+     *     글자 모양으로 파여 단선이 지저분해진다.
+     *  2) 도로 채움색(흰색·보조간선 연노랑·주간선 주황·간선 살구·고속도로 분홍)만 마스크로 모은다.
+     *     건물(#D9D0C9 계열)·바탕(#F2EFE9)·공원·물은 이 색 조건에 걸리지 않으므로 아예 들어오지 않는다.
+     *  3) 넓고 두꺼운 흰 영역(주차장·광장·운동장)은 폭 기준으로 비운다.
+     *  4) 닫기(closing)·1px 구멍 메우기로 도로 위 잉크 자국과 잔틈을 메운다.
+     *  5) 세선화(Zhang-Suen)로 1px 중심선만 남긴다.
+     *  6) 짧은 가시·작은 파편을 지워 깔끔한 격자만 남긴다.
+     */
+    fun toRoadLinePixels(pixels: IntArray, w: Int, h: Int): IntArray {
+        val n = w * h
+        val out = IntArray(n)
+        if (w < 3 || h < 3) return out
+
+        // 1) 도로 위 글자·아이콘 잉크 메우기
+        val src = inpaintLabels(pixels, w, h)
+
+        // 2) 도로 채움색만 골라 마스크로
+        val mask = BooleanArray(n)
+        for (i in 0 until n) mask[i] = isRoadColor(src[i])
+
+        // 3) 주차장·광장 같은 넓은 흰 영역 제거
+        dropWideAreas(mask, w, h)
+
+        // 4) 닫기 + 1px 구멍 메우기
+        closeMask(mask, w, h, ROAD_CLOSE_RADIUS)
+        repeat(ROAD_HOLE_FILL_ROUNDS) { fillSinglePixelHoles(mask, w, h) }
+
+        // 5) 1px 중심선(단선)으로 세선화
+        thinLines(mask, w, h)
+
+        // 6) 짧은 가시 제거 → 작은 파편 제거
+        for (k in 0 until ROAD_PRUNE_ITERATIONS) {
+            if (!removeEndpoints(mask, w, h)) break
+        }
+        removeSmallComponents(mask, w, h, ROAD_MIN_COMPONENT_PX, ROAD_SMALL_BBOX_PX)
+
+        // 7) 타일 가장자리에 남은 굵은 테두리(이웃 타일과 이어지는 자리)를 한 줄로 정리
+        trimBorder(mask, w, h)
+
+        // 8) 초록 단선으로 그린다(안쪽 채움 없음, 알파 0 = 도파관 OFF).
+        val v = ROAD_LINE_VALUE
+        val line = (0xFF shl 24) or (v shl 8) or ((v * 102) / 255)
+        for (i in 0 until n) if (mask[i]) out[i] = line
+        return out
+    }
+
+    /** 도로 채움색인가 — OSM Carto 의 도로 색만 통과시킨다(건물·바탕·공원·물은 제외). */
+    internal fun isRoadColor(c: Int): Boolean {
+        if (((c ushr 24) and 0xFF) < 8) return false
+        val r = (c ushr 16) and 0xFF
+        val g = (c ushr 8) and 0xFF
+        val b = c and 0xFF
+        val mn = minOf(r, g, b)
+        val mx = maxOf(r, g, b)
+        if (mn >= ROAD_WHITE_MIN && (mx - mn) <= ROAD_WHITE_MAX_SAT) return true // 흰 도로(residential/tertiary)
+        if (r >= 243 && g >= 244 && b in 150..205) return true                    // 보조간선 #F7FABF
+        if (r >= 244 && g in 190..235 && b in 140..195) return true               // 주간선 #FCD6A4
+        if (r >= 244 && g in 150..199 && b in 130..180) return true               // 간선 #F9B29C
+        if (r in 215..246 && g in 120..168 && b in 140..190) return true          // 고속도로 #E892A2
+        return false
+    }
+
+    /**
+     * 도로 위 도로명·아이콘(어두운 잉크)을 주변색으로 메운다.
+     * 글자를 지우지 않으면 도로 흰색이 글자 모양으로 파여 단선이 글자 모양으로 흔들린다.
+     * 어두운 스타일 타일(평균 밝기 낮음)에서는 이 규칙이 맞지 않으므로 그대로 돌려준다.
+     */
+    private fun inpaintLabels(pixels: IntArray, w: Int, h: Int): IntArray {
+        val n = w * h
+        var sum = 0L
+        for (i in 0 until n) sum += lumOf(pixels[i])
+        if (sum / n < LABEL_MIN_TILE_LUM) return pixels
+
+        val ink = BooleanArray(n)
+        val seen = BooleanArray(n)
+        val queue = IntArray(n)
+        val members = IntArray(n)
+        var any = false
+        for (start in 0 until n) {
+            if (seen[start] || lumOf(pixels[start]) > LABEL_MAX_LUM) continue
+            var qh = 0
+            var qt = 0
+            var count = 0
+            var minX = w; var maxX = -1; var minY = h; var maxY = -1
+            seen[start] = true
+            queue[qt++] = start
+            while (qh < qt) {
+                val idx = queue[qh++]
+                members[count++] = idx
+                val x = idx % w
+                val y = idx / w
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+                for (dy in -1..1) {
+                    val ny = y + dy
+                    if (ny < 0 || ny >= h) continue
+                    for (dx in -1..1) {
+                        val nx = x + dx
+                        if (nx < 0 || nx >= w) continue
+                        val ni = ny * w + nx
+                        if (!seen[ni] && lumOf(pixels[ni]) <= LABEL_MAX_LUM) {
+                            seen[ni] = true
+                            queue[qt++] = ni
+                        }
+                    }
+                }
+            }
+            val bw = maxX - minX + 1
+            val bh = maxY - minY + 1
+            // 가로로 누운 글자 한 줄(폭 넓고 높이 작음)과 세로로 선 글자(그 반대)를 모두 글자로 본다.
+            val textLike = (bw <= LABEL_MAX_BBOX_W && bh <= LABEL_MAX_BBOX_H) ||
+                (bw <= LABEL_MAX_BBOX_H && bh <= LABEL_MAX_BBOX_W)
+            if (textLike) {
+                for (k in 0 until count) ink[members[k]] = true
+                any = true
+            }
+        }
+        if (!any) return pixels
+
+        dilateMask(ink, w, h, ROAD_LABEL_DILATE)
+        var work = pixels.copyOf()
+        var next = IntArray(n)
+        repeat(ROAD_LABEL_INPAINT_PASSES) {
+            next = work.copyOf()
+            for (y in 0 until h) {
+                for (x in 0 until w) {
+                    val i = y * w + x
+                    if (!ink[i]) continue
+                    var sr = 0; var sg = 0; var sb = 0; var cnt = 0
+                    for (dy in -1..1) {
+                        val ny = y + dy
+                        if (ny < 0 || ny >= h) continue
+                        for (dx in -1..1) {
+                            val nx = x + dx
+                            if (nx < 0 || nx >= w) continue
+                            val ni = ny * w + nx
+                            if (ink[ni]) continue
+                            val c = work[ni]
+                            sr += (c ushr 16) and 0xFF
+                            sg += (c ushr 8) and 0xFF
+                            sb += c and 0xFF
+                            cnt++
+                        }
+                    }
+                    if (cnt > 0) {
+                        val r = sr / cnt; val g = sg / cnt; val b = sb / cnt
+                        next[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                    }
+                }
+            }
+            work = next
+        }
+        return work
+    }
+
+    private fun lumOf(c: Int): Int {
+        if (((c ushr 24) and 0xFF) < 8) return 0
+        val r = (c ushr 16) and 0xFF
+        val g = (c ushr 8) and 0xFF
+        val b = c and 0xFF
+        return (r * 77 + g * 150 + b * 29) shr 8
+    }
+
+    /** 마스크 각 픽셀에서 경계(비마스크)까지의 맨해튼 거리 — 굵기의 절반을 뜻한다. */
+    private fun maskThickness(mask: BooleanArray, w: Int, h: Int): IntArray {
+        val big = 1 shl 20
+        val d = IntArray(w * h)
+        for (i in d.indices) d[i] = if (mask[i]) big else 0
+        sweepDistance(d, w, h)
+        return d
+    }
+
+    /** [seeds] 로부터의 맨해튼 거리(씨앗은 0) — 넓은 영역의 속에서 바깥까지의 거리를 잴 때 쓴다. */
+    private fun distanceFrom(seeds: BooleanArray, w: Int, h: Int): IntArray {
+        val big = 1 shl 20
+        val d = IntArray(w * h)
+        for (i in d.indices) d[i] = if (seeds[i]) 0 else big
+        sweepDistance(d, w, h)
+        return d
+    }
+
+    /** 4이웃 거리 전파(정방향·역방향 두 번씩). */
+    private fun sweepDistance(d: IntArray, w: Int, h: Int) {
+        repeat(2) {
+            for (y in 0 until h) {
+                var i = y * w
+                for (x in 0 until w) {
+                    var v = d[i]
+                    if (v > 0) {
+                        if (x > 0 && d[i - 1] + 1 < v) v = d[i - 1] + 1
+                        if (y > 0 && d[i - w] + 1 < v) v = d[i - w] + 1
+                    }
+                    d[i] = v
+                    i++
+                }
+            }
+            for (y in h - 1 downTo 0) {
+                var i = y * w + w - 1
+                for (x in w - 1 downTo 0) {
+                    var v = d[i]
+                    if (v > 0) {
+                        if (x < w - 1 && d[i + 1] + 1 < v) v = d[i + 1] + 1
+                        if (y < h - 1 && d[i + w] + 1 < v) v = d[i + w] + 1
+                    }
+                    d[i] = v
+                    i--
+                }
+            }
+        }
+    }
+
+    /**
+     * 도로가 아닌 넓은 흰 영역(주차장·광장·운동장)을 통째로 지운다.
+     *
+     * 두꺼운 속(절반 폭 [ROAD_MAX_HALF_WIDTH] 이상)을 찾고, 그 속이 **큰 덩어리**(광장)일 때만
+     * 속 + 테두리를 함께 지운다. 넓은 교차로에서 생기는 작은 두꺼운 속은 그대로 둔다(도로망이 끊기지 않게).
+     */
+    private fun dropWideAreas(mask: BooleanArray, w: Int, h: Int) {
+        val n = w * h
+        val d = maskThickness(mask, w, h)
+        val core = BooleanArray(n)
+        var any = false
+        for (i in 0 until n) if (mask[i] && d[i] >= ROAD_MAX_HALF_WIDTH) { core[i] = true; any = true }
+        if (!any) return
+
+        // 속 덩어리 크기 — 광장(수백 px)만 지우고, 교차로의 작은 속은 남긴다.
+        val bigCore = BooleanArray(n)
+        val seen = BooleanArray(n)
+        val queue = IntArray(n)
+        var anyBig = false
+        for (start in 0 until n) {
+            if (!core[start] || seen[start]) continue
+            var qh = 0
+            var qt = 0
+            var count = 0
+            seen[start] = true
+            queue[qt++] = start
+            while (qh < qt) {
+                val idx = queue[qh++]
+                count++
+                val x = idx % w
+                val y = idx / w
+                if (x > 0 && core[idx - 1] && !seen[idx - 1]) { seen[idx - 1] = true; queue[qt++] = idx - 1 }
+                if (x < w - 1 && core[idx + 1] && !seen[idx + 1]) { seen[idx + 1] = true; queue[qt++] = idx + 1 }
+                if (y > 0 && core[idx - w] && !seen[idx - w]) { seen[idx - w] = true; queue[qt++] = idx - w }
+                if (y < h - 1 && core[idx + w] && !seen[idx + w]) { seen[idx + w] = true; queue[qt++] = idx + w }
+            }
+            if (count >= ROAD_WIDE_AREA_MIN_PX) {
+                // 이 덩어리에 속한 픽셀을 다시 표시한다.
+                anyBig = true
+                for (k in 0 until qt) bigCore[queue[k]] = true
+            }
+        }
+        if (!anyBig) return
+
+        // 큰 광장 속에서 [ROAD_MAX_HALF_WIDTH] 이내(테두리 포함)를 지운다.
+        val dc = distanceFrom(bigCore, w, h)
+        for (i in 0 until n) {
+            if (mask[i] && dc[i] <= ROAD_MAX_HALF_WIDTH) mask[i] = false
+        }
+    }
+
+    /** 마스크 팽창(정사각 반경 [r]). */
+    private fun dilateMask(mask: BooleanArray, w: Int, h: Int, r: Int) {
+        val src = mask.copyOf()
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val i = y * w + x
+                if (src[i]) continue
+                var hit = false
+                var dy = -r
+                while (dy <= r && !hit) {
+                    val ny = y + dy
+                    if (ny in 0 until h) {
+                        var dx = -r
+                        while (dx <= r) {
+                            val nx = x + dx
+                            if (nx in 0 until w && src[ny * w + nx]) { hit = true; break }
+                            dx++
+                        }
+                    }
+                    dy++
+                }
+                if (hit) mask[i] = true
+            }
+        }
+    }
+
+    /** 마스크 침식(정사각 반경 [r]). */
+    private fun erodeMask(mask: BooleanArray, w: Int, h: Int, r: Int) {
+        val src = mask.copyOf()
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val i = y * w + x
+                if (!src[i]) continue
+                var all = true
+                var dy = -r
+                while (dy <= r && all) {
+                    val ny = y + dy
+                    if (ny < 0 || ny >= h) { all = false; break }
+                    var dx = -r
+                    while (dx <= r) {
+                        val nx = x + dx
+                        if (nx < 0 || nx >= w || !src[ny * w + nx]) { all = false; break }
+                        dx++
+                    }
+                    dy++
+                }
+                if (!all) mask[i] = false
+            }
+        }
+    }
+
+    /** 닫기(closing) — 팽창 후 침식으로 1~2px 틈·오목한 자국을 메운다. */
+    private fun closeMask(mask: BooleanArray, w: Int, h: Int, r: Int) {
+        dilateMask(mask, w, h, r)
+        erodeMask(mask, w, h, r)
+    }
+
+    /** 좌우 또는 상하가 모두 마스크이고 자기만 빈 1px 구멍을 메운다. */
+    private fun fillSinglePixelHoles(mask: BooleanArray, w: Int, h: Int) {
+        val add = ArrayList<Int>(64)
+        for (y in 1 until h - 1) {
+            var i = y * w + 1
+            for (x in 1 until w - 1) {
+                if (!mask[i]) {
+                    if ((mask[i - 1] && mask[i + 1]) || (mask[i - w] && mask[i + w])) add.add(i)
+                }
+                i++
+            }
+        }
+        for (i in add) mask[i] = true
+    }
+
+    /** 끝점(8이웃 중 1개만 이어짐)을 하나씩 지워 짧은 가시를 없앤다. 지운 픽셀이 있으면 true. */
+    private fun removeEndpoints(mask: BooleanArray, w: Int, h: Int): Boolean {
+        val del = ArrayList<Int>(32)
+        for (y in 1 until h - 1) {
+            var i = y * w + 1
+            for (x in 1 until w - 1) {
+                if (mask[i]) {
+                    var b = 0
+                    if (mask[i - w - 1]) b++
+                    if (mask[i - w]) b++
+                    if (mask[i - w + 1]) b++
+                    if (mask[i - 1]) b++
+                    if (mask[i + 1]) b++
+                    if (mask[i + w - 1]) b++
+                    if (mask[i + w]) b++
+                    if (mask[i + w + 1]) b++
+                    if (b <= 1) del.add(i)
+                }
+                i++
+            }
+        }
+        for (i in del) mask[i] = false
+        return del.isNotEmpty()
+    }
+
+    /** 타일 가장자리에 이웃 타일과 이어지는 굵은 테두리가 남지 않도록 한 줄만 남긴다. */
+    private fun trimBorder(mask: BooleanArray, w: Int, h: Int) {
+        for (x in 0 until w) {
+            if (mask[x] && mask[w + x]) mask[x] = false
+            val last = (h - 1) * w + x
+            if (mask[last] && mask[last - w]) mask[last] = false
+        }
+        for (y in 0 until h) {
+            if (mask[y * w] && mask[y * w + 1]) mask[y * w] = false
+            val last = y * w + w - 1
+            if (mask[last] && mask[last - 1]) mask[last] = false
+        }
+    }
+
+    /**
+     * v2.17 윤곽선 모드(도보) — 모든 건물·도로의 1px 윤곽선을 뽑는다.
+     */
+    private fun toEdgeOutlinePixels(pixels: IntArray, w: Int, h: Int): IntArray {
         val n = w * h
         val out = IntArray(n)
         if (w < 3 || h < 3) return out
@@ -122,11 +547,7 @@ object OutlineFilter {
             acc += hist[m]
             if (acc >= target) { percentileMag = m; break }
         }
-        val threshold = if (majorOnly) {
-            percentileMag.coerceIn(MAJOR_MIN_GRADIENT, MAJOR_MAX_GRADIENT)
-        } else {
-            maxOf(EDGE_MIN_GRADIENT, percentileMag)
-        }
+        val threshold = maxOf(EDGE_MIN_GRADIENT, percentileMag)
         val span = (1023 - threshold).coerceAtLeast(1)
 
         // 4) 그라디언트 방향 억제(NMS) → 1px 윤곽선
@@ -169,11 +590,11 @@ object OutlineFilter {
         // 7) v2.17 끊김(1px 구멍) 보간 — 점선처럼 끊긴 선을 이어 준다.
         bridgeGaps(keep, w, h)
 
-        // 8) 작은 고립 덩어리 제거 — 주행은 자잘한 건물·글자, 도보는 아주 작은 글자 파편.
+        // 8) 작은 고립 덩어리 제거 — 도보는 아주 작은 글자 파편만 걷어 낸다.
         removeSmallComponents(
             keep, w, h,
-            minPx = if (majorOnly) MAJOR_MIN_COMPONENT_PX else WALK_MIN_COMPONENT_PX,
-            maxBbox = if (majorOnly) MAJOR_SMALL_BBOX_PX else WALK_SMALL_BBOX_PX
+            minPx = WALK_MIN_COMPONENT_PX,
+            maxBbox = WALK_SMALL_BBOX_PX
         )
         // 세선화·파편 제거 뒤에 다시 생긴 1px 끊김을 한 번 더 잇는다.
         bridgeGaps(keep, w, h)

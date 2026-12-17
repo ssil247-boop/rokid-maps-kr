@@ -112,12 +112,15 @@ class HudView @JvmOverloads constructor(
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = hudGreen; style = Paint.Style.FILL
     }
-    // v2.16: 주요 지점 라벨(작은 마름모 + 11f 이름) — 지도 회전과 무관하게 글자는 수평으로 그린다.
+    // v2.16: 주요 지점 라벨(작은 마름모 + 12f 이름) — 지도 회전과 무관하게 글자는 수평으로 그린다.
+    // v2.18: 마름모는 채우지 않고 **단선(1.5px 테두리)** 으로만 그린다(건물을 다 그리지 않는 대신
+    //        주요 지점만 얇은 선 아이콘 + 짧은 이름으로 표시).
     private val landmarkTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 12f
     }
     private val landmarkMarkerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = hudBrightGreen; style = Paint.Style.FILL
+        color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 1.5f
+        strokeJoin = Paint.Join.MITER
     }
     private val landmarkMarkerPath = Path()
     // Overspeed badge (inverted monochrome green: bright fill, black text)
@@ -828,6 +831,9 @@ class HudView @JvmOverloads constructor(
     /**
      * v2.16: 폰이 골라 보낸 주요 지점(경찰서·소방서·구청·역·주요 교차로·유명 지점)을
      * 작은 마름모 + 짧은 이름으로 그린다(최대 5곳).
+     *
+     * v2.18: 타일에서 일반 건물을 모두 걷어 냈으므로, 지도 위에 남는 "건물" 표시는 이 주요 지점뿐이다.
+     * 마름모는 채우지 않고 단선(1.5px 테두리)으로만 그려 눈이 어지럽지 않게 한다.
      *
      * - 사용자 요청대로 건물을 전부 그리지 않고 **지도 화면 안에 들어온 곳만** 표시한다.
      * - 이름표끼리 겹치면 알아보기 어려우므로 **겹치는 순서는 건너뛴다**(최소 간격 검사).

@@ -8,19 +8,23 @@ import java.io.DataOutputStream
 import java.io.File
 
 /**
- * v2.17: OutlineFilter 윤곽선 다듬기(세선화·끊김 보간·파편 제거·밝기 균일화) JVM 검증.
+ * v2.18: OutlineFilter 검증.
+ *
+ * - 주행(`majorOnly = true`) = **도로 단선 모드**: 건물은 한 개도 그리지 않고, 도로 채움색만 1px 중심선으로.
+ * - 도보(`majorOnly = false`) = v2.17 윤곽선 모드(세선화·끊김 보간·파편 제거·밝기 균일화).
  *
  * 순수 배열 연산이라 안드로이드 없이 돌릴 수 있다. 안드로이드 단위 테스트 클래스패스에는 javax.imageio 가
- * 없어서, 실제 OSM 타일은 `tools/outline_preview.py` 가 만든 **raw ARGB(`>ii` + w*h int, 빅엔디언)**
- * 파일(`/workspace/tmp/outline-preview/input_*.bin`)로 읽고, 결과도 같은 형식(`out_*.bin`)으로 써서
+ * 없어서, 실제 OSM 타일은 `tools/outline_preview.py` 가 만든 **raw ARGB(`>ii` + w*h int, 빅엔디언)** 파일
+ * (`/workspace/tmp/outline-preview/input_*.bin`)로 읽고, 결과도 같은 형식(`out_*.bin`)으로 써서
  * 파이썬이 PNG 미리보기로 바꾼다.
  */
 class OutlineFilterTest {
 
-    private val bg = 0xFFF2EFE9.toInt()      // OSM 바탕(밝은 베이지)
+    private val bg = 0xFFF2EFE9.toInt()       // OSM 바탕(밝은 베이지)
     private val building = 0xFFD9D0C9.toInt() // 건물(저대비 회색)
-    // OSM 밝은 타일의 도로 테두리(중간 회색 #9E9E9E). 글자(#333~#666)보다 밝아 글자 억제에 걸리지 않는다.
-    private val roadCasing = 0xFF9E9E9E.toInt()
+    private val roadWhite = 0xFFFFFFFF.toInt() // 흰 도로 채움
+    // OSM 밝은 타일의 도로 테두리(중간 회색 #D2D1CE) — 흰 도로보다 어두워 도로 마스크에 들어오지 않는다.
+    private val roadCasing = 0xFFD2D1CE.toInt()
     private val labelInk = 0xFF3C3C3C.toInt()   // 지도 글자 잉크
 
     private fun newTile(w: Int, h: Int): IntArray = IntArray(w * h) { bg }
@@ -34,7 +38,7 @@ class OutlineFilterTest {
         for (y in y0..y1) { px[y * w + x0] = color; px[y * w + x1] = color }
     }
 
-    /** 결과에서 켜진(윤곽선) 픽셀 수 */
+    /** 결과에서 켜진(선) 픽셀 수 */
     private fun lit(out: IntArray): Int = out.count { it != 0 }
 
     /** 선이 켜졌는지(알파 255, 초록 계열) */
@@ -43,8 +47,96 @@ class OutlineFilterTest {
         return (c ushr 24) == 0xFF
     }
 
+    // ── 주행: 도로 단선 모드 (v2.18) ────────────────────────────────────────
+
     @Test
-    fun `안쪽 채움 없음 - 켜진 픽셀은 모두 190 이상 밝기`() {
+    fun `주행 - 건물은 한 개도 그리지 않는다`() {
+        val w = 96; val h = 96
+        val px = newTile(w, h)
+        frame(px, w, 4, 4, 14, 14, building)     // 자잘한 건물
+        frame(px, w, 30, 30, 80, 80, building)   // 큰 아파트 블록
+        fill(px, w, 20, 20, 60, 60, building)    // 채워진 상가 블록
+
+        val out = OutlineFilter.toOutlinePixels(px, w, h, majorOnly = true)
+        assertEquals("도로가 없는 타일에서는 아무 선도 남으면 안 된다", 0, lit(out))
+    }
+
+    @Test
+    fun `주행 - 흰 도로만 1px 중심선 한 줄로 남는다`() {
+        val w = 128; val h = 64
+        val px = newTile(w, h)
+        // 도로: 회색 테두리(위·아래) + 흰 채움 6px
+        fill(px, w, 0, 19, 127, 19, roadCasing)
+        fill(px, w, 0, 20, 127, 25, roadWhite)
+        fill(px, w, 0, 26, 127, 26, roadCasing)
+
+        val out = OutlineFilter.toOutlinePixels(px, w, h, majorOnly = true)
+        assertTrue("도로가 선으로 남아야 한다", lit(out) > 60)
+        // 세로 한 줄(중심선)만 남아야 한다: 각 열에서 켜진 픽셀은 1개 이하.
+        var maxPerColumn = 0
+        for (x in 20..108) {
+            var c = 0
+            for (y in 0 until h) if (isLine(out, w, x, y)) c++
+            if (c > maxPerColumn) maxPerColumn = c
+        }
+        assertTrue("도로 하나가 여러 줄로 겹치면 안 된다(열당 최대 $maxPerColumn)", maxPerColumn <= 1)
+        // 도로 안쪽(중심)에 선이 있어야 한다.
+        val col = 64
+        val ys = (0 until h).filter { isLine(out, w, col, it) }
+        assertEquals("중심선은 한 점", 1, ys.size)
+        assertTrue("선은 도로 폭 안(19~26)에 있어야 한다: ${ys.firstOrNull()}", ys[0] in 19..26)
+    }
+
+    @Test
+    fun `주행 - 넓은 흰 주차장은 사각형으로 남지 않는다`() {
+        val w = 128; val h = 128
+        val px = newTile(w, h)
+        fill(px, w, 20, 20, 99, 99, roadWhite)     // 80x80 흰 주차장
+        fill(px, w, 0, 108, 127, 113, roadWhite)    // 아래를 지나는 도로
+
+        val out = OutlineFilter.toOutlinePixels(px, w, h, majorOnly = true)
+        var insidePlaza = 0
+        for (y in 18..101) for (x in 18..101) if (isLine(out, w, x, y)) insidePlaza++
+        assertEquals("주차장은 건물처럼 남지 않아야 한다", 0, insidePlaza)
+        assertTrue("지나가는 도로는 선으로 남아야 한다", lit(out) > 60)
+    }
+
+    @Test
+    fun `주행 - 도로 위 도로명 글자는 선을 흔들지 않는다`() {
+        val w = 128; val h = 64
+        val px = newTile(w, h)
+        fill(px, w, 0, 20, 127, 25, roadWhite)
+        val clean = OutlineFilter.toOutlinePixels(px, w, h, majorOnly = true)
+
+        // 도로 위에 글자 잉크를 얹는다.
+        for (i in 0 until 6) {
+            val x0 = 24 + i * 12
+            fill(px, w, x0, 21, x0 + 7, 22, labelInk)
+            fill(px, w, x0, 24, x0 + 7, 25, labelInk)
+        }
+        val inked = OutlineFilter.toOutlinePixels(px, w, h, majorOnly = true)
+        val diff = kotlin.math.abs(lit(clean) - lit(inked))
+        assertTrue("글자 때문에 선 길이가 크게 달라지면 안 된다(clean=${lit(clean)}, inked=${lit(inked)})", diff < lit(clean) / 3)
+    }
+
+    @Test
+    fun `주행 - 도로 색 분류 - 바탕과 건물은 도로가 아니다`() {
+        assertTrue(OutlineFilter.isRoadColor(roadWhite))
+        assertTrue("보조간선 연노랑", OutlineFilter.isRoadColor(0xFFF7FABF.toInt()))
+        assertTrue("주간선 주황", OutlineFilter.isRoadColor(0xFFFCD6A4.toInt()))
+        assertTrue("고속도로 분홍", OutlineFilter.isRoadColor(0xFFE892A2.toInt()))
+        assertTrue("바탕(베이지)은 도로가 아니다", !OutlineFilter.isRoadColor(bg))
+        assertTrue("건물(회갈색)은 도로가 아니다", !OutlineFilter.isRoadColor(building))
+        assertTrue("건물(진한 회갈색)은 도로가 아니다", !OutlineFilter.isRoadColor(0xFFC4B6AB.toInt()))
+        assertTrue("도로 테두리 회색은 도로 채움이 아니다", !OutlineFilter.isRoadColor(roadCasing))
+        assertTrue("풀밭(연녹색)은 도로가 아니다", !OutlineFilter.isRoadColor(0xFFEEF0D5.toInt()))
+        assertTrue("공원(녹색)은 도로가 아니다", !OutlineFilter.isRoadColor(0xFFC8FACC.toInt()))
+    }
+
+    // ── 도보: v2.17 윤곽선 모드 ─────────────────────────────────────────────
+
+    @Test
+    fun `도보 - 안쪽 채움 없음, 켜진 픽셀은 모두 190 이상 밝기`() {
         val w = 64; val h = 64
         val px = newTile(w, h)
         frame(px, w, 10, 10, 50, 50, building)   // 큰 건물 윤곽선
@@ -65,10 +157,9 @@ class OutlineFilterTest {
     }
 
     @Test
-    fun `지도 글자 잉크는 윤곽선을 만들지 않는다`() {
+    fun `도보 - 지도 글자 잉크는 윤곽선을 만들지 않는다`() {
         val w = 64; val h = 64
         val px = newTile(w, h)
-        // 글자처럼 짧은 가로획 여러 개를 밝은 바탕 위에 그림
         for (row in 0..3) {
             val y = 12 + row * 8
             for (x in 10..40) if (x % 6 != 0) px[y * w + x] = labelInk
@@ -80,7 +171,7 @@ class OutlineFilterTest {
     }
 
     @Test
-    fun `도보 모드 - 아주 작은 글자 파편은 지우고 긴 선은 남긴다`() {
+    fun `도보 - 아주 작은 글자 파편은 지우고 긴 선은 남긴다`() {
         val w = 96; val h = 96
         val px = newTile(w, h)
         frame(px, w, 5, 5, 12, 12, building)     // 8x8 글자/아이콘 파편
@@ -94,37 +185,21 @@ class OutlineFilterTest {
     }
 
     @Test
-    fun `주행 모드 - 작은 건물은 지우고 큰 건물은 남긴다`() {
-        val w = 96; val h = 96
-        val px = newTile(w, h)
-        frame(px, w, 5, 5, 15, 15, building)       // 작은 건물(11px 박스, 40px 둘레)
-        frame(px, w, 40, 40, 85, 85, building)      // 큰 건물
-
-        val drive = OutlineFilter.toOutlinePixels(px, w, h, majorOnly = true)
-        var smallLit = 0
-        for (y in 2..18) for (x in 2..18) if (isLine(drive, w, x, y)) smallLit++
-        assertEquals("작은 건물 윤곽선은 지워져야 한다", 0, smallLit)
-        assertTrue("큰 건물 윤곽선은 남아야 한다", isLine(drive, w, 40, 60) || lit(drive) > 100)
-    }
-
-    @Test
-    fun `1px 끊김이 이어진다(점선 보간)`() {
+    fun `도보 - 1px 끊김이 이어진다(점선 보간)`() {
         val w = 80; val h = 40
         val px = newTile(w, h)
         fill(px, w, 5, 20, 30, 20, roadCasing)   // 선
         fill(px, w, 32, 20, 70, 20, roadCasing)  // 1px 구멍(31) 뒤 선
 
-        val out = OutlineFilter.toOutlinePixels(px, w, h, majorOnly = true)
-        // 1px 선의 윤곽선은 선 위·아래(y=19·21)에 생기므로, 구멍이 있던 열(31)에서 선이 끊기지 않는지만 본다.
+        val out = OutlineFilter.toOutlinePixels(px, w, h, majorOnly = false)
         val bridged = isLine(out, w, 31, 19) || isLine(out, w, 31, 20) || isLine(out, w, 31, 21)
         assertTrue("구멍이 있던 열(31)의 선이 이어져야 한다", bridged)
     }
 
     @Test
-    fun `굵게 뭉개진 띠는 2x2 채움 없이 얇게 정돈된다`() {
+    fun `도보 - 굵게 뭉개진 띠는 2x2 채움 없이 얇게 정돈된다`() {
         val w = 96; val h = 96
         val px = newTile(w, h)
-        // 실제 타일처럼 경계가 여러 px 로 번진 띠(밝기 램프 2단)
         for (y in 0 until h) {
             for (x in 40..45) px[y * w + x] = 0xFF8A8178.toInt()
             for (x in 46..49) px[y * w + x] = 0xFFBDB4AB.toInt()
@@ -141,17 +216,15 @@ class OutlineFilterTest {
     }
 
     @Test
-    fun `주행 모드에서 끊긴 선이 파편 제거로 통째로 사라지지 않는다`() {
+    fun `도보 - 끊긴 선이 파편 제거로 통째로 사라지지 않는다`() {
         val w = 128; val h = 128
         val px = newTile(w, h)
-        // 1px 씩 끊긴 대각 점선(계단) — 보간으로 이어져야 한다
         for (k in 10..100) {
             val x = k; val y = k
             px[y * w + x] = roadCasing
             if (k % 7 != 0) px[y * w + x - 1] = roadCasing
         }
-        val out = OutlineFilter.toOutlinePixels(px, w, h, majorOnly = true)
-        // 끝에서 끝까지 적어도 60개 이상의 선 픽셀이 남아 있어야 한다
+        val out = OutlineFilter.toOutlinePixels(px, w, h, majorOnly = false)
         var onPath = 0
         for (k in 10..100) {
             var found = false
@@ -160,6 +233,8 @@ class OutlineFilterTest {
         }
         assertTrue("대각 점선이 대부분 이어져야 한다: $onPath/91", onPath >= 60)
     }
+
+    // ── 실제 타일 미리보기 ──────────────────────────────────────────────────
 
     @Test
     fun `실제 타일 미리보기 생성(준비된 경우에만)`() {
@@ -174,13 +249,18 @@ class OutlineFilterTest {
             val (w, h, px) = readRaw(tile)
             val base = tile.name.removePrefix("input").removeSuffix(".bin").trim('_', '-')
             for (major in listOf(true, false)) {
+                val t0 = System.nanoTime()
                 val out = OutlineFilter.toOutlinePixels(px, w, h, majorOnly = major)
+                val ms = (System.nanoTime() - t0) / 1_000_000
                 val name = "out_${base}_" + if (major) "drive" else "walk"
                 writeRaw(File(dir, "$name.bin"), w, h, out)
                 val litCount = out.count { it != 0 }
-                println("$name lit=$litCount (${(litCount * 100) / (w * h)}%)")
-                assertTrue("$name: 빈 화면이면 안 된다", litCount > w * h / 200)
-                assertTrue("$name: 화면이 새까맣게 덮이면 안 된다", litCount < w * h / 4)
+                println("$name lit=$litCount (${(litCount * 100) / (w * h)}%) ${ms}ms")
+                // 주행(도로 단선)은 확대·시골 타일에서 선이 적을 수 있어 하한을 낮게 잡는다.
+                val minLit = if (major) 100 else w * h / 200
+                assertTrue("$name: 빈 화면이면 안 된다", litCount > minLit)
+                // 도보(건물 윤곽선)는 도심 타일에서 촘촘해 1/3 까지 허용한다.
+                assertTrue("$name: 화면이 새까맣게 덮이면 안 된다", litCount < w * h / 3)
             }
         }
     }
