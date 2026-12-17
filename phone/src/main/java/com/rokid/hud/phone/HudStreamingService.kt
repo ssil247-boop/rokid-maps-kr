@@ -767,6 +767,10 @@ class HudStreamingService : Service() {
                     NavigationDemoPlayer.fromRoute(route, mode, fromLat, fromLng, destName, hazards)
                 } else {
                     // 경로를 못 구했으면(키 없음·네트워크 오류) 기본 시나리오로라도 체험한다.
+                    if (destName.isNotBlank()) {
+                        val why = if (mode == TravelMode.TRANSIT) "대중교통 경로를 못 찾아" else "경로를 못 찾아"
+                        sendNotification("가상 테스트", "$why 기본 샘플 시나리오로 진행합니다", null)
+                    }
                     NavigationDemoPlayer(mode, fromLat, fromLng)
                 }
                 startDemoPlayer(player)

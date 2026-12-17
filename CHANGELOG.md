@@ -641,7 +641,7 @@
 
 - 전체 단위 테스트 **245개 통과(실패 0)**: `:shared:` 18 · `:phone:` 162 · `:glasses:` 65 (신규 23개: `HudV226Test` 15 + `NavigationDemoTest` 8, `WarningChimeSynthTest` 는 기존 6개를 새 기준 7개로 교체).
 - release APK 2종 빌드·서명(debug 키), `aapt2` badging 폰·안경 모두 `versionCode='28' versionName='2.26'`, apksigner 인증서 SHA-256 `e1044484…`(이전 릴리스와 동일 키).
-- sha256 — phone `096f1af36090cbeb22446781646171fdc92b9e68f5790dabd30f5c7771caedfc` (16,444,842 bytes) / glasses `33c980122f824f04b0246bf6effd842c581b270d51330848e31e1bfd50d7f7de` (6,469,803 bytes). 릴리스 `apk-latest` 에서 다시 내려받아 `sha256sum -c` 로 확인했습니다.
+- sha256 — phone `394652825696bbb072158f831d33432e4fefad1e8b39a304da6041da91f5f8d3` (16,444,842 bytes) / glasses `33c980122f824f04b0246bf6effd842c581b270d51330848e31e1bfd50d7f7de` (6,469,803 bytes). 릴리스 `apk-latest` 에서 다시 내려받아 `sha256sum -c` 로 확인했습니다.
 - **실기기 확인 필요**: ① 폰에서 목적지를 고른 뒤 `[🧪 가상 테스트]` 가 `[길안내 시작]` 옆에 있고, 누르면 그 목적지 경로로 재생되는지 ② 안경 화살표가 좌·우회전에서 실제로 꺾이는지 ③ 새 과속 경고음이 안경 스피커에서 부드럽고 또렷한지. 작업 환경에는 폰·안경 실기기가 없어 실제 화면·소리는 직접 확인하지 못했습니다.
 
 ## v2.25 — 내비안내 테스트(가상 체험)·HUD 하단 경고 밴드·안경 1터치 음성 명령 (versionCode 27, 2026-12-17)
