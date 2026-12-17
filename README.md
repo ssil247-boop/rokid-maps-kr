@@ -292,7 +292,7 @@
   - 안경은 접속할 때 `version_info`(versionCode/versionName)를 보내고, 폰이 `apk_start`(크기·조각 수·버전·SHA-256)→`apk_chunk`(3KB)→`apk_end` 로 보내면 **크기와 SHA-256 을 검증**해 `apk_result` 로 회신한 뒤 설치 화면을 엽니다. 같은 버전을 이미 보냈으면 다시 밀지 않고, `연결 시 안경 자동 펌업`(기본 켜짐)이 꺼져 있으면 자동으로 밀지 않습니다(버튼으로는 수동 전송).
   - 폰 앱 실행 시 백그라운드로 릴리스를 확인해 상태만 보여 주고, 설치는 사용자가 `지금 업데이트`(버튼)를 눌렀을 때 진행합니다.
 - **검증**
-  - `:shared:testDebugUnitTest` **10개 통과**(신규 `UpdateSystemTest`: 릴리스 JSON/노트 파싱, `sha256.txt`, 버전 비교·자동 펌업 판단 9가지, 조각 재조립, `version_info`/`apk_result` 왕복, **모의 펌업 시뮬레이션**(6조각 수신·SHA-256 일치, 1바이트 깨짐 감지), 조각 줄 길이 <5,000자).
+  - `:shared:testDebugUnitTest` **11개 통과**(신규 `UpdateSystemTest`+`LiveReleaseFixtureTest`: 릴리스 JSON/노트 파싱, `sha256.txt`, 버전 비교·자동 펌업 판단 9가지, 조각 재조립, `version_info`/`apk_result` 왕복, **모의 펌업 시뮬레이션**(6조각 수신·SHA-256 일치, 1바이트 깨짐 감지), 조각 줄 길이 <5,000자).
   - `:phone:testDebugUnitTest` **41개 통과**(신규 `WalkVoiceGuideTest` 14: 문장 규칙·단계별 1회·**인천 서구청 앞 도보 경로 2m 모의 GPS 걷기 시뮬레이션** — 시작→120m→50m→`지금 우회전하세요`→좌회전→`40미터 앞이 목적지입니다`, 900m 직진 100m 단위 갱신, 피트 단위, 중복 없음).
   - `:glasses:testDebugUnitTest` **22개 통과**(`HudRenderPolicyTest` 갱신 9: 도보 줌 19·배율 1.6/2.0·v2.20 대비 3.2배, 다음 회전 우선, **480×640·640×480·480×480·600×600·384×480 화살표 상자 경계·정중앙 40% 비움**).
   - `:phone:assembleDebug :glasses:assembleDebug` BUILD SUCCESSFUL — aapt2 badging 폰·안경 모두 `versionCode='23' versionName='2.21'`.

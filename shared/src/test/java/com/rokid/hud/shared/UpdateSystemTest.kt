@@ -261,3 +261,32 @@ class UpdateSystemTest {
         assertTrue(line.contains("\"apk_chunk\""))
     }
 }
+
+/**
+ * 실제로 릴리스 `apk-latest` 에 올라간 GitHub API 응답(2026-12-17 캡처)으로 파싱을 확인한다.
+ * — 앱이 읽는 값(VERSION_CODE / VERSION_NAME / 자산 이름)이 릴리스에 실제로 들어 있는지 검증.
+ */
+class LiveReleaseFixtureTest {
+
+    private fun fixture(name: String): String =
+        javaClass.classLoader!!.getResourceAsStream(name)!!.bufferedReader().readText()
+
+    @Test
+    fun liveReleaseCarriesVersionAndAssets() {
+        val info = ReleaseManifest.parseReleaseJson(fixture("release_apk_latest.json"))
+        assertNotNull(info)
+        info!!
+        assertEquals("apk-latest", info.tagName)
+        assertEquals(23, info.versionCode)
+        assertEquals("2.21", info.versionName)
+        assertEquals("v2.21", info.displayVersion())
+        assertNotNull("폰 APK 자산 없음", info.phoneApk)
+        assertNotNull("안경 APK 자산 없음", info.glassesApk)
+        assertNotNull("sha256.txt 자산 없음", info.sha256Asset)
+        assertTrue(info.phoneApk!!.downloadUrl.startsWith("https://github.com/ssil247-boop/rokid-maps-kr/releases/download/apk-latest/"))
+        // 현재 앱(v2.21, versionCode 23)은 이 릴리스보다 낮지 않다 → "최신 버전 사용 중"
+        assertEquals("최신 버전 사용 중 (v2.21)", UpdatePolicy.phoneStatusText(23, "2.21", info))
+        // 한 단계 예전 앱(v2.20)에게는 새 버전으로 보인다
+        assertTrue(UpdatePolicy.isNewer(info.versionCode, 22))
+    }
+}
