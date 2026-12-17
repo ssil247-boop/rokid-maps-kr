@@ -584,12 +584,12 @@ class HudStreamingService : Service() {
         showTurnAlert: Boolean = false, tileCacheSizeMb: Int = 100,
         showSpeed: Boolean = true, showSpeedLimit: Boolean = true,
         travelMode: String = "driving", overspeedAlert: Boolean = true,
-        overspeedChimeOnly: Boolean = true
+        overspeedChimeOnly: Boolean = true, mapStyle: String = "road"
     ) {
         val msg = SettingsMessage(
             ttsEnabled, useImperial, useMiniMap, miniMapStyle, streamNotifications,
             showUpcomingSteps, showTurnAlert, tileCacheSizeMb, showSpeed, showSpeedLimit,
-            travelMode, overspeedAlert, overspeedChimeOnly
+            travelMode, overspeedAlert, overspeedChimeOnly, mapStyle
         )
         cachedSettings = msg
         broadcast(ProtocolCodec.encodeSettings(msg))

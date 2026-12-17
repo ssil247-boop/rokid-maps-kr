@@ -54,6 +54,8 @@ object ProtocolConstants {
     const val FIELD_OVERSPEED_ALERT = "overspeedAlert"
     /** v2.14: 과속 시 상세 음성 없이 경고음(띠링띠링)만 */
     const val FIELD_OVERSPEED_CHIME_ONLY = "overspeedChimeOnly"
+    /** v2.20: 지도 표시 방식 (road | route_hud) */
+    const val FIELD_MAP_STYLE = "mapStyle"
     const val FIELD_MODE = "mode"
 
     // Transit step details

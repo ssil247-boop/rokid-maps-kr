@@ -85,7 +85,9 @@ data class SettingsMessage(
     val travelMode: String = "driving",
     val overspeedAlert: Boolean = true,
     /** v2.14: 과속 시 상세 TTS 없이 '띠링띠링' 경고음만 울릴지(폰 앱 설정) */
-    val overspeedChimeOnly: Boolean = true
+    val overspeedChimeOnly: Boolean = true,
+    /** v2.20: 지도 표시 방식 — "road"(도로 단선 지도, 기본) | "route_hud"(순수 경로선 HUD: 타일 없이 경로선만) */
+    val mapStyle: String = "road"
 )
 
 data class WifiCredsMessage(

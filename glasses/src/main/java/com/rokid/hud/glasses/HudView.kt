@@ -75,6 +75,15 @@ class HudView @JvmOverloads constructor(
         color = Color.argb(0x66, 0, 0xFF, 0); style = Paint.Style.STROKE; strokeWidth = 18f
         strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
     }
+    // v2.20: 순수 경로선 HUD — 배경 타일 없이 경로선만 또렷하고 두껍게 그린다.
+    private val routeHudPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 10f
+        strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+    }
+    private val routeHudGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(0x66, 0, 0xFF, 0); style = Paint.Style.STROKE; strokeWidth = 22f
+        strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+    }
     private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = hudBrightGreen; style = Paint.Style.FILL
     }
@@ -158,6 +167,9 @@ class HudView @JvmOverloads constructor(
 
     var state: HudState = HudState()
         set(value) { field = value; postInvalidate() }
+
+    /** v2.20: 교차로 자동 줌인 상태(히스테리시스) — 다음 회전이 250m 안이면 true, 280m 밖·교차로 아님으로 바뀌면 false. */
+    private var autoZoomed: Boolean = false
 
     var tileManager: TileManager? = null
     var onLayoutToggle: (() -> Unit)? = null
@@ -478,52 +490,82 @@ class HudView @JvmOverloads constructor(
         val maxDist = if (isWalking()) 40.0 else 200.0
         if (dist < 1.0 || dist > maxDist) return
 
-        // Draw semi-transparent overlay (상태줄 아래에서 시작해 상태줄을 가리지 않는다)
-        val overlayTop = maxOf(h * 0.15f, CONTENT_TOP + 6f)
-        canvas.drawRect(0f, overlayTop, w, h * 0.85f, turnAlertBgPaint)
+        // v2.20: 회전 경고도 화면 정중앙을 가리지 않는다 — 상태줄(y=60) 아래 상단 띠에만 띄운다.
+        val bandTop = maxOf(CONTENT_TOP, if (isOverspeed()) OVERSPEED_BADGE_BOTTOM + 2f else CONTENT_TOP)
+        val bandBottom = HudRenderPolicy.guidanceBandLimit(h).coerceAtLeast(bandTop + 64f)
+        canvas.drawRect(0f, bandTop, w, bandBottom, turnAlertBgPaint)
 
-        val cx = w / 2f
-        val cy = h / 2f
+        val cy = (bandTop + bandBottom) / 2f
+        val arrowSize = 56f
+        val arrowCx = 12f + arrowSize / 2f
+        // Large maneuver arrow (vector, not a font glyph) — 왼쪽 구석
+        drawManeuverArrow(canvas, arrowCx, cy, arrowSize, state.maneuver)
 
-        // Large maneuver arrow (vector, not a font glyph)
-        drawManeuverArrow(canvas, cx, cy - 24f, 92f, state.maneuver)
-
-        // Distance
+        val distX = 12f + arrowSize + 10f
         val distStr = formatDistance(dist)
-        canvas.drawText(distStr, cx, cy + 40f, turnAlertDistPaint)
+        turnAlertDistPaint.textAlign = Paint.Align.LEFT
+        canvas.drawText(distStr, distX, bandTop + 38f, turnAlertDistPaint)
 
         // Instruction text (truncated)
-        val instrTrunc = truncateText(state.instruction, turnAlertInstrPaint, w * 0.85f)
-        canvas.drawText(instrTrunc, cx, cy + 72f, turnAlertInstrPaint)
+        turnAlertInstrPaint.textAlign = Paint.Align.LEFT
+        val instrTrunc = truncateText(state.instruction, turnAlertInstrPaint, w - distX - 8f)
+        canvas.drawText(instrTrunc, distX, bandTop + 68f, turnAlertInstrPaint)
     }
 
-    // ── Full-screen: map top 72%, text bottom 28% ─────────────────────────
+    // ── Full-screen: 지도·경로선은 화면 전체에 깔고, 안내는 위·아래 가장자리 띠에만 ──
+    //
+    // v2.20 시선 정중앙 비우기(Even G1 / BMW Peripheral HUD 배치):
+    //  - 상태줄은 y=60(시스템 바 아래) 그대로, 속도·제한속도도 상태줄 안(상단 가장자리)에 있다.
+    //  - 회전 화살표·남은 거리·안내 문구는 상단 띠(화면 30% 위)에만 그린다.
+    //  - 하단 화살표 상자·알림·안전운전 패널은 하단 가장자리(화면 70% 아래)에만 그린다.
+    //  - 정중앙 40% 구간에는 글자·상자·화살표를 두지 않아 운전 시야가 트인다.
 
     private fun drawFullScreenLayout(canvas: Canvas, w: Float, h: Float) {
-        val mapH = h * 0.72f
         val pad = 8f
-        // 상태줄(STATE_BAR_Y)과 겹치지 않도록 지도 상단을 그만큼 내린다.
+        val routeHud = HudRenderPolicy.isRouteHudMode(state.mapStyle)
         val mapTop = maxOf(pad + STATUS_BAR_SHIFT, CONTENT_TOP)
-        drawLiveMap(canvas, pad, mapTop, w - 2 * pad, mapH - pad - mapTop)
-        canvas.drawRect(pad, mapTop, w - pad, mapH - pad, mapBorderPaint)
-        // 과속 배지가 뜰 때는 나침반도 배지 아래로 내려 겹치지 않게 한다.
-        // 나침반 원 위쪽이 내용 시작선(CONTENT_TOP) 아래에 오도록 중심을 잡는다.
-        val compassCy = maxOf(CONTENT_TOP + 36f, if (isOverspeed()) OVERSPEED_BADGE_BOTTOM + 36f + 2f else 0f)
-        drawCompass(canvas, w - 50f, compassCy, 36f)
+        // 지도(또는 순수 경로선)는 화면 가장자리까지 넓게 그린다.
+        drawLiveMap(canvas, pad, mapTop, w - 2 * pad, h - pad - mapTop)
+        if (!routeHud) {
+            canvas.drawRect(pad, mapTop, w - pad, h - pad, mapBorderPaint)
+            // 나침반은 오른쪽 위 구석에만 둔다(경로선 HUD는 목록 외 요소라 생략).
+            val compassCy = maxOf(
+                CONTENT_TOP + 30f,
+                if (isOverspeed()) OVERSPEED_BADGE_BOTTOM + 30f else 0f
+            )
+            drawCompass(canvas, w - 42f, compassCy, 24f)
+        }
 
-        val textTop = mapH + 4f
+        // 상단 가장자리 띠: 과속 배지가 뜨면 그 아래에서 시작한다.
+        val bandTop = maxOf(CONTENT_TOP, if (isOverspeed()) OVERSPEED_BADGE_BOTTOM + 2f else CONTENT_TOP)
+        val bandBottom = HudRenderPolicy.guidanceBandLimit(h).coerceAtLeast(bandTop + 44f)
+
         if (isSafeDrivingMode()) {
-            // 목적지 없음 → 아래 정보 영역을 '안전운전 모드' 패널(속도·제한속도·카메라)로.
-            // 알림(문자·카톡 등)은 예전처럼 패널 아래에 이어서 보여 준다.
+            // 목적지 없음 → 속도·제한속도·카메라 안전운전 패널을 하단 가장자리로 내린다.
             val panelH = 82f
-            drawSafeDrivingPanel(canvas, pad, textTop, w - 2 * pad, panelH)
-            drawInfoArea(canvas, pad, textTop + panelH, w - 2 * pad, h - textTop - panelH - pad)
+            val panelTop = if (routeHud) h - pad - panelH else HudRenderPolicy.bottomElementsTop(h)
+            canvas.drawRect(pad, panelTop - 2f, w - pad, panelTop + panelH, bgPaint)
+            drawSafeDrivingPanel(canvas, pad, panelTop, w - 2 * pad, panelH)
+            if (!routeHud) {
+                val notifTop = panelTop + panelH
+                drawInfoArea(canvas, pad, notifTop, w - 2 * pad, maxOf(0f, h - notifTop - pad))
+            }
             return
         }
-        val dirH = drawDirections(canvas, pad, textTop, w - 2 * pad)
-        // 하단 화살표 박스가 뜨면 그 높이만큼 정보 영역을 비워 두어 겹치지 않는다.
-        val arrowReserve = if (shouldShowBottomIntersectionArrow()) ARROW_BOX_SIZE + ARROW_BOX_MARGIN else 0f
-        drawInfoArea(canvas, pad, textTop + dirH, w - 2 * pad, h - textTop - dirH - pad - arrowReserve)
+
+        // 상단 안내 띠 — 회전 화살표·남은 거리·안내 문구. 30% 아래로는 내려가지 않게 자른다.
+        canvas.save()
+        canvas.clipRect(0f, 0f, w, bandBottom)
+        canvas.drawRect(pad, bandTop - 2f, w - pad, bandBottom, bgPaint)
+        drawDirections(canvas, pad, bandTop, w - 2 * pad)
+        canvas.restore()
+
+        if (!routeHud) {
+            // 알림·다음 단계는 하단 가장자리(70% 아래)에만. 하단 화살표 상자 자리는 비워 둔다.
+            val arrowReserve = if (shouldShowBottomIntersectionArrow()) ARROW_BOX_SIZE + ARROW_BOX_MARGIN else 0f
+            val bottomTop = HudRenderPolicy.bottomElementsTop(h)
+            drawInfoArea(canvas, pad, bottomTop, w - 2 * pad, h - bottomTop - pad - arrowReserve)
+        }
     }
 
     // ── Mini bottom (phone toggle): map 25% at bottom, direction+distance at bottom, no notifications ─
@@ -791,7 +833,8 @@ class HudView @JvmOverloads constructor(
         }
 
         // v2.11: 도보 안내에서는 골목·보도·건물이 4배 크게 보이도록 확대(zoom 18), 차량·대중교통은 16.
-        val zoom = if (isWalking()) WALK_MAP_ZOOM else MAP_ZOOM
+        // v2.20: 다음 회전 교차로까지 250m 이내면 자동으로 한 단계 확대(16→17, 도보 18→19).
+        val zoom = computeMapZoom()
         val n = (1 shl zoom).toDouble()
         val fracX = (state.longitude + 180.0) / 360.0 * n
         val latRad = Math.toRadians(state.latitude)
@@ -810,10 +853,18 @@ class HudView @JvmOverloads constructor(
         canvas.save()
         canvas.rotate(-state.bearing, cx, cy)
 
-        drawTiles(canvas, cx, cy, gpxX, gpxY, w, h, n, zoom, majorOnly = !isWalking())
+        val routeHud = HudRenderPolicy.isRouteHudMode(state.mapStyle)
+        if (routeHud) {
+            // v2.20 순수 경로선 HUD: 배경 지도 타일을 **한 장도** 그리지(요청하지) 않는다.
+            // 완전 검정(투명) 바탕 위에 주행 경로선만 그린다 — 운전 시야 100% 확보.
+            val diag = sqrt(w * w + h * h)
+            canvas.drawRect(cx - diag, cy - diag, cx + diag, cy + diag, mapBackgroundPaint)
+        } else {
+            drawTiles(canvas, cx, cy, gpxX, gpxY, w, h, n, zoom, majorOnly = !isWalking())
+        }
 
         if (state.waypoints.size >= 2) {
-            drawRouteOnTiles(canvas, cx, cy, gpxX, gpxY, n)
+            drawRouteOnTiles(canvas, cx, cy, gpxX, gpxY, n, routeHud)
         }
 
         canvas.restore() // undo rotation
@@ -930,9 +981,26 @@ class HudView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * v2.20: 이번 프레임의 지도 줌을 정한다.
+     * 주요 교차로(좌·우회전·유턴·분기·램프·회전교차로)가 250m 안으로 들어오면 한 단계 확대하고,
+     * 교차로를 지나 직진 구간으로 돌아오면(또는 280m 밖으로 멀어지면) 원래 줌으로 되돌린다.
+     */
+    private fun computeMapZoom(): Int {
+        val hasGuidance = state.waypoints.isNotEmpty() && state.instruction.isNotBlank()
+        autoZoomed = HudRenderPolicy.shouldAutoZoom(
+            maneuver = state.maneuver,
+            distM = effectiveStepDistance(),
+            currentlyZoomed = autoZoomed,
+            hasGuidance = hasGuidance
+        )
+        return HudRenderPolicy.effectiveZoom(isWalking(), autoZoomed)
+    }
+
     private fun drawRouteOnTiles(
         canvas: Canvas, cx: Float, cy: Float,
-        gpxX: Double, gpxY: Double, n: Double
+        gpxX: Double, gpxY: Double, n: Double,
+        routeHud: Boolean = false
     ) {
         val path = Path()
         var first = true
@@ -944,8 +1012,13 @@ class HudView @JvmOverloads constructor(
             val sy = (wpFracY * TILE_SIZE - gpxY + cy).toFloat()
             if (first) { path.moveTo(sx, sy); first = false } else { path.lineTo(sx, sy) }
         }
-        canvas.drawPath(path, routeGlowPaint)
-        canvas.drawPath(path, routePaint)
+        if (routeHud) {
+            canvas.drawPath(path, routeHudGlowPaint)
+            canvas.drawPath(path, routeHudPaint)
+        } else {
+            canvas.drawPath(path, routeGlowPaint)
+            canvas.drawPath(path, routePaint)
+        }
     }
 
     private fun drawPlayerArrow(canvas: Canvas, cx: Float, cy: Float) {
@@ -1092,30 +1165,12 @@ class HudView @JvmOverloads constructor(
     // 안내가 300m 안으로 들어왔을 때만 진입 가능한 차선을 작은 테두리 상자 하나로 알려 준다.
 
     /** 주요 교차로로 보는 방향 토막 — 어느 제공자(OSRM·TMAP·네이버·구글) 키든 같은 규칙으로 읽는다. */
-    private val intersectionTurnTokens = setOf(
-        "left", "right", "uturn", "roundabout", "rotary", "fork", "ramp"
-    )
-
-    /** 주요 교차로가 아닌 신호 — 직진, 출발·도착, 완만한 꺾임(slight), 차선 유지(keep), 합류(merge). */
-    private val minorManeuverTokens = setOf(
-        "straight", "depart", "arrive", "start", "continue", "slight", "keep", "merge"
-    )
-
     /**
      * 주요 교차로·회전·분기 판단: 좌/우회전, 급회전(sharp), 유턴, 분기점(fork)·램프, 회전교차로만 true.
-     * "turn-left", "sharp_right", "uturn-left", "roundabout-left" 처럼 제공자마다 다른 표기를 모두 받아 준다.
-     * 직진(straight), 출발(depart), 도착(arrive), 완만한 꺾임(slight left/right), 빈 값은 false —
-     * 화면을 단순하게 두려고 자잘한 안내에는 차선 박스를 띄우지 않는다.
+     * 판정 규칙은 [HudRenderPolicy.isIntersectionTurn] 하나로 모아 단위 테스트한다(v2.20).
      */
-    private fun isIntersectionTurn(maneuver: String): Boolean {
-        val tokens = maneuver.trim().lowercase()
-            .replace('_', '-').replace(' ', '-')
-            .split('-')
-            .filter { it.isNotBlank() }
-        if (tokens.isEmpty()) return false
-        if (tokens.any { it in minorManeuverTokens }) return false
-        return tokens.any { it in intersectionTurnTokens }
-    }
+    private fun isIntersectionTurn(maneuver: String): Boolean =
+        HudRenderPolicy.isIntersectionTurn(maneuver)
 
     /**
      * 차선 박스 문구 — 진입 가능(valid)한 차선 번호만 짧게. 예: "1차선", "1·2차선", "3·4차선".

@@ -276,7 +276,8 @@ class BluetoothClient(
                     showSpeedLimit = parsed.msg.showSpeedLimit,
                     travelMode = parsed.msg.travelMode,
                     overspeedAlert = parsed.msg.overspeedAlert,
-                    overspeedChimeOnly = parsed.msg.overspeedChimeOnly
+                    overspeedChimeOnly = parsed.msg.overspeedChimeOnly,
+                    mapStyle = HudRenderPolicy.normalizeMapStyle(parsed.msg.mapStyle)
                 )
             }
             is ParsedMessage.StepsList -> {

@@ -1019,6 +1019,61 @@
                 android:layout_height="1dp"
                 android:background="#2A2A2A" />
 
+            <!-- v2.20: 지도 표시 방식 — 도로 단선 지도 / 순수 경로선 HUD -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingVertical="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="지도 표시 방식"
+                    android:textColor="#E0E0E0"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="순수 경로선 HUD는 지도 타일 없이 검정 바탕에 경로선만 그려 운전 시야를 가리지 않습니다"
+                    android:textColor="#757575"
+                    android:textSize="12sp"
+                    android:layout_marginTop="2dp" />
+
+                <RadioGroup
+                    android:id="@+id/mapStyleGroup"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:layout_marginTop="6dp">
+
+                    <RadioButton
+                        android:id="@+id/radioMapRoad"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="도로 단선 지도 — 도로만 1px 선으로 표시 (기본)"
+                        android:textColor="#BDBDBD"
+                        android:textSize="13sp"
+                        android:buttonTint="#00E676"
+                        android:checked="true" />
+
+                    <RadioButton
+                        android:id="@+id/radioMapRouteHud"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="순수 경로선 HUD — 지도 없이 경로선만 (BMW·Garmin HUD 방식)"
+                        android:textColor="#BDBDBD"
+                        android:textSize="13sp"
+                        android:buttonTint="#00E676" />
+                </RadioGroup>
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#2A2A2A" />
+
             <!-- Wi-Fi internet sharing toggle -->
             <LinearLayout style="@style/ToggleRow">
 

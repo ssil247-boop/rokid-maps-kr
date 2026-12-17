@@ -73,6 +73,8 @@ data class HudState(
     val overspeedAlert: Boolean = true,
     /** v2.14: 과속 시 상세 음성 없이 '띠링띠링' 경고음만(폰 앱 설정을 프로토콜로 받아 둔다) */
     val overspeedChimeOnly: Boolean = true,
+    /** v2.20: 지도 표시 방식 — "road"(도로 단선 지도, 기본) | "route_hud"(순수 경로선 HUD) */
+    val mapStyle: String = HudRenderPolicy.MAP_STYLE_ROAD,
     /** Route summary: key points for the glasses summary screen */
     val summaryPoints: List<SummaryPoint> = emptyList(),
     val summaryMode: String = "driving",

@@ -57,6 +57,8 @@ class MainActivity : AppCompatActivity() {
         private const val PREF_OVERSPEED_ALERT = "overspeed_alert"
         /** v2.14: 과속 시 상세 TTS 없이 '띠링띠링' 경고음만 울리기(기본 켜짐) */
         private const val PREF_OVERSPEED_CHIME_ONLY = "overspeed_chime_only"
+        /** v2.20: 안경 지도 표시 방식 — "road"(도로 단선 지도, 기본) | "route_hud"(순수 경로선 HUD) */
+        private const val PREF_MAP_STYLE = "map_style"
         private const val PREFS_GLASSES = "rokid_glasses"
         private const val PREFS_HUD = "rokid_hud_prefs"
     }
@@ -125,6 +127,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var miniMapStyleGroup: RadioGroup
     private lateinit var radioStrip: RadioButton
     private lateinit var radioSplit: RadioButton
+    /** v2.20: 지도 표시 방식 선택 (도로 단선 지도 / 순수 경로선 HUD) */
+    private lateinit var mapStyleGroup: RadioGroup
+    private lateinit var radioMapRoad: RadioButton
+    private lateinit var radioMapRouteHud: RadioButton
     private lateinit var switchWifiShare: Switch
     private lateinit var wifiShareStatus: TextView
     private lateinit var wifiInfoCard: LinearLayout
@@ -804,6 +810,11 @@ class MainActivity : AppCompatActivity() {
         val savedStyle = getPreferences(MODE_PRIVATE).getString(PREF_MINI_MAP_STYLE, "strip")
         if (savedStyle == "split") radioSplit.isChecked = true else radioStrip.isChecked = true
         miniMapStyleGroup.visibility = if (switchMiniMap.isChecked) View.VISIBLE else View.GONE
+        mapStyleGroup = findViewById(R.id.mapStyleGroup)
+        radioMapRoad = findViewById(R.id.radioMapRoad)
+        radioMapRouteHud = findViewById(R.id.radioMapRouteHud)
+        val savedMapStyle = getSharedPreferences(PREFS_HUD, MODE_PRIVATE).getString(PREF_MAP_STYLE, "road") ?: "road"
+        if (savedMapStyle == "route_hud") radioMapRouteHud.isChecked = true else radioMapRoad.isChecked = true
         switchStreamNotifications.isChecked = getSharedPreferences(PREFS_HUD, MODE_PRIVATE).getBoolean(PREF_STREAM_NOTIFICATIONS, true)
 
         switchTurnAlert = findViewById(R.id.switchTurnAlert)
@@ -923,6 +934,12 @@ class MainActivity : AppCompatActivity() {
         miniMapStyleGroup.setOnCheckedChangeListener { _, checkedId ->
             val style = if (checkedId == R.id.radioSplit) "split" else "strip"
             getPreferences(MODE_PRIVATE).edit().putString(PREF_MINI_MAP_STYLE, style).apply()
+            sendCurrentSettings()
+        }
+
+        mapStyleGroup.setOnCheckedChangeListener { _, checkedId ->
+            val style = if (checkedId == R.id.radioMapRouteHud) "route_hud" else "road"
+            getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit().putString(PREF_MAP_STYLE, style).apply()
             sendCurrentSettings()
         }
 
@@ -2284,7 +2301,8 @@ class MainActivity : AppCompatActivity() {
             showSpeedLimit = hudPrefs.getBoolean(PREF_SHOW_SPEED_LIMIT, true),
             travelMode = travelMode.key,
             overspeedAlert = hudPrefs.getBoolean(PREF_OVERSPEED_ALERT, true),
-            overspeedChimeOnly = hudPrefs.getBoolean(PREF_OVERSPEED_CHIME_ONLY, true)
+            overspeedChimeOnly = hudPrefs.getBoolean(PREF_OVERSPEED_CHIME_ONLY, true),
+            mapStyle = hudPrefs.getString(PREF_MAP_STYLE, "road") ?: "road"
         )
     }
 
