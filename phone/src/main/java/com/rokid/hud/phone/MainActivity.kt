@@ -127,6 +127,8 @@ class MainActivity : AppCompatActivity() {
     /** v2.25: 내비안내 테스트(가상 주행 체험) 버튼 — 실행 중에는 `[테스트 중지]` 로 바뀐다. */
     private lateinit var btnDemoTest: Button
     private var demoRunning = false
+    /** v2.25: 서비스가 아직 안 떠 있어 `내비안내 테스트` 를 눌렀을 때 — 연결되면 바로 시작한다. */
+    private var pendingDemoStart = false
     private lateinit var travelModeGroup: RadioGroup
     private lateinit var radioModeDriving: RadioButton
     private lateinit var radioModeWalking: RadioButton
@@ -621,6 +623,11 @@ class MainActivity : AppCompatActivity() {
             updateGlassesStatus()
             updateCacheSizeText()
             updateLocationStatusUi()
+            // v2.25: 안경 스트리밍을 켜지 않은 상태에서 `내비안내 테스트` 를 먼저 눌렀다면 연결 직후 시작한다.
+            if (pendingDemoStart) {
+                pendingDemoStart = false
+                onDemoTestClicked()
+            }
         }
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null; bound = false; streaming = false
@@ -2446,7 +2453,10 @@ class MainActivity : AppCompatActivity() {
     private fun onDemoTestClicked() {
         val svc = service
         if (svc == null) {
-            Toast.makeText(this, "안경전송 서비스가 아직 준비되지 않았습니다. 잠시 후 다시 눌러 주세요", Toast.LENGTH_SHORT).show()
+            // 안경 스트리밍을 켜지 않아도 체험할 수 있게, 서비스를 띄우고 연결되면 자동 시작한다.
+            pendingDemoStart = true
+            checkPermissionsAndStart()
+            Toast.makeText(this, "가상 체험을 준비하는 중입니다…", Toast.LENGTH_SHORT).show()
             return
         }
         if (demoRunning || svc.isDemoRunning()) {
