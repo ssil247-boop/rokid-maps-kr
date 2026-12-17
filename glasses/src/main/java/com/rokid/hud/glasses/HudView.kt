@@ -1093,12 +1093,14 @@ class HudView @JvmOverloads constructor(
 
         // Player arrow always points up (direction of travel).
         // (지도를 앞쪽으로 밀었으므로 내 위치는 중심보다 아래에 그린다)
+        // v2.26: 진행 방향·다음 회전(좌·우)에 맞춰 화살표를 회전해 그린다.
+        val arrowAngle = playerArrowAngleDeg()
         if (focus) {
             // 집중 모드: 중심이 교차로 쪽으로 옮겨졌으므로 내 위치를 실제 좌표로 투영해 그린다.
             val player = projectToScreen(
                 state.latitude, state.longitude, gpxX, gpxY, n, scale, cx, cy
             )
-            drawPlayerArrow(canvas, player[0], player[1])
+            drawPlayerArrow(canvas, player[0], player[1], arrowAngle)
             // 교차로 표식 — 회전 지점 자리에 작은 고리(선만)로 "여기가 교차로"를 보여 준다.
             val turn = projectToScreen(state.turnLat, state.turnLng, gpxX, gpxY, n, scale, cx, cy)
             if (turn[0] > left && turn[0] < left + w && turn[1] > top && turn[1] < top + h) {
@@ -1106,7 +1108,7 @@ class HudView @JvmOverloads constructor(
             }
             // 주변 부가 마커(주요 지점·주유소 가격)는 집중 모드에서 생략한다 — 교차로 형상만 남긴다.
         } else {
-            drawPlayerArrow(canvas, cx, cy + aheadPx)
+            drawPlayerArrow(canvas, cx, cy + aheadPx, arrowAngle)
             // v2.16: 주요 지점 이름표는 글자가 기울지 않도록 회전을 풀린 화면 좌표에 그린다.
             drawLandmarkLabels(canvas, cx, cy, gpxX, gpxY, n, left, top, w, h, aheadPx, scale)
             // v2.22: 주유소 가격 라벨(오피넷 가격이 있을 때만)
@@ -1433,7 +1435,35 @@ class HudView @JvmOverloads constructor(
         }
     }
 
-    private fun drawPlayerArrow(canvas: Canvas, cx: Float, cy: Float) {
+    /**
+     * v2.26: 자차 화살표 회전각 — 진행 방향 대비 다음에 빠져나가는 길(좌·우회전) 방향.
+     * 경로선이 있으면 그 접선을, 없으면 GPS 방위를 진행 방향으로 쓴다.
+     */
+    private fun playerArrowAngleDeg(): Float {
+        val travel = HudRenderPolicy.routeTangentHeadingDeg(
+            state.waypoints, state.latitude, state.longitude
+        ) ?: state.bearing.toDouble()
+        val turnKnown = state.turnLat != 0.0 || state.turnLng != 0.0
+        val exit = if (turnKnown) {
+            HudRenderPolicy.turnExitHeadingDeg(state.waypoints, state.turnLat, state.turnLng)
+        } else null
+        return HudRenderPolicy.playerArrowAngleDeg(
+            mapBearingDeg = state.bearing.toDouble(),
+            travelHeadingDeg = travel,
+            turnExitHeadingDeg = exit,
+            distToTurnM = effectiveStepDistance(),
+            focused = focusActive,
+            turning = HudRenderPolicy.isIntersectionTurn(activeManeuver())
+        ).toFloat()
+    }
+
+    /**
+     * v2.26: 자차 화살표 — [angleDeg] 만큼 돌려 그린다(0=위, 음수=왼쪽, 양수=오른쪽).
+     * 진행 방향·좌우회전에 맞춰 화살촉이 실제로 가야 할 쪽을 가리킨다.
+     */
+    private fun drawPlayerArrow(canvas: Canvas, cx: Float, cy: Float, angleDeg: Float = 0f) {
+        canvas.save()
+        if (angleDeg != 0f) canvas.rotate(angleDeg, cx, cy)
         val arrowPath = Path().apply {
             moveTo(cx, cy - 16f)
             lineTo(cx - 10f, cy + 12f)
@@ -1443,6 +1473,7 @@ class HudView @JvmOverloads constructor(
         }
         canvas.drawPath(arrowPath, arrowPaint)
         canvas.drawPath(arrowPath, arrowOutlinePaint)
+        canvas.restore()
     }
 
     // ── Compass ───────────────────────────────────────────────────────────

@@ -39,6 +39,29 @@ enum class DemoChime {
     OVERSPEED_NOTICE
 }
 
+/**
+ * v2.26: 목적지 기반 가상 주행에서 쓰는 **길 위의 실제 위험 요소** — 단속카메라·어린이보호구역.
+ * 폰이 내장 DB(경찰청 표준데이터·어린이보호구역 표준데이터)에서 경로 주변 것만 뽑아 넘긴다.
+ */
+data class RouteHazard(
+    /** [KIND_CAMERA] 또는 [KIND_SCHOOL_ZONE] */
+    val kind: String,
+    /** 경로 시작점부터 이 지점까지의 거리(m) */
+    val distAlongM: Double,
+    val name: String = "",
+    /** 카메라·보호구역 제한속도(km/h) — 모르면 -1 */
+    val limitKmh: Int = -1,
+    /** 어린이보호구역 경고 반경(m) — 0이면 [DEFAULT_ZONE_RADIUS_M] */
+    val radiusM: Int = 0
+) {
+    companion object {
+        const val KIND_CAMERA = "camera"
+        const val KIND_SCHOOL_ZONE = "school"
+        /** 보호구역 반경을 모를 때 경고할 반경(m) */
+        const val DEFAULT_ZONE_RADIUS_M = 100
+    }
+}
+
 /** 가상 주행 한 구간 — 시간 ranges + 시작/끝 값(선형 보간). */
 data class DemoSegment(
     val key: String,
@@ -124,7 +147,16 @@ class NavigationDemoPlayer(
     val mode: TravelMode,
     /** 지도 시작 좌표(현재 위치). 실내처럼 위치가 없으면 기본 인천 좌표를 쓴다. */
     baseLat: Double = DEFAULT_BASE_LAT,
-    baseLng: Double = DEFAULT_BASE_LNG
+    baseLng: Double = DEFAULT_BASE_LNG,
+    /**
+     * v2.26: 목적지까지 **실제로 계산된 경로** — 있으면 이 경로선·실제 스텝을 압축 타임라인으로 재생한다.
+     * null 이면 기존 기본 샘플 시나리오(목적지를 정하지 않고 눌렀을 때)로 돌아간다.
+     */
+    private val realRoute: RouteResult? = null,
+    /** v2.26: 경로 위 실제 단속카메라·어린이보호구역(폰 내장 DB에서 뽑아 넘긴다) */
+    private val hazards: List<RouteHazard> = emptyList(),
+    /** v2.26: 도착·요약에 쓰는 목적지 이름 */
+    private val destinationName: String = ""
 ) {
 
     companion object {
@@ -132,23 +164,63 @@ class NavigationDemoPlayer(
         const val ARRIVAL_HOLD_MS = 4_000
         /** 체험 전체 길이(ms) — 약 22~25초. */
         const val MIN_TOTAL_MS = 20_000
+        /**
+         * v2.26: **목적지 실제 경로** 가상 주행 전체 길이(ms) — 25~35초 압축 타임라인의 기준값(30초).
+         * 도착 4초를 포함한 값이다.
+         */
+        const val ROUTE_TOTAL_MS = 30_000
+        /** v2.26: 목적지 기반 재생에서 한 구간이 차지하는 최소 시간(ms) —너무 짧아 음성이 뭍히지 않게. */
+        const val ROUTE_MIN_SEGMENT_MS = 700
+        /** v2.26: 목적지 기반 재생의 최대 구간 수 — 긴 경로에서도 30초 안에 읽을 수 있게 머지한다. */
+        const val ROUTE_MAX_SEGMENTS = 24
         /** 위치를 못 잡았을 때 쓰는 기본 좌표(인천시청 앞). */
         const val DEFAULT_BASE_LAT = 37.4563
         const val DEFAULT_BASE_LNG = 126.7052
         /** 안내 교차로(우회전) 지점까지 거리(m) — 차량 시나리오 시작값. */
         const val TURN_DISTANCE_M = 450.0
+        /** v2.26: 진행 방위를 잡을 때 보는 앞쪽 시간(ms) — 경로선 1.5초 앞 점과의 방위 */
+        const val HEADING_LOOKAHEAD_MS = 1_500
         private const val METERS_PER_DEG_LAT = 111_320.0
+
+        /**
+         * v2.26: **목적지를 정한 가상 테스트** — 목적지까지 실제로 계산된 경로를 그대로 따라간다.
+         *
+         * 사용자 요청(2026-12-17): *"가상테스트도 목적지 정해서 할수 있게해줘"* ·
+         * *"가상테스트도 목적지 검색한곳 내비안내 옆에다 버튼만들어 옮겨죠"*
+         *
+         * 실제 폴리라인·스텝(좌·우회전·방면·정류장)·전방 카메라·어린이보호구역을
+         * [ROUTE_TOTAL_MS] 압축 타임라인으로 재생한다. 경로가 없으면(null) 기본 시나리오를 쓴다.
+         */
+        fun fromRoute(
+            route: RouteResult,
+            mode: TravelMode,
+            startLat: Double = 0.0,
+            startLng: Double = 0.0,
+            destinationName: String = "",
+            hazards: List<RouteHazard> = emptyList()
+        ): NavigationDemoPlayer =
+            NavigationDemoPlayer(
+                mode = mode,
+                baseLat = startLat,
+                baseLng = startLng,
+                realRoute = route,
+                hazards = hazards,
+                destinationName = destinationName
+            )
     }
 
     /** 위치를 한 번도 못 잡았으면(0, 0) 기본 인천 좌표로 대체한다. */
-    val baseLat: Double = if (baseLat == 0.0 && baseLng == 0.0) DEFAULT_BASE_LAT else baseLat
-    val baseLng: Double = if (baseLat == 0.0 && baseLng == 0.0) DEFAULT_BASE_LNG else baseLng
+    private val noStartFix = baseLat == 0.0 && baseLng == 0.0
+    val baseLat: Double = if (noStartFix) DEFAULT_BASE_LAT else baseLat
+    val baseLng: Double = if (noStartFix) DEFAULT_BASE_LNG else baseLng
 
     /** 이번 모드의 전체 시나리오 — 시간 순서대로 촘촘히 이어진다. */
-    val segments: List<DemoSegment> = when (mode) {
-        TravelMode.DRIVING -> drivingSegments()
-        TravelMode.TRANSIT -> transitSegments()
-        TravelMode.WALKING -> walkingSegments()
+    private val routeLegs: List<RouteLeg> = if (realRoute != null) buildRouteLegs(realRoute) else emptyList()
+    val segments: List<DemoSegment> = when {
+        realRoute != null -> routeSegments(routeLegs)
+        mode == TravelMode.DRIVING -> drivingSegments()
+        mode == TravelMode.TRANSIT -> transitSegments()
+        else -> walkingSegments()
     }
 
     /** 목적지 도착 시각(ms). */
@@ -225,14 +297,49 @@ class NavigationDemoPlayer(
     }
 
     /** 안내 교차로(또는 도보 회전) 지점 좌표 — 안경 교차로 집중 지도 중심. */
-    fun turnPoint(): Waypoint = when (mode) {
+    fun turnPoint(): Waypoint = realTurnPoint() ?: sampleTurnPoint()
+
+    /**
+     * v2.26: **그 시각의 다음 회전 지점** — 재생 중에는 지금 구간이 안내하는 회전을,
+     * 그 뒤 구간이면 다음 회전을 돌려준다(이미 지나온 교차로를 계속 가리키지 않게).
+     */
+    fun turnPointAt(elapsedMs: Int): Waypoint {
+        if (realRoute == null) return turnPoint()
+        val index = segmentIndexAt(elapsedMs)
+        for (i in index until routeLegs.size) {
+            val n = routeLegs[i].next
+            if (n.locationLat != 0.0 || n.locationLng != 0.0) {
+                return Waypoint(n.locationLat, n.locationLng)
+            }
+        }
+        return realTurnPoint() ?: sampleTurnPoint()
+    }
+
+    /** v2.26: 실제 경로의 첫 회전 지점 — 첫 좌·우회전 스텝의 좌표. 회전이 없으면 경로 중간. */
+    private fun realTurnPoint(): Waypoint? {
+        val route = realRoute ?: return null
+        val turn = route.steps.firstOrNull {
+            it.locationLat != 0.0 && it.locationLng != 0.0 && WalkVoiceRules.isTurnManeuver(it.maneuver)
+        } ?: route.steps.firstOrNull { it.locationLat != 0.0 && it.locationLng != 0.0 }
+        if (turn != null) return Waypoint(turn.locationLat, turn.locationLng)
+        return route.waypoints.getOrNull(route.waypoints.size / 2)
+    }
+
+    /** 기본 샘플 시나리오의 안내 교차로 좌표. */
+    private fun sampleTurnPoint(): Waypoint = when (mode) {
         TravelMode.DRIVING -> offset(baseLat, baseLng, northM = TURN_DISTANCE_M, eastM = 0.0)
         TravelMode.TRANSIT -> offset(baseLat, baseLng, northM = 120.0, eastM = 0.0)
         TravelMode.WALKING -> offset(baseLat, baseLng, northM = 240.0, eastM = 0.0)
     }
 
     /** 안경에 보낼 가상 경로선 — 실제 주행과 같은 두께의 경로선을 그린다. */
-    fun routeResult(): RouteResult = when (mode) {
+    fun routeResult(): RouteResult = realRoute ?: sampleRouteResult()
+
+    /** v2.26: 목적지까지 실제로 계산된 경로로 돌고 있는가(아니면 기본 샘플 시나리오). */
+    val isRouteBased: Boolean get() = realRoute != null
+
+    /** 기본 샘플 시나리오의 경로(목적지 없이 테스트를 눌렀을 때). */
+    private fun sampleRouteResult(): RouteResult = when (mode) {
         TravelMode.DRIVING -> RouteResult(
             waypoints = listOf(
                 Waypoint(baseLat, baseLng),
@@ -291,6 +398,349 @@ class NavigationDemoPlayer(
                 SummaryPoint("arrive", "목적지", "가상 도착 지점", 370.0)
             )
         )
+    }
+
+    // ── v2.26: 목적지 실제 경로 기반 압축 타임라인 ───────────────────
+
+    /**
+     * 실제 경로의 스텝들을 25~35초 압축 타임라인의 구간으로 바꿔 둔다.
+     *
+     * - 구간 하나 = 스텝 하나가 차지하는 길(현재 스텝 → 다음 스텝 지점)이며,
+     *   그 구간의 안내는 **다음 스텝**(좌·우회전·도착)을 미리 보여 준다(실제 안내와 같은 방식).
+     * - 거리는 실제 스텝 거리 비율을 따르고, 시간은 [ROUTE_TOTAL_MS]에서 도착 4초를 뺀
+     *   나머지를 거리 비율로 나누어 배분한다(짧은 구간에는 [ROUTE_MIN_SEGMENT_MS] 보장).
+     * - 스텝이 [ROUTE_MAX_SEGMENTS]보다 많으면 가장 짧은 이웃 구간끼리 합쳐 30초 안에 읽을 수 있게 한다.
+     */
+    private fun buildRouteLegs(route: RouteResult): List<RouteLeg> {
+        val totalM = if (route.totalDistance > 0.0) route.totalDistance else pathLength(route.waypoints)
+        val steps = ArrayList(route.steps.ifEmpty { listOf(syntheticStep(totalM)) })
+        if (steps.last().maneuver.trim().lowercase() != "arrive") steps.add(arrivalStep(totalM))
+
+        // 스텝이 차지하는 거리 — API 거리 합이 전체와 다르면 비율로 맞춘다.
+        val lens = steps.map { it.distance.coerceAtLeast(0.0) }
+        val lensSum = lens.sum()
+        val cum = DoubleArray(steps.size)
+        var acc = 0.0
+        for (i in steps.indices) {
+            cum[i] = acc
+            acc += when {
+                lensSum > 0.0 && totalM > 0.0 -> lens[i] * totalM / lensSum
+                steps.size > 1 && totalM > 0.0 -> totalM / (steps.size - 1)
+                else -> 1.0
+            }
+        }
+        val end = acc.coerceAtLeast(totalM.coerceAtLeast(1.0))
+
+        var legs = ArrayList<RouteLeg>()
+        for (k in 0 until steps.size - 1) {
+            legs.add(
+                RouteLeg(
+                    startM = cum[k],
+                    endM = cum[k + 1].coerceAtLeast(cum[k]),
+                    next = steps[k + 1],
+                    riding = isRidingStep(steps[k])
+                )
+            )
+        }
+        if (legs.isEmpty()) {
+            legs.add(RouteLeg(0.0, end, steps.last(), riding = false))
+        }
+
+        // 스텝이 너무 많으면 가장 짧은 이웃 구간끼리 합친다(안내를 읽을 시간 확보).
+        while (legs.size > ROUTE_MAX_SEGMENTS) {
+            var bestI = 0
+            var bestLen = Double.MAX_VALUE
+            for (i in 0 until legs.size - 1) {
+                val len = legs[i + 1].endM - legs[i].startM
+                if (len < bestLen) {
+                    bestLen = len
+                    bestI = i
+                }
+            }
+            val a = legs[bestI]
+            val b = legs[bestI + 1]
+            legs[bestI] = RouteLeg(a.startM, b.endM, b.next, a.riding && b.riding)
+            legs.removeAt(bestI + 1)
+        }
+
+        // 시간 배분 — 거리 비율 + 최소 시간 보장.
+        val travelMs = (ROUTE_TOTAL_MS - ARRIVAL_HOLD_MS).coerceAtLeast(8_000)
+        val minWeight = if (totalM > 0.0) totalM * 0.02 else 1.0
+        val weights = legs.map { (it.endM - it.startM).coerceAtLeast(minWeight) }
+        val wSum = weights.sum().takeIf { it > 0.0 } ?: 1.0
+        val durations = DoubleArray(legs.size) { travelMs * weights[it] / wSum }
+        enforceMinDuration(durations, ROUTE_MIN_SEGMENT_MS.toDouble())
+
+        var t = 0.0
+        val timed = legs.mapIndexed { i, leg ->
+            val startMs = t.roundToInt()
+            t += durations[i]
+            leg.copy(startMs = startMs, endMs = t.roundToInt())
+        }
+        return timed.mapIndexed { i, leg ->
+            leg.copy(
+                startMs = leg.startMs,
+                endMs = if (i == timed.size - 1) travelMs else leg.endMs.coerceAtLeast(leg.startMs + 1)
+            )
+        }
+    }
+
+    /**
+     * 구간 시간이 [minMs]보다 짧지 않게 — 짧은 구간을 늘리고 그만큼 긴 구간에서 덜어 낸다.
+     * (전체 합은 그대로 유지한다)
+     */
+    private fun enforceMinDuration(d: DoubleArray, minMs: Double) {
+        if (d.isEmpty()) return
+        repeat(4) {
+            val short = d.indices.filter { d[it] < minMs }
+            if (short.isEmpty()) return
+            var deficit = 0.0
+            for (i in short) {
+                deficit += minMs - d[i]
+                d[i] = minMs
+            }
+            val movable = d.indices.filter { d[it] > minMs }
+            val spare = movable.sumOf { d[it] - minMs }
+            if (spare <= 0.0) return
+            for (i in movable) d[i] -= deficit * (d[i] - minMs) / spare
+        }
+    }
+
+    /** 구간 목록 → 재생 시나리오(구간 + 도착 4초). */
+    private fun routeSegments(legs: List<RouteLeg>): List<DemoSegment> {
+        val out = ArrayList<DemoSegment>()
+        val travelMs = legs.lastOrNull()?.endMs ?: (ROUTE_TOTAL_MS - ARRIVAL_HOLD_MS)
+        val totalStops = legs.firstOrNull { it.next.stopCount > 0 }?.next?.stopCount ?: 0
+        var rideSeen = 0
+        var chimeUsed = false
+        for (i in legs.indices) {
+            val leg = legs[i]
+            val lenM = (leg.endM - leg.startM).coerceAtLeast(0.0)
+            val instr = displayInstruction(leg.next)
+            val hazard = hazardFor(leg.startM, leg.endM, lenM, leg.riding)
+            val riding = leg.riding
+            val transitInfo = if (riding) {
+                val remaining = if (totalStops > 0) (totalStops - rideSeen).coerceAtLeast(0) else 0
+                val moving = rideSeen > 0
+                rideSeen++
+                transitInfo(leg.next, remaining, moving)
+            } else ""
+            val voice = when {
+                i == 0 -> {
+                    val start = listOfNotNull(
+                        GuidanceVoice.START_TEXT,
+                        if (!riding) announceFor(leg.next, lenM) else null
+                    ).joinToString(" ")
+                    start
+                }
+                riding -> if (rideSeen == 1 && totalStops > 0) {
+                    "${transitLabel(leg.next)}에 탑승하세요. 하차까지 ${totalStops}정거장입니다."
+                } else null
+                else -> announceFor(leg.next, lenM)
+            }
+            out.add(
+                DemoSegment(
+                    key = "leg_$i",
+                    startMs = leg.startMs,
+                    endMs = leg.endMs,
+                    instruction = instr,
+                    maneuver = leg.next.maneuver,
+                    distStartM = if (riding) 0.0 else lenM,
+                    distEndM = 0.0,
+                    speedStartKmh = hazard.speedKmh,
+                    speedEndKmh = hazard.speedKmh,
+                    speedLimitKmh = hazard.speedLimitKmh,
+                    cameraDistStartM = hazard.cameraStartM,
+                    cameraDistEndM = hazard.cameraEndM,
+                    cameraLimitKmh = hazard.cameraLimitKmh,
+                    inSchoolZone = hazard.inSchoolZone,
+                    schoolZoneDistStartM = hazard.schoolStartM,
+                    schoolZoneDistEndM = hazard.schoolEndM,
+                    schoolZoneName = hazard.schoolName,
+                    transitStopInfo = transitInfo,
+                    voice = voice,
+                    // 경고음은 재생 전체에서 한 번만 — 카메라가 여러 번 나와도 시끄럽지 않게.
+                    chime = if (!chimeUsed && hazard.overSpeed) {
+                        chimeUsed = true
+                        DemoChime.OVERSPEED_WARNING
+                    } else DemoChime.NONE
+                )
+            )
+        }
+        val arriveInstr = if (destinationName.isBlank()) "목적지 도착" else "목적지 도착 — ${destinationName}"
+        out.add(
+            DemoSegment(
+                key = "arrive", startMs = travelMs, endMs = travelMs + ARRIVAL_HOLD_MS,
+                instruction = arriveInstr, maneuver = "arrive",
+                distStartM = 0.0, distEndM = 0.0,
+                speedStartKmh = 0f, speedEndKmh = 0f,
+                voice = GuidanceVoice.ARRIVAL_TEXT, arrived = true
+            )
+        )
+        return out
+    }
+
+    /** 구간 하나의 속도·제한속도·카메라·보호구역 — 실제 DB에서 뽑힌 위험 요소만 쓴다. */
+    private data class LegHazard(
+        val speedKmh: Float,
+        val speedLimitKmh: Int = -1,
+        val cameraStartM: Int = -1,
+        val cameraEndM: Int = -1,
+        val cameraLimitKmh: Int = -1,
+        val inSchoolZone: Boolean = false,
+        val schoolStartM: Int = -1,
+        val schoolEndM: Int = -1,
+        val schoolName: String = "",
+        val overSpeed: Boolean = false
+    )
+
+    private fun hazardFor(startM: Double, endM: Double, lenM: Double, riding: Boolean): LegHazard {
+        val mid = (startM + endM) / 2.0
+        val zone = hazards.filter { it.kind == RouteHazard.KIND_SCHOOL_ZONE }
+            .minByOrNull { kotlin.math.abs(it.distAlongM - mid) }
+        val zoneRadius = zone?.radiusM?.takeIf { it > 0 } ?: RouteHazard.DEFAULT_ZONE_RADIUS_M
+        val inZone = zone != null && kotlin.math.abs(zone.distAlongM - mid) <= zoneRadius
+        val schoolAhead = hazards.filter { it.kind == RouteHazard.KIND_SCHOOL_ZONE }
+            .map { it.distAlongM }
+            .filter { it > mid }
+            .minOrNull()
+        val camera = hazards.filter { it.kind == RouteHazard.KIND_CAMERA }
+            .map { it.distAlongM }
+            .filter { it >= endM - 1.0 }
+            .minOrNull()
+        val cameraLimit = hazards.filter { it.kind == RouteHazard.KIND_CAMERA && it.distAlongM == camera }
+            .mapNotNull { it.limitKmh.takeIf { l -> l > 0 } }
+            .minOrNull() ?: -1
+        val limit = when {
+            inZone -> 30
+            cameraLimit > 0 -> cameraLimit
+            else -> -1
+        }
+        var speed = when {
+            mode == TravelMode.WALKING -> 4.5f
+            mode == TravelMode.TRANSIT -> if (riding) 24f else 4.5f
+            else -> 45f
+        }
+        // 카메라·보호구역이 있는 구간 근처에서만 잠깐 제한속도+8km/h 과속 체험 — 경고음도 한 번만.
+        var chime = false
+        if (limit > 0 && mode == TravelMode.DRIVING && camera != null) {
+            val gap = camera - endM
+            if (gap in -lenM..500.0) {
+                speed = (limit + 8).toFloat()
+                chime = true
+            }
+        }
+        return LegHazard(
+            speedKmh = speed,
+            speedLimitKmh = limit,
+            cameraStartM = if (camera != null) (camera - startM).toInt() else -1,
+            cameraEndM = if (camera != null) (camera - endM).toInt() else -1,
+            cameraLimitKmh = cameraLimit,
+            inSchoolZone = inZone,
+            schoolStartM = if (inZone) 0 else if (schoolAhead != null) (schoolAhead - startM).toInt() else -1,
+            schoolEndM = if (inZone) 0 else if (schoolAhead != null) (schoolAhead - endM).toInt() else -1,
+            schoolName = if (inZone) zone?.name.orEmpty() else "",
+            overSpeed = chime
+        )
+    }
+
+    /** 경로 위에 들어 있는지(카메라 경고를 이 구간에 띄울 수 있는지). */
+    private fun announceFor(next: NavigationStep, distM: Double): String? {
+        if (next.instruction.isBlank() && next.maneuver.isBlank()) return null
+        if (WalkVoiceRules.isArriveManeuver(next.maneuver)) {
+            return WalkVoiceRules.arriveText(distM.coerceAtLeast(0.0))
+        }
+        if (mode == TravelMode.WALKING) {
+            return when {
+                WalkVoiceRules.isTurnManeuver(next.maneuver) -> when {
+                    distM <= WalkVoiceRules.NOW_M -> WalkVoiceRules.nowText(next.maneuver)
+                    distM <= WalkVoiceRules.MID_M -> WalkVoiceRules.nearText(next.maneuver, distM)
+                    else -> WalkVoiceRules.farText(next.maneuver, distM, next.landmark)
+                }
+                else -> WalkVoiceRules.straightText(distM, first = distM > WalkVoiceRules.STRAIGHT_MIN_ANNOUNCE_M)
+            }
+        }
+        val band = StepVoiceRules.bandFor(distM) ?: StepVoiceRules.Band.NEAR_500
+        return StepVoiceRules.announcement(band, next.instruction, next.maneuver, next.landmark, distM)
+    }
+
+    /** 안내 문구 — 비어 있으면 방향 표기로 만든다. */
+    private fun displayInstruction(step: NavigationStep): String {
+        val instr = step.instruction.trim()
+        if (instr.isNotEmpty()) return instr
+        return if (WalkVoiceRules.isArriveManeuver(step.maneuver)) "목적지 도착"
+        else WalkVoiceRules.turnWord(step.maneuver)
+    }
+
+    /** 대중교통 표기 — `72번 버스`, `2호선 지하철`. */
+    private fun transitLabel(step: NavigationStep): String {
+        val type = when {
+            step.transitType.contains("bus", true) -> "버스"
+            step.transitType.contains("sub", true) || step.transitType.contains("train", true) -> "지하철"
+            step.transitType.isBlank() -> "대중교통"
+            else -> step.transitType
+        }
+        val line = step.transitLine.trim()
+        if (line.isBlank()) return type
+        // 숫자만 있는 노선은 `72번`으로 읽는다(`72번 버스`).
+        val numbered = if (line.all { it.isDigit() }) "${line}번" else line
+        return "$numbered $type"
+    }
+
+    /** 승차·이동 중 표시줄 — 실제 노선·정류장·하차까지 정거장. */
+    private fun transitInfo(step: NavigationStep, remainingStops: Int, moving: Boolean): String {
+        val label = transitLabel(step)
+        val to = step.alightStop.ifBlank { "" }
+        val head = if (moving) "$label 이동 중" else "$label 승차"
+        return buildString {
+            append(head)
+            if (to.isNotBlank()) append(" · 하차: ").append(to)
+            if (remainingStops > 0) append(" · 하차까지 ").append(remainingStops).append("정거장")
+        }
+    }
+
+    private fun isRidingStep(step: NavigationStep): Boolean =
+        step.transitType.isNotBlank() &&
+            !step.transitType.equals("walk", true) &&
+            !step.transitType.equals("walking", true)
+
+    /** 스텝이 하나도 없을 때 쓰는 단일 직진 스텝. */
+    private fun syntheticStep(totalM: Double): NavigationStep {
+        val dest = routeResult().waypoints.lastOrNull()
+        return NavigationStep("직진 — 목적지까지", "straight", totalM, 0.0, dest?.latitude ?: 0.0, dest?.longitude ?: 0.0)
+    }
+
+    private fun arrivalStep(totalM: Double): NavigationStep {
+        val dest = realRoute?.waypoints?.lastOrNull() ?: Waypoint(baseLat, baseLng)
+        return NavigationStep("목적지 도착", "arrive", 0.0, 0.0, dest.latitude, dest.longitude)
+    }
+
+    /** 경로선 전체 길이(m). */
+    private fun pathLength(points: List<Waypoint>): Double {
+        var total = 0.0
+        for (i in 0 until points.size - 1) {
+            total += distanceM(points[i].latitude, points[i].longitude, points[i + 1].latitude, points[i + 1].longitude)
+        }
+        return total
+    }
+
+    /** 경로선에서 [distM] 위치의 좌표(점 사이 선형 보간). */
+    private fun interpolateAt(points: List<Waypoint>, distM: Double): Waypoint {
+        if (points.isEmpty()) return Waypoint(baseLat, baseLng)
+        if (points.size == 1) return points[0]
+        var remain = distM.coerceAtLeast(0.0)
+        for (i in 0 until points.size - 1) {
+            val leg = distanceM(points[i].latitude, points[i].longitude, points[i + 1].latitude, points[i + 1].longitude)
+            if (remain <= leg || i == points.size - 2) {
+                val t = if (leg <= 0.0) 0.0 else (remain / leg).coerceIn(0.0, 1.0)
+                return Waypoint(
+                    points[i].latitude + (points[i + 1].latitude - points[i].latitude) * t,
+                    points[i].longitude + (points[i + 1].longitude - points[i].longitude) * t
+                )
+            }
+            remain -= leg
+        }
+        return points.last()
     }
 
     // ── 모드별 시나리오 ───────────────────────────────────────────────────
@@ -525,10 +975,52 @@ class NavigationDemoPlayer(
     }
 
     /**
+     * v2.26: 실제 경로 재생 중 내 위치 — 지금 구간의 거리 진행률대로 경로선을 따라간다.
+     * (도착 구간에서는 마지막 점에 머문다 — 도착했는데 화살표가 계속 움직이지 않게)
+     */
+    private fun realPositionAt(elapsedMs: Int): Waypoint {
+        val points = routeResult().waypoints
+        if (points.size < 2) return points.firstOrNull() ?: Waypoint(baseLat, baseLng)
+        if (elapsedMs >= arriveMs) return points.last()
+        val index = segmentIndexAt(elapsedMs)
+        val leg = routeLegs.getOrNull(index) ?: return points.last()
+        val seg = segments.getOrNull(index) ?: return points.last()
+        val d = leg.startM + (leg.endM - leg.startM) * seg.progress(elapsedMs).toDouble()
+        return interpolateAt(points, d)
+    }
+
+    /**
+     * v2.26: 지금 진행 방위(도) — 안경 지도 회전·자차 화살표 기준.
+     * 경로선을 따라가므로 1.5초 뒤 위치와의 방위를 쓴다(실제 GPS 방위 대신).
+     */
+    fun headingAt(elapsedMs: Int): Float {
+        val a = positionAt(elapsedMs)
+        val b = positionAt((elapsedMs + HEADING_LOOKAHEAD_MS).coerceAtMost(finishMs))
+        if (a.latitude == b.latitude && a.longitude == b.longitude) {
+            // 도착 등으로 멈춰 있으면 직전 진행 방위를 유지한다.
+            val prev = positionAt((elapsedMs - 3_000).coerceAtLeast(0))
+            if (prev.latitude == a.latitude && prev.longitude == a.longitude) return 0f
+            return headingDeg(prev.latitude, prev.longitude, a.latitude, a.longitude).toFloat()
+        }
+        return headingDeg(a.latitude, a.longitude, b.latitude, b.longitude).toFloat()
+    }
+
+    /** 두 좌표 사이 나침반 방위(0=북, 90=동). */
+    fun headingDeg(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val north = (lat2 - lat1) * METERS_PER_DEG_LAT
+        val east = (lng2 - lng1) * METERS_PER_DEG_LAT * cos(Math.toRadians((lat1 + lat2) / 2.0))
+        if (north == 0.0 && east == 0.0) return 0.0
+        var deg = Math.toDegrees(kotlin.math.atan2(east, north)) % 360.0
+        if (deg < 0.0) deg += 360.0
+        return deg
+    }
+
+    /**
      * 그 시각의 차량·도보 위치(경로선 위) — 안경 지도 화살표가 실제로 움직이는 것처럼 보이게 한다.
      * 경로선을 따라 전체 시간에 비례해 이동한다(도착 뒤에는 마지막 점).
      */
     fun positionAt(elapsedMs: Int): Waypoint {
+        if (realRoute != null) return realPositionAt(elapsedMs)
         val points = routeResult().waypoints
         if (points.size < 2) return points.firstOrNull() ?: Waypoint(baseLat, baseLng)
         val fraction = (elapsedMs.toFloat() / finishMs.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -568,3 +1060,17 @@ class NavigationDemoPlayer(
         return Waypoint(lat + dLat, lng + dLng)
     }
 }
+
+/**
+ * v2.26: 실제 경로의 한 구간 — 경로 시작부터의 거리 범위([startM]~[endM])와
+ * 그 구간이 끝날 때 안내할 스텝([next]), 압축 타임라인에서의 시각([startMs]~[endMs]).
+ */
+private data class RouteLeg(
+    val startM: Double,
+    val endM: Double,
+    val next: NavigationStep,
+    val riding: Boolean,
+    val startMs: Int = 0,
+    val endMs: Int = 0
+)
+

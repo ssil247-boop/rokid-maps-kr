@@ -295,8 +295,14 @@ class HudStreamingService : Service() {
     private var demoStartedAtMs = 0L
     private var demoLastSegmentIndex = -1
     private val demoHandler = Handler(Looper.getMainLooper())
+    /** v2.26: 목적지 기반 가상 테스트 준비 세대 — 늦게 도착한 경로 계산 결과를 버릴 때 쓴다. */
+    private var demoPrepareGen = 0
     /** 체험 화면·음성 갱신 주기(ms) — 1초에 네 번 갱신해 거리·속도가 부드럽게 준다. */
     private val DEMO_TICK_MS = 250L
+    /** v2.26: 가상 테스트에 넣을 전방 단속카메라 최대 곳수 */
+    private val MAX_DEMO_CAMERAS = 8
+    /** v2.26: 가상 테스트에 넣을 어린이보호구역 최대 곳수 */
+    private val MAX_DEMO_SCHOOL_ZONES = 4
 
     override fun onBind(intent: Intent?): IBinder = binder
 
@@ -712,9 +718,69 @@ class HudStreamingService : Service() {
         stopNavigationDemo(announce = false)
         val (lat, lng) = getLastLocation()
         val player = NavigationDemoPlayer(mode, lat, lng)
+        return startDemoPlayer(player)
+    }
+
+    /**
+     * v2.26: **목적지를 정한 가상 테스트** — 선택한 목적지까지 실제로 경로를 계산해
+     * 그 폴리라인·실회전·정류장·전방 카메라·어린이보호구역을 25~35초 압축 타임라인으로 재생한다.
+     *
+     * 사용자 요청(2026-12-17): *"가상테스트도 목적지 정해서 할수 있게해줘"*
+     *
+     * @param chosen 대중교통 경로 선택 목록에서 고른 경로(있으면 다시 계산하지 않고 그대로 쓴다)
+     * @return 시작을 접수했으면 true — 경로 계산·재생 시작은 백그라운드에서 이어진다.
+     */
+    fun startNavigationDemoTo(
+        destLat: Double,
+        destLng: Double,
+        destName: String,
+        mode: TravelMode,
+        chosen: RouteResult? = null
+    ): Boolean {
+        if (navigationManager?.isNavigating == true) {
+            Log.i(TAG, "목적지 가상 테스트 시작 거부 — 실제 길안내 중")
+            return false
+        }
+        stopNavigationDemo(announce = false)
+        val (lat0, lng0) = getLastLocation()
+        val fromLat = if (lat0 == 0.0 && lng0 == 0.0) NavigationDemoPlayer.DEFAULT_BASE_LAT else lat0
+        val fromLng = if (lat0 == 0.0 && lng0 == 0.0) NavigationDemoPlayer.DEFAULT_BASE_LNG else lng0
+        demoPrepareGen++
+        val gen = demoPrepareGen
+        Log.i(TAG, "목적지 가상 테스트 준비: $destName (${mode.key})")
+        Thread {
+            val route = try {
+                chosen ?: RoutingEngine.getRoute(this, fromLat, fromLng, destLat, destLng, mode)
+            } catch (e: Exception) {
+                Log.w(TAG, "가상 테스트 경로 계산 실패: ${e.message}")
+                null
+            }
+            val hazards = try {
+                route?.let { collectRouteHazards(it) }.orEmpty()
+            } catch (e: Exception) {
+                Log.w(TAG, "가상 테스트 위험 요소 수집 실패: ${e.message}")
+                emptyList()
+            }
+            mainHandler.post {
+                if (gen != demoPrepareGen) return@post
+                val player = if (route != null && route.waypoints.size >= 2) {
+                    NavigationDemoPlayer.fromRoute(route, mode, fromLat, fromLng, destName, hazards)
+                } else {
+                    // 경로를 못 구했으면(키 없음·네트워크 오류) 기본 시나리오로라도 체험한다.
+                    NavigationDemoPlayer(mode, fromLat, fromLng)
+                }
+                startDemoPlayer(player)
+            }
+        }.start()
+        return true
+    }
+
+    /** 재생기(기본 시나리오 또는 실제 경로)를 안경·폰·음성에 연결해 돌린다. */
+    private fun startDemoPlayer(player: NavigationDemoPlayer): Boolean {
         demoPlayer = player
         demoStartedAtMs = System.currentTimeMillis()
         demoLastSegmentIndex = -1
+        val mode = player.mode
         // 폰 음성 대화("목적지를 말씀하세요")가 떠 있으면 조용히 정리한다.
         voiceNavigator?.cancelSilent()
         // 안경에 가상 경로·요약을 먼저 보내 지도에 경로선이 그려지게 한다.
@@ -722,11 +788,61 @@ class HudStreamingService : Service() {
         sendRoute(route.waypoints, route.totalDistance, route.totalDuration, route.mode)
         sendDemoStepsList(player)
         sendSummary(route)
-        Log.i(TAG, "가상 체험 시작: ${mode.key} (${player.finishMs}ms)")
+        Log.i(TAG, "가상 체험 시작: ${mode.key} (${player.finishMs}ms, 실제경로=${player.isRouteBased})")
         uiCallback?.onDemoStarted(mode.key)
         demoHandler.removeCallbacks(demoTicker)
         demoHandler.post(demoTicker)
         return true
+    }
+
+    /**
+     * v2.26: 경로 주변의 실제 단속카메라·어린이보호구역을 **경로 거리(m)** 로 환산한다.
+     * 내장 표준데이터 DB(경찰청 무인교통단속카메라·전국어린이보호구역)를 경로선을 따라
+     * 약 60m 간격으로 훑어 가까운 것만 남긴다 — 지어낸 위험 요소는 쓰지 않는다.
+     */
+    private fun collectRouteHazards(route: RouteResult): List<RouteHazard> {
+        val points = route.waypoints
+        if (points.size < 2) return emptyList()
+        val cum = DoubleArray(points.size)
+        for (i in 1 until points.size) {
+            cum[i] = cum[i - 1] + flatDistanceM(points[i - 1], points[i])
+        }
+        if (cum.last() <= 0.0) return emptyList()
+        val stride = maxOf(1, points.size / 400)
+        val cameras = LinkedHashMap<String, RouteHazard>()
+        val zones = LinkedHashMap<String, RouteHazard>()
+        var i = 0
+        while (i < points.size) {
+            val p = points[i]
+            if (cameras.size < MAX_DEMO_CAMERAS) {
+                for (c in cameraDb.getCamerasNear(p.latitude, p.longitude, 60.0)) {
+                    if (cameras.size >= MAX_DEMO_CAMERAS) break
+                    cameras.putIfAbsent(
+                        c.key,
+                        RouteHazard(RouteHazard.KIND_CAMERA, cum[i], limitKmh = c.maxspeedKmh)
+                    )
+                }
+            }
+            if (zones.size < MAX_DEMO_SCHOOL_ZONES) {
+                for (z in schoolZoneDb.getZonesNear(p.latitude, p.longitude, 50.0)) {
+                    if (zones.size >= MAX_DEMO_SCHOOL_ZONES) break
+                    zones.putIfAbsent(
+                        z.key,
+                        RouteHazard(RouteHazard.KIND_SCHOOL_ZONE, cum[i], z.name, 30, z.radiusM)
+                    )
+                }
+            }
+            i += stride
+        }
+        return (cameras.values + zones.values).sortedBy { it.distAlongM }
+    }
+
+    /** 두 좌표 사이 거리(m) — 짧은 구간 근사(위경도 평면 환산). */
+    private fun flatDistanceM(a: Waypoint, b: Waypoint): Double {
+        val dLat = (b.latitude - a.latitude) * 111_320.0
+        val dLng = (b.longitude - a.longitude) * 111_320.0 *
+            Math.cos(Math.toRadians((a.latitude + b.latitude) / 2.0))
+        return Math.sqrt(dLat * dLat + dLng * dLng)
     }
 
     /**
@@ -738,6 +854,7 @@ class HudStreamingService : Service() {
     fun stopNavigationDemo(announce: Boolean = false): Boolean {
         if (demoPlayer == null) return false
         demoPlayer = null
+        demoPrepareGen++
         demoLastSegmentIndex = -1
         demoHandler.removeCallbacks(demoTicker)
         // 안경·폰의 안내 상태를 실제 중지와 똑같이 정리한다(경로를 비우면 안경이 "경로 안내를 종료했습니다").
@@ -798,11 +915,13 @@ class HudStreamingService : Service() {
     private fun demoStateMessage(frame: DemoFrame): StateMessage {
         val player = demoPlayer
         val pos = player?.positionAt(frame.elapsedMs) ?: com.rokid.hud.shared.protocol.Waypoint(0.0, 0.0)
-        val turn = player?.turnPoint()
+        val turn = player?.turnPointAt(frame.elapsedMs)
         return StateMessage(
             latitude = pos.latitude,
             longitude = pos.longitude,
-            bearing = 0f,
+            // v2.26: 경로선을 따라가는 진행 방위 — 안경 지도가 실제 주행처럼 돌아가고
+            //        자차 화살표도 그 위에서 좌·우회전 방향으로 꺾인다.
+            bearing = player?.headingAt(frame.elapsedMs) ?: 0f,
             speed = frame.speedKmh / 3.6f,
             accuracy = 5f,
             speedLimitKmh = frame.speedLimitKmh,

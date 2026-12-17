@@ -502,15 +502,31 @@
                         android:id="@+id/btnNavigate"
                         android:layout_width="0dp"
                         android:layout_height="44dp"
-                        android:layout_weight="3"
-                        android:text="내비 시작"
+                        android:layout_weight="4"
+                        android:text="길안내 시작"
                         android:backgroundTint="#00E676"
                         android:textColor="#000000"
                         android:textStyle="bold"
                         android:textSize="14sp"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
-                        android:layout_marginEnd="8dp" />
+                        android:layout_marginEnd="6dp" />
+
+                    <!-- v2.26: 가상 테스트를 길안내 시작 바로 옆으로 — 검색한 목적지로 그대로 체험 -->
+                    <Button
+                        android:id="@+id/btnDemoTest"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_weight="3"
+                        android:minWidth="0dp"
+                        android:text="🧪 가상 테스트"
+                        android:backgroundTint="#1B3A1B"
+                        android:textColor="#69F0AE"
+                        android:textStyle="bold"
+                        android:textSize="13sp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:layout_marginEnd="6dp" />
 
                     <Button
                         android:id="@+id/btnSavePlace"
@@ -527,20 +543,6 @@
                         android:insetBottom="0dp" />
                 </LinearLayout>
             </LinearLayout>
-
-            <!-- v2.25: 실사용 전 가상 체험 — 차량·대중교통·도보 시나리오를 25초 안에 재생 -->
-            <Button
-                android:id="@+id/btnDemoTest"
-                android:layout_width="match_parent"
-                android:layout_height="42dp"
-                android:layout_marginTop="6dp"
-                android:text="🧪 내비안내 테스트 (현재 이동 수단으로 가상 실행)"
-                android:backgroundTint="#1B3A1B"
-                android:textColor="#69F0AE"
-                android:textStyle="bold"
-                android:textSize="13sp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp" />
         </LinearLayout>
 
         <!-- ═══════════════════════════════════════════════════════════════ -->

@@ -2295,6 +2295,8 @@ class MainActivity : AppCompatActivity() {
         btnNavigate.isEnabled = true
         btnSavePlace.text = "저장"
         btnSavePlace.isEnabled = true
+        // v2.26: 목적지를 고를 때마다 가상 테스트도 그 목적지 기준으로 바뀐다.
+        updateDemoButton()
         if (travelMode == TravelMode.TRANSIT) {
             loadTransitOptions()
         }
@@ -2479,18 +2481,34 @@ class MainActivity : AppCompatActivity() {
         }
         getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit()
             .putString(PREF_TRAVEL_MODE, travelMode.key).apply()
-        val started = svc.startNavigationDemo(travelMode)
+        val dest = selectedDest
+        val chosen = if (travelMode == TravelMode.TRANSIT && dest != null && transitOptionsForDest == dest) {
+            transitOptions.getOrNull(selectedTransitIndex)?.result
+        } else null
+        // v2.26: 목적지를 골랐으면 그 목적지까지 **실제 경로**로 가상 테스트, 아니면 기본 시나리오.
+        val started = if (dest != null) {
+            svc.startNavigationDemoTo(dest.lat, dest.lng, dest.displayName, travelMode, chosen)
+        } else {
+            svc.startNavigationDemo(travelMode)
+        }
         demoRunning = started
         updateDemoButton()
         if (!started) {
             Toast.makeText(this, "가상 체험을 시작하지 못했습니다", Toast.LENGTH_SHORT).show()
+        } else if (dest != null) {
+            val name = dest.displayName.substringBefore(",").trim()
+            Toast.makeText(this, "가상 테스트: $name 경로를 준비하는 중입니다…", Toast.LENGTH_SHORT).show()
         }
     }
 
-    /** 체험 중에는 버튼 문구를 `[테스트 중지]` 로 바꾼다. */
+    /** 체험 중에는 버튼 문구를 `[테스트 중지]` 로 바꾼다. 목적지가 있으면 그 목적지로 체험한다. */
     private fun updateDemoButton() {
         if (!::btnDemoTest.isInitialized) return
-        btnDemoTest.text = if (demoRunning) "■ 테스트 중지" else "🧪 내비안내 테스트 (현재 이동 수단으로 가상 실행)"
+        btnDemoTest.text = when {
+            demoRunning -> "■ 테스트 중지"
+            selectedDest != null -> "🧪 가상 테스트"
+            else -> "🧪 샘플 체험"
+        }
         btnDemoTest.setTextColor(if (demoRunning) 0xFFFF5252.toInt() else 0xFF69F0AE.toInt())
     }
 

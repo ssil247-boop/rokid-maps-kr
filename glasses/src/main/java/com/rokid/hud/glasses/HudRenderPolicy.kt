@@ -1,5 +1,8 @@
 package com.rokid.hud.glasses
 
+import com.rokid.hud.shared.protocol.Waypoint
+import kotlin.math.abs
+
 /**
  * v2.20: 안경 HUD 렌더링 정책 중 안드로이드 API에 의존하지 않는 순수 계산.
  *
@@ -440,5 +443,164 @@ object HudRenderPolicy {
             )
         }
         return null
+    }
+
+    // ── v2.26 자차 화살표 회전 ─────────────────────────────────────────
+    // 사용자 요청(2026-12-17): "내비 차모양 대신하는 화살표모양도 길안내 좌,우회전에 맞게 모양도 회전해야지."
+    //
+    //  지도는 진행 방위([HudState.bearing])만큼 돌려 그리므로, 화살표가 화면 위(0°)를 가리키면
+    //  "지금 가는 방향"을 가리킨다. 그 위에 **다음에 빠져나가는 길**의 방위를 더해, 회전이 가까워질수록
+    //  좌회전이면 왼쪽으로, 우회전이면 오른쪽으로 화살표를 조금씩 꺾는다.
+    //  각도는 모두 순수 계산이라 JVM 단위 테스트(`HudV226Test`)에서 그대로 검증한다.
+
+    /** 화살표가 꺾이는 최대 각도(도) — 유턴(180°)도 읽을 수 있게 좌우 50°까지만 꺾는다. */
+    const val ARROW_MAX_SWING_DEG = 50.0
+    /** 화살표가 회전 방향으로 꺾이기 시작하는 거리(m) — 이보다 멀면 진행 방향 그대로 */
+    const val ARROW_TURN_RANGE_M = FOCUS_RANGE_M
+    /** 이보다 작은 방향 차이는 곧은 길로 본다(도) — 직선 주행에서 화살표가 흔들리지 않게. */
+    const val ARROW_STRAIGHT_TOLERANCE_DEG = 8.0
+
+    /** 방위를 0~360° 로 정규화한다. */
+    fun normalizeHeadingDeg(deg: Double): Double {
+        var d = deg % 360.0
+        if (d < 0.0) d += 360.0
+        return d
+    }
+
+    /** [fromDeg] 에서 [toDeg] 로 가는 최단 회전량(−180°~+180°, +면 시계 방향). */
+    fun signedDeltaDeg(fromDeg: Double, toDeg: Double): Double {
+        var d = (toDeg - fromDeg) % 360.0
+        if (d > 180.0) d -= 360.0
+        if (d <= -180.0) d += 360.0
+        return d
+    }
+
+    /** 두 좌표 사이 나침반 방위(0=북, 90=동). */
+    fun headingDeg(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val north = (lat2 - lat1) * METERS_PER_DEG_LAT
+        val east = (lng2 - lng1) * METERS_PER_DEG_LAT * kotlin.math.cos(Math.toRadians((lat1 + lat2) / 2.0))
+        if (north == 0.0 && east == 0.0) return 0.0
+        return normalizeHeadingDeg(Math.toDegrees(kotlin.math.atan2(east, north)))
+    }
+
+    /** 경로선 위 한 점이 속한 구간(가장 가까운 선분) — 구간 번호와 그 구간 안 위치(0~1). */
+    internal data class RouteSegmentHit(val index: Int, val t: Double)
+
+    /** [lat],[lng] 에서 가장 가까운 경로 구간. 점이 2개 미만이면 null. */
+    internal fun nearestRouteSegment(waypoints: List<Waypoint>, lat: Double, lng: Double): RouteSegmentHit? {
+        if (waypoints.size < 2) return null
+        val cosLat = kotlin.math.cos(Math.toRadians(lat))
+        var bestIndex = -1
+        var bestT = 0.0
+        var bestDist = Double.MAX_VALUE
+        for (i in 0 until waypoints.size - 1) {
+            val ax = (waypoints[i].longitude - lng) * METERS_PER_DEG_LAT * cosLat
+            val ay = (waypoints[i].latitude - lat) * METERS_PER_DEG_LAT
+            val bx = (waypoints[i + 1].longitude - lng) * METERS_PER_DEG_LAT * cosLat
+            val by = (waypoints[i + 1].latitude - lat) * METERS_PER_DEG_LAT
+            val dx = bx - ax
+            val dy = by - ay
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 <= 0.0) 0.0 else ((-ax * dx - ay * dy) / len2).coerceIn(0.0, 1.0)
+            val px = ax + dx * t
+            val py = ay + dy * t
+            val d = kotlin.math.sqrt(px * px + py * py)
+            if (d < bestDist) {
+                bestDist = d
+                bestIndex = i
+                bestT = t
+            }
+        }
+        if (bestIndex < 0) return null
+        return RouteSegmentHit(bestIndex, bestT)
+    }
+
+    /** [from] 구간부터 앞으로 훑어 처음 만나는 0.5m 이상 구간의 방위. */
+    private fun segmentHeadingAfter(waypoints: List<Waypoint>, from: Int): Double? {
+        for (i in from.coerceAtLeast(0) until waypoints.size - 1) {
+            val a = waypoints[i]
+            val b = waypoints[i + 1]
+            if (distanceM(a.latitude, a.longitude, b.latitude, b.longitude) >= 0.5) {
+                return headingDeg(a.latitude, a.longitude, b.latitude, b.longitude)
+            }
+        }
+        return null
+    }
+
+    /** [from] 구간에서 뒤로 훑어 처음 만나는 0.5m 이상 구간의 방위. */
+    private fun segmentHeadingBefore(waypoints: List<Waypoint>, from: Int): Double? {
+        for (i in from.coerceAtMost(waypoints.size - 2) downTo 0) {
+            val a = waypoints[i]
+            val b = waypoints[i + 1]
+            if (distanceM(a.latitude, a.longitude, b.latitude, b.longitude) >= 0.5) {
+                return headingDeg(a.latitude, a.longitude, b.latitude, b.longitude)
+            }
+        }
+        return null
+    }
+
+    /**
+     * 지금 달리고 있는 길의 방위 — 내 위치가 속한 경로 구간의 접선 방향.
+     * 경로선이 없거나 점이 1개면 null(이때는 GPS 방위를 쓴다).
+     */
+    fun routeTangentHeadingDeg(waypoints: List<Waypoint>, lat: Double, lng: Double): Double? {
+        val hit = nearestRouteSegment(waypoints, lat, lng) ?: return null
+        return segmentHeadingAfter(waypoints, hit.index) ?: segmentHeadingBefore(waypoints, hit.index)
+    }
+
+    /**
+     * 회전 지점([turnLat],[turnLng])을 지나 **나가는** 구간의 방위 — 화살표가 꺾여야 할 쪽.
+     * 좌회전이면 진행 방위보다 왼쪽(작은 방위), 우회전이면 오른쪽(큰 방위)이 된다.
+     */
+    fun turnExitHeadingDeg(waypoints: List<Waypoint>, turnLat: Double, turnLng: Double): Double? {
+        if (waypoints.size < 2) return null
+        val hit = nearestRouteSegment(waypoints, turnLat, turnLng) ?: return null
+        // 회전 지점이 구간 끝(t≈1)이면 다음 구간, 구간 시작(t≈0)이면 그 구간이 나가는 길이다.
+        val start = if (hit.t >= 0.5) hit.index + 1 else hit.index
+        return segmentHeadingAfter(waypoints, start) ?: segmentHeadingAfter(waypoints, hit.index)
+    }
+
+    /**
+     * 회전 방향으로 꺾이는 정도(0~1). 회전 지점에 가까울수록 1에 가까워진다.
+     * 150m에서 0, 0m에서 1 — smoothstep 으로 부드럽게.
+     */
+    fun turnSwingWeight(distToTurnM: Double, focused: Boolean): Double {
+        if (distToTurnM < 0.0) return if (focused) 1.0 else 0.0
+        val w = ((ARROW_TURN_RANGE_M - distToTurnM) / ARROW_TURN_RANGE_M).coerceIn(0.0, 1.0)
+        return w * w * (3.0 - 2.0 * w)
+    }
+
+    /**
+     * 자차 화살표를 화면에서 몇 도 돌려 그릴지.
+     *
+     * - [mapBearingDeg] : 지도를 돌린 방위(안경 `state.bearing`)
+     * - [travelHeadingDeg] : 지금 달리는 길의 방위(경로 접선, 없으면 GPS 방위)
+     * - [turnExitHeadingDeg] : 다음 회전을 빠져나가는 길의 방위(모르면 null → 꺾지 않는다)
+     * - [distToTurnM] : 회전 지점까지 남은 거리(m), 모르면 -1
+     * - [focused] : 교차로 집중 모드(거리와 무관하게 회전 방향으로 꺾는다)
+     * - [turning] : 다음 안내가 좌·우회전 등 회전 기동인가(직진·도착이면 꺾지 않는다)
+     *
+     * 반환값 0이면 화면 위(진행 방향), 음수면 왼쪽, 양수면 오른쪽.
+     */
+    fun playerArrowAngleDeg(
+        mapBearingDeg: Double,
+        travelHeadingDeg: Double?,
+        turnExitHeadingDeg: Double? = null,
+        distToTurnM: Double = -1.0,
+        focused: Boolean = false,
+        turning: Boolean = true
+    ): Double {
+        val travel = travelHeadingDeg ?: mapBearingDeg
+        // 1) 지도가 돌아간 만큼 되돌린 진행 방향 — 곧은 길에서는 0(위쪽)이 된다.
+        val base = signedDeltaDeg(mapBearingDeg, travel)
+        if (!turning) return base
+        val exit = turnExitHeadingDeg ?: return base
+        val swing = signedDeltaDeg(travel, exit)
+        if (abs(swing) < ARROW_STRAIGHT_TOLERANCE_DEG) return base
+        val weight = turnSwingWeight(distToTurnM, focused)
+        if (weight <= 0.0) return base
+        // 2) 회전 방향으로 조금씩 꺾는다 — 0m에서 최대 [ARROW_MAX_SWING_DEG].
+        val turnPart = swing.coerceIn(-ARROW_MAX_SWING_DEG, ARROW_MAX_SWING_DEG) * weight
+        return base + turnPart
     }
 }

@@ -1,5 +1,6 @@
 package com.rokid.hud.phone
 
+import com.rokid.hud.shared.protocol.Waypoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -274,5 +275,248 @@ class NavigationDemoTest {
         // 좌표 0,0 이면 기본 인천 좌표로 대체해 지도·교차로 좌표가 살아 있다
         assertTrue(demo.baseLat > 30.0)
         assertTrue(demo.turnPoint().latitude > demo.baseLat)
+    }
+
+    // ══ v2.26: 목적지 실제 경로 기반 가상 테스트 ════════════════════════
+    // 사용자 요청(2026-12-17): "가상테스트도 목적지 정해서 할수 있게해줘"
+
+    private val mPerDegLat = 111_320.0
+    private val routeStartLat = 37.4563
+    private val routeStartLng = 126.7052
+
+    private fun offset(lat: Double, lng: Double, northM: Double, eastM: Double): Waypoint =
+        Waypoint(
+            lat + northM / mPerDegLat,
+            lng + eastM / (mPerDegLat * kotlin.math.cos(Math.toRadians(lat)))
+        )
+
+    private fun step(
+        instruction: String,
+        maneuver: String,
+        distance: Double,
+        lat: Double = 0.0,
+        lng: Double = 0.0,
+        transitType: String = "",
+        transitLine: String = "",
+        boardStop: String = "",
+        alightStop: String = "",
+        stopCount: Int = 0
+    ) = NavigationStep(
+        instruction, maneuver, distance, 0.0, lat, lng,
+        transitType = transitType, transitLine = transitLine,
+        boardStop = boardStop, alightStop = alightStop, stopCount = stopCount
+    )
+
+    /** 북 300m → 동 300m(우회전) → 북 300m(좌회전) 3구간 900m 차량 경로. */
+    private fun drivingRoute(total: Double = 900.0): RouteResult {
+        val p0 = offset(routeStartLat, routeStartLng, 0.0, 0.0)
+        val p1 = offset(routeStartLat, routeStartLng, 300.0, 0.0)
+        val p2 = offset(routeStartLat, routeStartLng, 300.0, 300.0)
+        val p3 = offset(routeStartLat, routeStartLng, 600.0, 300.0)
+        return RouteResult(
+            waypoints = listOf(p0, p1, p2, p3),
+            steps = listOf(
+                step("출발 — 시청 앞", "depart", 300.0, p0.latitude, p0.longitude),
+                step("우회전 — 하나은행", "right", 300.0, p1.latitude, p1.longitude),
+                step("좌회전 — 남동구청", "left", 300.0, p2.latitude, p2.longitude),
+                step("목적지 도착", "arrive", 0.0, p3.latitude, p3.longitude)
+            ),
+            totalDistance = total,
+            totalDuration = 180.0,
+            mode = TravelMode.DRIVING.key
+        )
+    }
+
+    @Test
+    fun `목적지 경로로 차량 가상 주행을 만든다`() {
+        val demo = NavigationDemoPlayer.fromRoute(
+            drivingRoute(), TravelMode.DRIVING,
+            routeStartLat, routeStartLng, "인천시청"
+        )
+        assertTrue(demo.isRouteBased)
+        assertEquals(TravelMode.DRIVING, demo.mode)
+        // 스텝 3개(우회전·좌회전·도착) + 도착 구간
+        assertEquals(4, demo.segments.size)
+        // 실제 안내 방향을 그대로 따른다
+        assertEquals("right", demo.segments[0].maneuver)
+        assertEquals("left", demo.segments[1].maneuver)
+        assertTrue(demo.segments[0].instruction.contains("우회전"))
+        assertTrue(demo.segments[0].instruction.contains("하나은행"))
+        // 25~35초 압축 타임라인 + 도착 4초
+        assertEquals(NavigationDemoPlayer.ARRIVAL_HOLD_MS, demo.finishMs - demo.arriveMs)
+        assertTrue("전체 ${demo.finishMs}ms", demo.finishMs in 25_000..35_000)
+        // 구간이 빈틈없이 이어지고 첫 구간은 시작 음성
+        for (i in demo.segments.indices) {
+            assertTrue(demo.segments[i].endMs > demo.segments[i].startMs)
+            if (i > 0) assertEquals(demo.segments[i - 1].endMs, demo.segments[i].startMs)
+        }
+        assertTrue("시작 음성", demo.segments.first().voice!!.startsWith(GuidanceVoice.START_TEXT))
+        assertEquals(GuidanceVoice.ARRIVAL_TEXT, demo.segments.first { it.arrived }.voice)
+        // 회전까지 남은 거리는 구간 안에서 줄어 0이 된다
+        assertEquals(300.0, demo.segments[0].distStartM, 0.001)
+        assertEquals(0.0, demo.segments[0].distEndM, 0.001)
+        assertTrue(demo.frameAt(1_000).distToNextStep < 300.0)
+    }
+
+    @Test
+    fun `목적지 경로 재생은 웨이포인트를 따라 이동한다`() {
+        val demo = NavigationDemoPlayer.fromRoute(
+            drivingRoute(), TravelMode.DRIVING, routeStartLat, routeStartLng, "인천시청"
+        )
+        val points = demo.routeResult().waypoints
+        val start = demo.positionAt(0)
+        assertEquals(points.first().latitude, start.latitude, 1e-9)
+        assertEquals(points.first().longitude, start.longitude, 1e-9)
+        // 도착 시각에는 경로 끝(목적지)에 서 있어야 한다
+        val arrived = demo.positionAt(demo.arriveMs)
+        assertEquals(points.last().latitude, arrived.latitude, 1e-9)
+        assertEquals(points.last().longitude, arrived.longitude, 1e-9)
+        // 중간 위치는 경로선 위(가장 가까운 선분에서 10m 이내)에 있다
+        val mid = demo.positionAt(demo.arriveMs / 2)
+        var near = Double.MAX_VALUE
+        for (i in 0 until points.size - 1) {
+            val ax = (points[i].longitude - mid.longitude) * mPerDegLat * kotlin.math.cos(Math.toRadians(mid.latitude))
+            val ay = (points[i].latitude - mid.latitude) * mPerDegLat
+            val bx = (points[i + 1].longitude - mid.longitude) * mPerDegLat * kotlin.math.cos(Math.toRadians(mid.latitude))
+            val by = (points[i + 1].latitude - mid.latitude) * mPerDegLat
+            val dx = bx - ax
+            val dy = by - ay
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 <= 0.0) 0.0 else ((-ax * dx - ay * dy) / len2).coerceIn(0.0, 1.0)
+            near = minOf(near, kotlin.math.hypot(ax + dx * t, ay + dy * t))
+        }
+        assertTrue("경로선에서 $near m", near < 10.0)
+        // 처음에는 북쪽으로 출발한다
+        assertEquals(0f, demo.headingAt(0), 5f)
+        // 꺾은 뒤에는 동쪽(90°)으로 돈다
+        assertTrue(demo.headingAt(demo.arriveMs / 2) > 45f)
+    }
+
+    @Test
+    fun `목적지 경로에 실제 카메라와 어린이보호구역을 싣는다`() {
+        val hazards = listOf(
+            RouteHazard(RouteHazard.KIND_CAMERA, 300.0, limitKmh = 50),
+            RouteHazard(RouteHazard.KIND_SCHOOL_ZONE, 500.0, "테스트초등학교", 30, 100)
+        )
+        val demo = NavigationDemoPlayer.fromRoute(
+            drivingRoute(), TravelMode.DRIVING, routeStartLat, routeStartLng, "인천시청", hazards
+        )
+        // 카메라가 있는 구간: 제한 50km/h, 전방 카메라 거리 1~500m, 제한속도+8 과속 체험
+        val first = demo.segments[0]
+        assertEquals(50, first.speedLimitKmh)
+        assertEquals(58f, first.speedStartKmh, 0.001f)
+        assertEquals(DemoChime.OVERSPEED_WARNING, first.chime)
+        val early = demo.frameAt(1_000)
+        assertTrue("카메라 ${early.cameraDistM}m", early.cameraDistM in 1..500)
+        assertEquals(50, early.cameraLimitKmh)
+        assertTrue(early.overSpeed(3))
+        // 보호구역 안 구간: 30km/h · 구역 이름
+        val inZone = demo.segments[1]
+        assertTrue(inZone.inSchoolZone)
+        assertEquals(30, inZone.speedLimitKmh)
+        assertEquals("테스트초등학교", inZone.schoolZoneName)
+    }
+
+    @Test
+    fun `목적지 경로가 도보면 도보 속도와 미터 안내를 쓴다`() {
+        val p0 = offset(routeStartLat, routeStartLng, 0.0, 0.0)
+        val p1 = offset(routeStartLat, routeStartLng, 120.0, 0.0)
+        val p2 = offset(routeStartLat, routeStartLng, 120.0, 80.0)
+        val route = RouteResult(
+            waypoints = listOf(p0, p1, p2),
+            steps = listOf(
+                step("출발", "depart", 120.0, p0.latitude, p0.longitude),
+                step("우회전 — 스타벅스", "right", 80.0, p1.latitude, p1.longitude),
+                step("목적지 도착", "arrive", 0.0, p2.latitude, p2.longitude)
+            ),
+            totalDistance = 200.0,
+            totalDuration = 150.0,
+            mode = TravelMode.WALKING.key
+        )
+        val demo = NavigationDemoPlayer.fromRoute(route, TravelMode.WALKING, routeStartLat, routeStartLng, "스타벅스")
+        assertTrue(demo.frameAt(2_000).speedKmh < 10f)
+        assertEquals("right", demo.segments[0].maneuver)
+        val voices = demo.segments.mapNotNull { it.voice }
+        assertTrue("도보 안내 문구", voices.any { it.contains("우회전") })
+        assertTrue(voices.any { it.contains("목적지") })
+        assertTrue(demo.segments.last().arrived)
+    }
+
+    @Test
+    fun `목적지 경로가 대중교통이면 실제 노선과 정거장으로 안내한다`() {
+        val p0 = offset(routeStartLat, routeStartLng, 0.0, 0.0)
+        val p1 = offset(routeStartLat, routeStartLng, 0.0, 200.0)
+        val p2 = offset(routeStartLat, routeStartLng, 0.0, 2200.0)
+        val p3 = offset(routeStartLat, routeStartLng, 0.0, 2300.0)
+        val route = RouteResult(
+            waypoints = listOf(p0, p1, p2, p3),
+            steps = listOf(
+                step("시청앞 정류장까지 도보", "straight", 200.0, p0.latitude, p0.longitude),
+                step("72번 버스 승차", "depart", 0.0, p1.latitude, p1.longitude,
+                    transitType = "bus", transitLine = "72", boardStop = "시청앞",
+                    alightStop = "남동구청", stopCount = 5),
+                step("72번 버스 이동", "straight", 2000.0, p1.latitude, p1.longitude,
+                    transitType = "bus", transitLine = "72", boardStop = "시청앞",
+                    alightStop = "남동구청", stopCount = 5),
+                step("남동구청 하차 후 도보", "straight", 100.0, p2.latitude, p2.longitude),
+                step("목적지 도착", "arrive", 0.0, p3.latitude, p3.longitude)
+            ),
+            totalDistance = 2300.0,
+            totalDuration = 900.0,
+            mode = TravelMode.TRANSIT.key
+        )
+        val demo = NavigationDemoPlayer.fromRoute(route, TravelMode.TRANSIT, routeStartLat, routeStartLng, "남동구청")
+        assertTrue("전체 ${demo.finishMs}ms", demo.finishMs in 25_000..35_000)
+        val infos = demo.segments.map { it.transitStopInfo }.filter { it.isNotBlank() }
+        assertTrue("노선 표기 $infos", infos.any { it.contains("72번 버스") })
+        assertTrue("하차까지 정거장 $infos", infos.any { it.contains("하차까지") })
+        assertTrue("하차 정류장 $infos", infos.any { it.contains("남동구청") })
+        val voices = demo.segments.mapNotNull { it.voice }
+        assertTrue("승차 음성 $voices", voices.any { it.contains("탑승하세요") })
+        assertEquals(GuidanceVoice.ARRIVAL_TEXT, demo.segments.last().voice)
+        // 승차 중에는 다음 정류장까지 거리 개념이 없다
+        val riding = demo.segments.first { it.transitStopInfo.contains("이동 중") }
+        assertEquals(0.0, riding.distStartM, 0.001)
+    }
+
+    @Test
+    fun `스텝이 많은 긴 경로도 24구간 이하로 압축한다`() {
+        val points = ArrayList<Waypoint>()
+        val steps = ArrayList<NavigationStep>()
+        var north = 0.0
+        points.add(offset(routeStartLat, routeStartLng, 0.0, 0.0))
+        for (i in 0 until 60) {
+            north += 100.0
+            val p = offset(routeStartLat, routeStartLng, north, (i % 2) * 100.0)
+            points.add(p)
+            steps.add(
+                step(
+                    if (i % 2 == 0) "우회전 — $i" else "좌회전 — $i",
+                    if (i % 2 == 0) "right" else "left",
+                    100.0, p.latitude, p.longitude
+                )
+            )
+        }
+        steps.add(step("목적지 도착", "arrive", 0.0, points.last().latitude, points.last().longitude))
+        val route = RouteResult(points, steps, 6_000.0, 600.0, TravelMode.DRIVING.key)
+        val demo = NavigationDemoPlayer.fromRoute(route, TravelMode.DRIVING, routeStartLat, routeStartLng, "먼 곳")
+        assertTrue("구간 ${demo.segments.size}", demo.segments.size <= NavigationDemoPlayer.ROUTE_MAX_SEGMENTS + 1)
+        assertTrue(demo.finishMs in 25_000..35_000)
+        for (seg in demo.segments) {
+            assertTrue("${seg.key} 구간 길이", seg.endMs - seg.startMs >= NavigationDemoPlayer.ROUTE_MIN_SEGMENT_MS)
+        }
+    }
+
+    @Test
+    fun `스텝이 비어 있는 경로도 도착까지 재생한다`() {
+        val p0 = offset(routeStartLat, routeStartLng, 0.0, 0.0)
+        val p1 = offset(routeStartLat, routeStartLng, 200.0, 0.0)
+        val route = RouteResult(listOf(p0, p1), emptyList(), 200.0, 60.0, TravelMode.DRIVING.key)
+        val demo = NavigationDemoPlayer.fromRoute(route, TravelMode.DRIVING, routeStartLat, routeStartLng, "도착지")
+        assertTrue(demo.segments.size >= 2)
+        assertTrue(demo.segments.last().arrived)
+        assertEquals(GuidanceVoice.ARRIVAL_TEXT, demo.segments.last().voice)
+        assertTrue(demo.frameAt(demo.finishMs).finished)
+        assertEquals(demo.segments.first().key, demo.frameAt(0).segmentKey)
     }
 }
