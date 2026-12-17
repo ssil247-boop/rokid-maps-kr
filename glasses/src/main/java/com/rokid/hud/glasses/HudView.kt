@@ -284,8 +284,10 @@ class HudView @JvmOverloads constructor(
         if (shifted) canvas.save()
         if (shifted) canvas.translate(offsetX, 0f)
 
-        // 목적지가 없으면 안전운전 모드: 윤곽선 지도(실시간 GPS 위치) + 속도 패널 (항상 전체 화면 지도)
-        val mode = if (isSafeDrivingMode()) MapLayoutMode.FULL_SCREEN else state.layoutMode
+        // 목적지가 없으면 안전운전 모드: 윤곽선 지도(실시간 GPS 위치) + 속도 패널
+        // v2.28: 안내가 끝나도(도착·중지·취소) **사용자가 고른 표시 모드를 그대로 유지**한다.
+        //        (예전에는 안내가 끝나면 무조건 전체 화면으로 바꿔 하단 모드 설정이 풀렸다.)
+        val mode = HudRenderPolicy.layoutModeWhileIdle(state.layoutMode)
         when (mode) {
             MapLayoutMode.FULL_SCREEN -> drawFullScreenLayout(canvas, w, h)
             MapLayoutMode.SMALL_CORNER -> drawSmallCornerLayout(canvas, w, h)
@@ -301,6 +303,8 @@ class HudView @JvmOverloads constructor(
         drawWarningBand(canvas, w, h, mode)
         drawStatusBar(canvas, w)
         drawModeIndicator(canvas, w)
+        // v2.28: 상단 속도 영역 — 원형 제한속도 표지 + 그 옆 현재 속도(과속이면 진함↔보통 점멸)
+        drawSpeedPanel(canvas, w, h, mode)
         drawTurnAlertOverlay(canvas, w, h)
         // v2.24: 도착·중지로 안내가 끝났을 때 잠깐 "경로 안내를 종료했습니다"
         drawGuidanceEndedNotice(canvas, w, h)
@@ -354,6 +358,87 @@ class HudView @JvmOverloads constructor(
         if (mode != MapLayoutMode.FULL_SCREEN && mode != MapLayoutMode.SMALL_CORNER) return
         if (!shouldShowBottomIntersectionArrow()) return
         drawBottomIntersectionArrowBox(canvas, w, h)
+        // v2.28: 회전 화살표 박스 **바로 옆** 차선 칸 — `[↰][↰][ ][ ]` / `[ ][ ][ ][↱]`
+        drawLaneCells(canvas, w, h)
+    }
+
+    /**
+     * v2.28: 하단 회전 화살표 옆 **차선 칸** — 몇 차선에서 회전하는지 한눈에 보이게.
+     *
+     * 사용자 요청(2026-12-18): *"좌우회전시 하단 모드시 좌우회전 표시 옆에 차선 안내박스 표시"*
+     *
+     *  - 폰이 보낸 `laneTurns`(`L,L,-,-` — OSM turn:lanes 또는 한국 표준 기본값)를 그대로 그린다.
+     *  - 쓸 수 있는 칸은 밝은 녹색 테두리 + 화살표, 아닌 칸은 흐린 테두리만.
+     *  - 획수가 화면 오른쪽으로 넘치면 끝에서 줄인다(480px 폭에서 5칸까지 들어간다).
+     */
+    private fun drawLaneCells(canvas: Canvas, w: Float, h: Float) {
+        val codes = state.laneTurns.split(',').map { it.trim().uppercase() }.filter { it.isNotEmpty() }
+        if (codes.isEmpty()) return
+        var count = codes.size
+        while (count > 0 && !HudRenderPolicy.laneRowOnScreen(w, h, count)) count--
+        if (count <= 0) return
+        val row = HudRenderPolicy.laneRowRect(w, h, count)
+        for (i in 0 until count) {
+            val code = codes[i]
+            val usable = code != "-"
+            val cell = HudRenderPolicy.laneCellRect(row, i)
+            val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (usable) hudBrightGreen else hudDimGreen
+                style = Paint.Style.STROKE
+                strokeWidth = if (usable) 1.5f else 1f
+            }
+            canvas.drawRoundRect(cell[0], cell[1], cell[2], cell[3], 3f, 3f, border)
+            // 화살표는 글자(↰·↱)가 아니라 **도형**으로 그린다 — 안경 모노스페이스 글꼴에 없는 글자가
+            // 네모(두부)로 보이는 것을 막고, 실제 회전 아이콘과 같은 모양으로 보이게 한다.
+            if (usable) {
+                drawLaneArrow(canvas, cell, code)
+            }
+        }
+    }
+
+    /**
+     * v2.28: 차선 칸 안 작은 화살표 — 글자가 아니라 **도형**으로 그린다.
+     */
+    private fun drawLaneArrow(canvas: Canvas, cell: FloatArray, code: String) {
+        val cx = (cell[0] + cell[2]) / 2f
+        val cy = (cell[1] + cell[3]) / 2f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val path = Path()
+        when (code) {
+            "L", "R" -> {
+                val s = if (code == "L") -1f else 1f
+                // 아래에서 올라와 회전 방향으로 꺾이는 모양 + 열린 화살촉
+                path.moveTo(cx - s * 3f, cy + 8f)
+                path.lineTo(cx - s * 3f, cy - 4f)
+                path.lineTo(cx + s * 4f, cy - 4f)
+                path.moveTo(cx + s * 1f, cy - 7f)
+                path.lineTo(cx + s * 4f, cy - 4f)
+                path.lineTo(cx + s * 1f, cy - 1f)
+            }
+            "U" -> {
+                path.moveTo(cx + 3f, cy + 8f)
+                path.lineTo(cx + 3f, cy - 2f)
+                path.lineTo(cx - 3f, cy - 2f)
+                path.lineTo(cx - 3f, cy + 3f)
+                path.moveTo(cx - 6f, cy)
+                path.lineTo(cx - 3f, cy + 3f)
+                path.lineTo(cx, cy)
+            }
+            else -> {
+                path.moveTo(cx, cy + 8f)
+                path.lineTo(cx, cy - 5f)
+                path.moveTo(cx - 3f, cy - 2f)
+                path.lineTo(cx, cy - 5f)
+                path.lineTo(cx + 3f, cy - 2f)
+            }
+        }
+        canvas.drawPath(path, paint)
     }
 
     // ── 도보 회전 화살표 상자 (v2.21) ─────────────────────────────────────
@@ -486,14 +571,26 @@ class HudView @JvmOverloads constructor(
         }
         canvas.drawText(unit, left + speedWidth + 8f, speedBaseline - 6f, unitPaint)
 
-        val limitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (over) hudBrightGreen else hudGreen
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 22f
-            textAlign = Paint.Align.RIGHT
-        }
+        // v2.28: 제한속도는 **동그라미(도로 표지판) 안 숫자**로, 현재 속도 옆에 나란히.
         if (state.speedLimitKmh > 0) {
-            val limitVal = if (state.useImperial) (state.speedLimitKmh / 1.60934).toInt() else state.speedLimitKmh
-            canvas.drawText("제한 $limitVal $unit", left + w, speedBaseline, limitPaint)
+            val limitVal = if (state.useImperial) (state.speedLimitKmh / 1.60934).roundToInt() else state.speedLimitKmh
+            val radius = 21f
+            val cx = left + w - radius - 2f
+            val cy = speedBaseline - 12f
+            val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (over) hudBrightGreen else hudGreen
+                style = Paint.Style.STROKE
+                strokeWidth = if (over) HudRenderPolicy.SPEED_SIGN_STROKE_BOLD else HudRenderPolicy.SPEED_SIGN_STROKE
+            }
+            canvas.drawCircle(cx, cy, radius - HudRenderPolicy.SPEED_SIGN_STROKE / 2f, ring)
+            val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (over) hudBrightGreen else hudGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, if (over) Typeface.BOLD else Typeface.NORMAL)
+                textSize = 20f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("$limitVal", cx, cy - (numPaint.descent() + numPaint.ascent()) / 2f, numPaint)
+            if (over) postInvalidateDelayed(HudRenderPolicy.SPEED_BLINK_PERIOD_MS)
         }
 
         // 3줄: 전방 과속카메라 (또는 GPS 대기 안내)
@@ -523,6 +620,98 @@ class HudView @JvmOverloads constructor(
     }
 
     // ── Voice destination flow panel ─────────────────────────────────────
+
+    /**
+     * v2.28: **속도 영역** — 제한속도를 동그라미(도로 표지판) 안에, 그 바로 옆에 현재 속도.
+     *
+     * 사용자 요청(2026-12-18): *"제한속도는 상자안에 동그라미로 표시하고 그 옆에 현재속도를 표시
+     * 과속시는 제한속도/현재속도 표시가 진했다 보통으로 점멸해서 확실히 알수 있게"*
+     *
+     *  - 자리: 화면 오른쪽 위(상태줄 아래, 상단 띠 30% 안).
+     *  - 과속이면 [HudRenderPolicy.speedEmphasisBright] 로 밝은 녹색·굵은 테두리와
+     *    보통 녹색·보통 테두리를 번갈아 그려 **진함 ↔ 보통**으로 점멸한다.
+     *  - 제한속도를 모르면 표지 안에 `--` 를 흐리게 그린다.
+     */
+    private fun drawSpeedPanel(canvas: Canvas, w: Float, h: Float, mode: MapLayoutMode) {
+        if (mode != MapLayoutMode.FULL_SCREEN) return
+        if (isSafeDrivingMode()) return // 안전운전 패널이 이미 큰 속도·제한속도를 보여 준다
+        if (!state.showSpeed) return
+        if (!HudRenderPolicy.speedPanelInTopBand(w, h)) return
+
+        val over = isOverspeed()
+        val bright = !over || HudRenderPolicy.speedEmphasisBright(System.currentTimeMillis())
+        val panel = HudRenderPolicy.speedPanelRect(w)
+        // 지도 선과 겹쳐도 읽히도록 패널 바탕을 검정으로 덮는다.
+        canvas.drawRect(panel[0] - 3f, panel[1] - 3f, panel[2] + 3f, panel[3] + 3f, bgPaint)
+
+        // 현재 속도 — 표지 **바로 옆**에 나란히
+        val speedVal = if (state.useImperial) (state.speed * 2.23694f).roundToInt().coerceAtLeast(0)
+            else (state.speed * 3.6f).roundToInt().coerceAtLeast(0)
+        val speedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (over && bright) hudBrightGreen else if (over) hudGreen else hudBrightGreen
+            typeface = Typeface.create(
+                Typeface.MONOSPACE,
+                if (!over || bright) Typeface.BOLD else Typeface.NORMAL
+            )
+            textSize = HudRenderPolicy.SPEED_PANEL_TEXT_SIZE
+            textAlign = Paint.Align.RIGHT
+        }
+        val cy = panel[1] + HudRenderPolicy.SPEED_SIGN_DIAMETER / 2f
+        val baseline = cy - (speedPaint.descent() + speedPaint.ascent()) / 2f
+        canvas.drawText("$speedVal", panel[0] + HudRenderPolicy.SPEED_PANEL_TEXT_W, baseline, speedPaint)
+        val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (over && bright) hudBrightGreen else hudGreen
+            typeface = Typeface.MONOSPACE
+            textSize = 10f
+            textAlign = Paint.Align.RIGHT
+        }
+        canvas.drawText(
+            if (state.useImperial) "mph" else "km/h",
+            panel[0] + HudRenderPolicy.SPEED_PANEL_TEXT_W,
+            panel[1] + 9f, unitPaint
+        )
+
+        // 제한속도 — 도로 표지판 모양 원형 테두리 안에 숫자
+        if (state.showSpeedLimit) {
+            val center = HudRenderPolicy.speedSignCenter(w)
+            val radius = HudRenderPolicy.SPEED_SIGN_DIAMETER / 2f - HudRenderPolicy.SPEED_SIGN_STROKE / 2f
+            val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (over && bright) hudBrightGreen else hudGreen
+                style = Paint.Style.STROKE
+                strokeWidth = if (over && bright) HudRenderPolicy.SPEED_SIGN_STROKE_BOLD
+                    else HudRenderPolicy.SPEED_SIGN_STROKE
+            }
+            canvas.drawCircle(center[0], center[1], radius, ring)
+            val limitVal = if (state.speedLimitKmh > 0) {
+                if (state.useImperial) (state.speedLimitKmh / 1.60934).roundToInt() else state.speedLimitKmh
+            } else null
+            val limitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = when {
+                    limitVal == null -> hudDimGreen
+                    over && bright -> hudBrightGreen
+                    else -> hudGreen
+                }
+                typeface = Typeface.create(
+                    Typeface.MONOSPACE,
+                    if (over && bright) Typeface.BOLD else Typeface.NORMAL
+                )
+                textSize = 20f
+                textAlign = Paint.Align.CENTER
+            }
+            val text = limitVal?.toString() ?: "--"
+            canvas.drawText(
+                text, center[0], center[1] - (limitPaint.descent() + limitPaint.ascent()) / 2f, limitPaint
+            )
+        }
+        // 과속이면 다음 밝기 단계에서 다시 그린다(진함 ↔ 보통 점멸)
+        if (over) postInvalidateDelayed(HudRenderPolicy.SPEED_BLINK_PERIOD_MS)
+    }
+
+    /** v2.28: 속도 영역(원형 표지+현재 속도)을 그리고 있는가 — 상태줄 글자와 중복되지 않게. */
+    private fun showsSpeedPanel(): Boolean {
+        val mode = HudRenderPolicy.layoutModeWhileIdle(state.layoutMode)
+        return mode == MapLayoutMode.FULL_SCREEN && !isSafeDrivingMode() && state.showSpeed
+    }
 
     private fun voiceActive(): Boolean {
         val v = state.voiceState
@@ -773,7 +962,9 @@ class HudView @JvmOverloads constructor(
         if (!routeHud) {
             canvas.drawRect(pad, mapTop, w - pad, h - pad, mapBorderPaint)
             // 나침반은 오른쪽 위 구석에만 둔다(경로선 HUD는 목록 외 요소라 생략).
-            val compassCy = CONTENT_TOP + 30f
+            // v2.28: 오른쪽 위 속도 영역(원형 표지+현재 속도)이 생기면 그 아래로 내린다.
+            val compassCy = CONTENT_TOP + 30f +
+                if (state.showSpeed) HudRenderPolicy.SPEED_SIGN_DIAMETER + 10f else 0f
             drawCompass(canvas, w - 42f, compassCy, 24f)
         }
 
@@ -795,10 +986,12 @@ class HudView @JvmOverloads constructor(
         }
 
         // 상단 안내 띠 — 회전 화살표·남은 거리·안내 문구. 30% 아래로는 내려가지 않게 자른다.
+        // v2.28: 오른쪽 속도 영역(원형 제한속도 표지+현재 속도)을 비워 두고 글자를 그린다.
+        val speedReserve = if (state.showSpeed) HudRenderPolicy.speedPanelWidthPx() + 6f else 0f
         canvas.save()
         canvas.clipRect(0f, 0f, w, bandBottom)
         canvas.drawRect(pad, bandTop - 2f, w - pad, bandBottom, bgPaint)
-        drawDirections(canvas, pad, bandTop, w - 2 * pad, showWarningLine = false)
+        drawDirections(canvas, pad, bandTop, w - 2 * pad, showWarningLine = false, rightReserve = speedReserve)
         canvas.restore()
 
         if (!routeHud) {
@@ -1260,7 +1453,9 @@ class HudView @JvmOverloads constructor(
                 sectionRemainingM = if (driving) state.sectionRemainingM else -1,
                 sectionAvgKmh = if (driving) state.sectionAvgKmh else -1f,
                 cameraDistM = if (driving) state.cameraDistM else -1,
-                cameraLimitKmh = if (driving) state.cameraLimitKmh else -1
+                cameraLimitKmh = if (driving) state.cameraLimitKmh else -1,
+                // v2.28: 경로는 일반도로(옆길)인데 바로 옆에 고속도로 진입 램프·IC가 있다
+                highwayEntryCaution = driving && HudRenderPolicy.isHighwayCaution(state.highwayEntry)
             )
         )
     }
@@ -1521,12 +1716,15 @@ class HudView @JvmOverloads constructor(
      */
     private fun drawDirections(
         canvas: Canvas, left: Float, top: Float, maxWidth: Float,
-        compact: Boolean = false, showWarningLine: Boolean = true
+        compact: Boolean = false, showWarningLine: Boolean = true,
+        rightReserve: Float = 0f
     ): Float {
+        // v2.28: 상단 속도 영역(원형 제한속도 표지+현재 속도)이 차지하는 오른쪽 폭을 빼고 글자를 쓴다.
+        val availW = (maxWidth - rightReserve).coerceAtLeast(80f)
         val instruction = activeInstruction()
         if (instruction.isBlank()) {
             val p = Paint(textPaint).apply { textSize = 18f; color = hudBrightGreen }
-            canvas.drawText(truncateText(BRAND_TITLE, p, maxWidth), left, top + 20f, p)
+            canvas.drawText(truncateText(BRAND_TITLE, p, availW), left, top + 20f, p)
             val wait = Paint(smallTextPaint).apply { textSize = 13f }
             canvas.drawText("내비게이션 대기 중...", left, top + 38f, wait)
             if (state.btConnected) {
@@ -1569,15 +1767,30 @@ class HudView @JvmOverloads constructor(
         val hasStatus = statusText.isNotBlank()
         val hasStop = stopLine.isNotBlank()
         val hasLandmark = landmarkLine.isNotBlank()
-        val instrTrunc = truncateText(instruction, instrPaint, (left + maxWidth) - textLeft - 72f)
+        val instrTrunc = truncateText(instruction, instrPaint, (left + availW) - textLeft - 72f)
         canvas.drawText(instrTrunc, textLeft, top + 18f, instrPaint)
-        canvas.drawText(dist, left + maxWidth, top + 18f, distPaint)
+        canvas.drawText(dist, left + availW, top + 18f, distPaint)
 
         var y = top + 36f
-        // v2.27: `고속도로` 배지 — 일반도로에서는 아무것도 그리지 않는다(화면 변화 없음).
-        if (highwayBadge.isNotBlank() && !compact) {
-            drawRoadClassBadge(canvas, left, top + 22f, highwayBadge)
-            y = top + 22f + ROAD_BADGE_HEIGHT + 6f
+        // v2.28: 배지 줄 — `고속도로` · `지하차도 진입/우측 옆길` · `고속도로 진입`. 일반도로에서는 그리지 않는다.
+        val badges = ArrayList<String>(3)
+        if (highwayBadge.isNotBlank()) badges.add(highwayBadge)
+        HudRenderPolicy.underpassBadgeText(state.underpass, state.underpassName).let {
+            if (it.isNotBlank()) badges.add(it)
+        }
+        HudRenderPolicy.highwayEntryBadgeText(state.highwayEntry).let {
+            if (it.isNotBlank()) badges.add(it)
+        }
+        if (badges.isNotEmpty() && !compact) {
+            var bx = left
+            for (badge in badges) {
+                val bw = HudRenderPolicy.roadBadgeWidthPx(badge)
+                // 오른쪽 속도 영역을 밟지 않게 남은 폭 안에서만 그린다.
+                if (bx + bw > left + availW) break
+                drawRoadClassBadge(canvas, bx, top + 26f, badge)
+                bx += bw + 4f
+            }
+            y = top + 26f + ROAD_BADGE_HEIGHT + 6f
         }
         var compactLaneRight = left
         // v2.13: 미니 하단 띠는 두 줄뿐이라 차선 박스를 둘째 줄 왼쪽에 두고 상태 글자는 그 오른쪽에 쓴다.
@@ -1587,14 +1800,15 @@ class HudView @JvmOverloads constructor(
                 compactLaneRight = drawLaneBox(canvas, left, top + LANE_BOX_COMPACT_TOP, maxWidth, laneLabel) + 6f
             }
         }
-        if (hasStatus || (compact && highwayBadge.isNotBlank())) {
+        val compactBadge = if (compact) badges.joinToString(" · ") else ""
+        if (hasStatus || compactBadge.isNotBlank()) {
             val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = hudBrightGreen; typeface = Typeface.MONOSPACE; textSize = 13f
             }
             val statusMaxW = left + maxWidth - compactLaneRight
             val line = when {
-                compact && highwayBadge.isNotBlank() && hasStatus -> "$statusText · $highwayBadge"
-                compact && highwayBadge.isNotBlank() -> highwayBadge
+                compactBadge.isNotBlank() && hasStatus -> "$statusText · $compactBadge"
+                compactBadge.isNotBlank() -> compactBadge
                 else -> statusText
             }
             canvas.drawText(truncateText(line, statusPaint, statusMaxW), compactLaneRight, y, statusPaint)
@@ -1865,7 +2079,8 @@ class HudView @JvmOverloads constructor(
         x += p.measureText(gpsLabel) + 10f
 
         // Speed display (always show when enabled)
-        if (state.showSpeed) {
+        // v2.28: 전체화면에서는 오른쪽 **원형 제한속도 표지 + 현재 속도** 영역이 대신한다.
+        if (state.showSpeed && !showsSpeedPanel()) {
             val speedVal: Int
             val speedUnit: String
             if (state.useImperial) {

@@ -7,49 +7,67 @@ import org.junit.Test
 import kotlin.math.abs
 
 /**
- * v2.26 **부드럽고 또렷한 과속 경고음** — [WarningChimeSynth] PCM 합성 단위 테스트.
+ * v2.28 **`띠링띠링` 과속 경고음** — [WarningChimeSynth] PCM 합성 단위 테스트.
  *
- * 사용자 피드백(2026-12-17): *"과속경고음도 기존 티맵, 네이버내비등처럼 부드럽게 또렷하게"*
+ * 사용자 요청(2026-12-18): *"과속시 띠링띠링"*
  *
  * 검증:
- *  - 과속 경고는 맑은 3연음 상승 `A5(880) → C#6(1109) → E6(1318)` — 2kHz 대역 없음
- *  - 과속 주의는 2연음 `G5(784) → D6(1175)`
+ *  - 과속 경고는 **같은 쌍 두 번** `띠(C6 1046Hz) → 링(E6 1318Hz)` × 2 — `띠링 띠링`
+ *  - 과속 주의는 한 쌍 `띠 → 링`
+ *  - 어떤 음도 1.4kHz 를 넘지 않는다(예전 2kHz 3연음의 찌르는 소리 없음)
  *  - 음마다 12ms 코사인 어택 + 30ms 코사인 여운으로 시작·끝이 0(틱 없음)
- *  - 2배음 15%로 작은 스피커에서도 또렷, 피크는 −4~−5dBFS(클리핑 0)
+ *  - 2배음 15%로 작은 스피커에서도 또렷, 피크는 −4~−5.5dBFS(클리핑 0)
  */
 class WarningChimeSynthTest {
 
+    private val c6 = 1046.50
+    private val e6 = 1318.51
+
     @Test
-    fun `과속 경고음은 세 음으로 올라가는 맑은 차임이다`() {
+    fun `과속 경고음은 띠링띠링 두 쌍이다`() {
         val notes = WarningChimeSynth.overspeedWarningNotes()
-        assertEquals(3, notes.size)
-        // A5 → C#6 → E6 (2kHz 찌르는 소리 없음)
-        assertTrue(abs(notes[0].freqHz - 880.00) < 2.0)
-        assertTrue(abs(notes[1].freqHz - 1108.73) < 2.0)
-        assertTrue(abs(notes[2].freqHz - 1318.51) < 2.0)
+        assertEquals(4, notes.size)
+        // 띠(C6) → 링(E6) → 띠(C6) → 링(E6)
+        assertTrue(abs(notes[0].freqHz - c6) < 2.0)
+        assertTrue(abs(notes[1].freqHz - e6) < 2.0)
+        assertTrue(abs(notes[2].freqHz - c6) < 2.0)
+        assertTrue(abs(notes[3].freqHz - e6) < 2.0)
+        // 두 쌍이 같은 음높이 — `띠링` 이 두 번 들린다
+        assertEquals(notes[0].freqHz, notes[2].freqHz, 1e-9)
+        assertEquals(notes[1].freqHz, notes[3].freqHz, 1e-9)
+        // 각 쌍은 올라간다(띠 → 링)
         assertTrue(notes[0].freqHz < notes[1].freqHz)
-        assertTrue(notes[1].freqHz < notes[2].freqHz)
-        // 종소리 음역 — 어떤 음도 2kHz 를 넘지 않는다
+        assertTrue(notes[2].freqHz < notes[3].freqHz)
+        // 종소리 음역 — 어떤 음도 1.4kHz 를 넘지 않는다
         assertTrue("최고 음 ${notes.maxOf { it.freqHz }}Hz", notes.maxOf { it.freqHz } < 1_400.0)
-        // 전체 길이 95+45+95+45+150 = 430ms
-        assertEquals(430, WarningChimeSynth.durationMs(notes))
+        // 전체 길이 95+40+130+120+95+40+180 = 700ms
+        assertEquals(700, WarningChimeSynth.durationMs(notes))
         val pcm = WarningChimeSynth.overspeedWarningPcm()
         assertEquals(WarningChimeSynth.totalSamples(notes), pcm.size)
-        assertTrue(abs(pcm.size - 18_963) <= 10)
+        assertEquals(30_869, pcm.size)
+        // 마지막 음이 가장 길어 여운이 남는다
+        assertTrue(notes[3].durationMs > notes[1].durationMs)
     }
 
     @Test
-    fun `과속 주의음은 지오에서 디로 올라가는 두 음이다`() {
+    fun `과속 주의음은 띠 링 한 쌍이다`() {
         val notes = WarningChimeSynth.overspeedNoticeNotes()
         assertEquals(2, notes.size)
-        assertTrue(abs(notes[0].freqHz - 783.99) < 2.0)
-        assertTrue(abs(notes[1].freqHz - 1174.66) < 2.0)
+        assertTrue(abs(notes[0].freqHz - c6) < 2.0)
+        assertTrue(abs(notes[1].freqHz - e6) < 2.0)
         assertTrue(notes[1].freqHz > notes[0].freqHz)
-        // 110 + 50 + 190 = 350ms
-        assertEquals(350, WarningChimeSynth.durationMs(notes))
+        // 90 + 45 + 160 = 295ms
+        assertEquals(295, WarningChimeSynth.durationMs(notes))
         val pcm = WarningChimeSynth.overspeedNoticePcm()
         assertEquals(WarningChimeSynth.totalSamples(notes), pcm.size)
-        assertTrue(abs(pcm.size - 15_435) <= 10)
+    }
+
+    @Test
+    fun `경고음은 한 쌍을 두 번 울리므로 주의음보다 길다`() {
+        val warning = WarningChimeSynth.durationMs(WarningChimeSynth.overspeedWarningNotes())
+        val notice = WarningChimeSynth.durationMs(WarningChimeSynth.overspeedNoticeNotes())
+        assertTrue("경고 $warning ms > 주의 $notice ms", warning > notice)
+        assertTrue(warning in 500..1_200)
     }
 
     @Test

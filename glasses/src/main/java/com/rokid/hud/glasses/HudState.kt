@@ -133,6 +133,20 @@ data class HudState(
     val roadClass: String = "",
     /** v2.27: 지금 주행 중인 도로명(예: `경부고속도로`) — 배지 옆 표시. 모르면 빈 문자열 */
     val roadName: String = "",
+    /**
+     * v2.28: 좌·우회전 차선 칸 코드(`L,L,-,-`) — 하단 회전 화살표 옆 차선 박스를 그린다.
+     * L 좌회전 · R 우회전 · U 유턴 · S 직진 · `-` 이번 회전에 쓸 수 없는 칸.
+     */
+    val laneTurns: String = "",
+    /**
+     * v2.28: 지하차도 안내 — `enter`(지하차도 진입) | `side`(우측 옆길) | `side_left`(좌측 옆길).
+     * 빈 문자열이면 지하차도와 무관한 구간이다.
+     */
+    val underpass: String = "",
+    /** v2.28: 지하차도 이름(예: `문학지하차도`) — 배지에 함께 보여 준다. */
+    val underpassName: String = "",
+    /** v2.28: 고속도로 진입 — `enter`(진입 배지) | `caution`(하단 경고 밴드). 빈 문자열이면 해당 없음 */
+    val highwayEntry: String = "",
     /** v2.24: 안내가 끝난 시각(ms) — 도착·중지로 경로가 지워질 때 채워 "경로 안내를 종료했습니다"를 잠깐 띄운다. */
     val guidanceEndedAtMs: Long = 0L,
     /** 마지막으로 위치 상태를 받은 시각 — 오래되면 GPS 수신불량으로 본다. */

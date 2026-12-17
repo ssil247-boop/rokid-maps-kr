@@ -9,22 +9,22 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * v2.26: **부드럽고 또렷한** 과속 경고음 합성 — 순수 PCM 생성이라 JVM 단위 테스트로 검증한다
+ * v2.28: **`띠링띠링`** 과속 경고음 합성 — 순수 PCM 생성이라 JVM 단위 테스트로 검증한다
  * (`WarningChimeSynthTest`).
  *
- * 사용자 피드백(2026-12-17): *"과속경고음도 기존 티맵, 네이버내비등처럼 부드럽게 또렷하게"*
+ * 사용자 요청(2026-12-18): *"과속시 띠링띠링"*
  *
- * v2.24~v2.25는 `E6(1318Hz) → G6(1568Hz) → B6(1976Hz)` 처럼 2kHz 부근까지 올라가는 짧고 날카로운
- * 3연음(70ms·6ms 선형 페이드)이었다. 로키드 안경의 작은 오픈이어 스피커에서는 이 대역이 찌르는
- * "삐빅" 전자음으로 들려 거슬렸다. 그래서:
+ * v2.26~v2.27 은 `A5(880) → C#6(1109) → E6(1318)` 상승 3연음(`띠-리-링~`) 한 번이었다.
+ * 사용자는 티맵처럼 **`띠링띠링`** 하게 두 번 울리기를 원했고, 안경의 작은 스피커에서도
+ * 첫 음으로 과속을 바로 알 수 있게 **같은 두 쌍**을 붙였다.
  *
- *  - **과속 경고**([overspeedWarningPcm]) — 맑은 종소리 음역의 3연음 상승
- *    `A5(880Hz) → C#6(1109Hz) → E6(1318Hz)` (`"띠-리-링~"`).
- *  - **과속 주의**([overspeedNoticePcm]) — 2연음 `G5(784Hz) → D6(1175Hz)` (`"띠-링!"`).
- *  - **부드러운 엔벨로프** — 음마다 12ms **코사인 어택**, 음 끝에는 30ms **코사인 여운**,
- *    음 전체에 걸쳐 완만한 지속 감쇠(종소리 느낌)를 준다. 시작·끝이 0에 붙어 "틱" 잡음이 없다.
- *  - **배음(2배음 15%)** — 작은 스피커에서도 배음이 살아 있어 기본음이 또렷하게 들린다.
- *    합계는 (1 + 0.15) 로 정규화하고 진폭 0.58(−4.7dBFS)이라 **클리핑 0**.
+ *  - **과속 경고**([overspeedWarningNotes]) — `띠(C6 1046Hz) → 링(E6 1318Hz)` 두 쌍(`"띠링 띠링"`)
+ *  - **과속 주의**([overspeedNoticeNotes]) — 한 쌍 `"띠-링!"`
+ *  - **부드러운 엔벨로프** — 음마다 12ms **코사인 어택**, 끝에는 30ms **코사인 여운**을 준다.
+ *    시작·끝이 0에 붙어 "틱" 잡음이 없다.
+ *  - **배음(2배음 15%)** — 작은 스피커에서도 배음이 살아 있어 기본음이 또렷하다.
+ *    합계는 파형 최대치로 정규화해 진폭 0.58(−4.7dBFS) — **클리핑 0**.
+ *  - 어떤 음도 1.4kHz 를 넘지 않아 예전 2kHz 3연음처럼 귀를 찌르지 않는다.
  */
 object WarningChimeSynth {
 
@@ -49,24 +49,22 @@ object WarningChimeSynth {
     /** 한 음 — [gapMs] 는 이 음이 끝난 뒤 무음 길이. */
     data class Note(val freqHz: Double, val durationMs: Int, val gapMs: Int = 0)
 
-    // 음이름 → 주파수(12평균율, A4=440Hz 기준) — 2kHz 대역을 피한 맑은 종소리 음역
-    private const val G5 = 783.99
-    private const val A5 = 880.00
-    private const val C_SHARP_6 = 1108.73
-    private const val D6 = 1174.66
+    // 음이름 → 주파수(12평균율, A4=440Hz 기준) — 1.4kHz 아래의 맑은 종소리 음역
+    private const val C6 = 1046.50
     private const val E6 = 1318.51
 
-    /** 과속 카메라 접근 + 과속 중 — 부드러운 상승 3연음 `"띠-리-링~"` (A5 → C#6 → E6). */
+    /** 과속 중 — `띠링 띠링` 두 쌍 (C6 → E6 · C6 → E6). */
     fun overspeedWarningNotes(): List<Note> = listOf(
-        Note(A5, durationMs = 95, gapMs = 45),
-        Note(C_SHARP_6, durationMs = 95, gapMs = 45),
-        Note(E6, durationMs = 150, gapMs = 0)
+        Note(C6, durationMs = 95, gapMs = 40),
+        Note(E6, durationMs = 130, gapMs = 120),
+        Note(C6, durationMs = 95, gapMs = 40),
+        Note(E6, durationMs = 180, gapMs = 0)
     )
 
-    /** 일반 과속 주의 — 2연음 `"띠-링!"` (G5 → D6). */
+    /** 일반 과속 주의 — 한 쌍 `"띠-링!"` (C6 → E6). */
     fun overspeedNoticeNotes(): List<Note> = listOf(
-        Note(G5, durationMs = 110, gapMs = 50),
-        Note(D6, durationMs = 190, gapMs = 0)
+        Note(C6, durationMs = 90, gapMs = 45),
+        Note(E6, durationMs = 160, gapMs = 0)
     )
 
     /** 과속 경고음 PCM(모노·16bit). */

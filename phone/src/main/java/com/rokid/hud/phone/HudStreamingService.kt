@@ -2039,6 +2039,9 @@ class HudStreamingService : Service() {
         val camLimit = if (driving) cameraLimitKmh else -1
         // v2.24: 안경 교차로 집중 지도가 쓸 다음 회전 지점 좌표
         val turn = if (driving && hasFix) nav?.currentGuidanceTurn(lat, lng) else null
+        // v2.28: 지하차도·고속도로 진입 상태(배지·경고 밴드)와 차선 박스 코드
+        val entry = if (driving && hasFix) nav?.entryGuidance(lat, lng) else null
+        val laneTurns = if (driving && hasFix) nav?.laneTurnsAt(lat, lng).orEmpty() else ""
         return StateMessage(
             lat, lng, bearing, lastSpeed, lastAccuracy,
             speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
@@ -2055,7 +2058,11 @@ class HudStreamingService : Service() {
             turnLat = turn?.step?.locationLat ?: 0.0,
             turnLng = turn?.step?.locationLng ?: 0.0,
             roadClass = if (driving) roadClass.key else "",
-            roadName = roadName
+            roadName = roadName,
+            laneTurns = laneTurns,
+            underpass = entry?.underpass?.key.orEmpty(),
+            underpassName = entry?.underpassName.orEmpty(),
+            highwayEntry = entry?.highway?.key.orEmpty()
         )
     }
 
@@ -2111,6 +2118,11 @@ class HudStreamingService : Service() {
         val distToNext = navigationManager?.getDisplayDistanceToNextStep(outLat, outLng) ?: -1.0
         // v2.24: 안경 교차로 집중 지도가 쓸 다음 회전 지점 좌표
         val turn = if (driving) navigationManager?.currentGuidanceTurn(outLat, outLng) else null
+        // v2.28: 지하차도·고속도로 진입 상태와 차선 박스 코드
+        val entry = if (driving) navigationManager?.entryGuidance(outLat, outLng) else null
+        val laneTurns = if (driving) navigationManager?.laneTurnsAt(outLat, outLng).orEmpty() else ""
+        // v2.28: 주변 지하차도·고속도로 램프(OSM)를 백그라운드로 갱신해 둔다 — 다음 상태부터 반영된다.
+        if (driving) RoadFeatureClient.refresh(outLat, outLng)
         // v2.22: 주행 중이면 주변 주유소 가격을 가끔 다시 조회해 안경 지도에 보낸다.
         refreshFuelPricesIfNeeded(loc.latitude, loc.longitude)
         broadcast(ProtocolCodec.encodeState(
@@ -2129,7 +2141,11 @@ class HudStreamingService : Service() {
                 turnLat = turn?.step?.locationLat ?: 0.0,
                 turnLng = turn?.step?.locationLng ?: 0.0,
                 roadClass = if (driving) roadClass.key else "",
-                roadName = roadName)
+                roadName = roadName,
+                laneTurns = laneTurns,
+                underpass = entry?.underpass?.key.orEmpty(),
+                underpassName = entry?.underpassName.orEmpty(),
+                highwayEntry = entry?.highway?.key.orEmpty())
         )).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }

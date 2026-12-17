@@ -1,0 +1,135 @@
+package com.rokid.hud.shared.guide
+
+import com.rokid.hud.shared.protocol.LaneInfo
+
+/**
+ * v2.28 **좌·우회전 차선 박스** — 회전 안내 때 몇 차선에서 회전할 수 있는지.
+ *
+ * 사용자 요청(2026-12-18): *"좌우회전시 하단 모드시 좌우회전 표시 옆에 차선 안내박스 표시"*
+ *
+ * 안경 하단의 좌·우회전 표시(회전 화살표 박스) 옆에 차선 칸을 나란히 그려
+ * `[↰][↰][ ][ ]` / `[ ][ ][ ][↱]` 처럼 **어느 차선에서 회전하는지** 한눈에 보이게 한다.
+ *
+ * 차선 자료가 있으면 그것을 쓰고(OSM `turn:lanes` — [TurnLandmarkClient] 가 회전 지점에서 모은 값),
+ * 없으면 **한국 도로 표준 기본값**으로 채운다:
+ *  - 좌회전·유턴: 1~2차로(첫 두 칸)
+ *  - 우회전: 끝차로(마지막 한 칸)
+ *  - 직진·분기: 표시하지 않는다
+ *
+ * 칸 코드는 한 글자다 — `L` 좌회전, `R` 우회전, `U` 유턴, `S` 직진만, `-` 이번 회전에 쓸 수 없음.
+ * 프로토콜에는 `L,L,-,-` 처럼 쉼표로 이어 보낸다(안경이 칸 수만큼 상자를 그린다).
+ * 안드로이드에 의존하지 않는 순수 계산이라 JVM 단위 테스트로 검증한다.
+ */
+object LaneGuidePolicy {
+
+    const val CODE_LEFT = "L"
+    const val CODE_RIGHT = "R"
+    const val CODE_UTURN = "U"
+    const val CODE_STRAIGHT = "S"
+    const val CODE_NONE = "-"
+
+    /** 안경에 그릴 수 있는 최대 차선 칸 수 — 하단 회전 박스 옆 폭(480px)에 들어가는 한계 */
+    const val MAX_LANES = 5
+
+    /** 차선 자료가 없을 때 가정하는 편도 차선 수(왕복 4차로 도로 기준) */
+    const val DEFAULT_LANES = 4
+
+    /** 이 방향 안내에서 차선 박스를 띄우는가 — 좌·우회전과 유턴만. */
+    fun showsForManeuver(maneuver: String): Boolean = turnCode(maneuver).isNotEmpty()
+
+    /** 방향 표기 → 칸 코드(좌 `L` · 우 `R` · 유턴 `U`). 그 밖은 빈 문자열. */
+    fun turnCode(maneuver: String): String {
+        val m = maneuver.trim().lowercase().replace('_', ' ').replace('-', ' ')
+        if (m.isEmpty()) return ""
+        if (m.contains("uturn") || m.contains("u turn") || m.contains("roundabout") || m.contains("rotary")) {
+            return CODE_UTURN
+        }
+        return when {
+            m.contains("left") -> CODE_LEFT
+            m.contains("right") -> CODE_RIGHT
+            else -> ""
+        }
+    }
+
+    /**
+     * 차선 칸 목록을 만든다.
+     *
+     * @param maneuver 다음 회전 방향 표기(`left`·`right`·`uturn` …)
+     * @param lanes 회전 지점의 차선 정보(진입 차선 순서). 비어 있으면 표준 기본값을 쓴다.
+     * @return 칸 코드 목록(`L`·`R`·`U`·`S`·`-`). 표시할 것이 없으면 빈 목록.
+     */
+    fun laneCells(maneuver: String, lanes: List<LaneInfo>): List<String> {
+        val code = turnCode(maneuver)
+        if (code.isEmpty()) return emptyList()
+        if (lanes.isEmpty()) return defaultCells(code)
+        val cells = lanes.map { lane ->
+            when {
+                !lane.valid -> CODE_NONE
+                code == CODE_UTURN && lane.directions.any { it.contains("uturn") } -> CODE_UTURN
+                code == CODE_LEFT && lane.directions.any { it.contains("left") } -> CODE_LEFT
+                code == CODE_RIGHT && lane.directions.any { it.contains("right") } -> CODE_RIGHT
+                // 회전에 쓸 수 없는 차선이지만 직진은 되는 칸 — 빈 칸으로 둔다(안경은 테두리만 흐리게).
+                lane.directions.any { it.contains("straight") } -> CODE_NONE
+                else -> CODE_NONE
+            }
+        }
+        if (cells.none { it != CODE_NONE }) return defaultCells(code)
+        return trim(cells, code)
+    }
+
+    /**
+     * 차선 자료가 없을 때의 한국 도로 표준 기본값.
+     * 좌회전·유턴은 1~2차로, 우회전은 끝차로다.
+     */
+    fun defaultCells(code: String): List<String> = when (code) {
+        CODE_UTURN -> listOf(CODE_UTURN, CODE_NONE, CODE_NONE, CODE_NONE)
+        CODE_LEFT -> listOf(CODE_LEFT, CODE_LEFT, CODE_NONE, CODE_NONE)
+        CODE_RIGHT -> listOf(CODE_NONE, CODE_NONE, CODE_NONE, CODE_RIGHT)
+        else -> emptyList()
+    }
+
+    /** 최대 [MAX_LANES] 칸으로 자른다 — 우회전은 끝차로가 보이도록 뒤에서, 좌회전은 앞에서 자른다. */
+    private fun trim(cells: List<String>, code: String): List<String> {
+        if (cells.size <= MAX_LANES) return cells
+        return if (code == CODE_RIGHT) cells.takeLast(MAX_LANES) else cells.take(MAX_LANES)
+    }
+
+    /** 프로토콜 문자열(`L,L,-,-`)로 — 안경이 칸 수만큼 상자를 그린다. */
+    fun encode(cells: List<String>): String = cells.joinToString(",")
+
+    /** 프로토콜 문자열 → 칸 목록. 모르는 값은 빈 칸으로 본다. */
+    fun parse(encoded: String?): List<String> {
+        val raw = encoded?.trim().orEmpty()
+        if (raw.isEmpty()) return emptyList()
+        return raw.split(",").map { c ->
+            val v = c.trim().uppercase()
+            if (v in setOf(CODE_LEFT, CODE_RIGHT, CODE_UTURN, CODE_STRAIGHT)) v else CODE_NONE
+        }.take(MAX_LANES)
+    }
+
+    /** 회전 가능한 칸 수 — 폰 화면·음성 보조 문구에 쓴다. */
+    fun usableCount(cells: List<String>): Int = cells.count { it != CODE_NONE }
+
+    /** 회전 가능한 차선 번호(1부터) — `1·2차선` 문구용. */
+    fun usableLaneNumbers(cells: List<String>): List<Int> =
+        cells.mapIndexedNotNull { i, c -> if (c != CODE_NONE) i + 1 else null }
+
+    /** 사람이 읽는 문구 — `1·2차선` / `4차선`. 쓸 수 있는 칸이 없으면 빈 문자열. */
+    fun label(cells: List<String>): String {
+        val usable = usableLaneNumbers(cells)
+        if (usable.isEmpty()) return ""
+        return "${usable.joinToString("·")}차선"
+    }
+
+    /**
+     * 안경에 그릴 화살표 글자. 빈 칸은 빈 문자열이다.
+     * (안경은 모노스페이스 글꼴이라 `↰`·`↱`·`↶`·`↑` 를 그대로 그린다)
+     */
+    fun glyph(code: String): String = when (code) {
+        CODE_LEFT -> "\u21B0"
+        CODE_RIGHT -> "\u21B1"
+        CODE_UTURN -> "\u21B6"
+        CODE_STRAIGHT -> "\u2191"
+        else -> ""
+    }
+}

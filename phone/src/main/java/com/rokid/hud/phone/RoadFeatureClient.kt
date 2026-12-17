@@ -1,0 +1,268 @@
+package com.rokid.hud.phone
+
+import android.util.Log
+import com.rokid.hud.shared.protocol.Waypoint
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.io.OutputStreamWriter
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * v2.28: 주변 **도로 구조물** 조회 — 지하차도(터널·layer 음수)와 고속도로 진입 램프(`motorway_link`).
+ *
+ * 사용자가 지적한 실제 구간:
+ *  - 서인천IC(경인고속도로)처럼 **고속도로 입구와 일반도로 옆길이 나란히** 있는 곳
+ *  - 지하차도 입구에서 **지하차도와 옆길(측도)이 나란히** 갈라지는 곳
+ *
+ * TMAP 경로 응답의 `turnType`·`facilityType` 만으로는 "경로가 옆길로 갈 때 옆에 지하차도/램프가 있는지"를
+ * 알 수 없어, **OSM(합법 공개 데이터) Overpass API** 로 현재 위치 주변 구조물을 확인한다.
+ * (비공식 크롤링이 아니라 OSM 공개 API 를 그대로 쓰고, 결과는 격자 캐시에 담아 호출을 줄인다.)
+ *
+ * - 캐시: 약 700m 격자, 20분 TTL — 같은 곳을 지나가는 동안에는 다시 묻지 않는다.
+ * - 조회는 백그라운드 1개 스레드에서만 하고, 실패하면 기존 캐시 값을 그대로 쓴다.
+ */
+data class RoadFeature(
+    /** 주변 지하차도(지하 구간)까지 거리(m) — 없으면 -1 */
+    val underpassDistM: Double = -1.0,
+    /** 지하차도 이름(예: `문학지하차도`) — 모르면 빈 문자열 */
+    val underpassName: String = "",
+    /** 지하차도 쪽 방위(도) — 옆길 좌/우 판정용. 모르면 -1 */
+    val underpassBearingDeg: Double = -1.0,
+    /** 가장 가까운 지하차도 지점 좌표 — 없으면 0 */
+    val underpassLat: Double = 0.0,
+    val underpassLng: Double = 0.0,
+    /** 주변 고속도로 진입 램프(`highway=motorway_link`)까지 거리(m) — 없으면 -1 */
+    val rampDistM: Double = -1.0,
+    /** 주변 고속도로 이름(예: `경인고속도로`) — 모르면 빈 문자열 */
+    val motorwayName: String = "",
+    /** 조회 시각(ms) */
+    val fetchedAtMs: Long = 0L
+) {
+    val hasUnderpass: Boolean get() = underpassDistM >= 0.0
+    val hasRamp: Boolean get() = rampDistM >= 0.0
+}
+
+object RoadFeatureClient {
+
+    private const val TAG = "RoadFeatureClient"
+
+    /** 캐시 격자 크기(도) — 위도 약 700m */
+    private const val GRID_DEG = 0.0063
+    /** 캐시 유효 시간(ms) */
+    private const val TTL_MS = 20L * 60L * 1000L
+    /** 조회 최소 간격(ms) — GPS 가 1초마다 들어와도 이보다 자주 묻지 않는다 */
+    private const val MIN_INTERVAL_MS = 20_000L
+    /** 지하차도·램프를 찾는 반경(m) — 옆길 판정은 이 안에서만 */
+    private const val SEARCH_RADIUS_M = 260
+
+    private val USER_AGENT = "RokidHudMaps-KR/2.28 (road feature: underpass, motorway_link)"
+
+    private val ENDPOINTS = listOf(
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter"
+    )
+
+    private val cache = HashMap<String, RoadFeature>()
+    private val inFlight = AtomicBoolean(false)
+    private var lastRequestAtMs = 0L
+    private var backoffUntilMs = 0L
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "road-feature").apply { isDaemon = true }
+    }
+
+    /** 캐시된 값(없으면 null) — 이 값만 동기적으로 읽어 안내에 쓴다. */
+    fun cached(lat: Double, lng: Double): RoadFeature? {
+        val key = keyOf(lat, lng)
+        val f = cache[key] ?: return null
+        if (System.currentTimeMillis() - f.fetchedAtMs > TTL_MS) return null
+        return f
+    }
+
+    /**
+     * 주변 구조물을 (필요하면) 백그라운드로 다시 조회한다.
+     * 화면·음성은 [cached] 값만 쓰므로 네트워크가 늦어도 안내가 멈추지 않는다.
+     */
+    fun refresh(lat: Double, lng: Double) {
+        if (lat == 0.0 && lng == 0.0) return
+        val now = System.currentTimeMillis()
+        if (now < backoffUntilMs) return
+        if (now - lastRequestAtMs < MIN_INTERVAL_MS) return
+        cached(lat, lng)?.let { return } // 이 격자는 이미 최신
+        if (!inFlight.compareAndSet(false, true)) return
+        lastRequestAtMs = now
+        executor.execute {
+            try {
+                val feature = fetch(lat, lng)
+                if (feature != null) cache[keyOf(lat, lng)] = feature
+            } catch (e: Exception) {
+                Log.d(TAG, "주변 도로 구조물 조회 실패: ${e.message}")
+                backoffUntilMs = System.currentTimeMillis() + 60_000L
+            } finally {
+                inFlight.set(false)
+            }
+        }
+    }
+
+    /** 테스트·진단용 — 캐시를 비운다. */
+    fun clearCache() {
+        cache.clear()
+    }
+
+    /** 테스트용 — 조회 결과를 직접 넣는다. */
+    fun putForTest(lat: Double, lng: Double, feature: RoadFeature) {
+        cache[keyOf(lat, lng)] = feature
+    }
+
+    private fun keyOf(lat: Double, lng: Double): String {
+        val gLat = Math.round(lat / GRID_DEG)
+        val gLng = Math.round(lng / GRID_DEG)
+        return "$gLat:$gLng"
+    }
+
+    private fun fetch(lat: Double, lng: Double): RoadFeature? {
+        val r = SEARCH_RADIUS_M
+        val query = "[out:json][timeout:8];(" +
+            "way(around:$r,$lat,$lng)[\"tunnel\"];" +
+            "way(around:$r,$lat,$lng)[\"layer\"~\"^-\"];" +
+            "way(around:$r,$lat,$lng)[\"highway\"~\"^(motorway_link|motorway)$\"];" +
+            ");out tags center 60;"
+        for (endpoint in ENDPOINTS) {
+            val body = post(endpoint, query) ?: continue
+            return parse(body, lat, lng)
+        }
+        return null
+    }
+
+    private fun post(endpoint: String, query: String): String? {
+        return try {
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", USER_AGENT)
+                connectTimeout = 6000
+                readTimeout = 9000
+                doOutput = true
+            }
+            try {
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write("data=$query") }
+                if (conn.responseCode != 200) return null
+                conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            } finally {
+                conn.disconnect()
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "Overpass 실패($endpoint): ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Overpass 응답 → [RoadFeature].
+     * 지하차도는 `tunnel` 태그나 음수 `layer`(지하)를 가진 way, 램프는 `highway=motorway_link` way 다.
+     * `motorway` 본선은 이름만 참고한다(램프가 없어도 고속도로 이름을 보여 주기 위해).
+     */
+    internal fun parse(body: String, lat: Double, lng: Double): RoadFeature {
+        val json = JSONObject(body)
+        val elements = json.optJSONArray("elements") ?: return RoadFeature(fetchedAtMs = System.currentTimeMillis())
+        var bestUnderDist = Double.MAX_VALUE
+        var bestUnderName = ""
+        var bestUnderLat = 0.0
+        var bestUnderLng = 0.0
+        var bestRampDist = Double.MAX_VALUE
+        var motorwayName = ""
+        for (i in 0 until elements.length()) {
+            val el = elements.optJSONObject(i) ?: continue
+            val tags = el.optJSONObject("tags") ?: continue
+            val (elLat, elLng) = centerOf(el) ?: continue
+            val d = haversineM(lat, lng, elLat, elLng)
+            val name = tags.optString("name", "").trim()
+            val isTunnel = tags.has("tunnel") || tags.optString("layer", "").startsWith("-")
+            val highway = tags.optString("highway", "").lowercase()
+            if (isTunnel) {
+                // 지하 구간 이름이 없으면 `지하차도`로 부른다 — 이름이 있는 way를 우선한다.
+                if (d < bestUnderDist - 1.0 || (d < bestUnderDist && name.isNotBlank() && bestUnderName.isBlank())) {
+                    bestUnderDist = d
+                    bestUnderName = name
+                    bestUnderLat = elLat
+                    bestUnderLng = elLng
+                }
+            }
+            if (highway == "motorway_link" && d < bestRampDist) bestRampDist = d
+            if (highway == "motorway" && motorwayName.isBlank() && name.isNotBlank() && d <= SEARCH_RADIUS_M) {
+                motorwayName = name
+            }
+        }
+        val hasUnder = bestUnderDist != Double.MAX_VALUE
+        return RoadFeature(
+            underpassDistM = if (hasUnder) bestUnderDist else -1.0,
+            underpassName = if (hasUnder) bestUnderName else "",
+            underpassBearingDeg = if (hasUnder) bearingDeg(lat, lng, bestUnderLat, bestUnderLng) else -1.0,
+            underpassLat = bestUnderLat,
+            underpassLng = bestUnderLng,
+            rampDistM = if (bestRampDist != Double.MAX_VALUE) bestRampDist else -1.0,
+            motorwayName = motorwayName,
+            fetchedAtMs = System.currentTimeMillis()
+        )
+    }
+
+    private fun centerOf(el: JSONObject): Pair<Double, Double>? {
+        val center = el.optJSONObject("center")
+        val la = el.optDouble("lat", center?.optDouble("lat", Double.NaN) ?: Double.NaN)
+        val lo = el.optDouble("lon", center?.optDouble("lon", Double.NaN) ?: Double.NaN)
+        if (la.isNaN() || lo.isNaN()) return null
+        return la to lo
+    }
+
+    /** 두 좌표 사이 거리(m) — 짧은 거리 근사. */
+    internal fun haversineM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val dLat = (lat2 - lat1) * 111_320.0
+        val dLng = (lng2 - lng1) * 111_320.0 * cos(Math.toRadians((lat1 + lat2) / 2.0))
+        return kotlin.math.sqrt(dLat * dLat + dLng * dLng)
+    }
+
+    /** [from] → [to] 나침반 방위(0=북, 90=동). */
+    internal fun bearingDeg(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double): Double {
+        val north = (toLat - fromLat) * 111_320.0
+        val east = (toLng - fromLng) * 111_320.0 * cos(Math.toRadians((fromLat + toLat) / 2.0))
+        if (abs(north) < 1e-9 && abs(east) < 1e-9) return 0.0
+        var deg = Math.toDegrees(atan2(east, north))
+        if (deg < 0) deg += 360.0
+        return deg
+    }
+
+    /**
+     * 진행 방위 [travelDeg] 기준으로 [RoadFeature] 의 지하차도가 오른쪽/왼쪽인지.
+     * 지하차도 방위를 모르면 우측(한국 지하차도 옆길의 일반적 배치)으로 본다.
+     */
+    fun underpassSide(feature: RoadFeature?, travelDeg: Double): UnderpassState {
+        val f = feature ?: return UnderpassState.SIDE
+        if (f.underpassBearingDeg < 0.0) return UnderpassState.SIDE
+        return UnderpassClassifier.sideFromBearings(travelDeg, f.underpassBearingDeg)
+    }
+
+    /** 경로 점 목록에서 지금 위치 기준 진행 방위 — 없으면 [fallbackDeg]. */
+    fun travelBearing(waypoints: List<Waypoint>, lat: Double, lng: Double, fallbackDeg: Double = 0.0): Double {
+        if (waypoints.size >= 2) {
+            var best = Double.MAX_VALUE
+            var bestDeg = fallbackDeg
+            for (i in 0 until waypoints.size - 1) {
+                val a = waypoints[i]
+                val b = waypoints[i + 1]
+                val d = haversineM(lat, lng, a.latitude, a.longitude)
+                if (d < best) {
+                    best = d
+                    bestDeg = bearingDeg(a.latitude, a.longitude, b.latitude, b.longitude)
+                }
+            }
+            if (best < 60.0) return bestDeg
+        }
+        return fallbackDeg
+    }
+}

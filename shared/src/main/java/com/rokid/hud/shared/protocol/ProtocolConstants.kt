@@ -74,6 +74,20 @@ object ProtocolConstants {
     const val FIELD_ROAD_CLASS = "rdCls"
     /** v2.27: 지금 주행 중인 도로명(예: `경부고속도로`) — 고속도로 배지 옆 표시 */
     const val FIELD_ROAD_NAME = "rdNm"
+    /**
+     * v2.28: 좌·우회전 차선 칸 코드 — `L,L,-,-` (L 좌회전 · R 우회전 · U 유턴 · S 직진 · `-` 불가).
+     * 안경은 칸 수만큼 하단 회전 화살표 옆에 차선 박스를 그린다.
+     */
+    const val FIELD_LANE_TURNS = "lnT"
+    /**
+     * v2.28: 지하차도 안내 — `enter`(지하차도 진입) | `side`(우측 옆길) | `side_left`(좌측 옆길).
+     * 없으면 생략한다.
+     */
+    const val FIELD_UNDERPASS = "up"
+    /** v2.28: 지하차도 이름(예: `문학지하차도`) — 배지에 함께 보여 준다. 모르면 생략. */
+    const val FIELD_UNDERPASS_NAME = "upN"
+    /** v2.28: 고속도로 진입 — `enter`(고속도로 진입) | `caution`(고속도로 진입 주의). 없으면 생략. */
+    const val FIELD_HIGHWAY_ENTRY = "hwE"
     /** v2.22: 안경 터치 메뉴·결과 넘기기 동작 (안경 → 폰) */
     const val FIELD_HUD_ACTION = "ha"
     const val FIELD_HUD_ACTION_VALUE = "hv"

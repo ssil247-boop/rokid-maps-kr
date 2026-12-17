@@ -52,7 +52,19 @@ data class NavigationStep(
      * v2.27: 이 스텝 도로의 구분 — `highway`(고속도로·자동차전용도로) | `general`(일반도로) | ""(모름).
      * TMAP LineString `roadType` 을 [HighwayClassifier.fromTmapRoadType] 로 해석해 채운다.
      */
-    val roadClass: String = ""
+    val roadClass: String = "",
+    /**
+     * v2.28: TMAP 공식 `turnType` — 119 지하차도, 123 지하차도옆, 101~103 고속도로 입구 등.
+     * 0 이면 모름(OSRM·네이버·구글 경로). 지하차도·고속도로 진입 판별에 쓴다.
+     */
+    val turnType: Int = 0,
+    /**
+     * v2.28: 이 스텝 구간의 시설물 구분 키 — `underpass`(지하도로) | `tunnel` | `overpass` | `bridge` | "".
+     * TMAP LineString `facilityType` 을 [UnderpassClassifier.facilityKind] 로 해석한 값이다.
+     */
+    val facilityKind: String = "",
+    /** v2.28: 시설물 이름(예: `문학지하차도`) — TMAP `facilityName`·`name` 에서 채운다. */
+    val facilityName: String = ""
 )
 
 data class RouteResult(

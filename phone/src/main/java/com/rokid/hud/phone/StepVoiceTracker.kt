@@ -46,8 +46,12 @@ object StepVoiceRules {
      * 음성 안내가 필요한 방향전환인가.
      * 좌·우회전, 급·완만한 회전, 유턴, 회전교차로, 갈림길(fork), 진입로·진출로(ramp), 합류(merge), 출구(exit).
      * 직진·출발·도착·차선 유지(keep)는 false — 곧은 길에서는 아무 말도 하지 않는다.
+     *
+     * v2.28: 지하차도 진입·옆길([UnderpassState])은 TMAP `turnType` 이 직진(11)으로 와도
+     * 반드시 안내해야 하므로 이때는 방향 표기와 무관하게 true 다.
      */
-    fun isGuidanceTurn(maneuver: String): Boolean {
+    fun isGuidanceTurn(maneuver: String, underpass: UnderpassState = UnderpassState.NONE): Boolean {
+        if (underpass.isActive) return true
         val m = maneuver.trim().lowercase().replace('_', ' ').replace('-', ' ')
         if (m.isEmpty()) return false
         if (m.contains("arrive") || m.contains("depart") || m.contains("start")) return false
@@ -74,10 +78,16 @@ object StepVoiceRules {
      *
      * @param roadClass 지금 구간의 도로 구분(고속도로면 500m/150m)
      * @param fork 고속도로 분기·진출인지
+     * @param underpass 지하차도 진입·옆길 안내인지(v2.28 — 옆길은 100m 안에서 시점 안내)
      */
-    fun stageFor(distM: Double, roadClass: RoadClass, fork: Boolean): Stage? {
+    fun stageFor(
+        distM: Double,
+        roadClass: RoadClass,
+        fork: Boolean,
+        underpass: UnderpassState = UnderpassState.NONE
+    ): Stage? {
         if (distM.isNaN() || distM < 0.0) return null
-        val bands = HighwayClassifier.voiceDistances(roadClass, fork)
+        val bands = highwayDistances(roadClass, fork, underpass)
         return when {
             distM <= bands.atTurnM -> Stage.AT_TURN
             distM <= bands.advanceM -> Stage.ADVANCE
@@ -85,19 +95,41 @@ object StepVoiceRules {
         }
     }
 
+    /** 지하차도 입구에서 시점 안내를 읽는 거리(m) — 진입 직전에 놓치지 않게 일반도로(50m)보다 넓다. */
+    const val UNDERPASS_AT_TURN_M = 100.0
+
+    /**
+     * 도로 구분·지하차도 여부에 따른 음성 안내 거리.
+     * 지하차도 진입·옆길은 사전 300m · 시점 100m 다(입구가 갈라지기 전에 말해야 한다).
+     */
+    fun highwayDistances(
+        roadClass: RoadClass,
+        fork: Boolean,
+        underpass: UnderpassState = UnderpassState.NONE
+    ): HighwayClassifier.VoiceDistances {
+        if (underpass.isActive) return HighwayClassifier.VoiceDistances(HighwayClassifier.GENERAL_ADVANCE_M, UNDERPASS_AT_TURN_M)
+        return HighwayClassifier.voiceDistances(roadClass, fork)
+    }
+
     /** 사전 안내 거리 상한(m) — 이보다 멀면 조용히 기다린다. */
-    fun advanceRangeM(roadClass: RoadClass, fork: Boolean): Double =
-        HighwayClassifier.voiceDistances(roadClass, fork).advanceM
+    fun advanceRangeM(roadClass: RoadClass, fork: Boolean, underpass: UnderpassState = UnderpassState.NONE): Double =
+        highwayDistances(roadClass, fork, underpass).advanceM
 
     /** 시점 안내 거리(m) */
-    fun atTurnRangeM(roadClass: RoadClass, fork: Boolean): Double =
-        HighwayClassifier.voiceDistances(roadClass, fork).atTurnM
+    fun atTurnRangeM(roadClass: RoadClass, fork: Boolean, underpass: UnderpassState = UnderpassState.NONE): Double =
+        highwayDistances(roadClass, fork, underpass).atTurnM
 
     /**
      * 방향전환 이름 — `좌회전`, `우회전`, `유턴`, `오른쪽 방향`, `갈림길`, `진입로`.
      * 갈림길·진입로·진출로는 안내문구의 구체 이름(`고속도로 출구`, `고속도로 진입`)을 우선한다.
      */
-    fun turnPhrase(instruction: String, maneuver: String): String {
+    fun turnPhrase(
+        instruction: String,
+        maneuver: String,
+        underpass: UnderpassState = UnderpassState.NONE
+    ): String {
+        // v2.28: 지하차도 진입·옆길은 안내문구의 `직진` 대신 이 구절을 그대로 읽는다.
+        if (underpass.isActive) return UnderpassClassifier.phraseKo(underpass)
         val (label, _) = splitInstruction(instruction, maneuver)
         val word = WalkVoiceRules.turnWord(maneuver)
         if (word == "갈림길" || word == "진입로") {
@@ -143,10 +175,11 @@ object StepVoiceRules {
         maneuver: String,
         distM: Double,
         roadClass: RoadClass,
-        fork: Boolean = false
+        fork: Boolean = false,
+        underpass: UnderpassState = UnderpassState.NONE
     ): String {
-        val phrase = turnPhrase(instruction, maneuver)
-        val band = advanceRangeM(roadClass, fork)
+        val phrase = turnPhrase(instruction, maneuver, underpass)
+        val band = advanceRangeM(roadClass, fork, underpass)
         val shown = min(distM.coerceAtLeast(0.0), band)
         return "약 ${advanceDistancePhrase(shown)} 앞 ${phrase}입니다."
     }
@@ -154,8 +187,15 @@ object StepVoiceRules {
     /**
      * 시점 안내 문장 — `좌회전입니다.` / `우회전입니다.` / `유턴입니다.` / `오른쪽 방향입니다.`
      * 사용자가 지정한 문구대로 거리 없이 동작만 읽는다.
+     *
+     * v2.28: 지하차도는 사용자 요청 문구 그대로 `지하차도로 진입하세요.` · `지하차도 옆길로 가세요.`
      */
-    fun atTurnText(instruction: String, maneuver: String): String {
+    fun atTurnText(
+        instruction: String,
+        maneuver: String,
+        underpass: UnderpassState = UnderpassState.NONE
+    ): String {
+        if (underpass.isActive) return UnderpassClassifier.atTurnVoice(underpass)
         val phrase = turnPhrase(instruction, maneuver)
         return "$phrase 입니다.".replace(" 입니다", "입니다")
     }
@@ -251,7 +291,8 @@ class StepVoiceTracker {
         distM: Double,
         roadClass: RoadClass = RoadClass.GENERAL,
         fork: Boolean = StepVoiceRules.isHighwayFork(maneuver, instruction),
-        landmark: String = ""
+        landmark: String = "",
+        underpass: UnderpassState = UnderpassState.NONE
     ): String? {
         if (index != stepIndex) {
             stepIndex = index
@@ -262,20 +303,20 @@ class StepVoiceTracker {
         // 도착은 [GuidanceVoice] 가 읽는다("목적지에 도착하였습니다. 안내를 종료합니다.").
         if (StepVoiceRules.isArrival(instruction, maneuver)) return null
         // 방향전환이 없는 스텝(직진)은 아무 말도 하지 않는다 — 사용자 요청의 핵심.
-        if (!StepVoiceRules.isGuidanceTurn(maneuver)) return null
+        if (!StepVoiceRules.isGuidanceTurn(maneuver, underpass)) return null
 
-        val stage = StepVoiceRules.stageFor(distM, roadClass, fork) ?: return null
+        val stage = StepVoiceRules.stageFor(distM, roadClass, fork, underpass) ?: return null
         when (stage) {
             StepVoiceRules.Stage.AT_TURN -> {
                 if (!spoken.add(StepVoiceRules.STAGE_AT_TURN)) return null
                 spoken.add(StepVoiceRules.STAGE_ADVANCE)
-                val text = StepVoiceRules.atTurnText(instruction, maneuver)
+                val text = StepVoiceRules.atTurnText(instruction, maneuver, underpass)
                 lastText = text
                 return text
             }
             StepVoiceRules.Stage.ADVANCE -> {
                 if (!spoken.add(StepVoiceRules.STAGE_ADVANCE)) return null
-                val text = StepVoiceRules.advanceText(instruction, maneuver, distM, roadClass, fork)
+                val text = StepVoiceRules.advanceText(instruction, maneuver, distM, roadClass, fork, underpass)
                 lastText = text
                 return text
             }

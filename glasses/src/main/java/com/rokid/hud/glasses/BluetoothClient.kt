@@ -202,6 +202,11 @@ class BluetoothClient(
                     // v2.27: 고속도로 구분·도로명 — 일반도로(빈 값)는 기본값 유지
                     roadClass = parsed.msg.roadClass.ifBlank { currentState.roadClass },
                     roadName = parsed.msg.roadName,
+                    // v2.28: 차선 박스·지하차도·고속도로 진입 — 구간을 벗어나면 빈 값으로 지운다.
+                    laneTurns = parsed.msg.laneTurns,
+                    underpass = parsed.msg.underpass,
+                    underpassName = parsed.msg.underpassName,
+                    highwayEntry = parsed.msg.highwayEntry,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }

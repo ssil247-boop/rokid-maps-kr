@@ -232,8 +232,7 @@ object HudRenderPolicy {
     const val FOCUS_ZOOM_STEP_HIGHWAY = 1
 
     /** 고속도로 배지 상자 높이(px) */
-    const val ROAD_BADGE_HEIGHT = 18f
-    /** 고속도로 배지 좌우 여백(px) */
+    const val ROAD_BADGE_HEIGHT = 18f    /** 고속도로 배지 좌우 여백(px) */
     const val ROAD_BADGE_PAD_X = 6f
     /** 배지 글자 폭 어림값(px) — 13px 고정폭 글꼴의 한글 글자 폭. 배치 검사용 순수 계산 */
     const val ROAD_BADGE_CHAR_PX = 13f
@@ -254,6 +253,114 @@ object HudRenderPolicy {
 
     /** 안경 지도에 이름표를 다는 주요 지점 최대 개수 — 건물·라벨이 시야를 덮지 않게 4곳. */
     fun maxLandmarkLabels(): Int = 4
+
+    // ── v2.28 표시 모드 유지 ───────────────────────────────────────────
+    // 사용자 요청(2026-12-18): *"내비하단 모드시 내비안내종료되었다고 전체모드로 화면 변경하지마"*
+    //  안내가 끝나면(도착·중지·취소) 앱은 화면을 안전운전(전체) 모드로 바꿨다. 사용자가 고른
+    //  하단 모드(스트립·스플릿)를 그대로 쓰고 있었으면, 안내가 끝나도 그 모드를 유지한다.
+
+    /**
+     * 안내가 끝난 뒤(안전운전·대기 화면)에 쓸 표시 모드.
+     * **사용자가 고르거나 폰이 지정한 모드를 그대로 돌려준다** — 전체 모드로 강제 전환하지 않는다.
+     */
+    fun layoutModeWhileIdle(chosen: MapLayoutMode): MapLayoutMode = chosen
+
+    /** 하단 모드(화면 아래 띠에 지도·안내를 그리는 모드)인가. */
+    fun isBottomMode(mode: MapLayoutMode): Boolean =
+        mode == MapLayoutMode.MINI_BOTTOM || mode == MapLayoutMode.MINI_SPLIT
+
+    // ── v2.28 차선 박스 (하단 회전 화살표 옆) ─────────────────────────────
+    // 사용자 요청(2026-12-18): *"좌우회전시 하단 모드시 좌우회전 표시 옆에 차선 안내박스 표시"*
+    //  차선 칸을 회전 화살표 박스 **바로 옆**에 나란히 그린다(예: `[↰][↰][ ][ ]`).
+
+    /** 차선 칸 하나의 폭(px) */
+    const val LANE_CELL_W = 16f
+    /** 차선 칸 하나의 높이(px) */
+    const val LANE_CELL_H = 20f
+    /** 차선 칸 사이 간격(px) */
+    const val LANE_CELL_GAP = 2f
+    /** 회전 화살표 박스와 첫 칸 사이 간격(px) */
+    const val LANE_CELL_START_GAP = 6f
+    /** 그릴 수 있는 최대 칸 수(프로토콜 [LaneGuidePolicy.MAX_LANES] 와 같다) */
+    const val LANE_CELL_MAX = 5
+
+    /** 차선 칸 줄 전체 폭(px) — 칸 수가 0이면 0. */
+    fun laneRowWidthPx(count: Int): Float {
+        val n = count.coerceIn(0, LANE_CELL_MAX)
+        if (n <= 0) return 0f
+        return n * LANE_CELL_W + (n - 1) * LANE_CELL_GAP
+    }
+
+    /**
+     * 차선 칸 줄의 사각형 (left, top, right, bottom).
+     * 하단 회전 화살표 박스(중심 w/2, 아래 여백 8)의 오른쪽에 나란히 두고 세로 가운데를 맞춘다.
+     *
+     * @param arrowBoxSize 하단 회전 화살표 박스 한 변(px)
+     * @param bottomMargin 화면 아래 끝 여백(px)
+     */
+    fun laneRowRect(
+        w: Float,
+        h: Float,
+        count: Int,
+        arrowBoxSize: Float = 44f,
+        bottomMargin: Float = 8f
+    ): FloatArray {
+        val n = count.coerceIn(0, LANE_CELL_MAX)
+        val rowW = laneRowWidthPx(n)
+        val centerY = h - bottomMargin - arrowBoxSize / 2f
+        val left = w / 2f + arrowBoxSize / 2f + LANE_CELL_START_GAP
+        return floatArrayOf(left, centerY - LANE_CELL_H / 2f, left + rowW, centerY + LANE_CELL_H / 2f)
+    }
+
+    /** 차선 칸 하나의 사각형 (left, top, right, bottom). */
+    fun laneCellRect(row: FloatArray, index: Int): FloatArray {
+        val left = row[0] + index * (LANE_CELL_W + LANE_CELL_GAP)
+        return floatArrayOf(left, row[1], left + LANE_CELL_W, row[3])
+    }
+
+    /**
+     * 차선 칸 줄이 화면 안에 들어오는가 — 480px 폭에서 5칸까지 들어간다.
+     * 화면 밖으로 나가면 호출부는 칸을 끝에서 줄이거나 그리지 않는다.
+     */
+    fun laneRowOnScreen(w: Float, h: Float, count: Int): Boolean {
+        if (count <= 0) return false
+        val r = laneRowRect(w, h, count)
+        return r[0] >= 0f && r[2] <= w && r[1] >= 0f && r[3] <= h && r[2] > r[0] && r[3] > r[1]
+    }
+
+    /** 차선 칸 화살표 글자. 쓸 수 없는 칸(`-`)은 빈 문자열이다. */
+    fun laneCellGlyph(code: String): String = when (code.trim().uppercase()) {
+        "L" -> "\u21B0"
+        "R" -> "\u21B1"
+        "U" -> "\u21B6"
+        "S" -> "\u2191"
+        else -> ""
+    }
+
+    // ── v2.28 지하차도 / 고속도로 진입 배지 ────────────────────────────────
+
+    /** 지하차도 배지 문구 — `지하차도 진입` · `지하차도 우측 옆길` · `지하차도 좌측 옆길`. */
+    fun underpassBadgeText(underpass: String?, name: String = ""): String {
+        val label = when {
+            name.isBlank() -> "지하차도"
+            name.contains("지하차도") -> name.trim()
+            else -> "${name.trim()} 지하차도"
+        }
+        return when (underpass?.trim()?.lowercase()) {
+            "enter" -> "$label 진입"
+            "side" -> "$label 우측 옆길"
+            "side_left" -> "$label 좌측 옆길"
+            else -> ""
+        }
+    }
+
+    /** 고속도로 진입 배지 — 진입할 때만. 주의는 하단 경고 밴드가 맡는다. */
+    fun highwayEntryBadgeText(highwayEntry: String?): String =
+        if (highwayEntry?.trim()?.lowercase() == "enter") "고속도로 진입" else ""
+
+    /** 고속도로 진입 주의인가 — 하단 경고 밴드 입력으로 쓴다. */
+    fun isHighwayCaution(highwayEntry: String?): Boolean =
+        highwayEntry?.trim()?.lowercase() == "caution"
 
     /** 위도 1도당 미터 */
     private const val METERS_PER_DEG_LAT = 111_320.0
@@ -456,6 +563,8 @@ object HudRenderPolicy {
     const val WARNING_PRIORITY_SCHOOL_ZONE_AHEAD = 4
     /** 전방 과속 단속카메라 */
     const val WARNING_PRIORITY_CAMERA = 5
+    /** 옆에 고속도로 진입 램프·IC가 있는데 경로는 일반도로(옆길) — 가장 약한 경고 */
+    const val WARNING_PRIORITY_HIGHWAY_CAUTION = 6
 
     /** 경고 배너 한 줄 + 깜빡임 여부 + 우선순위 */
     data class HudWarning(val text: String, val blinking: Boolean, val priority: Int)
@@ -471,7 +580,9 @@ object HudRenderPolicy {
         val sectionRemainingM: Int = -1,
         val sectionAvgKmh: Float = -1f,
         val cameraDistM: Int = -1,
-        val cameraLimitKmh: Int = -1
+        val cameraLimitKmh: Int = -1,
+        /** v2.28: 경로는 일반도로인데 옆에 고속도로 진입 램프·IC가 있다 */
+        val highwayEntryCaution: Boolean = false
     )
 
     /** 경고 배너용 짧은 거리 문구 — `450m`, `1.2km`. */
@@ -523,7 +634,68 @@ object HudRenderPolicy {
                 priority = WARNING_PRIORITY_CAMERA
             )
         }
+        // v2.28: 서인천IC 처럼 옆에 고속도로 진입 램프가 있는 옆길 — 다른 경고보다 뒤에 한 줄로만.
+        if (input.highwayEntryCaution) {
+            return HudWarning(
+                "! 고속도로 진입 주의",
+                blinking = false,
+                priority = WARNING_PRIORITY_HIGHWAY_CAUTION
+            )
+        }
         return null
+    }
+
+    // ── v2.28 원형 제한속도 표지 + 현재 속도 ─────────────────────────────
+    // 사용자 요청(2026-12-18): *"제한속도는 상자안에 동그라미로 표시하고 그 옆에 현재속도를 표시"*
+    //  상단 속도 영역 오른쪽에 도로 표지판 모양(원형 테두리 + 숫자)을 그리고 그 왼쪽에 현재 속도를 나란히 쓴다.
+    //  과속이면 두 표시가 번갈아 **진하게/보통**으로 바뀌며 점멸해 바로 눈에 띈다.
+
+    /** 제한속도 표지 원 지름(px) */
+    const val SPEED_SIGN_DIAMETER = 44f
+    /** 표지 원 테두리 두께(px) */
+    const val SPEED_SIGN_STROKE = 2.5f
+    /** 표지 원 테두리 두께(과속 강조 순간) */
+    const val SPEED_SIGN_STROKE_BOLD = 4f
+    /** 속도 영역 위쪽 y(px) — 상태줄(y=60) 바로 아래 */
+    const val SPEED_PANEL_TOP = 66f
+    /** 화면 오른쪽 여백(px) */
+    const val SPEED_PANEL_MARGIN_RIGHT = 8f
+    /** 현재 속도 글자 크기(px) */
+    const val SPEED_PANEL_TEXT_SIZE = 26f
+    /** 현재 속도 글자 예상 폭(px) — `188` 세 자리 + 여유 */
+    const val SPEED_PANEL_TEXT_W = 48f
+    /** 현재 속도와 표지 사이 간격(px) */
+    const val SPEED_PANEL_GAP = 6f
+    /** 과속 점멸 주기(ms) — 진함 ↔ 보통 */
+    const val SPEED_BLINK_PERIOD_MS = 460L
+
+    /** 속도 영역 전체 폭(px) — 현재 속도 + 간격 + 표지 원. */
+    fun speedPanelWidthPx(): Float = SPEED_PANEL_TEXT_W + SPEED_PANEL_GAP + SPEED_SIGN_DIAMETER
+
+    /** 속도 영역 사각형 (left, top, right, bottom) — 화면 오른쪽 위. */
+    fun speedPanelRect(w: Float): FloatArray {
+        val right = w - SPEED_PANEL_MARGIN_RIGHT
+        return floatArrayOf(
+            right - speedPanelWidthPx(), SPEED_PANEL_TOP, right, SPEED_PANEL_TOP + SPEED_SIGN_DIAMETER
+        )
+    }
+
+    /** 제한속도 표지 원의 중심 (cx, cy). */
+    fun speedSignCenter(w: Float): FloatArray {
+        val r = speedPanelRect(w)
+        return floatArrayOf(r[2] - SPEED_SIGN_DIAMETER / 2f, r[1] + SPEED_SIGN_DIAMETER / 2f)
+    }
+
+    /**
+     * 과속 강조 순간인가 — 진한 순간이면 밝은 녹색·굵은 글씨, 아니면 보통 녹색·보통 굵기.
+     * 과속이 아니면 항상 보통(true 반환은 호출부가 무시) 톤을 쓴다.
+     */
+    fun speedEmphasisBright(nowMs: Long): Boolean = (nowMs / SPEED_BLINK_PERIOD_MS) % 2L == 0L
+
+    /** 속도 영역이 상단 물건과 부딪치지 않는가 — 안내 띠(30%) 위에 머물러야 한다. */
+    fun speedPanelInTopBand(w: Float, h: Float): Boolean {
+        val r = speedPanelRect(w)
+        return r[1] >= 0f && r[3] <= guidanceBandLimit(h) + 0.5f && r[2] <= w
     }
 
     // ── v2.26 자차 화살표 회전 ─────────────────────────────────────────

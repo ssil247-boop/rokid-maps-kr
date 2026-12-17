@@ -63,6 +63,10 @@ object ProtocolCodec {
         }
         if (msg.roadClass.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_CLASS, msg.roadClass)
         if (msg.roadName.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_NAME, msg.roadName)
+        if (msg.laneTurns.isNotEmpty()) put(ProtocolConstants.FIELD_LANE_TURNS, msg.laneTurns)
+        if (msg.underpass.isNotEmpty()) put(ProtocolConstants.FIELD_UNDERPASS, msg.underpass)
+        if (msg.underpassName.isNotEmpty()) put(ProtocolConstants.FIELD_UNDERPASS_NAME, msg.underpassName)
+        if (msg.highwayEntry.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_ENTRY, msg.highwayEntry)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -378,7 +382,11 @@ object ProtocolCodec {
                         turnLat = json.optDouble(ProtocolConstants.FIELD_TURN_LAT, 0.0),
                         turnLng = json.optDouble(ProtocolConstants.FIELD_TURN_LNG, 0.0),
                         roadClass = json.optString(ProtocolConstants.FIELD_ROAD_CLASS, ""),
-                        roadName = json.optString(ProtocolConstants.FIELD_ROAD_NAME, "")
+                        roadName = json.optString(ProtocolConstants.FIELD_ROAD_NAME, ""),
+                        laneTurns = json.optString(ProtocolConstants.FIELD_LANE_TURNS, ""),
+                        underpass = json.optString(ProtocolConstants.FIELD_UNDERPASS, ""),
+                        underpassName = json.optString(ProtocolConstants.FIELD_UNDERPASS_NAME, ""),
+                        highwayEntry = json.optString(ProtocolConstants.FIELD_HIGHWAY_ENTRY, "")
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {

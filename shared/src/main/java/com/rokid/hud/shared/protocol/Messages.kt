@@ -39,7 +39,21 @@ data class StateMessage(
      */
     val roadClass: String = "",
     /** v2.27: 지금 주행 중인 도로명(예: `경부고속도로`) — 모르면 빈 문자열 */
-    val roadName: String = ""
+    val roadName: String = "",
+    /**
+     * v2.28: 좌·우회전 차선 칸 코드 — `L,L,-,-`(L 좌 · R 우 · U 유턴 · S 직진 · `-` 불가).
+     * 안경 HUD 하단 회전 화살표 옆에 차선 박스(`[↰][↰][ ][ ]`)를 그리는 값이다.
+     */
+    val laneTurns: String = "",
+    /**
+     * v2.28: 지하차도 안내 — `enter`(지하차도 진입) | `side`(우측 옆길) | `side_left`(좌측 옆길).
+     * 빈 문자열이면 지하차도와 무관한 구간이다.
+     */
+    val underpass: String = "",
+    /** v2.28: 지하차도 이름(예: `문학지하차도`) — 배지에 함께 보여 준다. */
+    val underpassName: String = "",
+    /** v2.28: 고속도로 진입 — `enter`(진입) | `caution`(진입 주의). 빈 문자열이면 해당 없음. */
+    val highwayEntry: String = ""
 )
 
 data class Waypoint(

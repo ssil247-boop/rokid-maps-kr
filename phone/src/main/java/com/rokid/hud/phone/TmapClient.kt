@@ -312,6 +312,9 @@ object TmapClient {
         // v2.27: 스텝별 도로명·도로 구분(고속도로 판별) 근거 — LineString properties
         val lineRoadName = arrayOfNulls<String>(features.length())
         val lineRoadClass = arrayOfNulls<RoadClass>(features.length())
+        // v2.28: 스텝별 시설물 구분(지하차도·터널·고가도로) — LineString `facilityType`/`facilityName`
+        val lineFacilityKind = arrayOfNulls<String>(features.length())
+        val lineFacilityName = arrayOfNulls<String>(features.length())
         var totalDistance = 0.0
         var totalDuration = 0.0
         var hasTotalDistance = false
@@ -352,6 +355,11 @@ object TmapClient {
                     lineRoadName[i] = props.optString("name", "").trim().ifBlank { null }
                     lineRoadClass[i] = HighwayClassifier.fromTmapRoadType(props.optString("roadType", ""))
                         ?: HighwayClassifier.fromRoadName(props.optString("name", ""))
+                    // v2.28: 4 지하도로·13 토끼굴·2 터널·3 고가도로 — 지하차도/옆길 판별 근거
+                    val facilityType = props.optString("facilityType", "")
+                    lineFacilityKind[i] = UnderpassClassifier.facilityKind(facilityType).ifBlank { null }
+                    lineFacilityName[i] = props.optString("facilityName", "").trim().ifBlank { null }
+                        ?: props.optString("name", "").trim().ifBlank { null }
                 }
             }
         }
@@ -392,6 +400,19 @@ object TmapClient {
                 generalM > 0.0 -> RoadClass.GENERAL.key
                 else -> ""
             }
+            // v2.28: 이 스텝 구간의 시설물 구분(거리 가중 다수결) — 지하차도·터널·고가도로
+            var facilityKind = ""
+            var facilityBestM = -1.0
+            var facilityName = ""
+            for (fi in p.featureIndex + 1 until nextIdx) {
+                val d = lineDist[fi]
+                val kind = lineFacilityKind[fi] ?: continue
+                if (d > facilityBestM) {
+                    facilityBestM = d
+                    facilityKind = kind
+                    facilityName = lineFacilityName[fi].orEmpty()
+                }
+            }
             val pointType = p.props.optString("pointType", "")
             val turnType = p.props.optInt("turnType", 0)
             val desc = p.props.optString("description", "").ifBlank { p.props.optString("name", "") }
@@ -423,7 +444,11 @@ object TmapClient {
                     locationLat = p.lat,
                     locationLng = p.lng,
                     roadName = nameBest,
-                    roadClass = stepRoadClass
+                    roadClass = stepRoadClass,
+                    // v2.28: 지하차도(119)·지하차도옆(123)·고속도로 입구(101~103) 판별용 공식 값
+                    turnType = turnType,
+                    facilityKind = facilityKind,
+                    facilityName = facilityName.ifBlank { p.props.optString("facilityName", "").trim() }
                 )
             )
         }
@@ -494,7 +519,9 @@ object TmapClient {
             73, 74 -> "오른쪽 길"
             75, 76 -> "왼쪽 길"
             119 -> "지하차도"
+            123 -> "지하차도옆"
             120 -> "고가도로"
+            124 -> "고가도로옆"
             121 -> "터널"
             122 -> "교량"
             130 -> "터널 진입"

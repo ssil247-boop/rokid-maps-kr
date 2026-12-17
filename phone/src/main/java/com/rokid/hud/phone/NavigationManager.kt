@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.rokid.hud.shared.guide.LaneGuidePolicy
 import com.rokid.hud.shared.protocol.Waypoint
 import kotlin.math.*
 
@@ -270,6 +271,94 @@ class NavigationManager(
         } else ""
 
     /**
+     * v2.28: 지하차도·고속도로 진입 안내 한 벌 — 안경 HUD 배지·경고 밴드·음성이 같은 값을 쓴다.
+     *
+     * @param underpass 지하차도 진입 / 옆길 상태
+     * @param underpassName 지하차도 이름(예: `문학지하차도`) — 모르면 빈 문자열
+     * @param highway 고속도로 진입 / 진입 주의 상태
+     */
+    data class EntryGuidance(
+        val underpass: UnderpassState = UnderpassState.NONE,
+        val underpassName: String = "",
+        val highway: HighwayEntryState = HighwayEntryState.NONE
+    )
+
+    /**
+     * v2.28: 지금 안내해야 할 지하차도·고속도로 진입 상태.
+     * 다음 회전(교차로)까지의 남은 거리와 주변 OSM 구조물([RoadFeatureClient])을 함께 본다.
+     */
+    fun entryGuidance(lat: Double, lng: Double): EntryGuidance {
+        if (!isNavigating || travelMode != TravelMode.DRIVING || isWalkingGuidance || steps.isEmpty()) {
+            return EntryGuidance()
+        }
+        val turn = currentGuidanceTurn(lat, lng) ?: return EntryGuidance()
+        return entryGuidanceFor(turn.step, turn.index, turn.distanceM, lat, lng)
+    }
+
+    /**
+     * 스텝·남은 거리·주변 구조물로 지하차도/고속도로 진입 상태를 판단한다(순수 계산).
+     *
+     * - 지하차도: 공식 `turnType`(119·123)·문구 → 없으면 OSM 지하 구간 근접(150m 안, 회전 200m 안)
+     * - 고속도로: 공식 `turnType`(101~103·111~113)·문구·도로 구분 전이 → 없으면 OSM 램프 근접
+     */
+    fun entryGuidanceFor(
+        step: NavigationStep?,
+        index: Int,
+        distM: Double,
+        lat: Double,
+        lng: Double
+    ): EntryGuidance {
+        if (step == null) return EntryGuidance()
+        val feature = RoadFeatureClient.cached(lat, lng)
+        val bearing = RoadFeatureClient.travelBearing(
+            routeWaypoints, lat, lng, lastFix?.bearingDeg ?: 0.0
+        )
+        val roadClass = currentRoadClass
+        val next = steps.getOrNull(index + 1)
+        var underpass = UnderpassClassifier.classifyStep(step)
+        // 옆길(123)은 지하차도가 어느 쪽에 있는지로 우측/좌측을 정한다(모르면 우측).
+        if (underpass == UnderpassState.SIDE) {
+            underpass = RoadFeatureClient.underpassSide(feature, bearing)
+        }
+        // 문구에 지하차도가 없더라도 경로는 지상인데 바로 옆(150m)에 지하차도가 있으면 옆길로 본다.
+        if (!underpass.isActive && feature != null && feature.hasUnderpass &&
+            feature.underpassDistM <= 150.0 && distM >= 0.0 && distM <= 200.0 &&
+            step.facilityKind != "underpass"
+        ) {
+            underpass = RoadFeatureClient.underpassSide(feature, bearing)
+        }
+        // 너무 멀면 배지를 띄우지 않는다(입구가 가까워질 때부터).
+        if (underpass.isActive && distM > 450.0) underpass = UnderpassState.NONE
+
+        var highway = HighwayEntryPolicy.classifyStep(step, roadClass, next)
+        highway = HighwayEntryPolicy.resolve(
+            highway, feature?.rampDistM ?: -1.0, roadClass, distM
+        )
+        if (highway == HighwayEntryState.ENTER && distM > 700.0) highway = HighwayEntryState.NONE
+        if (highway == HighwayEntryState.CAUTION && distM > 450.0) highway = HighwayEntryState.NONE
+        return EntryGuidance(
+            underpass = underpass,
+            underpassName = UnderpassClassifier.underpassName(step),
+            highway = highway
+        )
+    }
+
+    /** v2.28: 고속도로 진입 주의 음성을 스텝당 한 번만 읽기 위한 기록. */
+    private val highwayCautionAnnounced = HashSet<Int>()
+
+    /**
+     * v2.28: 안경 차선 박스용 — 지금 안내 중인 회전의 차선 칸 코드(`L,L,-,-`).
+     * 회전 지점 조회([TurnLandmarkClient])로 모은 OSM `turn:lanes` 가 있으면 그것을 쓰고,
+     * 없으면 [LaneGuidePolicy] 의 한국 도로 표준 기본값을 쓴다.
+     */
+    fun laneTurnsAt(lat: Double, lng: Double): String {
+        if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return ""
+        val turn = currentGuidanceTurn(lat, lng) ?: return ""
+        val step = turn.step
+        val lanes = step.lanes.ifEmpty { turnPoints[turn.index]?.lanes.orEmpty() }
+        return LaneGuidePolicy.encode(LaneGuidePolicy.laneCells(step.maneuver, lanes))
+    }
+    /**
      * v2.27: 화면·안경에 보낼 매칭 위치 한 벌.
      * 스냅 좌표와 방위(경로 접선), 도로 구분을 함께 돌려줘 지도 회전·화살표·배지가 같은 값을 쓴다.
      */
@@ -323,6 +412,7 @@ class NavigationManager(
     /** v2.24: 회전 지점 추적을 초기화한다(경로 변경·안내 종료). */
     private fun resetGuidanceTurn() {
         turnTracker.reset()
+        highwayCautionAnnounced.clear()
     }
 
     fun startNavigation(
@@ -1313,6 +1403,8 @@ class NavigationManager(
         val target = turn.step
         val dist = turn.distanceM
         val roadClass = currentRoadClass
+        // v2.28: 지하차도 진입·옆길은 직진 스텝(turnType 119·123)으로 와도 두 번 안내한다.
+        val entry = entryGuidanceFor(target, index, dist, lat, lng)
 
         val landmark = target.landmark.ifBlank {
             try { TurnLandmarkClient.cached(target.locationLat, target.locationLng)?.landmark.orEmpty() }
@@ -1325,9 +1417,20 @@ class NavigationManager(
             distM = dist,
             roadClass = roadClass,
             fork = StepVoiceRules.isHighwayFork(target.maneuver, target.instruction),
-            landmark = landmark
-        ) ?: return
-        mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(text) }
+            landmark = landmark,
+            underpass = entry.underpass
+        )
+        if (text != null) {
+            mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(text) }
+            return
+        }
+        // v2.28: 경로는 일반도로(옆길)인데 바로 옆에 고속도로 진입 램프·IC가 있으면 한 번만 짧게 주의를 읽는다.
+        if (entry.highway == HighwayEntryState.CAUTION && dist <= HighwayEntryPolicy.RAMP_NEAR_M &&
+            highwayCautionAnnounced.add(index)
+        ) {
+            val caution = HighwayEntryPolicy.voiceText(HighwayEntryState.CAUTION)
+            mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(caution) }
+        }
     }
 
     private fun updateWalkVoice(lat: Double, lng: Double) {
