@@ -27,6 +27,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.rokid.hud.shared.protocol.LaneInfo
 import com.rokid.hud.shared.protocol.Waypoint
+import com.google.android.gms.location.LocationServices
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
@@ -77,6 +78,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var searchStatusText: TextView
     private lateinit var btnSearch: ImageButton
     private lateinit var btnShowSaved: Button
+    /** v2.19: 최근 검색(최대 10개) 목록 버튼 */
+    private lateinit var btnShowRecent: Button
 
     /** v2.16: 검색창 아래 원터치 우리집·회사 카드 */
     private lateinit var cardHomeShortcut: LinearLayout
@@ -160,6 +163,8 @@ class MainActivity : AppCompatActivity() {
     // Managers
     private lateinit var wifiShareManager: WifiShareManager
     private lateinit var savedPlacesManager: SavedPlacesManager
+    /** v2.19: 최근 검색 최대 10개 저장(SharedPreferences `rokid_hud_prefs`) */
+    private lateinit var recentSearchesManager: RecentSearchesManager
 
     // State
     private var service: HudStreamingService? = null
@@ -169,6 +174,9 @@ class MainActivity : AppCompatActivity() {
     private var savedPlacesList: List<SavedPlace> = emptyList()
     private var selectedDest: SearchResult? = null
     private var showingSaved = false
+    /** v2.19: 최근 검색 목록을 지금 보여 주는 중인지 */
+    private var showingRecent = false
+    private var recentSearchesList: List<RecentSearch> = emptyList()
     /** v2.16: '장소 검색해서 저장' 모드 — 다음에 탭한 검색 결과를 우리집/회사로 저장한다. */
     private var pendingHomeWorkSave: HomeWorkSlot? = null
     private var currentRouteWaypoints: List<Waypoint> = emptyList()
@@ -706,6 +714,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         savedPlacesManager = SavedPlacesManager(this)
+        recentSearchesManager = RecentSearchesManager(this)
         btAudioRouter = BluetoothAudioRouter(applicationContext)
         btAudioRouter.init()
 
@@ -716,6 +725,7 @@ class MainActivity : AppCompatActivity() {
         updateNotifStatus()
         updateLocationStatusUi()
         refreshHomeWorkShortcuts()
+        refreshRecentButton()
     }
 
     private fun bindViews() {
@@ -732,6 +742,7 @@ class MainActivity : AppCompatActivity() {
         searchStatusText = findViewById(R.id.searchStatusText)
         btnSearch = findViewById(R.id.btnSearch)
         btnShowSaved = findViewById(R.id.btnShowSaved)
+        btnShowRecent = findViewById(R.id.btnShowRecent)
         cardHomeShortcut = findViewById(R.id.cardHomeShortcut)
         homeShortcutTitle = findViewById(R.id.homeShortcutTitle)
         homeShortcutSubtitle = findViewById(R.id.homeShortcutSubtitle)
@@ -858,6 +869,9 @@ class MainActivity : AppCompatActivity() {
         btnSearch.setOnClickListener { performSearch() }
         searchInput.setOnEditorActionListener { _, _, _ -> performSearch(); true }
         btnShowSaved.setOnClickListener { toggleSavedPlaces() }
+        // v2.19: 최근 검색 10개 — 버튼을 누르거나, 검색창이 비어 있을 때 검색창을 누르면 바로 보여 준다.
+        btnShowRecent.setOnClickListener { toggleRecentSearches() }
+        searchInput.setOnClickListener { if (searchInput.text.isBlank()) showRecentSearches() }
         // v2.16: 한 번 탭 = 저장된 위치로 바로 안내 / 길게 누르기 = 위치 변경·삭제
         cardHomeShortcut.setOnClickListener { onHomeWorkShortcutTapped(HomeWorkSlot.HOME) }
         cardHomeShortcut.setOnLongClickListener {
@@ -1225,10 +1239,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun performSearch() {
         val query = searchInput.text.toString().trim()
-        if (query.isBlank()) return
+        if (query.isBlank()) {
+            // v2.19: 검색어가 비어 있으면 최근 검색 10개를 바로 보여 준다.
+            showRecentSearches()
+            return
+        }
         hideKeyboard()
         showingSaved = false
         btnShowSaved.text = "저장된 장소"
+        showingRecent = false
+        refreshRecentButton()
         // v2.16: "집/우리집/회사"처럼 저장된 위치 이름으로 검색하면 저장된 좌표를 바로 보여 준다.
         val savedSlot = HomeWorkVoiceMatcher.slotForPhrase(query)
         val savedPlace = savedSlot?.let { HomeWorkPlaces.load(this, it) }
@@ -1370,6 +1390,8 @@ class MainActivity : AppCompatActivity() {
             btnShowSaved.text = "저장된 장소"
             return
         }
+        showingRecent = false
+        refreshRecentButton()
         showingSaved = true
         savedPlacesList = savedPlacesManager.getAll()
         if (savedPlacesList.isEmpty()) {
@@ -1402,6 +1424,98 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, "저장됨: $shortName", Toast.LENGTH_SHORT).show()
         btnSavePlace.text = "저장됨"
         btnSavePlace.isEnabled = false
+    }
+
+    // ── 최근 검색 (v2.19: 최대 10개) ───────────────────────────────────────────
+
+    /** `🕒 최근 검색` 버튼 문구를 현재 상태(닫기 / 개수)에 맞게 다시 그린다. */
+    private fun refreshRecentButton() {
+        if (!::btnShowRecent.isInitialized) return
+        val count = recentSearchesManager.getAll().size
+        btnShowRecent.text = when {
+            showingRecent -> "🕒 최근 검색 닫기"
+            count > 0 -> "🕒 최근 검색 ($count)"
+            else -> "🕒 최근 검색"
+        }
+    }
+
+    private fun toggleRecentSearches() {
+        if (showingRecent && searchResults.visibility == View.VISIBLE) {
+            hideRecentSearches()
+            return
+        }
+        showRecentSearches()
+    }
+
+    private fun hideRecentSearches() {
+        showingRecent = false
+        searchResults.visibility = View.GONE
+        searchResults.setOnItemLongClickListener(null)
+        refreshRecentButton()
+    }
+
+    /**
+     * 최근 검색 최대 10개를 최신 순으로 보여 준다.
+     * 항목을 탭하면 그 목적지를 바로 선택(이동 수단 고르고 내비 시작), 길게 누르면 그 기록·전체 삭제.
+     */
+    private fun showRecentSearches() {
+        recentSearchesList = recentSearchesManager.getAll()
+        showingSaved = false
+        btnShowSaved.text = "저장된 장소"
+        if (recentSearchesList.isEmpty()) {
+            showingRecent = false
+            searchResults.visibility = View.GONE
+            searchResults.setOnItemLongClickListener(null)
+            refreshRecentButton()
+            setSearchStatus("최근 검색 기록이 없습니다 — 장소를 검색해 목적지를 고르면 최대 10개까지 여기에 쌓입니다", false)
+            return
+        }
+        showingRecent = true
+        refreshRecentButton()
+        setResultsList(recentSearchesList.map { it.displayName() }, false, isRecent = true)
+        searchResults.visibility = View.VISIBLE
+        adjustListHeight()
+        setSearchStatus("최근 검색 ${recentSearchesList.size}개 — 탭하면 목적지 선택, 길게 누르면 삭제", false)
+        statusText.text = "최근 검색 ${recentSearchesList.size}개"
+        searchResults.setOnItemLongClickListener { _, _, pos, _ ->
+            if (!showingRecent) return@setOnItemLongClickListener false
+            val item = recentSearchesList.getOrNull(pos) ?: return@setOnItemLongClickListener false
+            showRecentItemActions(item)
+            true
+        }
+    }
+
+    /** 최근 검색 한 건 길게 누르기 — 이 기록 삭제 / 전체 삭제. */
+    private fun showRecentItemActions(item: RecentSearch) {
+        AlertDialog.Builder(this)
+            .setTitle(item.displayName())
+            .setItems(arrayOf("이 기록 삭제", "최근 검색 전체 삭제")) { _, which ->
+                when (which) {
+                    0 -> {
+                        recentSearchesManager.remove(item)
+                        Toast.makeText(this, "삭제됨: ${item.displayName()}", Toast.LENGTH_SHORT).show()
+                        showRecentSearches()
+                    }
+                    1 -> confirmClearRecentSearches()
+                }
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    private fun confirmClearRecentSearches() {
+        val count = recentSearchesManager.getAll().size
+        AlertDialog.Builder(this)
+            .setTitle("최근 검색 전체 삭제")
+            .setMessage("최근 검색 기록 ${count}개를 모두 지울까요?")
+            .setPositiveButton("전체 삭제") { _, _ ->
+                recentSearchesManager.clear()
+                hideRecentSearches()
+                setSearchStatus("최근 검색 기록을 모두 지웠습니다", false)
+                Toast.makeText(this, "최근 검색 기록을 모두 지웠습니다", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("취소", null)
+            .show()
     }
 
     // ── 우리집 · 회사 원터치 (v2.16) ─────────────────────────────────────────
@@ -1440,6 +1554,8 @@ class MainActivity : AppCompatActivity() {
     private fun startNavigationTo(dest: SearchResult) {
         selectedDest = dest
         showingSaved = false
+        showingRecent = false
+        refreshRecentButton()
         pendingHomeWorkSave = null
         btnShowSaved.text = "저장된 장소"
         searchResults.visibility = View.GONE
@@ -1460,72 +1576,202 @@ class MainActivity : AppCompatActivity() {
         startNavigation()
     }
 
-    /** 저장·변경·삭제 시트 (탭: 저장 전이면 열림, 길게 누르기: 언제든 열림) */
+    /**
+     * 저장·변경·삭제 시트 (탭: 저장 전이면 열림, 길게 누르기: 언제든 열림)
+     *
+     * v2.19 수정: 예전에는 `setMessage(...)`와 `setItems(...)`를 한 다이얼로그에 함께 걸었는데,
+     * 그러면 안내문만 보이고 `📍 현재 위치로 저장` / `🔍 장소 검색해서 저장` 항목이 표시되지 않아
+     * (사용자: "우리집,회사 저장이 안 되네") 저장을 아예 할 수 없었다.
+     * 이제 커스텀 뷰(dialog_home_work.xml)의 항목 행을 직접 달아 항상 보이고 탭되게 한다.
+     */
     private fun showHomeWorkSheet(slot: HomeWorkSlot) {
         val saved = HomeWorkPlaces.load(this, slot)
+        val label = slot.defaultLabel
+        val view = layoutInflater.inflate(R.layout.dialog_home_work, null)
+        val hint = view.findViewById<TextView>(R.id.dialogHomeWorkHint)
+        val itemCurrent = view.findViewById<TextView>(R.id.dialogHomeWorkCurrent)
+        val itemSearch = view.findViewById<TextView>(R.id.dialogHomeWorkSearch)
+        val itemDelete = view.findViewById<TextView>(R.id.dialogHomeWorkDelete)
+
         if (saved == null) {
-            AlertDialog.Builder(this)
-                .setTitle("${slot.emoji} ${slot.defaultLabel} 위치 저장")
-                .setMessage("한 번 저장하면 이 버튼을 누를 때마다 ${slot.defaultLabel}(으)로 바로 안내를 시작합니다.\n지금 있는 곳을 그대로 저장하거나, 장소를 검색해서 저장할 수 있습니다.")
-                .setItems(arrayOf("\uD83D\uDCCD 현재 위치로 저장", "\uD83D\uDD0D 장소 검색해서 저장")) { _, which ->
-                    when (which) {
-                        0 -> saveCurrentLocationAs(slot)
-                        1 -> startSearchToSave(slot)
-                    }
-                }
-                .setNegativeButton("취소", null)
-                .show()
-            return
+            hint.text = "한 번 저장하면 ${slot.emoji} $label 버튼을 누를 때마다 $label(으)로 바로 안내를 시작합니다.\n" +
+                "지금 있는 곳을 그대로 저장하거나, 장소를 검색해서 저장하세요."
+            itemCurrent.text = "\uD83D\uDCCD 현재 위치로 저장"
+            itemSearch.text = "\uD83D\uDD0D 장소 검색해서 저장"
+            itemDelete.visibility = View.GONE
+        } else {
+            val addr = saved.address.ifBlank { String.format("%.5f, %.5f", saved.lat, saved.lng) }
+            hint.text = "저장된 위치: $addr\n버튼을 한 번 누르면 이 위치로 바로 안내합니다."
+            itemCurrent.text = "\uD83D\uDCCD 현재 위치로 변경"
+            itemSearch.text = "\uD83D\uDD0D 장소 검색해서 변경"
+            itemDelete.text = "\uD83D\uDDD1 저장된 위치 삭제"
+            itemDelete.visibility = View.VISIBLE
         }
-        val addr = saved.address.ifBlank { String.format("%.5f, %.5f", saved.lat, saved.lng) }
-        AlertDialog.Builder(this)
-            .setTitle("${slot.emoji} ${slot.defaultLabel} 위치 변경")
-            .setMessage("저장된 위치: $addr\n\n버튼을 한 번 누르면 이 위치로 바로 안내합니다.")
-            .setItems(arrayOf("\uD83D\uDCCD 현재 위치로 변경", "\uD83D\uDD0D 장소 검색해서 변경", "\uD83D\uDDD1 저장된 위치 삭제")) { _, which ->
-                when (which) {
-                    0 -> saveCurrentLocationAs(slot)
-                    1 -> startSearchToSave(slot)
-                    2 -> confirmDeleteHomeWork(slot)
-                }
-            }
-            .setNegativeButton("닫기", null)
-            .show()
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("${slot.emoji} $label 위치 " + if (saved == null) "저장" else "변경")
+            .setView(view)
+            .setNegativeButton("취소", null)
+            .create()
+        itemCurrent.setOnClickListener {
+            dialog.dismiss()
+            saveCurrentLocationAs(slot)
+        }
+        itemSearch.setOnClickListener {
+            dialog.dismiss()
+            startSearchToSave(slot)
+        }
+        itemDelete.setOnClickListener {
+            dialog.dismiss()
+            confirmDeleteHomeWork(slot)
+        }
+        dialog.show()
     }
 
-    /** 현재 GPS 위치를 그대로 우리집/회사로 저장한다 (주소는 역지오코딩, 실패하면 좌표 문구). */
-    private fun saveCurrentLocationAs(slot: HomeWorkSlot) {
-        val loc = service?.getLastLocation()
-        if (loc == null || (loc.first == 0.0 && loc.second == 0.0)) {
-            Toast.makeText(
-                this,
-                "아직 GPS 위치가 없습니다. 위치 상태줄이 '위치 수신 중'이 된 뒤 다시 눌러 주세요",
-                Toast.LENGTH_LONG
-            ).show()
+    /** 위도·경도가 실제 좌표인지 (0,0 은 "아직 위치 없음"). */
+    private fun isValidLocation(loc: Pair<Double, Double>?): Boolean {
+        if (loc == null) return false
+        if (loc.first == 0.0 && loc.second == 0.0) return false
+        return Math.abs(loc.first) <= 90.0 && Math.abs(loc.second) <= 180.0
+    }
+
+    private fun hasLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /** 안드로이드 기본 LocationManager 가 들고 있는 마지막 위치 중 가장 최근 것. */
+    private fun lastKnownFromLocationManager(): Pair<Double, Double>? {
+        val lm = getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager ?: return null
+        var best: android.location.Location? = null
+        for (provider in listOf(
+            android.location.LocationManager.GPS_PROVIDER,
+            android.location.LocationManager.NETWORK_PROVIDER,
+            android.location.LocationManager.PASSIVE_PROVIDER
+        )) {
+            val loc = try { lm.getLastKnownLocation(provider) } catch (e: Exception) { null } ?: continue
+            if (best == null || loc.time > best.time) best = loc
+        }
+        return best?.let { Pair(it.latitude, it.longitude) }
+    }
+
+    /**
+     * v2.19: 스트리밍을 시작하지 않았어도 현재 위치를 읽는다.
+     * 1) 스트리밍 서비스의 마지막 위치 → 2) Fused 마지막 위치 → 3) LocationManager 마지막 위치
+     * 4) 그래도 없으면(Android 11+) Fused 에 현재 위치를 한 번 요청하고 최대 12초 기다린다.
+     */
+    private fun resolveCurrentLocation(onResult: (Pair<Double, Double>?) -> Unit) {
+        val serviceLoc = service?.getLastLocation()
+        if (isValidLocation(serviceLoc)) {
+            onResult(serviceLoc)
             return
         }
-        val lat = loc.first
-        val lng = loc.second
-        Toast.makeText(this, "현재 위치를 ${slot.defaultLabel}(으)로 저장하는 중...", Toast.LENGTH_SHORT).show()
-        Thread {
-            val address = try { NominatimClient.reverse(lat, lng) } catch (e: Exception) { null }
+        val lmLoc = lastKnownFromLocationManager()
+        if (isValidLocation(lmLoc)) {
+            onResult(lmLoc)
+            return
+        }
+        if (!hasLocationPermission()) {
+            onResult(null)
+            return
+        }
+        val fused = try {
+            LocationServices.getFusedLocationProviderClient(this)
+        } catch (e: Exception) {
+            null
+        } ?: run {
+            onResult(null)
+            return
+        }
+        try {
+            fused.lastLocation
+                .addOnSuccessListener { loc ->
+                    if (loc != null && isValidLocation(Pair(loc.latitude, loc.longitude))) {
+                        onResult(Pair(loc.latitude, loc.longitude))
+                    } else {
+                        requestSingleFix(fused, onResult)
+                    }
+                }
+                .addOnFailureListener { requestSingleFix(fused, onResult) }
+        } catch (e: SecurityException) {
+            onResult(null)
+        }
+    }
+
+    /** 캐시된 위치가 없을 때 한 번만 현재 위치를 요청한다(12초 안에 안 오면 포기). */
+    private fun requestSingleFix(
+        fused: com.google.android.gms.location.FusedLocationProviderClient,
+        onResult: (Pair<Double, Double>?) -> Unit
+    ) {
+        val lmLoc = lastKnownFromLocationManager()
+        if (isValidLocation(lmLoc)) {
+            onResult(lmLoc)
+            return
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            onResult(null)
+            return
+        }
+        val answered = java.util.concurrent.atomic.AtomicBoolean(false)
+        val done: (Pair<Double, Double>?) -> Unit = { p -> if (answered.compareAndSet(false, true)) onResult(p) }
+        Handler(Looper.getMainLooper()).postDelayed({ done(null) }, 12_000L)
+        try {
+            fused.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, null)
+                .addOnSuccessListener { loc ->
+                    if (loc != null && isValidLocation(Pair(loc.latitude, loc.longitude))) {
+                        done(Pair(loc.latitude, loc.longitude))
+                    } else {
+                        done(null)
+                    }
+                }
+                .addOnFailureListener { done(null) }
+        } catch (e: Exception) {
+            done(null)
+        }
+    }
+
+    /**
+     * 현재 GPS 위치를 그대로 우리집/회사로 저장한다 (주소는 역지오코딩, 실패하면 좌표 문구).
+     * v2.19: 스트리밍 전에도 저장되도록 서비스 위치가 없으면 Fused·LocationManager 마지막 위치를 쓴다.
+     */
+    private fun saveCurrentLocationAs(slot: HomeWorkSlot) {
+        Toast.makeText(this, "현재 위치를 확인하는 중...", Toast.LENGTH_SHORT).show()
+        resolveCurrentLocation { loc ->
             runOnUiThread {
-                val addr = address?.takeIf { it.isNotBlank() }
-                    ?: String.format("현재 위치 (%.5f, %.5f)", lat, lng)
-                HomeWorkPlaces.save(this, slot, HomeWorkPlace(slot.defaultLabel, addr, lat, lng))
-                refreshHomeWorkShortcuts()
-                Toast.makeText(
-                    this,
-                    "${slot.emoji} ${slot.defaultLabel} 저장됨 — 버튼을 누르면 바로 안내합니다",
-                    Toast.LENGTH_LONG
-                ).show()
+                if (!isValidLocation(loc) || loc == null) {
+                    Toast.makeText(
+                        this,
+                        "현재 위치를 확인하지 못했습니다. 폰 GPS(위치)를 켜고 잠시 뒤 다시 눌러 주세요. '스트리밍 시작' 후에는 더 정확합니다",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@runOnUiThread
+                }
+                val lat = loc.first
+                val lng = loc.second
+                Toast.makeText(this, "현재 위치를 ${slot.defaultLabel}(으)로 저장하는 중...", Toast.LENGTH_SHORT).show()
+                Thread {
+                    val address = try { NominatimClient.reverse(lat, lng) } catch (e: Exception) { null }
+                    runOnUiThread {
+                        val addr = address?.takeIf { it.isNotBlank() }
+                            ?: String.format("현재 위치 (%.5f, %.5f)", lat, lng)
+                        HomeWorkPlaces.save(this, slot, HomeWorkPlace(slot.defaultLabel, addr, lat, lng))
+                        refreshHomeWorkShortcuts()
+                        Toast.makeText(
+                            this,
+                            "${slot.emoji} ${slot.defaultLabel} 저장됨 — 버튼을 누르면 바로 안내합니다",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }.start()
             }
-        }.start()
+        }
     }
 
     /** 검색창에서 장소를 검색해 결과를 탭하면 우리집/회사로 저장하는 모드로 바꾼다. */
     private fun startSearchToSave(slot: HomeWorkSlot) {
         pendingHomeWorkSave = slot
         showingSaved = false
+        showingRecent = false
+        refreshRecentButton()
         searchResults.visibility = View.GONE
         btnShowSaved.text = "저장된 장소"
         searchInput.hint = "${slot.defaultLabel}(으)로 저장할 장소 검색..."
@@ -1559,6 +1805,8 @@ class MainActivity : AppCompatActivity() {
         if (pendingSlot != null) {
             val picked = if (showingSaved) {
                 savedPlacesList.getOrNull(position)?.let { SearchResult(it.name, it.lat, it.lng) }
+            } else if (showingRecent) {
+                recentSearchesList.getOrNull(position)?.let { SearchResult(it.name, it.lat, it.lng) }
             } else {
                 searchResultsList.getOrNull(position)
             }
@@ -1569,6 +1817,8 @@ class MainActivity : AppCompatActivity() {
                 )
                 clearHomeWorkPendingSave()
                 showingSaved = false
+                showingRecent = false
+                refreshRecentButton()
                 btnShowSaved.text = "저장된 장소"
                 searchResults.visibility = View.GONE
                 refreshHomeWorkShortcuts()
@@ -1577,17 +1827,35 @@ class MainActivity : AppCompatActivity() {
                 return
             }
         }
+        // v2.19: 일반 검색 결과를 고른 경우만 최근 검색에 쌓는다(저장된 장소·최근 검색 재선택·우리집/회사 저장은 제외).
+        val recordRecent = !showingSaved && !showingRecent
         if (showingSaved) {
             if (position >= savedPlacesList.size) return
             val place = savedPlacesList[position]
             selectedDest = SearchResult(place.name, place.lat, place.lng)
+        } else if (showingRecent) {
+            val recent = recentSearchesList.getOrNull(position) ?: return
+            selectedDest = SearchResult(recent.name, recent.lat, recent.lng)
         } else {
             if (position >= searchResultsList.size) return
             selectedDest = searchResultsList[position]
         }
         searchResults.visibility = View.GONE
+        showingRecent = false
+        refreshRecentButton()
 
         val dest = selectedDest!!
+        if (recordRecent) {
+            recentSearchesManager.add(
+                RecentSearch(
+                    query = searchInput.text.toString().trim(),
+                    name = dest.displayName,
+                    lat = dest.lat,
+                    lng = dest.lng
+                )
+            )
+            refreshRecentButton()
+        }
         // v2.12: 폰에서 목적지를 고르면(내비 시작 전이라도) 진행 중인 음성 목적지 듣기를 바로 멈춘다.
         service?.cancelVoicePrompt()
         routeDestText.text = dest.displayName
@@ -1604,14 +1872,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun setResultsList(items: List<String>, isSaved: Boolean) {
+    private fun setResultsList(items: List<String>, isSaved: Boolean, isRecent: Boolean = false) {
         searchResults.adapter = object : ArrayAdapter<String>(this, R.layout.item_search_result, items) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val view = convertView ?: LayoutInflater.from(context)
                     .inflate(R.layout.item_search_result, parent, false)
                 val icon = view.findViewById<TextView>(R.id.resultIcon)
                 val text = view.findViewById<TextView>(android.R.id.text1)
-                icon.text = if (isSaved) "\u2B50" else "\uD83D\uDCCD"
+                icon.text = when {
+                    isRecent -> "\uD83D\uDD52"
+                    isSaved -> "\u2B50"
+                    else -> "\uD83D\uDCCD"
+                }
                 text.text = getItem(position)
                 return view
             }

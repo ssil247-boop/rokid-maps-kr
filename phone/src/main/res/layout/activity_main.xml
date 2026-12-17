@@ -293,22 +293,47 @@
                 android:paddingBottom="6dp"
                 android:visibility="gone" />
 
-            <!-- Saved places toggle -->
-            <Button
-                android:id="@+id/btnShowSaved"
+            <!-- Saved places · recent searches toggle (v2.19: 최근 검색 버튼 추가) -->
+            <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="40dp"
-                android:text="저장된 장소"
-                android:drawableStart="@android:drawable/btn_star_big_on"
-                android:drawableTint="#FFD600"
-                android:backgroundTint="#252525"
-                android:textColor="#BDBDBD"
-                android:textSize="13sp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:gravity="center"
-                android:paddingStart="12dp"
-                android:layout_marginBottom="4dp" />
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:layout_marginBottom="4dp">
+
+                <Button
+                    android:id="@+id/btnShowSaved"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_height="40dp"
+                    android:text="저장된 장소"
+                    android:drawableStart="@android:drawable/btn_star_big_on"
+                    android:drawableTint="#FFD600"
+                    android:backgroundTint="#252525"
+                    android:textColor="#BDBDBD"
+                    android:textSize="13sp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:gravity="center"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="4dp"
+                    android:layout_marginEnd="4dp" />
+
+                <Button
+                    android:id="@+id/btnShowRecent"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_height="40dp"
+                    android:text="🕒 최근 검색"
+                    android:drawableTint="#4FC3F7"
+                    android:backgroundTint="#252525"
+                    android:textColor="#BDBDBD"
+                    android:textSize="13sp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:gravity="center"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="4dp" />
+            </LinearLayout>
 
             <!-- Search results / saved places list -->
             <ListView
