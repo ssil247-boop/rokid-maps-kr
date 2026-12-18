@@ -554,6 +554,8 @@ object HudRenderPolicy {
     }
 
     // 경고 우선순위 — 한 줄만 띄우므로 급한 것부터.
+    /** v3.9: 주차장·건물 내 — 턴바이턴 안내를 잠시 멈춘 상태(조용한 안내) */
+    const val WARNING_PRIORITY_INDOOR_PARKING = 0
     /** 과속 배너(깜빡임) */
     const val WARNING_PRIORITY_OVERSPEED = 1
     /** 어린이보호구역 안(깜빡임) */
@@ -564,8 +566,24 @@ object HudRenderPolicy {
     const val WARNING_PRIORITY_SCHOOL_ZONE_AHEAD = 4
     /** 전방 과속 단속카메라 */
     const val WARNING_PRIORITY_CAMERA = 5
+    /** v3.9: 전방 톨게이트 — 이름·차종별 예상 통행료 */
+    const val WARNING_PRIORITY_TOLLGATE = 6
+    /** v3.9: 전방 도로표지판/위험구간(보행자·급커브·결빙·낙석·급경사) */
+    const val WARNING_PRIORITY_ROAD_SIGN = 7
     /** 옆에 고속도로 진입 램프·IC가 있는데 경로는 일반도로(옆길) — 가장 약한 경고 */
-    const val WARNING_PRIORITY_HIGHWAY_CAUTION = 6
+    const val WARNING_PRIORITY_HIGHWAY_CAUTION = 8
+
+    /** v3.9: 주차장·건물 내 안내 문구(안경 HUD) */
+    const val INDOOR_PARKING_TEXT = "주차장/건물 내 — 도로 진입 시 안내 시작"
+
+    /** v3.9: 안경테 1회 터치 후 음성 제보를 듣는 동안 HUD 제목 */
+    const val VOICE_FIELD_REPORT_TITLE = "🎤 음성 제보 대기 중..."
+
+    /** v3.9: 음성 듣기 오버레이 제목 — 음성 제보 메시지면 제보 대기 문구, 아니면 목적지 문구. */
+    fun voiceListeningTitle(voiceMessage: String, voiceDestination: String): String {
+        if (voiceMessage.contains("제보") || voiceDestination.contains("제보")) return VOICE_FIELD_REPORT_TITLE
+        return "목적지를 말씀하세요"
+    }
 
     /** 경고 배너 한 줄 + 깜빡임 여부 + 우선순위 */
     data class HudWarning(val text: String, val blinking: Boolean, val priority: Int)
@@ -585,7 +603,16 @@ object HudRenderPolicy {
         /** v3.6: 전방 카메라가 사용자 제보 이동식 단속 카메라인지 */
         val cameraIsMobile: Boolean = false,
         /** v2.28: 경로는 일반도로인데 옆에 고속도로 진입 램프·IC가 있다 */
-        val highwayEntryCaution: Boolean = false
+        val highwayEntryCaution: Boolean = false,
+        /** v3.9: 전방 톨게이트 — 이름·차종별 예상 통행료(원)·남은 거리(m) */
+        val tollName: String = "",
+        val tollFareWon: Int = -1,
+        val tollDistM: Int = -1,
+        /** v3.9: 전방 도로표지판/위험구간 — 표시 문구·남은 거리(m) */
+        val roadSignText: String = "",
+        val roadSignDistM: Int = -1,
+        /** v3.9: 주차장·건물 내 판정(턴바이턴 안내 차단 상태) */
+        val indoorParking: Boolean = false
     )
 
     /** 경고 배너용 짧은 거리 문구 — `450m`, `1.2km`. */
@@ -597,6 +624,14 @@ object HudRenderPolicy {
      * (겹침 0건은 "경고끼리도 쌓지 않는다"는 이 규칙으로 보장한다).
      */
     fun warningBanner(input: WarningInput): HudWarning? {
+        // v3.9: 주차장·건물 안이면 가장 먼저 조용히 상태를 알린다(도로 진입 시 바로 사라진다).
+        if (input.indoorParking) {
+            return HudWarning(
+                INDOOR_PARKING_TEXT,
+                blinking = false,
+                priority = WARNING_PRIORITY_INDOOR_PARKING
+            )
+        }
         if (input.overSpeed) {
             val limit = if (input.speedLimitKmh > 0) " / 제한 ${input.speedLimitKmh}km/h" else ""
             return HudWarning(
@@ -637,6 +672,24 @@ object HudRenderPolicy {
                 "! ${warningDistance(input.cameraDistM)} 전방 $what$limit",
                 blinking = false,
                 priority = WARNING_PRIORITY_CAMERA
+            )
+        }
+        // v3.9: 전방 500m 톨게이트 — 이름과 차종별 예상 통행료
+        if (input.tollDistM in 1..500 && input.tollName.isNotBlank()) {
+            val fee = if (input.tollFareWon > 0)
+                " · 약 ${String.format(java.util.Locale.US, "%,d", input.tollFareWon)}원" else ""
+            return HudWarning(
+                "! ${input.tollName} ${warningDistance(input.tollDistM)}$fee",
+                blinking = false,
+                priority = WARNING_PRIORITY_TOLLGATE
+            )
+        }
+        // v3.9: 전방 도로표지판/위험구간 — 보행자 주의구간·급커브 등
+        if (input.roadSignDistM in 1..250 && input.roadSignText.isNotBlank()) {
+            return HudWarning(
+                "! ${input.roadSignText} ${warningDistance(input.roadSignDistM)}",
+                blinking = false,
+                priority = WARNING_PRIORITY_ROAD_SIGN
             )
         }
         // v2.28: 서인천IC 처럼 옆에 고속도로 진입 램프가 있는 옆길 — 다른 경고보다 뒤에 한 줄로만.
@@ -1246,6 +1299,75 @@ object HudRenderPolicy {
      * 지하차도·고속도로 진입 배지가 있으면 그 문구(`문학지하차도 진입`, `고속도로 진입`),
      * 없으면 지금 안내 문장(예: `원이시루 터널 진입`), 그것도 없으면 도로명(`서인천IC`·`경부고속도로`).
      */
+    /** v3.9: 도보 3분할 중앙 목적지 줄 — `수산물회센타까지 120m`. 이름·거리를 모르면 빈 문자열. */
+    fun tripleWalkingDestinationLabel(destName: String?, remainingM: Int): String {
+        val name = destName?.trim().orEmpty()
+        if (name.isBlank() || remainingM < 0) return ""
+        val dist = if (remainingM >= 1000) String.format(java.util.Locale.US, "%.1fkm", remainingM / 1000.0)
+        else "${remainingM}m"
+        return "${name}까지 ${dist}"
+    }
+
+    // ── v3.9: 도보 중앙 3D AR 화살표 ─────────────────────────────────────
+    // 도보 안내 중 · 설정 스위치 ON · 주차장/건물 내 아님일 때, 하단 3분할과 겹치지 않는
+    // 정중앙(y 180~330, 640 기준)에 원근감 있게 눕힌 3D 셰브론을 띄운다.
+    // 상대 각도(목표 방위 − 진행 방위)로 좌우 회전하고 ±15° 안이면 정면 전진을 강조한다.
+
+    /** 화살표 영역 위쪽 비율(640 기준 y=180) */
+    const val WALK_AR_TOP_FRAC = 180f / 640f
+    /** 화살표 영역 아래쪽 비율(640 기준 y=330) */
+    const val WALK_AR_BOTTOM_FRAC = 330f / 640f
+    /** 정면 전진 강조 범위(±도) */
+    const val WALK_AR_STRAIGHT_DEG = 15f
+    /** 좌우 회전 최대 각도(도) — 이보다 벌어지면 옆을 가리키지 않게 제한한다. */
+    const val WALK_AR_MAX_YAW_DEG = 60f
+
+    /** 도보 중앙 AR 화살표를 그릴 조건. */
+    fun walkArVisible(
+        walking: Boolean,
+        switchOn: Boolean,
+        indoorParking: Boolean,
+        active: Boolean,
+        arrived: Boolean = false
+    ): Boolean = walking && switchOn && !indoorParking && active && !arrived
+
+    /** 화살표 영역(left, top, right, bottom) — 화면 정중앙, 하단 3분할 띠(2/3 높이)와 겹치지 않는다. */
+    fun walkArRect(w: Float, h: Float): FloatArray {
+        val bw = (w * 0.42f).coerceIn(120f, 220f)
+        return floatArrayOf((w - bw) / 2f, h * WALK_AR_TOP_FRAC, (w + bw) / 2f, h * WALK_AR_BOTTOM_FRAC)
+    }
+
+    /** 정면(±15°)인가 — 화살표를 밝은 초록·굵게 강조한다. */
+    fun walkArStraight(relativeBearingDeg: Float, toleranceDeg: Float = WALK_AR_STRAIGHT_DEG): Boolean =
+        relativeBearingDeg.isFinite() && kotlin.math.abs(relativeBearingDeg) <= toleranceDeg
+
+    /** 좌우 회전 각도(도) — ±60° 로 제한. 양수 = 오른쪽(시계 방향). */
+    fun walkArYawDeg(relativeBearingDeg: Float): Float =
+        if (!relativeBearingDeg.isFinite()) 0f
+        else relativeBearingDeg.coerceIn(-WALK_AR_MAX_YAW_DEG, WALK_AR_MAX_YAW_DEG)
+
+    /** 화살표 영역이 하단 3분할 띠와 겹치지 않는가. */
+    fun walkArClearOfTriple(w: Float, h: Float): Boolean {
+        val r = walkArRect(w, h)
+        return r[1] >= 0f && r[3] <= tripleBandTop(h) - 0.5f && r[0] >= 0f && r[2] <= w
+    }
+
+    /** v3.9: 도보 회전 임박 거리(m) — 이 안이면 거리 대신 `우회전`처럼 방향 이름을 크게 보여 준다. */
+    const val TRIPLE_WALK_TURN_NEAR_M = 50.0
+
+    /** v3.9: 도보 회전 임박 — `우회전`/`좌회전`/`유턴`. 직진·도착·거리가 멀면 빈 문자열. */
+    fun tripleWalkingTurnLabel(maneuver: String?, distM: Double): String {
+        if (distM < 0.0 || distM > TRIPLE_WALK_TURN_NEAR_M) return ""
+        val m = maneuver?.trim()?.lowercase().orEmpty()
+        if (m.isEmpty() || m.contains("arrive") || m.contains("straight")) return ""
+        return when {
+            m.contains("uturn") || m.contains("u turn") || m.contains("u_turn") -> "유턴"
+            m.contains("left") -> "좌회전"
+            m.contains("right") -> "우회전"
+            else -> ""
+        }
+    }
+
     fun tripleRoadLabel(
         instruction: String?,
         roadName: String?,

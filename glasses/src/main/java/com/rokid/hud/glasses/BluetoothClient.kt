@@ -216,6 +216,18 @@ class BluetoothClient(
                     // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
                     iconMode = parsed.msg.iconMode,
                     transitArrivalText = parsed.msg.transitArrivalText,
+                    // v3.9: 전방 톨게이트(차종별 요금) · 도로표지판/위험구간 · 주차장/건물 내 상태
+                    tollName = parsed.msg.tollName,
+                    tollFareWon = parsed.msg.tollFareWon,
+                    tollDistM = parsed.msg.tollDistM,
+                    roadSignKind = parsed.msg.roadSignKind,
+                    roadSignText = parsed.msg.roadSignText,
+                    roadSignDistM = parsed.msg.roadSignDistM,
+                    indoorParking = parsed.msg.indoorParking,
+                    destName = parsed.msg.destName,
+                    remainingDestDistM = parsed.msg.remainingDestDistM,
+                    walkArActive = parsed.msg.walkArActive,
+                    walkArRelativeBearing = parsed.msg.walkArRelativeBearing,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }
@@ -336,7 +348,8 @@ class BluetoothClient(
                     overspeedChimeOnly = parsed.msg.overspeedChimeOnly,
                     mapStyle = HudRenderPolicy.normalizeMapStyle(parsed.msg.mapStyle),
                     overspeedToleranceKmh = parsed.msg.overspeedToleranceKmh,
-                    hudOffsetX = parsed.msg.hudOffsetX
+                    hudOffsetX = parsed.msg.hudOffsetX,
+                    walkArArrow = parsed.msg.walkArArrow
                 )
             }
             is ParsedMessage.StepsList -> {

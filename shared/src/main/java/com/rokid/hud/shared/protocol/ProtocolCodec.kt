@@ -77,6 +77,22 @@ object ProtocolCodec {
         if (msg.transitArrivalText.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_ARRIVAL, msg.transitArrivalText)
         // v3.6: 사용자 제보 이동식 단속 카메라 여부
         if (msg.cameraIsMobile) put(ProtocolConstants.FIELD_CAMERA_MOBILE, true)
+        // v3.9: 전방 톨게이트 · 도로표지판/위험구간 · 주차장/건물 내 상태
+        if (msg.tollName.isNotEmpty()) put(ProtocolConstants.FIELD_TOLL_NAME, msg.tollName)
+        if (msg.tollFareWon >= 0) put(ProtocolConstants.FIELD_TOLL_FARE, msg.tollFareWon)
+        if (msg.tollDistM >= 0) put(ProtocolConstants.FIELD_TOLL_DIST, msg.tollDistM)
+        if (msg.roadSignKind.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_SIGN_KIND, msg.roadSignKind)
+        if (msg.roadSignText.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_SIGN_TEXT, msg.roadSignText)
+        if (msg.roadSignDistM >= 0) put(ProtocolConstants.FIELD_ROAD_SIGN_DIST, msg.roadSignDistM)
+        if (msg.indoorParking) put(ProtocolConstants.FIELD_INDOOR_PARKING, true)
+        // v3.9: 도보 3분할 중앙 목적지 줄 — 목적지 이름·남은 거리(m)
+        if (msg.destName.isNotEmpty()) put(ProtocolConstants.FIELD_DEST_NAME, msg.destName)
+        if (msg.remainingDestDistM >= 0) put(ProtocolConstants.FIELD_DEST_REM, msg.remainingDestDistM)
+        // v3.9: 도보 중앙 AR 화살표 — 표시 여부와 목표 상대 각도
+        if (msg.walkArActive) {
+            put(ProtocolConstants.FIELD_WALK_AR_ACTIVE, true)
+            put(ProtocolConstants.FIELD_WALK_AR_REL, msg.walkArRelativeBearing.toDouble())
+        }
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -200,6 +216,8 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_MAP_STYLE, msg.mapStyle)
         put(ProtocolConstants.FIELD_OVERSPEED_TOLERANCE, msg.overspeedToleranceKmh)
         put(ProtocolConstants.FIELD_HUD_OFFSET_X, msg.hudOffsetX)
+        // v3.9: 도보 중앙 AR 화살표 스위치
+        put(ProtocolConstants.FIELD_WALK_AR_ARROW, msg.walkArArrow)
     }.toString()
 
     fun encodeWifiCreds(msg: WifiCredsMessage): String = JSONObject().apply {
@@ -409,7 +427,19 @@ object ProtocolCodec {
                         iconMode = json.optString(ProtocolConstants.FIELD_ICON_MODE, ""),
                         transitArrivalText = json.optString(ProtocolConstants.FIELD_TRANSIT_ARRIVAL, ""),
                         // v3.6: 사용자 제보 이동식 단속 카메라 여부
-                        cameraIsMobile = json.optBoolean(ProtocolConstants.FIELD_CAMERA_MOBILE, false)
+                        cameraIsMobile = json.optBoolean(ProtocolConstants.FIELD_CAMERA_MOBILE, false),
+                        // v3.9: 전방 톨게이트 · 도로표지판/위험구간 · 주차장/건물 내 상태
+                        tollName = json.optString(ProtocolConstants.FIELD_TOLL_NAME, ""),
+                        tollFareWon = json.optInt(ProtocolConstants.FIELD_TOLL_FARE, -1),
+                        tollDistM = json.optInt(ProtocolConstants.FIELD_TOLL_DIST, -1),
+                        roadSignKind = json.optString(ProtocolConstants.FIELD_ROAD_SIGN_KIND, ""),
+                        roadSignText = json.optString(ProtocolConstants.FIELD_ROAD_SIGN_TEXT, ""),
+                        roadSignDistM = json.optInt(ProtocolConstants.FIELD_ROAD_SIGN_DIST, -1),
+                        indoorParking = json.optBoolean(ProtocolConstants.FIELD_INDOOR_PARKING, false),
+                        destName = json.optString(ProtocolConstants.FIELD_DEST_NAME, ""),
+                        remainingDestDistM = json.optInt(ProtocolConstants.FIELD_DEST_REM, -1),
+                        walkArActive = json.optBoolean(ProtocolConstants.FIELD_WALK_AR_ACTIVE, false),
+                        walkArRelativeBearing = json.optDouble(ProtocolConstants.FIELD_WALK_AR_REL, 0.0).toFloat()
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {
@@ -478,7 +508,8 @@ object ProtocolCodec {
                         overspeedChimeOnly = json.optBoolean(ProtocolConstants.FIELD_OVERSPEED_CHIME_ONLY, true),
                         mapStyle = json.optString(ProtocolConstants.FIELD_MAP_STYLE, "road"),
                         overspeedToleranceKmh = json.optInt(ProtocolConstants.FIELD_OVERSPEED_TOLERANCE, 3),
-                        hudOffsetX = json.optInt(ProtocolConstants.FIELD_HUD_OFFSET_X, 0)
+                        hudOffsetX = json.optInt(ProtocolConstants.FIELD_HUD_OFFSET_X, 0),
+                        walkArArrow = json.optBoolean(ProtocolConstants.FIELD_WALK_AR_ARROW, true)
                     )
                 )
                 ProtocolConstants.MessageType.WIFI_CREDS -> ParsedMessage.WifiCreds(

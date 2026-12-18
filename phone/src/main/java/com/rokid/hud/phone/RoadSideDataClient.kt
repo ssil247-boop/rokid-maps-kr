@@ -1,0 +1,513 @@
+package com.rokid.hud.phone
+
+import android.util.Log
+import org.json.JSONObject
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * v3.9: OSM Overpass 로 **도로표지판/위험구간 · 톨게이트 · 주차장/건물** 정보를 조회하는 세 클라이언트.
+ *
+ * 모두 [RoadFeatureClient] 와 같은 방식으로 동작한다 — 공개 OSM Overpass API 만 사용(비공식 크롤링 아님),
+ * 약 300m 격자 캐시 + TTL, 백그라운드 1스레드, 실패 시 기존 캐시 유지 + 60초 백오프.
+ * 화면·음성은 캐시만 동기적으로 읽으므로 네트워크가 느려도 안내가 멈추지 않는다.
+ */
+internal object OverpassMini {
+    private const val USER_AGENT = "RokidHudMaps-KR/3.9 (OSM public Overpass)"
+    private val ENDPOINTS = listOf(
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter"
+    )
+
+    fun post(query: String, timeoutMs: Int = 8000): String? {
+        for (endpoint in ENDPOINTS) {
+            try {
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", USER_AGENT)
+                    connectTimeout = 5000
+                    readTimeout = timeoutMs
+                    doOutput = true
+                }
+                try {
+                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write("data=$query") }
+                    if (conn.responseCode != 200) continue
+                    return conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (_: Exception) {
+                // 다음 미러 시도
+            }
+        }
+        return null
+    }
+
+    fun hav(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val r = 6371000.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLng = Math.toRadians(lng2 - lng1)
+        val a = sin(dLat / 2) * sin(dLat / 2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLng / 2) * sin(dLng / 2)
+        return r * 2.0 * Math.asin(kotlin.math.sqrt(a))
+    }
+
+    fun centerOf(el: JSONObject): Pair<Double, Double>? {
+        el.optJSONObject("center")?.let { c ->
+            if (c.has("lat") && c.has("lon")) return c.getDouble("lat") to c.getDouble("lon")
+        }
+        if (el.has("lat") && el.has("lon")) return el.getDouble("lat") to el.getDouble("lon")
+        return null
+    }
+
+    fun tagsOf(el: JSONObject): Map<String, String> {
+        val t = el.optJSONObject("tags") ?: return emptyMap()
+        val out = HashMap<String, String>(t.length() + 1)
+        for (k in t.keys()) out[k] = t.optString(k, "")
+        return out
+    }
+}
+
+/** v3.9: OSM 도로표지판·위험구간 한 곳. */
+object RoadSignClient {
+    private const val TAG = "RoadSignClient"
+    private const val GRID_DEG = 0.003
+    private const val TTL_MS = 30L * 60L * 1000L
+    private const val MIN_INTERVAL_MS = 8_000L
+    private const val SEARCH_RADIUS_M = 350
+
+    private val cache = ConcurrentHashMap<String, Pair<Long, List<RoadSignFeature>>>()
+    private val inFlight = AtomicBoolean(false)
+    @Volatile private var lastRequestAtMs = 0L
+    @Volatile private var backoffUntilMs = 0L
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "road-sign-client").apply { isDaemon = true }
+    }
+
+    private fun keyOf(lat: Double, lng: Double): String =
+        "${Math.round(lat / GRID_DEG)}:${Math.round(lng / GRID_DEG)}"
+
+    /** 현재 위치 반경 [radiusM] 안의 캐시된 표지 (없으면 빈 목록 — 조회는 [refresh] 가 한다). */
+    fun cached(lat: Double, lng: Double, radiusM: Double = 320.0): List<RoadSignFeature> {
+        val now = System.currentTimeMillis()
+        val out = LinkedHashMap<String, RoadSignFeature>()
+        for (entry in cache.values) {
+            val (at, list) = entry
+            if (now - at > TTL_MS) continue
+            for (f in list) {
+                if (OverpassMini.hav(lat, lng, f.lat, f.lng) <= radiusM) out[f.key] = f
+            }
+        }
+        return out.values.toList()
+    }
+
+    fun refresh(lat: Double, lng: Double) {
+        if (lat == 0.0 && lng == 0.0) return
+        val now = System.currentTimeMillis()
+        if (now < backoffUntilMs) return
+        if (now - lastRequestAtMs < MIN_INTERVAL_MS) return
+        val k = keyOf(lat, lng)
+        cache[k]?.let { if (now - it.first <= TTL_MS) return }
+        if (!inFlight.compareAndSet(false, true)) return
+        lastRequestAtMs = now
+        executor.execute {
+            try {
+                val r = SEARCH_RADIUS_M
+                val q = "[out:json][timeout:8];(" +
+                    "nwr(around:$r,$lat,$lng)[\"traffic_sign\"];" +
+                    "nwr(around:$r,$lat,$lng)[\"hazard\"];" +
+                    "nwr(around:$r,$lat,$lng)[\"crossing\"~\"marked|zebra|uncontrolled\"];" +
+                    "nwr(around:$r,$lat,$lng)[\"highway\"=\"crossing\"];" +
+                    "nwr(around:$r,$lat,$lng)[\"school_zone\"];" +
+                    "nwr(around:$r,$lat,$lng)[\"sharp_curve\"];" +
+                    "nwr(around:$r,$lat,$lng)[\"icy_road\"];" +
+                    "nwr(around:$r,$lat,$lng)[\"falling_rocks\"];" +
+                    "nwr(around:$r,$lat,$lng)[\"steep_incline\"];" +
+                    ");out tags center 120;"
+                val body = OverpassMini.post(q)
+                if (body != null) {
+                    cache[k] = System.currentTimeMillis() to parse(body, lat, lng)
+                }
+            } catch (e: Exception) {
+                Log.d(TAG, "도로표지판 조회 실패: ${e.message}")
+                backoffUntilMs = System.currentTimeMillis() + 60_000L
+            } finally {
+                inFlight.set(false)
+            }
+        }
+    }
+
+    /** Overpass 응답 → [RoadSignFeature] 목록 (테스트용으로 internal). */
+    internal fun parse(body: String, lat: Double, lng: Double): List<RoadSignFeature> {
+        val out = ArrayList<RoadSignFeature>()
+        val elements = try { JSONObject(body).optJSONArray("elements") } catch (_: Exception) { null } ?: return out
+        for (i in 0 until elements.length()) {
+            val el = elements.optJSONObject(i) ?: continue
+            val (eLat, eLng) = OverpassMini.centerOf(el) ?: continue
+            if (OverpassMini.hav(lat, lng, eLat, eLng) > SEARCH_RADIUS_M + 60) continue
+            val tags = OverpassMini.tagsOf(el)
+            val kind = RoadSignAlertPolicy.classify(tags) ?: continue
+            val id = "${el.optString("type", "n")}/${el.optLong("id", i.toLong())}"
+            val name = tags["name"].orEmpty().trim()
+            out.add(RoadSignFeature(key = id, kind = kind, lat = eLat, lng = eLng, name = name))
+        }
+        return out
+    }
+
+    fun clearCache() = cache.clear()
+}
+
+/** v3.9: OSM `barrier=toll_booth` 톨게이트 한 곳. */
+data class TollGate(
+    val key: String,
+    /** 표시용 이름 — `인천톨게이트` 처럼 정리된 이름 */
+    val name: String,
+    val lat: Double,
+    val lng: Double,
+    /** TMAP 경로 안내점에서 얻었는지(OSM 대비 우선순위에 쓴다) */
+    val fromRoute: Boolean = false
+)
+
+object TollgateClient {
+    private const val TAG = "TollgateClient"
+    private const val GRID_DEG = 0.02
+    private const val TTL_MS = 30L * 60L * 1000L
+    private const val MIN_INTERVAL_MS = 10_000L
+    private const val SEARCH_RADIUS_M = 1500
+
+    private val cache = ConcurrentHashMap<String, Pair<Long, List<TollGate>>>()
+    private val inFlight = AtomicBoolean(false)
+    @Volatile private var lastRequestAtMs = 0L
+    @Volatile private var backoffUntilMs = 0L
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "tollgate-client").apply { isDaemon = true }
+    }
+
+    fun cached(lat: Double, lng: Double, radiusM: Double = 1200.0): List<TollGate> {
+        val now = System.currentTimeMillis()
+        val out = LinkedHashMap<String, TollGate>()
+        for ((_, entry) in cache) {
+            val (at, list) = entry
+            if (now - at > TTL_MS) continue
+            for (g in list) if (OverpassMini.hav(lat, lng, g.lat, g.lng) <= radiusM) out[g.key] = g
+        }
+        return out.values.toList()
+    }
+
+    fun refresh(lat: Double, lng: Double) {
+        if (lat == 0.0 && lng == 0.0) return
+        val now = System.currentTimeMillis()
+        if (now < backoffUntilMs) return
+        if (now - lastRequestAtMs < MIN_INTERVAL_MS) return
+        val k = "${Math.round(lat / GRID_DEG)}:${Math.round(lng / GRID_DEG)}"
+        cache[k]?.let { if (now - it.first <= TTL_MS) return }
+        if (!inFlight.compareAndSet(false, true)) return
+        lastRequestAtMs = now
+        executor.execute {
+            try {
+                val q = "[out:json][timeout:8];" +
+                    "nwr(around:$SEARCH_RADIUS_M,$lat,$lng)[\"barrier\"=\"toll_booth\"];" +
+                    "out tags center 80;"
+                val body = OverpassMini.post(q)
+                if (body != null) cache[k] = System.currentTimeMillis() to parse(body, lat, lng)
+            } catch (e: Exception) {
+                Log.d(TAG, "톨게이트 조회 실패: ${e.message}")
+                backoffUntilMs = System.currentTimeMillis() + 60_000L
+            } finally {
+                inFlight.set(false)
+            }
+        }
+    }
+
+    internal fun parse(body: String, lat: Double, lng: Double): List<TollGate> {
+        val out = ArrayList<TollGate>()
+        val elements = try { JSONObject(body).optJSONArray("elements") } catch (_: Exception) { null } ?: return out
+        for (i in 0 until elements.length()) {
+            val el = elements.optJSONObject(i) ?: continue
+            val (eLat, eLng) = OverpassMini.centerOf(el) ?: continue
+            if (OverpassMini.hav(lat, lng, eLat, eLng) > SEARCH_RADIUS_M + 100) continue
+            val tags = OverpassMini.tagsOf(el)
+            val rawName = tags["name"].orEmpty().trim().ifBlank { "톨게이트" }
+            val id = "osm/${el.optLong("id", i.toLong())}"
+            out.add(TollGate(id, TollFarePolicy.normalizeGateName(rawName), eLat, eLng))
+        }
+        return out
+    }
+
+    fun clearCache() = cache.clear()
+}
+
+/** v3.9: OSM 주차장·건물 — 현재 위치가 주차장·건물 안인지 판정하는 재료. */
+data class IndoorPlace(
+    /** 가장 가까운 `amenity=parking` 또는 `parking=underground/multi-storey` 까지 거리(m). 없으면 -1 */
+    val parkingDistM: Double = -1.0,
+    /** 가장 가까운 `building=*` 까지 거리(m). 없으면 -1 */
+    val buildingDistM: Double = -1.0,
+    val parkingName: String = ""
+)
+
+internal data class IndoorPlaceFeature(
+    val key: String,
+    val lat: Double,
+    val lng: Double,
+    val isParking: Boolean,
+    val isBuilding: Boolean,
+    val name: String
+)
+
+object IndoorPlaceClient {
+    private const val TAG = "IndoorPlaceClient"
+    private const val GRID_DEG = 0.0005
+    private const val TTL_MS = 10L * 60L * 1000L
+    private const val MIN_INTERVAL_MS = 6_000L
+    private const val MIN_MOVE_M = 25.0
+    private const val SEARCH_RADIUS_M = 60
+
+    private val cache = ConcurrentHashMap<String, Pair<Long, List<IndoorPlaceFeature>>>()
+    private val inFlight = AtomicBoolean(false)
+    @Volatile private var lastRequestAtMs = 0L
+    @Volatile private var lastRequestLat = 0.0
+    @Volatile private var lastRequestLng = 0.0
+    @Volatile private var backoffUntilMs = 0L
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "indoor-place-client").apply { isDaemon = true }
+    }
+
+    private fun keyOf(lat: Double, lng: Double): String =
+        "${Math.round(lat / GRID_DEG)}:${Math.round(lng / GRID_DEG)}"
+
+    /** 현재 위치에서 가장 가까운 주차장·건물 거리(캐시만 읽음 — 조회는 [refresh]). */
+    fun cached(lat: Double, lng: Double): IndoorPlace? {
+        val now = System.currentTimeMillis()
+        var parking = -1.0
+        var building = -1.0
+        var parkingName = ""
+        var found = false
+        for ((_, entry) in cache) {
+            val (at, list) = entry
+            if (now - at > TTL_MS) continue
+            for (f in list) {
+                val d = OverpassMini.hav(lat, lng, f.lat, f.lng)
+                if (d > 200.0) continue
+                if (f.isParking && (parking < 0.0 || d < parking)) {
+                    parking = d
+                    parkingName = f.name
+                    found = true
+                }
+                if (f.isBuilding && (building < 0.0 || d < building)) {
+                    building = d
+                    found = true
+                }
+            }
+        }
+        return if (found) IndoorPlace(parking, building, parkingName) else null
+    }
+
+    fun refresh(lat: Double, lng: Double) {
+        if (lat == 0.0 && lng == 0.0) return
+        val now = System.currentTimeMillis()
+        if (now < backoffUntilMs) return
+        if (now - lastRequestAtMs < MIN_INTERVAL_MS) return
+        if (lastRequestLat != 0.0 || lastRequestLng != 0.0) {
+            if (OverpassMini.hav(lat, lng, lastRequestLat, lastRequestLng) < MIN_MOVE_M) return
+        }
+        val k = keyOf(lat, lng)
+        cache[k]?.let { if (now - it.first <= TTL_MS) return }
+        if (!inFlight.compareAndSet(false, true)) return
+        lastRequestAtMs = now
+        lastRequestLat = lat
+        lastRequestLng = lng
+        executor.execute {
+            try {
+                val r = SEARCH_RADIUS_M
+                val q = "[out:json][timeout:8];(" +
+                    "nwr(around:$r,$lat,$lng)[\"amenity\"=\"parking\"];" +
+                    "nwr(around:$r,$lat,$lng)[\"parking\"~\"underground|multi-storey\"];" +
+                    "nwr(around:$r,$lat,$lng)[\"building\"];" +
+                    ");out tags center 120;"
+                val body = OverpassMini.post(q)
+                if (body != null) cache[k] = System.currentTimeMillis() to parseFeatures(body, lat, lng)
+            } catch (e: Exception) {
+                Log.d(TAG, "주차장·건물 조회 실패: ${e.message}")
+                backoffUntilMs = System.currentTimeMillis() + 60_000L
+            } finally {
+                inFlight.set(false)
+            }
+        }
+    }
+
+    internal fun parseFeatures(body: String, lat: Double, lng: Double): List<IndoorPlaceFeature> {
+        val out = ArrayList<IndoorPlaceFeature>()
+        val elements = try { JSONObject(body).optJSONArray("elements") } catch (_: Exception) { null } ?: return out
+        for (i in 0 until elements.length()) {
+            val el = elements.optJSONObject(i) ?: continue
+            val (eLat, eLng) = OverpassMini.centerOf(el) ?: continue
+            if (OverpassMini.hav(lat, lng, eLat, eLng) > SEARCH_RADIUS_M + 40) continue
+            val tags = OverpassMini.tagsOf(el)
+            val amenity = tags["amenity"].orEmpty()
+            val parking = tags["parking"].orEmpty()
+            val isParking = amenity == "parking" || parking == "underground" || parking == "multi-storey"
+            val isBuilding = tags.containsKey("building")
+            if (!isParking && !isBuilding) continue
+            out.add(
+                IndoorPlaceFeature(
+                    key = "${el.optString("type", "n")}/${el.optLong("id", i.toLong())}",
+                    lat = eLat,
+                    lng = eLng,
+                    isParking = isParking,
+                    isBuilding = isBuilding,
+                    name = tags["name"].orEmpty()
+                )
+            )
+        }
+        return out
+    }
+
+    /** 테스트·진단용 — [parseFeatures] 결과에서 현재 위치 기준 [IndoorPlace] 를 만든다. */
+    internal fun placeFromFeatures(features: List<IndoorPlaceFeature>, lat: Double, lng: Double): IndoorPlace? {
+        var parking = -1.0
+        var building = -1.0
+        var name = ""
+        for (f in features) {
+            val d = OverpassMini.hav(lat, lng, f.lat, f.lng)
+            if (f.isParking && (parking < 0.0 || d < parking)) { parking = d; name = f.name }
+            if (f.isBuilding && (building < 0.0 || d < building)) building = d
+        }
+        return if (parking >= 0.0 || building >= 0.0) IndoorPlace(parking, building, name) else null
+    }
+
+    fun clearCache() = cache.clear()
+}
+
+/**
+ * v3.9: TMAP 경로에서 톨게이트 정보를 뽑고, 전방 500m 안 톨게이트를 찾는 정책.
+ * - 경로 안내점 설명에 `요금소`·`톨게이트` 가 들어간 스텝을 톨게이트로 본다.
+ * - OSM `barrier=toll_booth` 와 합쳐(가까운 것 우선) 500m 안 전방 톨게이트를 고른다.
+ */
+object TollgateRouteSupport {
+
+    /** 고속도로 구간(roadClass=highway) 총 거리(m) — TMAP totalFare 가 없을 때 요금 추정에 쓴다. */
+    fun highwayMeters(result: RouteResult?): Double {
+        if (result == null) return 0.0
+        var sum = 0.0
+        for (s in result.steps) {
+            if (s.roadClass == RoadClass.HIGHWAY.key) sum += s.distance
+        }
+        return sum
+    }
+
+    /** 경로의 1종 승용 기준 총 통행료(원) — TMAP `totalFare` 우선, 없으면 고속도로 거리로 추정. */
+    fun baseFareWon(result: RouteResult?): Int {
+        if (result == null) return 0
+        if (result.fareWon > 0) return result.fareWon
+        return TollFarePolicy.estimateBaseFareWon(highwayMeters(result))
+    }
+
+    /** 경로 스텝에서 톨게이트를 뽑는다 — 설명에 `요금소`·`톨게이트` 가 있는 안내점. */
+    fun gatesFromRoute(result: RouteResult?): List<TollGate> {
+        if (result == null) return emptyList()
+        val out = LinkedHashMap<String, TollGate>()
+        for (s in result.steps) {
+            val text = (s.facilityName + " " + s.instruction + " " + s.roadName).trim()
+            if (!text.contains("요금소") && !text.contains("톨게이트") && !text.contains("TG", ignoreCase = true)) continue
+            if (s.locationLat == 0.0 && s.locationLng == 0.0) continue
+            val raw = extractGateName(s.instruction).ifBlank { extractGateName(s.facilityName) }.ifBlank { "톨게이트" }
+            val name = TollFarePolicy.normalizeGateName(raw)
+            val key = "route:${String.format(java.util.Locale.US, "%.4f,%.4f", s.locationLat, s.locationLng)}"
+            out.putIfAbsent(key, TollGate(key, name, s.locationLat, s.locationLng, fromRoute = true))
+        }
+        return out.values.toList()
+    }
+
+    /** `"직진 — 인천요금소"` → `"인천요금소"`. */
+    fun extractGateName(instruction: String): String {
+        val cleaned = instruction.trim()
+        if (cleaned.isBlank()) return ""
+        val afterDash = cleaned.substringAfter("—", "").substringAfter("-", "").trim()
+        val candidate = afterDash.ifBlank { cleaned }
+        val token = candidate.split(' ', ',', '(', ')').firstOrNull {
+            it.contains("요금소") || it.contains("톨게이트") || it.contains("TG", ignoreCase = true)
+        } ?: return ""
+        return token
+    }
+
+    /** 경로 톨게이트 수로 1종 기준 총 통행료를 나눈 게이트별 기준 요금. */
+    fun perGateBaseFare(totalBaseWon: Int, gateCount: Int): Int {
+        if (totalBaseWon <= 0 || gateCount <= 0) return 0
+        return TollFarePolicy.roundTo100(totalBaseWon.toDouble() / gateCount)
+    }
+}
+
+/** v3.9: 전방 500m 안 톨게이트를 찾아 한 번만 TTS 로 알리는 추적기. */
+class TollgateTracker(private val alertRangeM: Double = 500.0) {
+
+    data class Approach(val gate: TollGate, val distanceM: Int)
+
+    private val announced = HashSet<String>()
+    private var activeKey: String = ""
+
+    /** 테스트용 */ fun announcedKeys(): Set<String> = announced.toSet()
+
+    fun reset() {
+        announced.clear()
+        activeKey = ""
+    }
+
+    /**
+     * 위치 갱신 — 전방 500m 안 가장 가까운 톨게이트를 돌려준다.
+     * @param firstAnnouncement 이번 호출에서 처음 접근한 톨게이트인가(호출부가 TTS 1회 재생 판단에 쓴다)
+     */
+    fun update(
+        lat: Double,
+        lng: Double,
+        headingDeg: Float?,
+        gates: List<TollGate>
+    ): Pair<Approach, Boolean>? {
+        // 1.2km 밖으로 멀어진 게이트는 다시 무장한다(같은 게이트를 나중에 다시 지날 때 재안내)
+        val presentKeys = gates.filter { OverpassMini.hav(lat, lng, it.lat, it.lng) <= 1200.0 }
+            .map { it.key }.toSet()
+        announced.retainAll(presentKeys)
+        var best: TollGate? = null
+        var bestDist = Double.MAX_VALUE
+        for (g in gates) {
+            val d = OverpassMini.hav(lat, lng, g.lat, g.lng)
+            if (d > alertRangeM) continue
+            if (!isAhead(lat, lng, headingDeg, g.lat, g.lng, d)) continue
+            if (d < bestDist) {
+                bestDist = d
+                best = g
+            }
+        }
+        if (best == null) {
+            activeKey = ""
+            return null
+        }
+        activeKey = best.key
+        val first = announced.add(best.key)
+        return Approach(best, bestDist.toInt()) to first
+    }
+
+    fun activeGateKey(): String = activeKey
+
+    private fun isAhead(lat: Double, lng: Double, heading: Float?, gLat: Double, gLng: Double, dist: Double): Boolean {
+        if (dist <= 20.0) return true
+        if (heading == null || !heading.isFinite()) return true
+        val phi1 = Math.toRadians(lat)
+        val phi2 = Math.toRadians(gLat)
+        val dLng = Math.toRadians(gLng - lng)
+        val y = sin(dLng) * cos(phi2)
+        val x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dLng)
+        val bearing = ((Math.toDegrees(kotlin.math.atan2(y, x)) + 360.0) % 360.0).toFloat()
+        val delta = ((bearing - heading) % 360f + 540f) % 360f - 180f
+        return abs(delta) <= 75f
+    }
+}

@@ -80,7 +80,36 @@ data class StateMessage(
      * v3.6: 지금 안내 중인 전방 카메라가 사용자가 직접 제보한 **이동식 단속 카메라**인지.
      * true 면 안경 경고 배지가 `이동식 단속카메라`로 표시된다.
      */
-    val cameraIsMobile: Boolean = false
+    val cameraIsMobile: Boolean = false,
+    /**
+     * v3.9: 전방 톨게이트 안내 — 이름(예: `인천톨게이트`), 차종별 예상 통행료(원), 남은 거리(m).
+     * 500m 안에 접근한 톨게이트가 없으면 빈 문자열·-1.
+     */
+    val tollName: String = "",
+    val tollFareWon: Int = -1,
+    val tollDistM: Int = -1,
+    /**
+     * v3.9: 전방 도로표지판/위험구간 — 종류 키(`pedestrian`·`sharp_curve`·`icy_road`·`falling_rocks`·
+     * `steep_incline`·`school_zone`), 표시 문구(예: `보행자 주의구간`), 남은 거리(m).
+     * 250m 안에 전방 표지가 없으면 빈 문자열·-1.
+     */
+    val roadSignKind: String = "",
+    val roadSignText: String = "",
+    val roadSignDistM: Int = -1,
+    /** v3.9: 주차장·건물 안으로 판정되어 턴바이턴 안내를 잠시 멈춘 상태(도로 진입 시 즉시 재개) */
+    val indoorParking: Boolean = false,
+    /**
+     * v3.9: 도보 3분할 HUD 중앙 목적지 줄 — 목적지 이름(예: `수산물회센타`)과 남은 거리(m).
+     * `○○까지 ○○m` 로 표시한다. 모르면 빈 문자열·-1.
+     */
+    val destName: String = "",
+    val remainingDestDistM: Int = -1,
+    /**
+     * v3.9: 도보 중앙 3D AR 화살표 — 지금 표시할지(도보 안내 중 · 설정 ON · 주차장/건물 내 아님)와
+     * 목표 방향까지의 상대 각도(`targetBearing - heading`, -180~180도, 양수=오른쪽).
+     */
+    val walkArActive: Boolean = false,
+    val walkArRelativeBearing: Float = 0f
 )
 
 data class Waypoint(
@@ -166,7 +195,9 @@ data class SettingsMessage(
     /** v2.22: 과속 경고 허용 속도(제한속도 +0/+10/+15/+20 km/h) — 과속 배지·경고음 판정에 함께 쓴다 */
     val overspeedToleranceKmh: Int = 3,
     /** v2.22: 안경 HUD 좌우 위치 조정(px, -120~120) — 운전자 눈 위치에 맞춤 */
-    val hudOffsetX: Int = 0
+    val hudOffsetX: Int = 0,
+    /** v3.9: 도보 중앙 AR 화살표 표시 스위치(폰 설정, 기본 ON) */
+    val walkArArrow: Boolean = true
 )
 
 data class WifiCredsMessage(

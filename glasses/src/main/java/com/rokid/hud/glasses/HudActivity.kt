@@ -42,6 +42,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         private const val ACTION_VOICE_CANCEL = "voice_cancel"
         private const val ACTION_RESULT_NEXT = "result_next"
         private const val ACTION_RESULT_PREV = "result_prev"
+        /** v3.9: 안경테 1회 터치 → 폰 음성 제보·보정(제한속도·이동식 카메라·어린이보호구역·차선 표시) */
+        private const val ACTION_VOICE_REPORT = TouchMenuState.ACTION_VOICE_REPORT
     }
 
     private lateinit var hudView: HudView
@@ -243,10 +245,21 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
-        if (event != null && event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_ENTER) {
-            Log.i(TAG, "Touchpad double-tap (KEYCODE_ENTER) — shutting down")
-            shutdownApp()
-            return true
+        if (event != null && event.action == KeyEvent.ACTION_DOWN) {
+            val s = hudView.state
+            // v3.9: 주행·안내 중 안경테 1회 터치(DPAD_CENTER/ENTER) → 폰 음성 제보·보정 듣기
+            if ((event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER) &&
+                s.btConnected && isNavigating(s) && !voicePromptActive(s)
+            ) {
+                Log.i(TAG, "Touchpad single tap (${event.keyCode}) — voice field report")
+                handleSingleTap()
+                return true
+            }
+            if (event.keyCode == KeyEvent.KEYCODE_ENTER) {
+                Log.i(TAG, "Touchpad double-tap (KEYCODE_ENTER) — shutting down")
+                shutdownApp()
+                return true
+            }
         }
         return super.dispatchKeyEvent(event)
     }
@@ -335,11 +348,13 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return
         }
         if (s.btConnected) {
-            // v2.25: 안내 중(가상 체험 포함) 한 번 터치 = **바로 음성 명령**.
-            //        "안내취소", "내비취소", "길안내 종료" 처럼 말하면 즉시 멈춘다.
-            //        (경로 취소·카메라 제보·음성 명령 메뉴는 길게 누르기로 연다)
+            // v3.9: 주행·안내 중 안경테 1회 터치 = **음성 제보·보정 트리거**.
+            //   "현재 제한속도 50킬로로 수정", "이동식 카메라 있어", "제한속도 얼마야",
+            //   "여기 어린이보호구역이야 / 아냐", "4차선 마지막 차선 직좌 표시로 변경" 등을 말하면
+            //   폰이 [VoiceFieldReportParser] 로 해석해 즉시 반영한다. ("안내취소"도 여기서 함께 처리)
+            //   (경로 취소·카메라 제보·음성 명령 메뉴는 길게 누르기로 연다)
             if (isNavigating(s)) {
-                btClient.sendVoiceStart()
+                btClient.sendHudAction(ACTION_VOICE_REPORT)
                 return
             }
             // 경로 없음 → 목적지 말하기

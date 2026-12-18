@@ -1115,6 +1115,45 @@
                 android:layout_height="1dp"
                 android:background="#2A2A2A" />
 
+            <!-- v3.9: 도보 중앙 3D AR 화살표 스위치 -->
+            <LinearLayout style="@style/ToggleRow">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="도보 중앙 AR 화살표"
+                        android:textColor="#E0E0E0"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="도보 3분할 HUD 정중앙에 진행 방향을 가리키는 3D 바닥 화살표를 띄웁니다 (고개를 돌리면 그 방향으로 회전)"
+                        android:textColor="#757575"
+                        android:textSize="12sp"
+                        android:layout_marginTop="2dp" />
+                </LinearLayout>
+
+                <Switch
+                    android:id="@+id/switchWalkArArrow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
+                    android:thumbTint="#00E676"
+                    android:trackTint="#424242" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#2A2A2A" />
+
             <!-- v2.21: 업데이트 확인 · 자동 펌업 -->
             <LinearLayout
                 android:layout_width="match_parent"
@@ -1818,6 +1857,41 @@
                 android:layout_height="1dp"
                 android:background="#2A2A2A" />
 
+            <!-- v3.9: 내 차종 — 톨게이트 통행료 차종 구분(전기차 등 친환경차 ↔ 내연기관차) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingVertical="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="내 차종 (톨게이트 통행료)"
+                    android:textColor="#E0E0E0"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="톨게이트 전방 안내와 예상 통행료에 씁니다. 친환경차(전기·수소)는 2026년 30%, 경차는 50% 감면, 내연기관차는 감면이 없습니다. 기본값은 모델 Y 전기차(친환경차)입니다."
+                    android:textColor="#757575"
+                    android:textSize="12sp"
+                    android:layout_marginTop="2dp" />
+
+                <Spinner
+                    android:id="@+id/spinnerVehicleClass"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_search" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#2A2A2A" />
+
             <!-- v2.22: 과속 경고 허용 속도 (+0 / +10 / +15 / +20 km/h) -->
             <LinearLayout
                 android:layout_width="match_parent"
@@ -2162,6 +2236,76 @@
                 android:layout_marginTop="2dp"
                 android:textColor="#A5D6A7"
                 android:textSize="15sp" />
+
+            <!-- v3.9: 상단 배너 — 구간단속 남은 거리·톨게이트 예상 요금·도로표지판 주의·주차장/건물 내 상태 -->
+            <TextView
+                android:id="@+id/navGuidanceBanner"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:background="#1A2630"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="4dp"
+                android:maxLines="2"
+                android:ellipsize="end"
+                android:textColor="#FFD54F"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <!-- v3.9: 전면 지도에서도 바로 탭하는 제보 버튼(기존 다이얼로그·저장 로직 공용) -->
+            <LinearLayout
+                android:id="@+id/navOverlayReportRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="end"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnOverlayVoiceReport"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:layout_marginEnd="6dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="🎤 음성 제보"
+                    android:backgroundTint="#1B5E20"
+                    android:textColor="#B9F6CA"
+                    android:textSize="11sp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp" />
+
+                <Button
+                    android:id="@+id/btnOverlayReportCamera"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:layout_marginEnd="6dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="📷 카메라 제보"
+                    android:backgroundTint="#37474F"
+                    android:textColor="#FFCC80"
+                    android:textSize="11sp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp" />
+
+                <Button
+                    android:id="@+id/btnOverlayReportSpeedLimit"
+                    android:layout_width="wrap_content"
+                    android:layout_height="32dp"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="🚦 속도 제보"
+                    android:backgroundTint="#33691E"
+                    android:textColor="#CCFF90"
+                    android:textSize="11sp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- 하단 콤팩트 진행 바 (대중교통·도보 안내 중에만 보인다) -->

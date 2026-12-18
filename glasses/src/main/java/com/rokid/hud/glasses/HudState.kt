@@ -171,6 +171,24 @@ data class HudState(
     val iconMode: String = "",
     /** v3.5: 대중교통 실시간 도착 HUD 한 줄 (예: "72번 · 3분 후 도착", "1호선 인천행 · 2분 후") */
     val transitArrivalText: String = "",
+    /** v3.9: 전방 톨게이트 — 이름(`인천톨게이트`), 차종별 예상 통행료(원), 남은 거리(m) */
+    val tollName: String = "",
+    val tollFareWon: Int = -1,
+    val tollDistM: Int = -1,
+    /** v3.9: 전방 도로표지판/위험구간 — 종류 키·표시 문구·남은 거리(m) */
+    val roadSignKind: String = "",
+    val roadSignText: String = "",
+    val roadSignDistM: Int = -1,
+    /** v3.9: 주차장·건물 내 판정(턴바이턴 안내 차단 중) */
+    val indoorParking: Boolean = false,
+    /** v3.9: 도보 3분할 중앙 목적지 줄 — 목적지 이름·남은 거리(m) */
+    val destName: String = "",
+    val remainingDestDistM: Int = -1,
+    /** v3.9: 도보 중앙 AR 화살표 설정 스위치(폰 설정, 기본 ON) */
+    val walkArArrow: Boolean = true,
+    /** v3.9: 도보 중앙 AR 화살표 표시 여부·목표 상대 각도(도, +오른쪽) */
+    val walkArActive: Boolean = false,
+    val walkArRelativeBearing: Float = 0f,
     /** v2.24: 안내가 끝난 시각(ms) — 도착·중지로 경로가 지워질 때 채워 "경로 안내를 종료했습니다"를 잠깐 띄운다. */
     val guidanceEndedAtMs: Long = 0L,
     /** 마지막으로 위치 상태를 받은 시각 — 오래되면 GPS 수신불량으로 본다. */

@@ -321,6 +321,8 @@ object TmapClient {
         var totalDuration = 0.0
         var hasTotalDistance = false
         var hasTotalTime = false
+        // v3.9: TMAP 자동차 경로 응답의 `totalFare`(1종 승용 기준 톨게이트 요금 합계, 원) — 톨게이트 요금 안내에 쓴다.
+        var totalFare = 0
 
         for (i in 0 until features.length()) {
             val f = features.getJSONObject(i)
@@ -341,6 +343,8 @@ object TmapClient {
                             totalDuration = props.optDouble("totalTime", 0.0)
                             hasTotalTime = true
                         }
+                        // v3.9: 총 통행료(1종 승용) — 없거나 0이면 고속도로 거리로 추정한다.
+                        if (props.has("totalFare")) totalFare = props.optInt("totalFare", 0)
                     }
                 }
                 "LineString" -> {
@@ -460,7 +464,7 @@ object TmapClient {
             steps.add(NavigationStep("목적지 도착", "arrive", 0.0, 0.0, last.lat, last.lng))
         }
 
-        return RouteResult(decimate(waypoints), steps, totalDistance, totalDuration, mode.key)
+        return RouteResult(decimate(waypoints), steps, totalDistance, totalDuration, mode.key, fareWon = totalFare)
     }
 
     private fun turnManeuver(turnType: Int): String = when (turnType) {

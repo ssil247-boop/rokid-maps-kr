@@ -269,8 +269,35 @@ class HudStreamingService : Service() {
     /** v2.22: 안경 HUD 에 실어 보내는 구간단속 평균 속도(km/h) — 구간 밖이면 -1 */
     @Volatile private var sectionAvgKmh: Float = -1f
 
+    // ── v3.9: 구간단속 안내 강화 · 톨게이트 요금 · 도로표지판 · 주차장/건물 내 안내 차단 ──
+    /** v3.9: 구간단속 1km·500m 등 주요 지점 남은 거리 1회 음성(중복 방지) */
+    private val sectionAnnouncer = SectionSpeedGuide.RemainingAnnouncer()
+    /** v3.9: 도로표지판·위험구간(OSM + 어린이보호구역 DB) 전방 1회 음성 추적기 */
+    private val roadSignTracker = RoadSignAlertPolicy.Tracker()
+    /** v3.9: 전방 500m 톨게이트 추적·1회 안내 */
+    private val tollgateTracker = TollgateTracker()
+    /** v3.9: 주차장·건물 내 판정 시 턴바이턴 안내 차단 가드 */
+    private val indoorParkingGuard = IndoorParkingGuard()
+    @Volatile private var tollName: String = ""
+    @Volatile private var tollFareWon: Int = -1
+    @Volatile private var tollDistM: Int = -1
+    @Volatile private var roadSignKind: String = ""
+    @Volatile private var roadSignText: String = ""
+    @Volatile private var roadSignDistM: Int = -1
+    @Volatile private var indoorParkingActive: Boolean = false
+    /** v3.9: 톨게이트 요금 추정에 쓰는 현재 경로 결과(고속도로 거리·TMAP totalFare) */
+    @Volatile private var currentRouteResultForToll: RouteResult? = null
+    /** v3.9: 도보 3분할 HUD 중앙 목적지 줄(`○○까지 ○○m`)에 쓸 목적지 이름·좌표 */
+    @Volatile private var destinationName: String = ""
+    @Volatile private var destinationLat: Double = 0.0
+    @Volatile private var destinationLng: Double = 0.0
+
     // ── v2.22: 어린이보호구역(공공데이터 표준데이터 내장 DB) ──
     private val schoolZoneDb: KoreaSchoolZoneDb by lazy { KoreaSchoolZoneDb.getInstance(applicationContext) }
+    /** v3.9: 음성 제보로 등록/해제한 어린이보호구역 오버라이드(EncryptedSharedPreferences) */
+    private val userSchoolZoneStore by lazy { UserSchoolZoneOverridePrefs.get(applicationContext) }
+    /** v3.9: 안경테 1회 터치 → 음성 제보·보정 듣기 */
+    private var voiceFieldReporter: VoiceFieldReporter? = null
     private val schoolZoneTracker = SchoolZoneTracker()
     @Volatile private var schoolZoneDistM: Int = -1
     @Volatile private var schoolZoneName: String = ""
@@ -364,6 +391,7 @@ class HudStreamingService : Service() {
             acquireWakeLock()
             initNavigation()
             initVoiceNavigator()
+            initVoiceFieldReporter()
             // v2.15: 공공데이터 오픈API 키가 있고 활용신청이 되어 있으면 최신 단속카메라를 보완 병합한다.
             // 실패하면 조용히 내장 경찰청 공식 DB 를 계속 쓴다.
             cameraApiExecutor.execute {
@@ -443,6 +471,8 @@ class HudStreamingService : Service() {
         wakeLock = null
         voiceNavigator?.release()
         voiceNavigator = null
+        try { voiceFieldReporter?.release() } catch (_: Exception) {}
+        voiceFieldReporter = null
         // v2.23: 서비스가 내려가는 중에는 종료 안내를 읽지 않는다(사용자가 안내를 끝낸 것이 아님).
         navigationManager?.stopNavigation(announce = false)
         stateTickerHandler.removeCallbacksAndMessages(null)
@@ -508,6 +538,8 @@ class HudStreamingService : Service() {
         fuelQuerying = false
         try { voiceNavigator?.release() } catch (_: Exception) {}
         voiceNavigator = null
+        try { voiceFieldReporter?.release() } catch (_: Exception) {}
+        voiceFieldReporter = null
         try { warningChime.release() } catch (_: Exception) {}
         try { locationCallback?.let { fusedLocationClient?.removeLocationUpdates(it) } } catch (_: Exception) {}
         locationCallback = null
@@ -544,6 +576,8 @@ class HudStreamingService : Service() {
     private fun initNavigation() {
         navigationManager = NavigationManager(this, object : NavigationCallback {
             override fun onRouteCalculated(result: RouteResult) {
+                // v3.9: 톨게이트 요금·차종 안내에 쓸 경로 결과(TMAP totalFare·고속도로 거리)
+                currentRouteResultForToll = result
                 // v3.8: 도보 구간(점선) 범위를 함께 보낸다
                 sendRoute(result.waypoints, result.totalDistance, result.totalDuration, result.mode, PhoneNavMapPolicy.walkRangesOf(result))
                 sendStepsList()
@@ -626,6 +660,7 @@ class HudStreamingService : Service() {
                 uiCallback?.onWaypointsChanged(count, addedLabel)
             }
             override fun onRouteRefined(result: RouteResult) {
+                currentRouteResultForToll = result
                 sendRoute(result.waypoints, result.totalDistance, result.totalDuration, result.mode, PhoneNavMapPolicy.walkRangesOf(result))
                 sendStepsList()
                 // 경로 메시지는 mode를 transit으로 되돌리므로, 도보 구간이면 현재 안내 모드 상태를 바로 다시 알려 준다.
@@ -637,9 +672,37 @@ class HudStreamingService : Service() {
             override fun onWalkAnnouncement(text: String) {
                 uiCallback?.onWalkAnnouncement(text)
             }
+            /**
+             * v2.24: 차량 단계별(턴바이턴) 음성 안내.
+             * v3.9: 주차장·건물 안으로 판정되면 회전·유턴 안내를 막고, 도로로 나오면 즉시 재개한다.
+             */
+            override fun onStepVoiceAnnouncement(text: String) {
+                if (indoorParkingGuard.shouldBlockSpeech(text)) return
+                uiCallback?.onStepVoiceAnnouncement(text)
+            }
             /** v2.23: 길안내 시작·종료 음성 안내 — "길안내를 시작합니다." / "길안내를 마칩니다." */
             override fun onGuidanceAnnouncement(text: String) {
+                if (indoorParkingGuard.shouldBlockSpeech(text)) return
                 uiCallback?.onGuidanceAnnouncement(text)
+            }
+        })
+    }
+
+    /**
+     * v3.9: 안경테 1회 터치 → 폰 음성 제보·보정([VoiceFieldReporter]).
+     * 인식 문장은 [handleFieldReportResult] 가 [VoiceFieldReportParser] 로 해석해 즉시 반영한다.
+     */
+    private fun initVoiceFieldReporter() {
+        voiceFieldReporter = VoiceFieldReporter(this, object : VoiceFieldReporter.Listener {
+            override fun onResult(text: String) {
+                mainHandler.post { handleFieldReportResult(text) }
+            }
+            override fun onError(message: String) {
+                mainHandler.post {
+                    broadcastVoicePrompt("error", message)
+                    uiCallback?.onGuidanceAnnouncement(message)
+                    mainHandler.postDelayed({ broadcastVoicePrompt("idle", "") }, 2_500L)
+                }
             }
         })
     }
@@ -661,7 +724,10 @@ class HudStreamingService : Service() {
                     return
                 }
                 Log.i(TAG, "음성 안내 시작: ${destination.displayName} (${mode.key})")
-                startNavigation(destination.lat, destination.lng, mode)
+                startNavigation(
+                    destination.lat, destination.lng, mode,
+                    destName = destination.displayName.substringBefore(",").trim()
+                )
             }
 
             /** 내비 중 안경을 탭해 말한 "경로 취소". v2.23: [announce]=false면 종료 음성은 VoiceNavigator가 직접 읽는다. */
@@ -711,8 +777,13 @@ class HudStreamingService : Service() {
         destLng: Double,
         mode: TravelMode,
         via: List<Waypoint> = emptyList(),
-        frequentMode: Boolean = false
+        frequentMode: Boolean = false,
+        /** v3.9: 도보 3분할 HUD 목적지 줄에 보여 줄 이름(예: `수산물회센타`) */
+        destName: String = ""
     ) {
+        destinationName = destName.trim()
+        destinationLat = destLat
+        destinationLng = destLng
         // v3.6: 실제 길안내 ↔ 가상 테스트 엄격한 상호 배제 — 가상 테스트를 완전히 정리한 뒤에만 시작한다.
         val plan = modeArbiter.planReal()
         demoPrepareGen++
@@ -738,7 +809,10 @@ class HudStreamingService : Service() {
     }
 
     /** 폰의 "대중교통 경로 선택" 목록에서 사용자가 고른 경로로 바로 안내를 시작한다. */
-    fun startNavigationWithRoute(destLat: Double, destLng: Double, mode: TravelMode, chosen: RouteResult, frequentMode: Boolean = false) {
+    fun startNavigationWithRoute(destLat: Double, destLng: Double, mode: TravelMode, chosen: RouteResult, frequentMode: Boolean = false, destName: String = "") {
+        destinationName = destName.trim()
+        destinationLat = destLat
+        destinationLng = destLng
         // v3.6: 가상 테스트·기존 실제 안내를 완전히 정리한 뒤에만 새 안내를 시작한다.
         val plan = modeArbiter.planReal()
         demoPrepareGen++
@@ -772,6 +846,22 @@ class HudStreamingService : Service() {
         sectionRemainingM = -1
         sectionLimitKmh = -1
         sectionAvgKmh = -1f
+        // v3.9: 구간단속 음성·도로표지판·톨게이트·주차장/건물 가드 상태 초기화
+        sectionAnnouncer.reset()
+        roadSignTracker.reset()
+        tollgateTracker.reset()
+        indoorParkingGuard.reset()
+        tollName = ""
+        tollFareWon = -1
+        tollDistM = -1
+        roadSignKind = ""
+        roadSignText = ""
+        roadSignDistM = -1
+        indoorParkingActive = false
+        currentRouteResultForToll = null
+        destinationName = ""
+        destinationLat = 0.0
+        destinationLng = 0.0
         driveStartMs = 0L
         lastRestReminderMs = 0L
         parkingSearched = false
@@ -1050,6 +1140,15 @@ class HudStreamingService : Service() {
         val player = demoPlayer
         val pos = player?.positionAt(frame.elapsedMs) ?: com.rokid.hud.shared.protocol.Waypoint(0.0, 0.0)
         val turn = player?.turnPointAt(frame.elapsedMs)
+        // v3.9: 도보 가상 체험에서도 중앙 AR 화살표 — 다음 회전점 방향과 진행 방위의 상대 각도
+        val demoHeading = player?.headingAt(frame.elapsedMs) ?: 0f
+        val demoWalk = frame.mode.key == TravelMode.WALKING.key &&
+            try { WalkArArrowSetting.load(applicationContext) } catch (_: Exception) { WalkArArrowSetting.DEFAULT_ON }
+        val demoRel = if (demoWalk && turn != null) {
+            val tb = bearingDeg(pos.latitude, pos.longitude, turn.latitude, turn.longitude).toFloat()
+            WalkArArrowPolicy.relativeBearingDeg(tb, demoHeading)
+        } else 0f
+        val demoArActive = demoWalk && turn != null
         return StateMessage(
             latitude = pos.latitude,
             longitude = pos.longitude,
@@ -1075,7 +1174,10 @@ class HudStreamingService : Service() {
             etaMinutes = player?.remainingEtaMinutes(frame.elapsedMs) ?: -1,
             // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
             iconMode = frame.iconMode,
-            transitArrivalText = frame.transitArrivalText
+            transitArrivalText = frame.transitArrivalText,
+            // v3.9: 도보 중앙 AR 화살표
+            walkArActive = demoArActive,
+            walkArRelativeBearing = demoRel
         )
     }
 
@@ -1228,13 +1330,15 @@ class HudStreamingService : Service() {
         showSpeed: Boolean = true, showSpeedLimit: Boolean = true,
         travelMode: String = "driving", overspeedAlert: Boolean = true,
         overspeedChimeOnly: Boolean = true, mapStyle: String = "road",
-        overspeedToleranceKmh: Int = 3, hudOffsetX: Int = 0
+        overspeedToleranceKmh: Int = 3, hudOffsetX: Int = 0,
+        /** v3.9: 도보 중앙 AR 화살표 스위치 */
+        walkArArrow: Boolean = true
     ) {
         val msg = SettingsMessage(
             ttsEnabled, useImperial, useMiniMap, miniMapStyle, streamNotifications,
             showUpcomingSteps, showTurnAlert, tileCacheSizeMb, showSpeed, showSpeedLimit,
             travelMode, overspeedAlert, overspeedChimeOnly, mapStyle,
-            overspeedToleranceKmh, hudOffsetX
+            overspeedToleranceKmh, hudOffsetX, walkArArrow
         )
         cachedSettings = msg
         // v2.21: 도보 음성 안내도 피트·마일 설정을 따른다.
@@ -2275,6 +2379,8 @@ class HudStreamingService : Service() {
         val etaMinutes = if (driving) nav?.remainingEtaMinutes() ?: -1 else -1
         // v3.2: 가까운 다다음 회전 예고 — 현재 회전을 지나 400m 안에 이어지는 회전
         val nextTurn = if (driving && hasFix) nav?.nextTurnPreview(lat, lng) else null
+        // v3.9: 도보 중앙 AR 화살표 상태(도보 안내 중 · 설정 ON · 주차장/건물 내 아님)
+        val walkAr = if (hasFix) walkArStateFor(lat, lng, bearing) else (false to 0f)
         return StateMessage(
             lat, lng, bearing, lastSpeed, lastAccuracy,
             speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
@@ -2302,8 +2408,51 @@ class HudStreamingService : Service() {
             nextTurnDistM = nextTurn?.distanceM ?: -1,
             // v3.5: 하단 3분할 왼쪽 아이콘 모드(차량·도보·버스·지하철)·대중교통 실시간 도착 HUD 한 줄
             iconMode = nav?.activeIconMode ?: "driving",
-            transitArrivalText = nav?.transitArrivalText.orEmpty()
+            transitArrivalText = nav?.transitArrivalText.orEmpty(),
+            // v3.9: 전방 톨게이트(차종별 요금) · 도로표지판/위험구간 · 주차장/건물 내 상태
+            tollName = if (driving) tollName else "",
+            tollFareWon = if (driving) tollFareWon else -1,
+            tollDistM = if (driving) tollDistM else -1,
+            roadSignKind = if (driving) roadSignKind else "",
+            roadSignText = if (driving) roadSignText else "",
+            roadSignDistM = if (driving) roadSignDistM else -1,
+            indoorParking = driving && indoorParkingActive,
+            destName = destinationName,
+            remainingDestDistM = remainingDestinationDistM(lat, lng),
+            // v3.9: 도보 중앙 3D AR 화살표 — 도보 안내 중·설정 ON·실내 아님일 때 상대 각도
+            walkArActive = walkAr.first,
+            walkArRelativeBearing = walkAr.second
         )
+    }
+
+    /**
+     * v3.9: 도보 중앙 AR 화살표 상태 — (표시 여부, 목표 상대 각도).
+     * 도보 안내 중 · 설정 스위치 ON · 주차장/건물 내 아님일 때만 켠다.
+     * 목표는 다음 회전/웨이포인트([NavigationManager.currentGuidanceTurn] → [NavigationManager.nextStep]).
+     */
+    private fun walkArStateFor(lat: Double, lng: Double, headingDeg: Float): Pair<Boolean, Float> {
+        val nav = navigationManager ?: return false to 0f
+        if (!nav.isNavigating || indoorParkingActive) return false to 0f
+        val walking = nav.activeModeKey == TravelMode.WALKING.key || nav.activeIconMode == "walking"
+        if (!walking) return false to 0f
+        val on = try { WalkArArrowSetting.load(applicationContext) } catch (_: Exception) { WalkArArrowSetting.DEFAULT_ON }
+        if (!on) return false to 0f
+        if (lat == 0.0 && lng == 0.0) return false to 0f
+        val turn = nav.currentGuidanceTurn(lat, lng)
+        val target = turn?.step?.takeIf { it.locationLat != 0.0 || it.locationLng != 0.0 } ?: nav.nextStep
+        if (target == null) return false to 0f
+        if (target.locationLat == 0.0 && target.locationLng == 0.0) return false to 0f
+        val targetBearing = bearingDeg(lat, lng, target.locationLat, target.locationLng).toFloat()
+        val rel = WalkArArrowPolicy.relativeBearingDeg(targetBearing, headingDeg)
+        return true to rel
+    }
+
+    /** v3.9: 목적지까지 남은 거리(m) — 목적지 이름을 아는 경우에만(모르면 -1). */
+    private fun remainingDestinationDistM(lat: Double, lng: Double): Int {
+        if (destinationName.isBlank()) return -1
+        if (destinationLat == 0.0 && destinationLng == 0.0) return -1
+        if (lat == 0.0 && lng == 0.0) return -1
+        return haversineM(lat, lng, destinationLat, destinationLng).roundToInt().coerceAtLeast(0)
     }
 
     private fun onLocationUpdate(loc: Location) {
@@ -2349,6 +2498,10 @@ class HudStreamingService : Service() {
         // 전방 과속 단속 카메라·구간단속·어린이보호구역·과속 알림음은 상태 메시지보다 먼저 갱신한다.
         updateSpeedCameraState(loc)
         updateSchoolZoneState(loc)
+        // v3.9: 도로표지판/위험구간 · 톨게이트 요금 · 주차장/건물 내 판정
+        updateRoadSignState(loc)
+        updateTollgateState(loc)
+        updateIndoorParkingState(loc)
         updateRestAndParking(loc)
         val driving = isDrivingGuidance()
         var speedLimit = effectiveSpeedLimitKmh(outLat, outLng)
@@ -2379,6 +2532,8 @@ class HudStreamingService : Service() {
         val etaMinutes = if (driving) navigationManager?.remainingEtaMinutes() ?: -1 else -1
         // v3.2: 가까운 다다음 회전 예고 — 현재 회전을 지나 400m 안에 이어지는 회전
         val nextTurn = if (driving) navigationManager?.nextTurnPreview(outLat, outLng) else null
+        // v3.9: 도보 중앙 AR 화살표 — 표시 중 walking 이면 지금 방위(회전벡터 반영)로 상대 각도를 계산한다.
+        val walkAr = walkArStateFor(outLat, outLng, displayBearing)
         // v2.28: 주변 지하차도·고속도로 램프(OSM)를 백그라운드로 갱신해 둔다 — 다음 상태부터 반영된다.
         if (driving) RoadFeatureClient.refresh(outLat, outLng)
         // v2.22: 주행 중이면 주변 주유소 가격을 가끔 다시 조회해 안경 지도에 보낸다.
@@ -2410,7 +2565,19 @@ class HudStreamingService : Service() {
                 nextTurnDistM = nextTurn?.distanceM ?: -1,
                 // v3.5: 하단 3분할 왼쪽 아이콘 모드(차량·도보·버스·지하철)·대중교통 실시간 도착 HUD 한 줄
                 iconMode = navigationManager?.activeIconMode ?: "driving",
-                transitArrivalText = navigationManager?.transitArrivalText.orEmpty())
+                transitArrivalText = navigationManager?.transitArrivalText.orEmpty(),
+                // v3.9: 전방 톨게이트(차종별 요금) · 도로표지판/위험구간 · 주차장/건물 내 상태
+                tollName = if (driving) tollName else "",
+                tollFareWon = if (driving) tollFareWon else -1,
+                tollDistM = if (driving) tollDistM else -1,
+                roadSignKind = if (driving) roadSignKind else "",
+                roadSignText = if (driving) roadSignText else "",
+                roadSignDistM = if (driving) roadSignDistM else -1,
+                indoorParking = driving && indoorParkingActive,
+                destName = destinationName,
+                remainingDestDistM = remainingDestinationDistM(outLat, outLng),
+                walkArActive = walkAr.first,
+                walkArRelativeBearing = walkAr.second)
         )).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }
@@ -2431,6 +2598,20 @@ class HudStreamingService : Service() {
      * v2.22: 어린이보호구역 진입 전 경고와 구역 안 상태를 갱신한다.
      * 내장 공식 표준데이터만 쓰고(네트워크 없음), 구역마다 한 번만 음성으로 알린다.
      */
+    /** v3.9: 내장 어린이보호구역 DB + 사용자 음성 제보 오버라이드(등록/해제)를 합친 주변 보호구역. */
+    private fun effectiveSchoolZonesNear(lat: Double, lng: Double, radiusM: Double): List<SchoolZone> {
+        val db = try {
+            schoolZoneDb.getZonesNear(lat, lng, radiusM)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return try {
+            userSchoolZoneStore.effectiveNearby(lat, lng, db)
+        } catch (_: Exception) {
+            db
+        }
+    }
+
     private fun updateSchoolZoneState(loc: Location) {
         if (!isDrivingGuidance()) {
             schoolZoneDistM = -1
@@ -2439,11 +2620,7 @@ class HudStreamingService : Service() {
             schoolZoneTracker.clear()
             return
         }
-        val zones = try {
-            schoolZoneDb.getZonesNear(loc.latitude, loc.longitude, 320.0)
-        } catch (e: Exception) {
-            emptyList()
-        }
+        val zones = effectiveSchoolZonesNear(loc.latitude, loc.longitude, 320.0)
         if (zones.isEmpty()) {
             schoolZoneDistM = -1
             schoolZoneName = ""
@@ -2465,6 +2642,141 @@ class HudStreamingService : Service() {
             }
         }
     }
+
+    // ── v3.9: 도로표지판/위험구간 · 톨게이트 요금 · 주차장/건물 내 안내 차단 ──
+
+    /**
+     * v3.9: 전방 도로표지판·위험구간 상태를 갱신한다.
+     * - OSM Overpass(`traffic_sign`·`hazard`·`crossing`·`highway=crossing`·`school_zone`·`sharp_curve`·
+     *   `icy_road`·`falling_rocks`·`steep_incline`) + 기존 어린이보호구역 내장 DB(12,400곳)를 합친다.
+     * - [RoadSignAlertPolicy] 가 250m 안 전방 표지를 고르고, 표지마다 한 번만 TTS 로 알린다.
+     * - 어린이보호구역 음성은 기존 어린이보호구역 안내가 맡으므로 여기서는 중복 발화하지 않는다.
+     */
+    private fun updateRoadSignState(loc: Location) {
+        if (!isDrivingGuidance()) {
+            roadSignKind = ""
+            roadSignText = ""
+            roadSignDistM = -1
+            roadSignTracker.reset()
+            return
+        }
+        val lat = loc.latitude
+        val lng = loc.longitude
+        RoadSignClient.refresh(lat, lng)
+        val features = ArrayList<RoadSignFeature>()
+        features.addAll(RoadSignClient.cached(lat, lng, 320.0))
+        try {
+            for (z in effectiveSchoolZonesNear(lat, lng, 320.0)) {
+                features.add(RoadSignFeature("school_zone:${z.key}", RoadSignKind.SCHOOL_ZONE, z.lat, z.lng, z.name))
+            }
+        } catch (_: Exception) {
+        }
+        val heading = lastHeadingDeg
+        val now = System.currentTimeMillis()
+        roadSignTracker.onLocation(lat, lng, heading, features, now)?.let { alert ->
+            uiCallback?.onGuidanceAnnouncement(alert.speech)
+        }
+        val nearest = roadSignTracker.nearestAhead(lat, lng, heading, features, RoadSignAlertPolicy.ALERT_RANGE_M)
+        if (nearest != null) {
+            val (f, d) = nearest
+            roadSignKind = f.kind.key
+            roadSignText = if (f.kind == RoadSignKind.SCHOOL_ZONE && f.name.isNotBlank()) f.name else f.kind.labelKo
+            roadSignDistM = d
+        } else {
+            roadSignKind = ""
+            roadSignText = ""
+            roadSignDistM = -1
+        }
+    }
+
+    /**
+     * v3.9: 전방 500m 톨게이트를 찾아 차종별 예상 통행료와 함께 안내한다.
+     * - 톨게이트 위치: OSM `barrier=toll_booth` + TMAP 경로의 `요금소`/`톨게이트` 안내점.
+     * - 기준 요금: TMAP `totalFare`(1종 승용) 우선, 없으면 고속도로 주행거리 × 43원/km 추정.
+     * - 차종 감면(2026년): 친환경차(전기·수소) 30%, 경차 50%, 내연기관 1종 0%, 화물·승합 2~3종 계수 1.25배.
+     */
+    private fun updateTollgateState(loc: Location) {
+        if (!isDrivingGuidance()) {
+            tollName = ""
+            tollFareWon = -1
+            tollDistM = -1
+            tollgateTracker.reset()
+            return
+        }
+        val lat = loc.latitude
+        val lng = loc.longitude
+        TollgateClient.refresh(lat, lng)
+        val gates = LinkedHashMap<String, TollGate>()
+        for (g in TollgateClient.cached(lat, lng, 1200.0)) gates[g.key] = g
+        val routeGates = TollgateRouteSupport.gatesFromRoute(currentRouteResultForToll)
+        for (g in routeGates) gates.putIfAbsent(g.key, g)
+        val heading = lastHeadingDeg
+        val res = tollgateTracker.update(lat, lng, heading, gates.values.toList())
+        if (res == null) {
+            tollName = ""
+            tollFareWon = -1
+            tollDistM = -1
+            return
+        }
+        val (approach, first) = res
+        val vehicle = try { VehicleClassStore.load(applicationContext) } catch (_: Exception) { VehicleClass.DEFAULT }
+        val routeBase = TollgateRouteSupport.baseFareWon(currentRouteResultForToll)
+        val base = if (routeGates.isNotEmpty()) {
+            TollgateRouteSupport.perGateBaseFare(routeBase, routeGates.size)
+        } else {
+            routeBase
+        }
+        val fare = TollFarePolicy.discountedWon(base, vehicle)
+        tollName = approach.gate.name
+        tollDistM = approach.distanceM
+        tollFareWon = if (fare > 0) fare else -1
+        if (first) {
+            uiCallback?.onGuidanceAnnouncement(TollFarePolicy.speech(approach.gate.name, vehicle, fare))
+        }
+    }
+
+    /**
+     * v3.9: 주차장·건물 내 판정 — [IndoorParkingGuard] 를 갱신한다.
+     * 판정 중에는 턴바이턴 음성(회전·유턴)을 막고, 폰·안경에는 조용히 상태 한 줄만 보여 준다.
+     */
+    private fun updateIndoorParkingState(loc: Location) {
+        if (!isDrivingGuidance()) {
+            indoorParkingActive = false
+            indoorParkingGuard.reset()
+            return
+        }
+        val lat = loc.latitude
+        val lng = loc.longitude
+        IndoorPlaceClient.refresh(lat, lng)
+        val place = IndoorPlaceClient.cached(lat, lng)
+        val speed = if (loc.hasSpeed()) loc.speed else if (lastSpeed >= 0f) lastSpeed else -1f
+        indoorParkingActive = indoorParkingGuard.update(
+            accuracyM = if (loc.hasAccuracy()) loc.accuracy else 0f,
+            speedMps = speed,
+            parkingDistM = place?.parkingDistM ?: -1.0,
+            buildingDistM = place?.buildingDistM ?: -1.0
+        )
+    }
+
+    /** v3.9: 폰 상단 배너 — 구간단속 남은 거리(`구간단속 1.2km 남음 · 제한 80km/h`). 없으면 null. */
+    fun sectionSpeedBannerText(): String? =
+        if (sectionRemainingM >= 0) SectionSpeedGuide.displayText(sectionRemainingM, sectionLimitKmh, sectionAvgKmh) else null
+
+    /** v3.9: 폰 상단 배너 — 전방 톨게이트와 차종별 예상 통행료. 없으면 null. */
+    fun tollBannerText(): String? {
+        if (tollName.isBlank() || tollDistM < 0) return null
+        val vehicle = try { VehicleClassStore.load(applicationContext) } catch (_: Exception) { VehicleClass.DEFAULT }
+        return TollFarePolicy.displayText(tollName, vehicle, tollFareWon, tollDistM)
+    }
+
+    /** v3.9: 폰 상단 배너 — 전방 도로표지판/위험구간(`보행자 주의구간 180m 전`). 없으면 null. */
+    fun roadSignBannerText(): String? {
+        if (roadSignKind.isBlank() || roadSignDistM < 0) return null
+        return "${roadSignText.ifBlank { RoadSignKind.fromKey(roadSignKind)?.labelKo.orEmpty() }} ${roadSignDistM}m 전"
+    }
+
+    /** v3.9: 지금 주차장·건물 안으로 판정 중인지. */
+    fun indoorParkingActiveNow(): Boolean = indoorParkingActive
 
     // ── v2.22: 2시간 연속 주행 휴식 알림 + 도착 전 주차장 ─────────────────
 
@@ -2630,11 +2942,135 @@ class HudStreamingService : Service() {
             }
             "camera_report" -> reportMobileCameraAtCurrent()
             "voice_command" -> handleVoiceStart()
-            "voice_cancel" -> voiceNavigator?.cancel()
+            // v3.9: 안경테 1회 터치 → 음성 제보·보정 듣기
+            "voice_report_trigger" -> startVoiceFieldReport()
+            "voice_cancel" -> {
+                voiceNavigator?.cancel()
+                cancelVoiceFieldReport()
+            }
             "result_next", "result_prev" -> voiceNavigator?.onGlassesAction(action, "")
             "result_pick" -> voiceNavigator?.onGlassesAction("start", "")
             "menu_open", "menu_close" -> { /* 메뉴는 안경이 직접 그린다 */ }
             else -> Log.d(TAG, "알 수 없는 안경 동작: $action")
+        }
+    }
+
+    // ── v3.9: 안경테 1회 터치 → 음성 제보·보정 ──────────────────────────────
+
+    /** 안경·폰 상단 `[🎤 음성 제보]` 버튼 → 음성 듣기 시작. 사용할 수 없으면 false. */
+    fun startVoiceFieldReport(): Boolean {
+        val reporter = voiceFieldReporter ?: return false
+        if (reporter.isListening) {
+            cancelVoiceFieldReport()
+            return false
+        }
+        // 목적지 음성 대화가 떠 있으면 조용히 정리한 뒤 제보를 듣는다.
+        voiceNavigator?.cancelSilent()
+        broadcastVoicePrompt("listening", "🎤 음성 제보 대기 중...")
+        val started = reporter.start()
+        if (!started) {
+            broadcastVoicePrompt("error", "음성 인식을 시작하지 못했습니다")
+            mainHandler.postDelayed({ broadcastVoicePrompt("idle", "") }, 2_000L)
+        }
+        return started
+    }
+
+    /** v3.9: 지금 음성 제보를 듣고 있는지(폰 버튼 표시·중복 호출 방지용). */
+    fun isVoiceFieldReportListening(): Boolean = voiceFieldReporter?.isListening == true
+
+    private fun cancelVoiceFieldReport() {
+        val r = voiceFieldReporter ?: return
+        if (r.isListening) {
+            r.cancel()
+            broadcastVoicePrompt("idle", "")
+        }
+    }
+
+    private fun broadcastVoicePrompt(state: String, message: String) {
+        broadcast(ProtocolCodec.encodeVoicePrompt(VoicePromptMessage(
+            state = state, destination = "", mode = TravelMode.DRIVING.key, message = message
+        )))
+    }
+
+    /** 음성 제보 인식 결과 문장 → [VoiceFieldReportParser] 로 해석해 즉시 반영·확인 음성. */
+    private fun handleFieldReportResult(text: String) {
+        val cmd = VoiceFieldReportParser.parse(text)
+        val confirmation = executeFieldReport(cmd)
+        broadcastVoicePrompt("idle", "")
+        if (!confirmation.isNullOrBlank()) {
+            uiCallback?.onGuidanceAnnouncement(confirmation)
+            uiCallback?.onRoutePreferenceNotice(confirmation)
+        }
+    }
+
+    /** 해석된 제보·보정 명령을 즉시 반영하고 확인 TTS 문장을 돌려준다(취소는 null). */
+    private fun executeFieldReport(cmd: FieldReportCommand): String? {
+        fun currentPos(): Pair<Double, Double>? {
+            val pos = navigationManager?.displayState()
+            val lat = pos?.lat ?: lastLat
+            val lng = pos?.lng ?: lastLng
+            return if (lat == 0.0 && lng == 0.0) null else Pair(lat, lng)
+        }
+        return when (cmd) {
+            is FieldReportCommand.CancelNavigation -> {
+                stopNavigation()
+                null
+            }
+            is FieldReportCommand.SetSpeedLimit -> {
+                if (reportSpeedLimitHere(cmd.kmh)) {
+                    "현재 위치 제한속도 ${cmd.kmh}킬로로 반영했습니다."
+                } else {
+                    "현재 위치를 확인하지 못해 제한속도를 반영하지 못했습니다."
+                }
+            }
+            is FieldReportCommand.QuerySpeedLimit -> {
+                var limit = currentLimitKmh
+                if (limit <= 0) {
+                    currentPos()?.let { (lat, lng) ->
+                        limit = effectiveSpeedLimitKmh(lat, lng)
+                    }
+                }
+                if (limit > 0) "현재 제한속도는 ${limit}킬로입니다." else "현재 제한속도를 확인 중입니다."
+            }
+            is FieldReportCommand.ReportMobileCamera -> {
+                if (reportMobileCameraHere()) "이동식 카메라를 등록했습니다." else "현재 위치를 확인하지 못해 등록하지 못했습니다."
+            }
+            is FieldReportCommand.SetSchoolZone -> {
+                val p = currentPos()
+                if (p == null) {
+                    "현재 위치를 확인하지 못해 어린이보호구역 설정을 반영하지 못했습니다."
+                } else {
+                    try {
+                        userSchoolZoneStore.add(p.first, p.second, cmd.add)
+                    } catch (_: Exception) {
+                    }
+                    // 보호구역 추적 상태를 즉시 다시 계산하도록 초기화
+                    schoolZoneTracker.clear()
+                    schoolZoneDistM = -1
+                    schoolZoneName = ""
+                    inSchoolZone = false
+                    lastSchoolZoneAtMs = 0L
+                    broadcastStateNow()
+                    if (cmd.add) "여기 어린이보호구역으로 등록했습니다." else "여기 어린이보호구역 지정을 해제했습니다."
+                }
+            }
+            is FieldReportCommand.CorrectLane -> {
+                val p = currentPos()
+                if (p == null) {
+                    "현재 위치를 확인하지 못해 차선 표시 보정을 반영하지 못했습니다."
+                } else {
+                    val saved = try {
+                        UserLaneOverridePrefs.get(applicationContext).add(p.first, p.second, cmd.laneNumber, cmd.code)
+                    } catch (_: Exception) { null }
+                    if (saved == null) {
+                        "차선 표시 보정을 저장하지 못했습니다."
+                    } else {
+                        broadcastStateNow()
+                        "차선 표시 보정을 반영했습니다."
+                    }
+                }
+            }
+            is FieldReportCommand.Unknown -> "음성 제보 내용을 알아듣지 못했습니다. 다시 한 번 말씀해 주세요."
         }
     }
 
@@ -2878,6 +3314,7 @@ class HudStreamingService : Service() {
         sectionRemainingM = -1
         sectionLimitKmh = -1
         sectionAvgKmh = -1f
+        sectionAnnouncer.reset()
     }
 
     /** 구간단속 시점을 통과했을 때 구간 추적을 시작한다(종점까지 제한속도·남은 거리·평균 속도). */
@@ -2891,6 +3328,10 @@ class HudStreamingService : Service() {
         sectionTracker.start(lat, lng, cam.sectionLenM, limit, now)
         sectionRemainingM = cam.sectionLenM
         sectionAvgKmh = -1f
+        // v3.9: 진입 안내 — "지금부터 80킬로 속도 구간단속 1.2킬로미터 구간입니다." + 부드러운 띠링띠링
+        sectionAnnouncer.reset()
+        uiCallback?.onGuidanceAnnouncement(SectionSpeedGuide.entrySpeech(limit, cam.sectionLenM))
+        playOverspeedWarningChime()
     }
 
     /** 구간단속 구간 안이면 시점에서 이동한 거리로 종점까지 남은 거리·평균 속도를 갱신한다. */
@@ -2904,6 +3345,10 @@ class HudStreamingService : Service() {
         sectionRemainingM = progress.remainingM
         sectionAvgKmh = progress.avgKmh
         if (sectionTracker.sectionLimitKmh > 0) sectionLimitKmh = sectionTracker.sectionLimitKmh
+        // v3.9: 1km·500m·200m·100m 지점에서 한 번씩만 남은 거리 음성 안내
+        sectionAnnouncer.onRemaining(progress.remainingM)?.let {
+            uiCallback?.onGuidanceAnnouncement(it)
+        }
     }
 
     /**

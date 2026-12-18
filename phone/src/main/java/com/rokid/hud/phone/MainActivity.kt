@@ -256,6 +256,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var spinnerCacheSize: Spinner
     private lateinit var btnClearCache: Button
     private lateinit var cacheSizeText: TextView
+    /** v3.9: 내 차종(톨게이트 통행료 차종 — 친환경차·내연기관차·경차·화물승합) */
+    private lateinit var spinnerVehicleClass: Spinner
+    /** v3.9: 전면 지도 상단 배너(구간단속 남은 거리·톨게이트·도로표지판·주차장/건물 내) */
+    private lateinit var navGuidanceBanner: TextView
+    private lateinit var btnOverlayReportCamera: Button
+    private lateinit var btnOverlayReportSpeedLimit: Button
+    /** v3.9: 안경테 1회 터치와 같은 음성 제보·보정 듣기 버튼 */
+    private lateinit var btnOverlayVoiceReport: Button
+    /** v3.9: 도보 중앙 3D AR 화살표 스위치 */
+    private lateinit var switchWalkArArrow: android.widget.Switch
 
     // Managers
     private lateinit var wifiShareManager: WifiShareManager
@@ -359,6 +369,8 @@ class MainActivity : AppCompatActivity() {
             updateRoadClassBadge()
             // v3.8: 하단 콤팩트 진행 바도 1초마다 진행률을 맞춘다.
             updateNavProgressBar()
+            // v3.9: 상단 배너(구간단속 남은 거리·톨게이트 요금·도로표지판·주차장/건물 내)도 1초마다 맞춘다.
+            updateNavGuidanceBanner()
             // v3.6: 현재 제한속도 상태 한 줄(제보 반영 즉시 보임)
             if (::navSpeedLimitText.isInitialized) {
                 navSpeedLimitText.text = service?.speedLimitStatusLabel() ?: "제한속도 확인 중"
@@ -1169,6 +1181,14 @@ class MainActivity : AppCompatActivity() {
         navProgressBarView = findViewById(R.id.navProgressBarView)
         btnNavOverlayStop = findViewById(R.id.btnNavOverlayStop)
         btnNavOverlayStop.setOnClickListener { stopNavigation() }
+        // v3.9: 전면 지도 상단 배너 + 지도 위 제보 버튼(기존 다이얼로그·저장 로직 그대로 연결)
+        navGuidanceBanner = findViewById(R.id.navGuidanceBanner)
+        btnOverlayReportCamera = findViewById(R.id.btnOverlayReportCamera)
+        btnOverlayReportSpeedLimit = findViewById(R.id.btnOverlayReportSpeedLimit)
+        btnOverlayVoiceReport = findViewById(R.id.btnOverlayVoiceReport)
+        btnOverlayReportCamera.setOnClickListener { showReportMobileCameraDialog() }
+        btnOverlayReportSpeedLimit.setOnClickListener { showReportSpeedLimitDialog() }
+        btnOverlayVoiceReport.setOnClickListener { startVoiceFieldReportFromUi() }
         travelModeGroup = findViewById(R.id.travelModeGroup)
         radioModeDriving = findViewById(R.id.radioModeDriving)
         radioModeWalking = findViewById(R.id.radioModeWalking)
@@ -1210,6 +1230,14 @@ class MainActivity : AppCompatActivity() {
                 .putString(PREF_MINI_MAP_STYLE, MINI_MAP_STYLE_DEFAULT)
                 .putBoolean(PREF_V3_DEFAULT_APPLIED, true)
                 .apply()
+        }
+        // v3.9: 도보 중앙 AR 화살표 스위치(EncryptedSharedPreferences, 기본 ON)
+        switchWalkArArrow = findViewById(R.id.switchWalkArArrow)
+        val walkArOn = try { WalkArArrowSetting.load(this) } catch (_: Exception) { WalkArArrowSetting.DEFAULT_ON }
+        switchWalkArArrow.isChecked = walkArOn
+        switchWalkArArrow.setOnCheckedChangeListener { _, checked ->
+            try { WalkArArrowSetting.save(this, checked) } catch (_: Exception) {}
+            sendCurrentSettings()
         }
         switchMiniMap.isChecked = miniPrefs.getBoolean(PREF_MINI_MAP, true)
         val savedStyle = miniPrefs.getString(PREF_MINI_MAP_STYLE, MINI_MAP_STYLE_DEFAULT) ?: MINI_MAP_STYLE_DEFAULT
@@ -1272,6 +1300,7 @@ class MainActivity : AppCompatActivity() {
         btnReportCamera = findViewById(R.id.btnReportCamera)
         btnFuelNearby = findViewById(R.id.btnFuelNearby)
         spinnerOverspeedTolerance = findViewById(R.id.spinnerOverspeedTolerance)
+        spinnerVehicleClass = findViewById(R.id.spinnerVehicleClass)
         seekHudOffset = findViewById(R.id.seekHudOffset)
         hudOffsetText = findViewById(R.id.hudOffsetText)
         spinnerFuelKind = findViewById(R.id.spinnerFuelKind)
@@ -1285,6 +1314,22 @@ class MainActivity : AppCompatActivity() {
 
     /** v2.22: 과속 허용 속도·HUD 좌우 위치·주유소(유종·오피넷 키) 설정 UI */
     private fun setupDrivingAssistUi() {
+        // v3.9: 내 차종(톨게이트 통행료) — 친환경차(전기·수소차·모델 Y) 기본, 내연기관차·경차·화물승합
+        val vehicleOptions = VehicleClass.entries.toList()
+        spinnerVehicleClass.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, vehicleOptions.map { it.optionLabel }
+        )
+        val savedVehicle = try { VehicleClassStore.load(this) } catch (_: Exception) { VehicleClass.DEFAULT }
+        spinnerVehicleClass.setSelection(vehicleOptions.indexOf(savedVehicle).coerceAtLeast(0), false)
+        spinnerVehicleClass.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val v = vehicleOptions.getOrElse(position) { VehicleClass.DEFAULT }
+                try { VehicleClassStore.save(this@MainActivity, v) } catch (_: Exception) {}
+                updateNavGuidanceBanner()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
         // 과속 경고 허용 속도: 제한속도 그대로(+0) / +10 / +15 / +20
         val toleranceOptions = listOf(0, 10, 15, 20)
         val toleranceLabels = toleranceOptions.map { if (it == 0) "제한속도 그대로 (+0 km/h)" else "제한속도 +$it km/h" }
@@ -1382,6 +1427,20 @@ class MainActivity : AppCompatActivity() {
             "${slot.emoji} ${slot.defaultLabel}(으)로 저장됨 — 버튼을 누르면 바로 안내합니다",
             Toast.LENGTH_LONG
         ).show()
+    }
+
+    /** v3.9: `[🎤 음성 제보]` 버튼 — 안경테 1회 터치와 같은 음성 제보·보정 듣기를 시작한다. */
+    private fun startVoiceFieldReportFromUi() {
+        val svc = service
+        if (svc == null) {
+            Toast.makeText(this, "먼저 스트리밍을 시작하세요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!svc.startVoiceFieldReport()) {
+            // 이미 듣는 중이었다면 위 호출이 취소로 동작한다
+            val listening = try { svc.isVoiceFieldReportListening() } catch (_: Exception) { false }
+            if (!listening) Toast.makeText(this, "음성 제보를 시작할 수 없습니다", Toast.LENGTH_SHORT).show()
+        }
     }
 
     // ── v3.6: 제한속도 제보 · 이동식 단속 카메라 제보 다이얼로그 ──────────────
@@ -2804,13 +2863,19 @@ class MainActivity : AppCompatActivity() {
         transitOptionsContainer.visibility = View.GONE
         if (chosen != null) {
             routeInfoText.text = "선택한 대중교통 경로로 안내를 시작합니다..."
-            service!!.startNavigationWithRoute(dest.lat, dest.lng, travelMode, chosen.result)
+            service!!.startNavigationWithRoute(
+                dest.lat, dest.lng, travelMode, chosen.result,
+                destName = dest.displayName.substringBefore(",").trim()
+            )
         } else {
             // v2.22: 경유지는 차량 경로에만 싣는다(대중교통·도보 경로는 경유지 미지원).
             val via = if (travelMode == TravelMode.DRIVING) {
                 selectedWaypoints.map { Waypoint(it.lat, it.lng) }
             } else emptyList()
-            service!!.startNavigation(dest.lat, dest.lng, travelMode, via, frequentMode)
+            service!!.startNavigation(
+                dest.lat, dest.lng, travelMode, via, frequentMode,
+                destName = dest.displayName.substringBefore(",").trim()
+            )
         }
     }
 
@@ -2993,6 +3058,7 @@ class MainActivity : AppCompatActivity() {
             val h = if (navMapView.height > 0) navMapView.height else 1200
             try { navMapView.setMapCenterOffset(0, PhoneNavMapPolicy.userOffsetPx(h)) } catch (_: Exception) {}
         }
+        updateNavGuidanceBanner()
         navMapHandler.removeCallbacks(navMapUpdateRunnable)
         navMapHandler.postDelayed(navMapUpdateRunnable, 150L)
         // v3.6: Heading-Up 지도 회전 틱 시작(좌·우회전 때 지도가 진행 방향을 위로 향한다).
@@ -3024,6 +3090,10 @@ class MainActivity : AppCompatActivity() {
         // v3.8: 전면 지도 오버레이·경로선 오버레이 정리
         if (::navOverlay.isInitialized) navOverlay.visibility = View.GONE
         if (::navBottomBar.isInitialized) navBottomBar.visibility = View.GONE
+        if (::navGuidanceBanner.isInitialized) {
+            navGuidanceBanner.text = ""
+            navGuidanceBanner.visibility = View.GONE
+        }
         clearRouteOverlays()
         lastTransitProgressInfo = ""
         navInstructionText.text = ""
@@ -3258,6 +3328,28 @@ class MainActivity : AppCompatActivity() {
         navMapView.overlays.addAll(added)
         routeOverlays = added
         navMapView.invalidate()
+    }
+
+    /**
+     * v3.9: 전면 지도 상단 배너 — 지금 가장 급한 한 줄을 띄운다.
+     * 우선순위: 주차장/건물 내(턴바이턴 차단) > 구간단속 남은 거리 > 전방 톨게이트 예상 통행료 > 도로표지판 주의.
+     */
+    private fun updateNavGuidanceBanner() {
+        if (!::navGuidanceBanner.isInitialized) return
+        val svc = service
+        val text: String? = when {
+            svc == null -> null
+            svc.indoorParkingActiveNow() -> IndoorParkingGuard.LABEL
+            else -> svc.sectionSpeedBannerText()?.let { "🚨 $it" }
+                ?: svc.tollBannerText()?.let { "🎫 $it" }
+                ?: svc.roadSignBannerText()?.let { "⚠ $it" }
+        }
+        if (text.isNullOrBlank()) {
+            if (navGuidanceBanner.visibility != View.GONE) navGuidanceBanner.visibility = View.GONE
+        } else {
+            navGuidanceBanner.text = text
+            if (navGuidanceBanner.visibility != View.VISIBLE) navGuidanceBanner.visibility = View.VISIBLE
+        }
     }
 
     /**
@@ -3564,7 +3656,8 @@ class MainActivity : AppCompatActivity() {
             overspeedChimeOnly = hudPrefs.getBoolean(PREF_OVERSPEED_CHIME_ONLY, true),
             mapStyle = hudPrefs.getString(PREF_MAP_STYLE, "road") ?: "road",
             overspeedToleranceKmh = hudPrefs.getInt(HudStreamingService.PREF_OVERSPEED_TOLERANCE, 3),
-            hudOffsetX = hudPrefs.getInt(HudStreamingService.PREF_HUD_OFFSET_X, 0)
+            hudOffsetX = hudPrefs.getInt(HudStreamingService.PREF_HUD_OFFSET_X, 0),
+            walkArArrow = try { WalkArArrowSetting.load(this) } catch (_: Exception) { true }
         )
     }
 

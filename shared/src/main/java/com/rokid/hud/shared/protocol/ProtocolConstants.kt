@@ -99,6 +99,24 @@ object ProtocolConstants {
     const val FIELD_TRANSIT_ARRIVAL = "trArv"
     /** v3.6: 전방 카메라가 사용자 제보 이동식 단속 카메라인지 */
     const val FIELD_CAMERA_MOBILE = "camMob"
+    /** v3.9: 전방 톨게이트 이름·차종별 예상 통행료(원)·남은 거리(m) */
+    const val FIELD_TOLL_NAME = "tllNm"
+    const val FIELD_TOLL_FARE = "tllFare"
+    const val FIELD_TOLL_DIST = "tllD"
+    /** v3.9: 전방 도로표지판/위험구간 종류·표시 문구·남은 거리(m) */
+    const val FIELD_ROAD_SIGN_KIND = "rsK"
+    const val FIELD_ROAD_SIGN_TEXT = "rsT"
+    const val FIELD_ROAD_SIGN_DIST = "rsD"
+    /** v3.9: 주차장·건물 내 판정(턴바이턴 안내 차단 상태) */
+    const val FIELD_INDOOR_PARKING = "inPk"
+    /** v3.9: 도보 3분할 중앙 목적지 줄 — 목적지 이름·남은 거리(m) */
+    const val FIELD_DEST_NAME = "dstNm"
+    const val FIELD_DEST_REM = "dstRem"
+    /** v3.9: 도보 중앙 AR 화살표 — 표시 여부·목표 상대 각도(도) */
+    const val FIELD_WALK_AR_ACTIVE = "wkArA"
+    const val FIELD_WALK_AR_REL = "wkArB"
+    /** v3.9: 도보 중앙 AR 화살표 스위치(설정) */
+    const val FIELD_WALK_AR_ARROW = "walkAr"
     /**
      * v3.8: 경로선 도보 구간 표시 — 웨이포인트 세그먼트 인덱스 범위 `"0-14,32-40"`.
      * 안경 미니맵이 도보 구간을 점선으로 그리는 데 쓴다. 도보 구간이 없으면 생략한다.

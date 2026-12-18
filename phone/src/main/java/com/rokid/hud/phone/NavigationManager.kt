@@ -419,7 +419,16 @@ class NavigationManager(
         val idx = currentStepIndex.coerceIn(0, steps.size - 1)
         val step = steps.getOrNull(idx) ?: return ""
         val lanes = step.lanes.ifEmpty { turnPoints[idx]?.lanes.orEmpty() }
-        return LaneGuidePolicy.encode(LaneGuidePolicy.laneCells(step.maneuver, lanes))
+        val baseCells = LaneGuidePolicy.laneCells(step.maneuver, lanes)
+        // v3.9: 안경테 1회 터치 음성 보정("4차선 마지막 차선 직좌 표시로 변경")이 있으면 그 교차로에서 우선 적용한다.
+        val overrides = try {
+            UserLaneOverridePrefs.get(context).find(lat, lng)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (overrides.isEmpty()) return LaneGuidePolicy.encode(baseCells)
+        val totalLanes = if (lanes.isNotEmpty()) lanes.size else LaneGuidePolicy.DEFAULT_LANES
+        return LaneGuidePolicy.encode(UserLaneOverrideStore.apply(baseCells, totalLanes, overrides))
     }
 
     /**

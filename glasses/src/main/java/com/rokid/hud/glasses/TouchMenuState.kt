@@ -48,6 +48,12 @@ class TouchMenuState(items: List<TouchMenuItem>? = null) {
     }
 
     companion object {
+        /**
+         * v3.9: 안경테 1회 터치(주행·안내 중) → 폰 음성 제보·보정 듣기 트리거.
+         * (`voice_report_trigger` — 폰이 [VoiceFieldReportParser] 로 해석해 제한속도·카메라·보호구역·차선 표시를 보정)
+         */
+        const val ACTION_VOICE_REPORT = "voice_report_trigger"
+
         /** 기본 메뉴 — 경로 취소 / 카메라 제보 / 음성 명령 */
         val DEFAULT_ITEMS = listOf(
             TouchMenuItem("경로 취소", "cancel_route"),

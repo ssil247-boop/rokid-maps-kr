@@ -329,6 +329,8 @@ class HudView @JvmOverloads constructor(
             // v3.0: 하단 3분할 AR HUD — 상단 2/3 는 완전히 비우고 하단 1/3 만 3열로
             MapLayoutMode.BOTTOM_TRIPLE -> drawTripleLayout(canvas, w, h)
         }
+        // v3.9: 도보 3분할 중앙 3D AR 화살표 — 도보 안내 중·스위치 ON·실내 아님일 때 정중앙에 원근감 있게
+        if (mode == MapLayoutMode.BOTTOM_TRIPLE) drawWalkArOverlay(canvas, w, h)
         // v2.20: 차량 내비 — 안내 교차로 300m 안에서만 화면 하단에 작은 테두리 박스로 회전 화살표만.
         drawBottomIntersectionArrowIfNeeded(canvas, w, h, mode)
         // v2.21: 도보 내비 — 화면 하단 가운데에 큰 회전 화살표 상자를 늘 띄운다(걷는 길은 비워 둔다).
@@ -360,6 +362,8 @@ class HudView @JvmOverloads constructor(
      */
     private fun shouldShowBottomIntersectionArrow(): Boolean {
         if (!isDriving()) return false
+        // v3.9: 주차장·건물 안에서는 방향 전환 안내(화살표)를 멈춘다 — 도로 진입 시 즉시 재개
+        if (state.indoorParking) return false
         if (state.instruction.isBlank()) return false
         if (state.maneuver.contains("arrive", true)) return false
         if (!isIntersectionTurn(state.maneuver)) return false
@@ -772,6 +776,11 @@ class HudView @JvmOverloads constructor(
 
     private fun drawVoiceOverlay(canvas: Canvas, w: Float, h: Float) {
         if (!voiceActive()) return
+        // v3.9: 도보·주행 3분할에서는 상단 2/3 시야를 가리지 않도록 음성 제보 대기만 작은 배너로 띄운다.
+        if (usesTripleLayout() && state.voiceState == "listening" && state.voiceMessage.contains("제보")) {
+            drawTripleVoiceReportBanner(canvas, w)
+            return
+        }
         val pad = 12f
         val panelLeft = pad
         val panelRight = w - pad
@@ -814,9 +823,23 @@ class HudView @JvmOverloads constructor(
 
         when (state.voiceState) {
             "listening" -> {
-                canvas.drawText("목적지를 말씀하세요", cx, y + 14f, bigPaint)
-                y += 48f
-                canvas.drawText(truncateText(state.voiceMessage, bodyPaint, panelRight - panelLeft - 24f), cx, y, bodyPaint)
+                // v3.9: 안경테 1회 터치 후 음성 제보 대기 중이면 🎤 음성 제보 대기 중... 표시
+                val isFieldReport = state.voiceMessage.contains("제보")
+                if (isFieldReport) {
+                    canvas.drawText(
+                        truncateText(HudRenderPolicy.VOICE_FIELD_REPORT_TITLE, bigPaint, panelRight - panelLeft - 24f),
+                        cx, y + 14f, bigPaint
+                    )
+                    y += 44f
+                    canvas.drawText(
+                        truncateText("제한속도·카메라·보호구역·차선을 말하세요", hintPaint, panelRight - panelLeft - 24f),
+                        cx, y, hintPaint
+                    )
+                } else {
+                    canvas.drawText("목적지를 말씀하세요", cx, y + 14f, bigPaint)
+                    y += 48f
+                    canvas.drawText(truncateText(state.voiceMessage, bodyPaint, panelRight - panelLeft - 24f), cx, y, bodyPaint)
+                }
             }
             "searching" -> {
                 canvas.drawText("찾는 중...", cx, y + 14f, bigPaint)
@@ -867,6 +890,90 @@ class HudView @JvmOverloads constructor(
             canvas.drawText("한 번 탭 = 다시 듣기", cx, hintY, hintPaint)
         }
         canvas.drawText("두 번 탭 = 종료", cx, hintY + 15f, hintPaint)
+    }
+
+    /**
+     * v3.9: 도보 중앙 3D AR 화살표 — 하단 3분할과 겹치지 않는 정중앙(y 180~330, 640 기준)에
+     * 바닥에 눕힌 듯한 원근 3중 셰브론을 그린다. 상대 각도만큼 좌우로 회전하고,
+     * ±15° 안이면 밝은 초록·굵은 선으로 정면 전진을 강조한다.
+     */
+    private fun drawWalkArOverlay(canvas: Canvas, w: Float, h: Float) {
+        if (!HudRenderPolicy.walkArVisible(
+                walking = isWalkingHud(),
+                switchOn = state.walkArArrow,
+                indoorParking = state.indoorParking,
+                active = state.walkArActive,
+                arrived = isArrivedScreen()
+            )
+        ) return
+        val r = HudRenderPolicy.walkArRect(w, h)
+        val cx = (r[0] + r[2]) / 2f
+        val cy = (r[1] + r[3]) / 2f
+        val rw = r[2] - r[0]
+        val rh = r[3] - r[1]
+        val yaw = HudRenderPolicy.walkArYawDeg(state.walkArRelativeBearing)
+        val straight = HudRenderPolicy.walkArStraight(state.walkArRelativeBearing)
+        canvas.save()
+        canvas.translate(cx, cy)
+        canvas.rotate(yaw)
+        val levels = 3
+        for (i in 0 until levels) {
+            // t=0 아래(가까움, 크다) → t=1 위(멀음, 작다) — 원근감
+            val t = i / (levels - 1f)
+            val y = rh * 0.30f - t * rh * 0.56f
+            val halfW = rw * (0.44f - t * 0.16f)
+            val depth = rh * (0.15f - t * 0.05f)
+            val strokeW = when {
+                straight && i == levels - 1 -> 4.2f
+                straight -> 3.2f
+                else -> 2.4f
+            }
+            val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = strokeW
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                color = if (straight) hudBrightGreen else if (i == levels - 1) hudBrightGreen else hudGreen
+            }
+            val chevron = Path().apply {
+                moveTo(-halfW, y)
+                lineTo(0f, y - depth * 1.6f)
+                lineTo(halfW, y)
+            }
+            canvas.drawPath(chevron, stroke)
+            // 눕힌 바닥면 느낌을 주는 흐린 아래 테두리
+            val under = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 1f
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                color = hudDarkGreen
+            }
+            canvas.drawPath(Path().apply {
+                moveTo(-halfW, y + depth * 0.38f)
+                lineTo(0f, y - depth * 1.25f)
+                lineTo(halfW, y + depth * 0.38f)
+            }, under)
+        }
+        canvas.restore()
+    }
+
+    /** v3.9: 3분할 HUD 에서 음성 제보를 듣는 동안 상단 가운데에 띄우는 작은 배너(시야를 가리지 않음). */
+    private fun drawTripleVoiceReportBanner(canvas: Canvas, w: Float) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 16f
+            textAlign = Paint.Align.CENTER
+        }
+        val text = HudRenderPolicy.VOICE_FIELD_REPORT_TITLE
+        val bw = minOf(w - 24f, p.measureText(text) + 28f)
+        val rect = RectF((w - bw) / 2f, 20f, (w + bw) / 2f, 52f)
+        canvas.drawRoundRect(rect, 6f, 6f, bgPaint)
+        canvas.drawRoundRect(rect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 1.5f
+        })
+        canvas.drawText(text, w / 2f, rect.centerY() - (p.descent() + p.ascent()) / 2f, p)
     }
 
     // ── v2.22: 안내 중 터치 메뉴 ─────────────────────────────────────────
@@ -980,6 +1087,8 @@ class HudView @JvmOverloads constructor(
     private fun drawTurnAlertOverlay(canvas: Canvas, w: Float, h: Float) {
         // v3.0: 하단 3분할에서는 상단 2/3 를 비우고, 회전 안내는 가운데 구역이 이미 크게 보여 준다.
         if (usesTripleLayout()) return
+        // v3.9: 주차장·건물 안에서는 방향 전환 안내를 띄우지 않는다
+        if (state.indoorParking) return
         if (!state.showTurnAlert) return
         if (state.instruction.isBlank()) return
         if (state.maneuver.contains("arrive", true)) return
@@ -1522,7 +1631,14 @@ class HudView @JvmOverloads constructor(
                 cameraLimitKmh = if (driving) state.cameraLimitKmh else -1,
                 cameraIsMobile = driving && state.cameraIsMobile,
                 // v2.28: 경로는 일반도로(옆길)인데 바로 옆에 고속도로 진입 램프·IC가 있다
-                highwayEntryCaution = driving && HudRenderPolicy.isHighwayCaution(state.highwayEntry)
+                highwayEntryCaution = driving && HudRenderPolicy.isHighwayCaution(state.highwayEntry),
+                // v3.9: 전방 톨게이트(차종별 요금) · 도로표지판/위험구간 · 주차장/건물 내 상태
+                tollName = if (driving) state.tollName else "",
+                tollFareWon = if (driving) state.tollFareWon else -1,
+                tollDistM = if (driving) state.tollDistM else -1,
+                roadSignText = if (driving) state.roadSignText else "",
+                roadSignDistM = if (driving) state.roadSignDistM else -1,
+                indoorParking = driving && state.indoorParking
             )
         )
     }
@@ -2682,8 +2798,8 @@ class HudView @JvmOverloads constructor(
         val z = HudRenderPolicy.tripleCenterZone(w, h)
         val cx = (z[0] + z[2]) / 2f
 
-        // 1) 차선 화살표 열 (↑ ↑ ↱) — 차량 주행에서만
-        if (isDriving()) drawTripleLaneArrows(canvas, w, h)
+        // 1) 차선 화살표 열 (↑ ↑ ↱) — 차량 주행에서만, v3.9: 주차장·건물 안에서는 숨긴다
+        if (isDriving() && !state.indoorParking) drawTripleLaneArrows(canvas, w, h)
 
         // v3.5: 대중교통 실시간 도착 한 줄(`72번 · 3분 후 도착`) — 가운데 구역 맨 아래
         drawTripleTransitArrival(canvas, w, h)
@@ -2720,9 +2836,26 @@ class HudView @JvmOverloads constructor(
                 textAlign = Paint.Align.CENTER
             }
             canvas.drawText("\u2713 도착", cx, rowCy - (p.descent() + p.ascent()) / 2f, p)
+        } else if (state.indoorParking) {
+            // v3.9: 주차장·건물 안 — 방향 전환 대신 조용히 상태만 보여 준다
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudBrightGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = 16f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(
+                truncateText("주차장/건물 내", p, z[2] - z[0] - 12f),
+                cx, rowCy - (p.descent() + p.ascent()) / 2f, p
+            )
         } else {
             // 2) 회전 아이콘 + 남은 거리 — 크게·또렷하게
+            //    v3.9: 도보는 회전 50m 안에서 거리 대신 `↱ 우회전` 처럼 방향 이름을 크게 보여 준다(시뮬레이션과 동일).
             val dist = formatDistance(effectiveStepDistance()).replace(" ", "")
+            val nearTurn = if (isWalkingHud()) {
+                HudRenderPolicy.tripleWalkingTurnLabel(activeManeuver(), effectiveStepDistance())
+            } else ""
+            val rowText = if (nearTurn.isNotBlank()) nearTurn else dist
             val distPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = hudBrightGreen
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -2731,20 +2864,24 @@ class HudView @JvmOverloads constructor(
             }
             val iconSize = HudRenderPolicy.TRIPLE_MANEUVER_ICON
             val gap = 8f
-            val distW = if (dist.isBlank()) 0f else distPaint.measureText(dist)
+            val distW = if (rowText.isBlank()) 0f else distPaint.measureText(rowText)
             val groupW = iconSize + if (distW > 0f) gap + distW else 0f
             val startX = cx - groupW / 2f
             drawManeuverArrow(canvas, startX + iconSize / 2f, rowCy, iconSize, activeManeuver())
             if (distW > 0f) {
                 canvas.drawText(
-                    dist, startX + iconSize + gap,
+                    rowText, startX + iconSize + gap,
                     rowCy - (distPaint.descent() + distPaint.ascent()) / 2f, distPaint
                 )
             }
         }
 
-        // 3) 도로/진입 안내명 한 줄 — `원이시루 터널 진입`, `문학지하차도 진입`, `서인천IC` …
-        val roadText = HudRenderPolicy.tripleRoadLabel(
+        // 3) 도로/진입 안내명 한 줄 — 도보는 `수산물회센타까지 120m` 목적지 줄(시뮬레이션과 동일),
+        //    그 밖에는 `원이시루 터널 진입`, `문학지하차도 진입`, `서인천IC` …
+        val walkingDest = if (isWalkingHud()) {
+            HudRenderPolicy.tripleWalkingDestinationLabel(state.destName, state.remainingDestDistM)
+        } else ""
+        val roadText = if (walkingDest.isNotBlank()) walkingDest else HudRenderPolicy.tripleRoadLabel(
             activeInstruction(), state.roadName, state.underpass, state.underpassName, state.highwayEntry
         )
         val roadRect = HudRenderPolicy.tripleRoadRect(w, h)
