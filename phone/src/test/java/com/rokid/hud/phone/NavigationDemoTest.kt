@@ -32,7 +32,19 @@ class NavigationDemoTest {
         for (mode in TravelMode.entries) {
             val demo = player(mode)
             assertEquals("$mode 첫 구간", 0, demo.segments.first().startMs)
-            assertEquals("$mode 시작 음성", GuidanceVoice.START_TEXT, demo.segments.first().voice)
+            // v3.4: 대중교통은 시작 음성 직후 도보로 어느 정류장/역에서 무엇을 타는지 이어 읽는다.
+            if (mode == TravelMode.TRANSIT) {
+                assertTrue(
+                    "$mode 시작 음성",
+                    demo.segments.first().voice!!.startsWith(GuidanceVoice.START_TEXT)
+                )
+                assertTrue(
+                    "$mode 승차 안내",
+                    demo.segments.first().voice!!.contains("도보로 120미터 약 2분 이동 후 시청앞 정류장에서 72번 버스를 타세요.")
+                )
+            } else {
+                assertEquals("$mode 시작 음성", GuidanceVoice.START_TEXT, demo.segments.first().voice)
+            }
             // 첫 프레임은 안내가 살아 있고 도착 전이다
             val first = demo.frameAt(0)
             assertFalse("$mode", first.arrived)
@@ -211,9 +223,13 @@ class NavigationDemoTest {
         // v3.1: 정류장마다 "전 → 후" 문장이 실제 주행과 같은 순서로 나간다
         val voices = demo.segments.mapNotNull { it.voice }
         assertEquals("발화 ${voices.size}건 $voices", 14, voices.size)
-        assertEquals(GuidanceVoice.START_TEXT, voices[0])                       // 도보 시작
+        // v3.4: 시작 음성 직후 도보 거리·시간과 함께 어느 정류장에서 무엇을 타는지, 정류장 도착 시 승차 안내를 읽는다.
+        assertEquals(
+            "길안내를 시작합니다. 도보로 120미터 약 2분 이동 후 시청앞 정류장에서 72번 버스를 타세요.",
+            voices[0]
+        )
         assertEquals("버스 정류장까지 40미터 남았습니다. 직진하세요.", voices[1])
-        assertEquals("72번 버스에 탑승하세요. 하차까지 5정거장입니다.", voices[2])
+        assertEquals("시청앞 정류장에 도착했습니다. 72번 버스에 탑승하세요. 하차까지 5정거장입니다.", voices[2])
         assertEquals("다음 정류장 남동구청입니다. 남은 정류장 5개 남았습니다.", voices[3])
         assertEquals("남동구청 지났습니다. 남은 정류장 4개 남았습니다.", voices[4])
         assertEquals("다음 정류장 만수동입니다. 남은 정류장 4개 남았습니다.", voices[5])

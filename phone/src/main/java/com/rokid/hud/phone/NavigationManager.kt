@@ -436,6 +436,12 @@ class NavigationManager(
     @Volatile
     private var lastFix: MatchedFix? = null
 
+    /**
+     * v3.4: 출발 직후 실제로 이동을 시작했는지 — 내비를 켜자마자 제자리에 있을 때(사무실·실내)
+     * 스텝이 넘어가거나 `좌회전입니다` 같은 임박 회전 음성이 나가지 않게 막는다.
+     */
+    private val movementGate = GpsMovementGate()
+
     /** v2.24: 회전 지점 추적을 초기화한다(경로 변경·안내 종료). */
     private fun resetGuidanceTurn() {
         turnTracker.reset()
@@ -463,6 +469,7 @@ class NavigationManager(
         walkVoice.reset()
         stepVoice.reset()
         resetGuidanceTurn()
+        movementGate.reset()
         lastFix = null
         matcher.reset()
         calculateRoute(currentLat, currentLng, destLat, destLng)
@@ -491,6 +498,7 @@ class NavigationManager(
         walkVoice.reset()
         stepVoice.reset()
         resetGuidanceTurn()
+        movementGate.reset()
         lastFix = null
         matcher.reset()
         val fromLat = lastLat
@@ -536,6 +544,7 @@ class NavigationManager(
         walkVoice.reset()
         stepVoice.reset()
         resetGuidanceTurn()
+        movementGate.reset()
         lastFix = null
         matcher.reset()
         if (announce && endText != null) {
@@ -581,6 +590,8 @@ class NavigationManager(
         // 이후 판단(도착·스텝 전진·거리·음성·이탈)은 모두 매칭된 위치를 쓴다.
         val posLat = lastFix?.lat ?: lat
         val posLng = lastFix?.lng ?: lng
+        // v3.4: 출발 직후 실제로 이동했는지 — 정지 상태에서는 스텝 전진·임박 회전 음성을 보류한다.
+        val moving = movementGate.onFix(posLat, posLng, lastFix?.speedMps ?: speed)
 
         val distToDest = haversineM(posLat, posLng, destLat, destLng)
         if (distToDest < ARRIVAL_RADIUS_M && currentStepIndex >= steps.size - 2) {
@@ -602,7 +613,9 @@ class NavigationManager(
             // 대중교통 승차 구간은 GPS 품질이 GOOD일 때만 다음 스텝(하차) 도달로 넘긴다.
             // 수신불량 fix로 하차역을 지나쳤다고 오판하지 않도록.
             val rideWithPoorGps = travelMode == TravelMode.TRANSIT && cur != null && isRideStep(cur) && !gpsGood
-            if (!rideWithPoorGps) {
+            // v3.4: 출발 직후 정지 상태에서는 스텝을 넘기지 않는다 — 정류장/역 도착 판정이 필요한 대중교통은 제외.
+            val canAdvance = moving || travelMode == TravelMode.TRANSIT
+            if (!rideWithPoorGps && canAdvance) {
                 val next = steps[currentStepIndex + 1]
                 val distToNext = haversineM(posLat, posLng, next.locationLat, next.locationLng)
                 if (distToNext < stepAdvanceRadius(cur)) {
@@ -618,7 +631,7 @@ class NavigationManager(
             if (walkingSubNav || isWalkStep(step)) {
                 updateWalkLegProgress(posLat, posLng)
                 // v2.21: 대중교통 경로의 도보 구간도 같은 도보 음성 안내를 쓴다.
-                updateWalkVoice(posLat, posLng)
+                updateWalkVoice(posLat, posLng, moving)
             } else if (step != null && isRideStep(step)) {
                 if (gpsGood) {
                     // GPS 회복: 시간 추정 상태만 끄고(커서·안내 이력은 유지) GPS 기반 정류장 추적을 그대로 이어 간다.
@@ -632,7 +645,7 @@ class NavigationManager(
 
         // v2.21: 도보 안내 — 다음 회전까지 남은 거리로 음성 안내(직진 OO미터 / OO미터 후 회전 / 지금 회전).
         // v2.27: 차량 안내 — 방향전환이 있는 스텝만 딱 두 번(사전·시점) 읽는다.
-        if (isWalkingGuidance) updateWalkVoice(posLat, posLng) else updateStepVoice(posLat, posLng)
+        if (isWalkingGuidance) updateWalkVoice(posLat, posLng, moving) else updateStepVoice(posLat, posLng, moving)
 
         // v2.27: 경로 이탈은 **스냅 후 옆으로 벗어난 거리**(crossTrack)로 판단한다(예: 50m+).
         // 원시 좌표의 15~30m 오차로는 재탐색하지 않고, 스냅이 불가능할 때만 옛 기준을 쓴다.
@@ -676,7 +689,17 @@ class NavigationManager(
         mainHandler.post { callback.onStepChanged(step) }
         if (isWalkStep(now)) {
             onWalkStepEntered(currentStepIndex, announce = enteringWalkLeg)
+        } else if (travelMode == TravelMode.TRANSIT && isRideStep(now) && isWalkStep(prev)) {
+            // v3.4: 도보로 승차 정류장/역에 도착 — "○○정류장에 도착했습니다. 72번 버스에 탑승하세요." (1회)
+            announceBoarding(now)
         }
+    }
+
+    /** v3.4: 승차 정류장/역 도착 안내 — 몇 번 버스/어느 방면 지하철(열차)인지 함께 읽는다. */
+    private fun announceBoarding(step: NavigationStep) {
+        val text = TransitBoardingRules.arrivedText(step)
+        if (text.isBlank()) return
+        mainHandler.post { if (isNavigating) callback.onTransitProgress("", text) }
     }
 
     /**
@@ -772,6 +795,8 @@ class NavigationManager(
         // v2.27: 경로가 새로 계산되면 거리 구간 발화 이력을 비워 새 경로의 스텝부터 다시 안내한다.
         stepVoice.reset()
         resetGuidanceTurn()
+        // v3.4: 새 경로는 다시 "출발 직후"부터 — 실제 이동을 시작했는지 새로 판정한다.
+        movementGate.reset()
         // v2.27: GPS 맵 매칭도 새 경로선으로 다시 시작한다(이전 경로 위로 스냅하지 않게).
         lastFix = null
         matcher.setRoute(result.waypoints)
@@ -797,6 +822,9 @@ class NavigationManager(
                 callback.onStepChanged(withTurnInfo(0))
                 if (startedWithWalk || isWalkStep(steps.getOrNull(0))) {
                     onWalkStepEntered(0, announce = true)
+                } else if (travelMode == TravelMode.TRANSIT && isRideStep(steps[0])) {
+                    // v3.4: 이미 승차 정류장/역에 있어 도보 구간 없이 승차 구간으로 시작하는 경우
+                    announceBoarding(steps[0])
                 }
                 // v2.21: 도보 경로면 첫 회전까지 거리를 읽어 주며 안내를 시작한다.
                 announceWalkLegStart()
@@ -1447,7 +1475,7 @@ class NavigationManager(
     }
 
     /** v2.27: 차량 단계별 음성 안내 — 방향전환마다 사전 안내·시점 안내 두 번만 말한다. */
-    private fun updateStepVoice(lat: Double, lng: Double) {
+    private fun updateStepVoice(lat: Double, lng: Double, moving: Boolean) {
         if (!isNavigating) return
         val turn = currentGuidanceTurn(lat, lng) ?: return
         val index = turn.index
@@ -1469,7 +1497,9 @@ class NavigationManager(
             roadClass = roadClass,
             fork = StepVoiceRules.isHighwayFork(target.maneuver, target.instruction),
             landmark = landmark,
-            underpass = entry.underpass
+            underpass = entry.underpass,
+            // v3.4: 출발 직후 정지 상태(실내)에서는 임박 회전 "좌회전입니다"를 보울한다.
+            atTurnAllowed = moving
         )
         if (text != null) {
             mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(text) }
@@ -1484,7 +1514,7 @@ class NavigationManager(
         }
     }
 
-    private fun updateWalkVoice(lat: Double, lng: Double) {
+    private fun updateWalkVoice(lat: Double, lng: Double, moving: Boolean) {
         if (!isWalkingGuidance || !isNavigating) return
         val next = nextStep ?: return
         if (next.locationLat == 0.0 && next.locationLng == 0.0) return
@@ -1494,7 +1524,8 @@ class NavigationManager(
             maneuver = next.maneuver,
             distM = dist,
             landmark = next.landmark,
-            imperial = useImperialForVoice
+            imperial = useImperialForVoice,
+            moving = moving
         ) ?: return
         mainHandler.post { if (isNavigating) callback.onWalkAnnouncement(text) }
     }
@@ -1505,8 +1536,12 @@ class NavigationManager(
         val label = walkNextLabel(index)
         return when (kind) {
             "to_dest" -> "도보로 ${distSpoken} 이동하면 목적지입니다."
-            "transfer" -> "도보로 ${distSpoken} 이동해 ${label} 승차입니다."
-            else -> "도보로 ${distSpoken} 이동해 ${label}에서 승차하세요."
+            else -> {
+                // v3.4: 몇 m·약 몇 분 걸어 어느 정류장/역에서 몇 번 버스(또는 몇 호선 어느 방면 지하철)를 타는지 먼저 읽는다.
+                val ride = nextRideAfter(index)
+                if (ride != null) TransitBoardingRules.walkToBoardText(ride, step.distance)
+                else "도보로 ${distSpoken} 이동해 ${label}에서 승차하세요."
+            }
         }
     }
 

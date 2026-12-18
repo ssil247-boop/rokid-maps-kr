@@ -59,6 +59,14 @@ class HudStreamingService : Service() {
          * 800ms 는 100km/h 에서 22m 간격이라 회전 거리·화살표가 끊기지 않고 배터리 부담도 크지 않다.
          */
         private const val LOCATION_HIGH_ACCURACY_INTERVAL_MS = 800L
+        /** v3.4: 도보 안내 중 정밀 위치 갱신 주기(ms) — 500~1000ms 범위에서 600ms. */
+        private const val LOCATION_WALK_INTERVAL_MS = 600L
+        /** v3.4: 도보 안내 중 최소 갱신 간격(ms). */
+        private const val LOCATION_WALK_MIN_INTERVAL_MS = 300L
+        /** v3.4: 도보 저속 기준(m/s) — 이보다 느리면 회전벡터 센서 방위로 화살표를 안정화한다. */
+        private const val WALK_LOW_SPEED_MPS = 1.5f
+        /** v3.4: 회전벡터 센서 방위를 쓸 수 있는 최대 나이(ms) */
+        private const val WALK_SENSOR_MAX_AGE_MS = 3_000L
         private const val MAX_TILE_BYTES = 512 * 1024 // 512KB cap to avoid OOM on bad/corrupt responses
         private const val OVERSPEED_COOLDOWN_MS = 12_000L
         private const val OVERSPEED_TOLERANCE_KMH = 3
@@ -179,6 +187,17 @@ class HudStreamingService : Service() {
     private var lastAccuracy = 0f
     /** 마지막 fix 를 받은 벽시계 시각 — 오래된 fix 면 GPS 수신불량으로 표시한다. */
     @Volatile private var lastFixWallMs = 0L
+
+    // ── v3.4: 도보 GPS 정밀화 — 회전벡터 센서 방위 + 방위 평활 ─────────────────────────
+    /** 회전벡터 센서(Sensor.TYPE_ROTATION_VECTOR) 방위(도, 0=북) — 없으면 NaN */
+    @Volatile private var deviceAzimuthDeg: Float = Float.NaN
+    @Volatile private var deviceAzimuthAtMs: Long = 0L
+    private var sensorManager: android.hardware.SensorManager? = null
+    private var rotationSensorListener: android.hardware.SensorEventListener? = null
+    /** 걷는 동안 경로 접선·GPS 방위를 부드럽게 따라가는 방위 평활기 */
+    private val walkHeadingFilter = WalkHeadingFilter()
+    /** 지금 위치 요청이 도보용(600ms·FINE·WaitForAccurateLocation)인지 — 모드가 바뀔 때만 다시 등록한다. */
+    private var locationTunedForWalking = false
 
     private var cachedSettings: SettingsMessage? = null
     private var cachedSummary: SummaryMessage? = null
@@ -338,6 +357,7 @@ class HudStreamingService : Service() {
             }
             startBluetoothServer()
             startLocationUpdates()
+            startWalkCompassSensor()
             startStateTicker()
             startLandmarkTicker()
             startTransitTicker()
@@ -430,6 +450,7 @@ class HudStreamingService : Service() {
         }
         systemLocationListener = null
         systemLocationManager = null
+        stopWalkCompassSensor()
         try { serverSocket?.close() } catch (_: Exception) {}
         try { secureServerSocket?.close() } catch (_: Exception) {}
         for (s in clientSessions) {
@@ -480,6 +501,7 @@ class HudStreamingService : Service() {
         }
         systemLocationListener = null
         systemLocationManager = null
+        stopWalkCompassSensor()
         closeBluetoothSockets()
         try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
         wakeLock = null
@@ -510,11 +532,14 @@ class HudStreamingService : Service() {
                 sendStepsList()
                 sendSummary(result)
                 uiCallback?.onRouteCalculated(result)
+                // v3.4: 대중교통 출발 도보 구간처럼 도보 안내가 바로 시작되면 위치 요청을 도보용으로 바꾼다.
+                refreshLocationTuningIfNeeded()
             }
             override fun onStepChanged(step: NavigationStep) {
                 sendStep(step)
                 sendStepsList()
                 broadcastStateNow()
+                refreshLocationTuningIfNeeded()
                 uiCallback?.onStepChanged(step)
             }
             override fun onNavigationError(message: String) {
@@ -571,6 +596,7 @@ class HudStreamingService : Service() {
                 sendStepsList()
                 // 경로 메시지는 mode를 transit으로 되돌리므로, 도보 구간이면 현재 안내 모드 상태를 바로 다시 알려 준다.
                 broadcastStateNow()
+                refreshLocationTuningIfNeeded()
                 uiCallback?.onRouteRefined(result)
             }
             /** v2.21: 도보 음성 안내 문장 — 폰 앱이 TTS 설정을 확인해 말한다. */
@@ -668,6 +694,8 @@ class HudStreamingService : Service() {
         navSession++
         arrivalPolicy.onNavigationStarted(navSession)
         navigationManager?.startNavigation(destLat, destLng, lastLat, lastLng, mode, via)
+        // v3.4: 도보 안내이면 600ms·FINE·WaitForAccurateLocation 위치 요청으로 바꿔 등록한다.
+        refreshLocationTuningIfNeeded()
     }
 
     /** 폰의 "대중교통 경로 선택" 목록에서 사용자가 고른 경로로 바로 안내를 시작한다. */
@@ -676,6 +704,7 @@ class HudStreamingService : Service() {
         navSession++
         arrivalPolicy.onNavigationStarted(navSession)
         navigationManager?.startNavigationWithResult(destLat, destLng, mode, chosen)
+        refreshLocationTuningIfNeeded()
     }
 
     fun stopNavigation(announce: Boolean = true) {
@@ -702,6 +731,25 @@ class HudStreamingService : Service() {
         parkingSearched = false
         parkingDestKey = ""
         uiCallback?.onNavigationStopped()
+        // v3.4: 안내가 끝나면 기본(차량용 800ms) 위치 요청으로 돌린다.
+        refreshLocationTuningIfNeeded()
+    }
+
+    /**
+     * v3.4: 도보 안내 여부가 바뀔 때만 위치 요청을 다시 등록한다.
+     * 도보일 때는 PRIORITY_HIGH_ACCURACY · 600ms · GRANULARITY_FINE · WaitForAccurateLocation 으로
+     * 더 촘촘하고 정확한 fix 를 받는다.
+     */
+    private fun refreshLocationTuningIfNeeded() {
+        val walking = isWalkingGuidance
+        if (walking == locationTunedForWalking) return
+        locationTunedForWalking = walking
+        if (!running || locationCallback == null) return
+        try {
+            restartLocationUpdates()
+        } catch (e: Exception) {
+            Log.w(TAG, "위치 요청 모드 갱신 실패: ${e.message}")
+        }
     }
 
     // ── v2.25: 내비안내 테스트(가상 주행 체험) ──────────────────────────────
@@ -713,15 +761,19 @@ class HudStreamingService : Service() {
      * **내비안내 테스트** 를 시작한다 — 실제 GPS 이동 없이 차량·대중교통·도보 시나리오를
      * [NavigationDemoPlayer] 로 재생한다. 안경이 연결돼 있으면 HUD 로도 같은 흐름이 흘러간다.
      *
-     * @return 시작했으면 true. 이미 실제 길안내 중이면 false(안내를 먼저 중지해야 한다).
+     * v3.4: 실제 길안내 중에 눌러도 거부하지 않고 먼저 조용히 끝낸 뒤 바로 시작한다.
+     *
+     * @return 시작했으면 true.
      */
     fun startNavigationDemo(mode: TravelMode): Boolean {
         if (navigationManager?.isNavigating == true) {
-            Log.i(TAG, "가상 체험 시작 거부 — 실제 길안내 중")
-            return false
+            Log.i(TAG, "가상 체험 시작 전 실제 길안내 종료")
+            stopNavigation(announce = false)
         }
         stopNavigationDemo(announce = false)
-        val (lat, lng) = getLastLocation()
+        val (lat0, lng0) = getLastLocation()
+        val known = lastKnownSystemLocation()
+        val (lat, lng) = DemoStartLocation.resolve(lat0, lng0, known?.first ?: 0.0, known?.second ?: 0.0)
         val player = NavigationDemoPlayer(mode, lat, lng)
         return startDemoPlayer(player)
     }
@@ -742,14 +794,16 @@ class HudStreamingService : Service() {
         mode: TravelMode,
         chosen: RouteResult? = null
     ): Boolean {
+        // v3.4: 실제 길안내가 켜져 있어도 먼저 조용히 끝내고 가상 테스트를 바로 시작한다.
+        //       (v3.3까지는 여기서 false를 돌려줘 장소 검색 직후 [가상 테스트]가 막혔다.)
         if (navigationManager?.isNavigating == true) {
-            Log.i(TAG, "목적지 가상 테스트 시작 거부 — 실제 길안내 중")
-            return false
+            Log.i(TAG, "목적지 가상 테스트 전에 진행 중이던 실제 길안내 종료")
+            stopNavigation(announce = false)
         }
         stopNavigationDemo(announce = false)
         val (lat0, lng0) = getLastLocation()
-        val fromLat = if (lat0 == 0.0 && lng0 == 0.0) NavigationDemoPlayer.DEFAULT_BASE_LAT else lat0
-        val fromLng = if (lat0 == 0.0 && lng0 == 0.0) NavigationDemoPlayer.DEFAULT_BASE_LNG else lng0
+        val known = lastKnownSystemLocation()
+        val (fromLat, fromLng) = DemoStartLocation.resolve(lat0, lng0, known?.first ?: 0.0, known?.second ?: 0.0)
         demoPrepareGen++
         val gen = demoPrepareGen
         Log.i(TAG, "목적지 가상 테스트 준비: $destName (${mode.key})")
@@ -1886,6 +1940,76 @@ class HudStreamingService : Service() {
         startLocationUpdates()
     }
 
+    /**
+     * v3.4: Android 기본 LocationManager 가 들고 있는 마지막 위치(GPS/NETWORK/PASSIVE 중 가장 최근).
+     * 서비스가 막 떠서 Fused fix 가 아직 없을 때 가상 테스트 출발지로 쓴다.
+     */
+    private fun lastKnownSystemLocation(): Pair<Double, Double>? {
+        return try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager ?: return null
+            var best: Location? = null
+            for (provider in listOf(
+                android.location.LocationManager.GPS_PROVIDER,
+                android.location.LocationManager.NETWORK_PROVIDER,
+                android.location.LocationManager.PASSIVE_PROVIDER
+            )) {
+                val loc = try { lm.getLastKnownLocation(provider) } catch (_: Exception) { null } ?: continue
+                if (best == null || loc.time > best.time) best = loc
+            }
+            best?.let { Pair(it.latitude, it.longitude) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * v3.4: 도보 방위 안정화용 회전벡터 센서(`Sensor.TYPE_ROTATION_VECTOR`)를 등록한다.
+     * 값은 [deviceAzimuthDeg] 에 두고, 도보 저속일 때만 [walkHeadingFilter] 에 넣어 화살표가 튀지 않게 한다.
+     */
+    private fun startWalkCompassSensor() {
+        if (rotationSensorListener != null) return
+        try {
+            val sm = getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager ?: return
+            val sensor = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ROTATION_VECTOR) ?: return
+            val listener = object : android.hardware.SensorEventListener {
+                private val rotationMatrix = FloatArray(9)
+                override fun onSensorChanged(event: android.hardware.SensorEvent) {
+                    if (event.sensor.type != android.hardware.Sensor.TYPE_ROTATION_VECTOR) return
+                    try {
+                        android.hardware.SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
+                        val az = HeadingSensorMath.azimuthFromRotationMatrix(rotationMatrix)
+                        if (az != null) {
+                            deviceAzimuthDeg = az.toFloat()
+                            deviceAzimuthAtMs = System.currentTimeMillis()
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+                override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
+            }
+            sm.registerListener(
+                listener, sensor, android.hardware.SensorManager.SENSOR_DELAY_UI,
+                mainHandler
+            )
+            sensorManager = sm
+            rotationSensorListener = listener
+        } catch (e: Exception) {
+            Log.w(TAG, "회전벡터 센서 등록 실패: ${e.message}")
+        }
+    }
+
+    private fun stopWalkCompassSensor() {
+        try {
+            rotationSensorListener?.let { sensorManager?.unregisterListener(it) }
+        } catch (_: Exception) {
+        }
+        rotationSensorListener = null
+        sensorManager = null
+        deviceAzimuthDeg = Float.NaN
+        deviceAzimuthAtMs = 0L
+        walkHeadingFilter.reset()
+    }
+
     @SuppressLint("MissingPermission")
     private fun startLocationUpdates() {
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
@@ -1917,17 +2041,21 @@ class HudStreamingService : Service() {
         // 2) 정밀(GPS) + 균형(Wi-Fi·기지국 실내 위치) 요청을 함께 등록한다.
         //    높은 정확도만 요청하면 실내에서 GPS fix 가 없을 때 위치가 0 으로 남는다.
         //    v2.27: 최고 정밀도(PRIORITY_HIGH_ACCURACY) · 800ms · 최소 이동거리 0m — 일반 내비 앱과 같은 수준.
-        val highAccuracy = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, LOCATION_HIGH_ACCURACY_INTERVAL_MS)
-            .setMinUpdateIntervalMillis(LOCATION_HIGH_ACCURACY_INTERVAL_MS / 2)
-            .setMaxUpdateDelayMillis(LOCATION_HIGH_ACCURACY_INTERVAL_MS * 2)
+        //    v3.4: 도보 안내 중에는 600ms · GRANULARITY_FINE · WaitForAccurateLocation 로 더 촘촘하고 정확하게 받는다.
+        val walking = isWalkingGuidance
+        val fineGranularity = if (fine) Granularity.GRANULARITY_FINE else Granularity.GRANULARITY_PERMISSION_LEVEL
+        val highInterval = if (walking) LOCATION_WALK_INTERVAL_MS else LOCATION_HIGH_ACCURACY_INTERVAL_MS
+        val highAccuracy = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, highInterval)
+            .setMinUpdateIntervalMillis(if (walking) LOCATION_WALK_MIN_INTERVAL_MS else LOCATION_HIGH_ACCURACY_INTERVAL_MS / 2)
+            .setMaxUpdateDelayMillis(highInterval * 2)
             .setMinUpdateDistanceMeters(0f)
-            .setWaitForAccurateLocation(false)
-            .setGranularity(Granularity.GRANULARITY_PERMISSION_LEVEL)
+            .setWaitForAccurateLocation(walking)
+            .setGranularity(fineGranularity)
             .build()
         val balanced = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, LOCATION_INTERVAL_MS * 2)
             .setMinUpdateIntervalMillis(LOCATION_INTERVAL_MS)
             .setMaxUpdateDelayMillis(LOCATION_INTERVAL_MS * 4)
-            .setGranularity(Granularity.GRANULARITY_PERMISSION_LEVEL)
+            .setGranularity(fineGranularity)
             .build()
 
         try {
@@ -1977,7 +2105,9 @@ class HudStreamingService : Service() {
                 override fun onLocationChanged(loc: Location) {
                     // Fused 가 더 최신·정확한 위치를 이미 주고 있으면 건너뛴다.
                     if (loc.time > 0 && lastFixTimeMs > 0 && loc.time < lastFixTimeMs - 2000) return
-                    if (hasLocationFix && loc.accuracy > lastAccuracy + 25f) return
+                    // v3.4: 정확도 필터 — 지금보다 훨씬 나쁜 fix 로 덮어쓰지 않는다(도보 안내 중에는 더 엄격히).
+                    val limit = if (isWalkingGuidance) lastAccuracy * 1.15f + 5f else lastAccuracy + 20f
+                    if (hasLocationFix && loc.accuracy > limit) return
                     Log.i(TAG, "LocationManager 위치 사용: ${loc.latitude}, ${loc.longitude} (${loc.accuracy}m)")
                     onLocationUpdate(loc)
                 }
@@ -1988,11 +2118,12 @@ class HudStreamingService : Service() {
                 override fun onProviderDisabled(provider: String) {}
             }
             systemLocationListener = listener
+            val gpsInterval = if (isWalkingGuidance) LOCATION_WALK_INTERVAL_MS else LOCATION_HIGH_ACCURACY_INTERVAL_MS
             if (fine) {
                 try {
                     lm.requestLocationUpdates(
                         android.location.LocationManager.GPS_PROVIDER,
-                        LOCATION_HIGH_ACCURACY_INTERVAL_MS, 0f, listener, android.os.Looper.getMainLooper()
+                        gpsInterval, 0f, listener, android.os.Looper.getMainLooper()
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "GPS_PROVIDER 위치 요청 실패: ${e.message}")
@@ -2021,7 +2152,11 @@ class HudStreamingService : Service() {
         val pos = nav?.displayState()
         val lat = pos?.lat ?: lastLat
         val lng = pos?.lng ?: lastLng
-        val bearing = if (pos != null && pos.bearingDeg >= 0.0) pos.bearingDeg.toFloat() else lastBearing
+        val rawBearing = if (pos != null && pos.bearingDeg >= 0.0) pos.bearingDeg.toFloat() else lastBearing
+        // v3.4: 도보 안내 중이면 평활한 방위(회전벡터 센서 반영)로 화살표·지도가 튀지 않게 한다.
+        val bearing = if (nav?.activeModeKey == TravelMode.WALKING.key && walkHeadingFilter.headingDeg.isFinite()) {
+            walkHeadingFilter.headingDeg.toFloat()
+        } else rawBearing
         val distToNext = if (hasFix) {
             nav?.getDisplayDistanceToNextStep(lat, lng) ?: -1.0
         } else {
@@ -2100,6 +2235,18 @@ class HudStreamingService : Service() {
         val outLat = pos?.lat ?: loc.latitude
         val outLng = pos?.lng ?: loc.longitude
         val outBearing = if (pos != null && pos.bearingDeg >= 0.0) pos.bearingDeg.toFloat() else loc.bearing
+        // v3.4: 도보 안내 중이면 방위를 부드럽게 다듬는다 — 저속(걸음)에서는 회전벡터 센서 방위를 보태 화살표가 튀지 않게.
+        val walkingGuidance = navigationManager?.activeModeKey == TravelMode.WALKING.key
+        val displayBearing = if (walkingGuidance) {
+            val nowMs = System.currentTimeMillis()
+            val lowSpeed = !loc.hasSpeed() || loc.speed < WALK_LOW_SPEED_MPS
+            val sensorAz = if (lowSpeed && deviceAzimuthDeg.isFinite() &&
+                nowMs - deviceAzimuthAtMs <= WALK_SENSOR_MAX_AGE_MS) deviceAzimuthDeg.toDouble() else null
+            walkHeadingFilter.update(outBearing.toDouble(), sensorAz).let { if (it.isFinite()) it.toFloat() else outBearing }
+        } else {
+            walkHeadingFilter.reset()
+            outBearing
+        }
         val roadClass = if (isDrivingGuidance()) pos?.roadClass ?: RoadClass.GENERAL else RoadClass.GENERAL
         val roadName = if (isDrivingGuidance()) pos?.roadName.orEmpty() else ""
         // 전방 과속 단속 카메라·구간단속·어린이보호구역·과속 알림음은 상태 메시지보다 먼저 갱신한다.
@@ -2139,7 +2286,7 @@ class HudStreamingService : Service() {
         // v2.22: 주행 중이면 주변 주유소 가격을 가끔 다시 조회해 안경 지도에 보낸다.
         refreshFuelPricesIfNeeded(loc.latitude, loc.longitude)
         broadcast(ProtocolCodec.encodeState(
-            StateMessage(outLat, outLng, outBearing, loc.speed, loc.accuracy,
+            StateMessage(outLat, outLng, displayBearing, loc.speed, loc.accuracy,
                 speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
                 transitStopInfo = navigationManager?.transitStopInfo ?: "",
                 travelMode = navigationManager?.activeModeKey ?: "",

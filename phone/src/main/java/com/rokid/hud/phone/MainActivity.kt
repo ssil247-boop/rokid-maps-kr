@@ -135,6 +135,11 @@ class MainActivity : AppCompatActivity() {
     private var demoRunning = false
     /** v2.25: 서비스가 아직 안 떠 있어 `내비안내 테스트` 를 눌렀을 때 — 연결되면 바로 시작한다. */
     private var pendingDemoStart = false
+    /**
+     * v3.4: 가상 테스트 시작·새 목적지 선택 때문에 진행 중인 길안내를 먼저 끝낸 경우,
+     * `onNavigationStopped` 에서 대중교통 경로 목록을 다시 불러오지 않게 한다(불필요한 API 호출 방지).
+     */
+    private var suppressNextTransitReload = false
     private lateinit var travelModeGroup: RadioGroup
     private lateinit var radioModeDriving: RadioButton
     private lateinit var radioModeWalking: RadioButton
@@ -811,7 +816,14 @@ class MainActivity : AppCompatActivity() {
                 if (text.isBlank()) return@runOnUiThread
                 statusText.text = text
                 if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
-                btAudioRouter.speakDrivingAnnouncement(text)
+                // v3.4: "길안내를 시작합니다." 로 시작하는 음성(바로 뒤에 도보 승차 안내가 이어 붙은 문장 포함)은
+                //       안내 시작 음성(notice)으로 읽는다 — 다음 구간 음성이 TTS QUEUE_FLUSH 로 끊지 않고
+                //       읽는 동안 들어오는 음성은 QUEUE_ADD 로 이어 읽힌다.
+                if (GuidanceAudioPolicy.demoVoiceAsNotice(text)) {
+                    btAudioRouter.speakGuidanceNotice(text)
+                } else {
+                    btAudioRouter.speakDrivingAnnouncement(text)
+                }
             }
         }
 
@@ -856,8 +868,11 @@ class MainActivity : AppCompatActivity() {
                 // v2.24: 목적지 도착으로 끝난 안내면 대중교통 목록을 다시 띄우지 않는다(도착 화면 유지).
                 val arrived = arrivedCleanupPending
                 arrivedCleanupPending = false
+                // v3.4: 가상 테스트 시작·새 목적지 선택으로 먼저 끝낸 안내면 목록을 다시 부르지 않는다.
+                val suppressed = suppressNextTransitReload
+                suppressNextTransitReload = false
                 // 중지 버튼·음성 취소로 끝낸 대중교통 안내면 경로 선택 목록을 다시 보여 준다.
-                if (!arrived && selectedDest != null && travelMode == TravelMode.TRANSIT) loadTransitOptions()
+                if (!arrived && !suppressed && selectedDest != null && travelMode == TravelMode.TRANSIT) loadTransitOptions()
             }
         }
         override fun onOverspeed(speedKmh: Int, limitKmh: Int) {
@@ -2328,6 +2343,18 @@ class MainActivity : AppCompatActivity() {
         }
         // v2.12: 폰에서 목적지를 고르면(내비 시작 전이라도) 진행 중인 음성 목적지 듣기를 바로 멈춘다.
         service?.cancelVoicePrompt()
+        // v3.4: 예전 목적지로 돌고 있던 길안내·가상 테스트는 조용히 끝낸다.
+        //       (v3.3까지는 숨은 채로 계속 돌아서 가상 테스트 버튼이 '길안내 중'으로 막혔고,
+        //        길안내를 다시 시작해 경로 취소를 눌러야만 풀렸다.)
+        val svcNow = service
+        if (svcNow?.isDemoRunning() == true) {
+            svcNow.stopNavigationDemo(announce = false)
+            demoRunning = false
+            updateDemoButton()
+        } else if (svcNow?.navigationManager?.isNavigating == true) {
+            suppressNextTransitReload = true
+            svcNow.stopNavigation(announce = false)
+        }
         routeDestText.text = dest.displayName
         routeInfoText.text = "이동 수단을 고르고 '내비 시작'을 누르세요"
         clearTransitChain()
@@ -2493,27 +2520,36 @@ class MainActivity : AppCompatActivity() {
     /**
      * v2.25: `[내비안내 테스트]` — 현재 선택한 이동 수단으로 가상 체험을 시작하고,
      * 실행 중에는 같은 버튼이 `[테스트 중지]` 가 된다.
+     *
+     * v3.4: 장소 검색 직후(스트리밍 전·실제 길안내 중 모두) 누르는 즉시 작동하도록
+     * [DemoStartPolicy] 가 정한 대로 처리한다 — 길안내 중이면 조용히 끝내고 바로 가상 테스트를 시작한다.
      */
     private fun onDemoTestClicked() {
         val svc = service
-        if (svc == null) {
+        val plan = DemoStartPolicy.plan(
+            serviceReady = svc != null,
+            demoRunning = demoRunning,
+            serviceDemoRunning = svc?.isDemoRunning() == true,
+            isNavigating = svc?.navigationManager?.isNavigating == true
+        )
+        if (plan.pendingService) {
             // 안경 스트리밍을 켜지 않아도 체험할 수 있게, 서비스를 띄우고 연결되면 자동 시작한다.
             pendingDemoStart = true
             checkPermissionsAndStart()
             Toast.makeText(this, "가상 체험을 준비하는 중입니다…", Toast.LENGTH_SHORT).show()
             return
         }
-        if (demoRunning || svc.isDemoRunning()) {
-            svc.stopNavigationDemo(announce = true)
+        if (plan.stopDemo) {
+            svc!!.stopNavigationDemo(announce = true)
             demoRunning = false
             updateDemoButton()
             Toast.makeText(this, "가상 체험을 중지했습니다", Toast.LENGTH_SHORT).show()
             return
         }
-        if (svc.navigationManager?.isNavigating == true) {
-            // 실제 안내 중에는 체험을 겹쳐 돌리지 않는다(안내를 먼저 중지하면 바로 체험할 수 있다).
-            Toast.makeText(this, "길안내 중입니다. 안내를 중지한 뒤 테스트해 주세요", Toast.LENGTH_LONG).show()
-            return
+        if (plan.stopNavigation) {
+            // 실제 안내 중이어도 먼저 조용히 끝내고 바로 체험을 시작한다.
+            suppressNextTransitReload = true
+            svc?.stopNavigation(announce = false)
         }
         // 라디오 버튼으로 고른 이동 수단을 그대로 쓴다(차량·대중교통·도보 모두 가상 실행).
         travelMode = when {
@@ -2529,9 +2565,9 @@ class MainActivity : AppCompatActivity() {
         } else null
         // v2.26: 목적지를 골랐으면 그 목적지까지 **실제 경로**로 가상 테스트, 아니면 기본 시나리오.
         val started = if (dest != null) {
-            svc.startNavigationDemoTo(dest.lat, dest.lng, dest.displayName, travelMode, chosen)
+            svc!!.startNavigationDemoTo(dest.lat, dest.lng, dest.displayName, travelMode, chosen)
         } else {
-            svc.startNavigationDemo(travelMode)
+            svc!!.startNavigationDemo(travelMode)
         }
         demoRunning = started
         updateDemoButton()
@@ -2830,6 +2866,8 @@ class MainActivity : AppCompatActivity() {
         when (rc) {
             RC_PERMISSIONS -> {
                 if (results.all { it == PackageManager.PERMISSION_GRANTED }) startStreaming()
+                // v3.4: 권한을 거부했으면 대기 중이던 가상 테스트 시작을 취소한다(나중에 스트리밍할 때 저절로 시작하지 않게).
+                else pendingDemoStart = false
             }
             RC_WIFI_PERM -> {
                 if (results.all { it == PackageManager.PERMISSION_GRANTED }) {

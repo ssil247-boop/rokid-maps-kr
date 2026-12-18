@@ -172,6 +172,8 @@ object GoogleDirectionsClient {
                     addStop(alightObj)
                     val depT = transit.optJSONObject("departure_time")?.optString("text", "") ?: ""
                     val arrT = transit.optJSONObject("arrival_time")?.optString("text", "") ?: ""
+                    // v3.4: 지하철 방면(예: 인천) — Google Directions `headsign`
+                    val headsign = transit.optString("headsign", "").trim()
                     val instruction = buildString {
                         append(typeKo).append(" ").append(lineName).append(" 승차")
                         if (board.isNotBlank() || alight.isNotBlank()) {
@@ -194,7 +196,8 @@ object GoogleDirectionsClient {
                             stopCount = stops,
                             departTime = depT,
                             arriveTime = arrT,
-                            transitStops = transitStops
+                            transitStops = transitStops,
+                            transitDirection = headsign
                         )
                     )
                 } else if (travelMode == "WALKING" && mode == TravelMode.TRANSIT) {

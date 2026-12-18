@@ -12,13 +12,14 @@
 `ssil247-boop/rokid-maps-kr` — [chartmann1590/Rokid-Maps](https://github.com/chartmann1590/Rokid-Maps)(업스트림 v1.0)를 기반으로 개조한 로키드 AI 글래스용 내비게이션 앱의 개발·버전별 이력입니다. 각 버전에서 발견·수정한 오류도 함께 기록합니다.
 
 - 저장소: <https://github.com/ssil247-boop/rokid-maps-kr>
-- 최신 테스트 빌드: v3.3 (`versionCode 34`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) · v2.28 이전 안정판은 [`v2.28`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/v2.28) 로 보존
+- 최신 테스트 빌드: v3.4 (`versionCode 35`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) · v2.28 이전 안정판은 [`v2.28`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/v2.28) 로 보존
 - **이 저장소와 APK는 개인 개발·테스트용이며 일반 사용자는 다운로드·설치하지 마세요.**
 
 ## 버전 요약
 
 | 버전 | versionCode | 날짜 | 핵심 변경 | 주요 오류·수정 |
 | --- | --- | --- | --- | --- |
+| v3.4 | 35 | 2026-12-18 | **GPS 정지 데드밴드·실내 좌회전 차단·도보 GPS 정밀화** — 저속(<0.8m/s) 실내 좌표 흔들림을 데드밴드(정확도 최대 30m)로 무시하고, 출발 직후 실제로 이동(속도 ≥0.8m/s·12m)하기 전에는 스텝 전진·임박 회전(`좌회전입니다.`) 음성을 보류(`GpsMovementGate`), 도보 안내 중 600ms·`GRANULARITY_FINE`·`WaitForAccurateLocation` + `TYPE_ROTATION_VECTOR` 센서 방위·방위 평활(`WalkHeadingFilter`), **장소 검색 직후 `[🧪 가상 테스트]` 즉시 시작**(`DemoStartPolicy` — 켜져 있던 길안내는 먼저 조용히 끝냄), **대중교통 승차 안내**(`TransitBoardingRules` — `도보로 240미터 약 3분 이동 후 시청앞 정류장에서 72번 버스를 타세요.` / `인천역에 도착했습니다. 1호선 인천 방면 열차에 탑승하세요.`, 지하철 방면 `transitDirection`) | 제자리에 있는데 `좌회전입니다`가 먼저 나가던 문제, 장소 검색 후 가상 테스트가 안 되고 길안내 후 경로 취소를 해야만 풀리던 문제(숨은 길안내가 버튼을 막음), 도보 저속 화살표 튐·대중교통 시작 직후 승차 노선 안내 부재 |
 | v3.3 | 34 | 2026-12-18 | **보안·정리 패치** — API 키 `EncryptedSharedPreferences`(AES256_SIV 키 이름/AES256_GCM 값·MasterKey) 암호화 저장 + v3.2 이하 평문 키 자동 이전·삭제, `allowBackup=false`·백업 규칙(sharedpref 전체 제외), 평문 HTTP 기본 금지(폰 `swopenAPI.seoul.go.kr` 한 도메인만 허용)·안경 `WRITE_SECURE_SETTINGS` 제거, 금융·인증 알림 미러링 기본 차단(`NotificationMirrorFilter`) | 기존 평문 SharedPreferences 의 API 키·금융 인증 알림이 안경으로 새던 위험, 전 도메인 평문 허용·과도한 권한·백업 노출 정리 |
 | v3.2 | 33 | 2026-12-18 | **차선 밑줄·요약 라벨 · 다다음 회전 예고** — 차선 화살표 위 1줄 요약(`오른쪽 1개 차로`·`왼쪽 2개 차로`·`오른쪽 2개 차로`·`전체 N개 차로`), 권장 차선 아래 굵은 밝은 초록 밑줄 바(`#00FF66`, 3px, 이어진 차선은 하나로 이은 바), 현재 회전을 지나 400m 안에 이어지는 회전의 `이어서 110m ↰` 예고(폰 `NextTurnPreviewPolicy` · 프로토콜 `ntMv`/`ntD`) | v3.1까지 권장 차선이 화살표 굵기·명암만으로 구분돼 한눈에 어려웠고 가까운 다음 회전을 미리 알 수 없던 문제 |
 | v2.0 | 2 | 2026-12-16 | 한국어 개조판 시작: 차량·도보·대중교통 3모드, 과속 경고 HUD+TTS, 주요 지점 요약 HUD | OSM/Nominatim만 사용(한국 POI·대중교통 실시간 API 없음) |
@@ -609,6 +610,37 @@
 - dex 문자열 확인: 폰 `route_hud`·`mapStyle`, 안경 `HudRenderPolicy`·`AUTO_ZOOM`·`route_hud`·`mapStyle`; 폰 APK 리소스에 `지도 표시 방식`·`순수 경로선 HUD`·`도로 단선 지도` 문구 포함.
 - sha256 — phone `861da7ade40e5674b7a9307dfcb43f23e2d05e4b35a86396496677e5d91fdc2d`, glasses `593845c84c52961e24a6cb652ae4b224331c5b24fdf52c1df6faf980781d4e79`.
 - **실기기 확인 필요**: ① 폰 설정 `지도 표시 방식`을 `순수 경로선 HUD`로 바꿨을 때 안경에 타일 없이 경로선·화살표·주요 지점·상단 안내만 뜨는지 ② 교차로 250m 안에서 지도·경로선이 한 단계 확대되고 지나면 원래 줌으로 돌아오는지 ③ 정중앙 40% 구간에 안내 글자·회전 화살표가 없는지 ④ 상단 띠에서 안내 문구가 잘리지 않는지. 작업 환경에는 폰·안경 실기기가 없어 실제 화면 동작은 직접 확인하지 못했습니다.
+
+## v3.4 — GPS 정지 데드밴드 · 가상 테스트 즉시 시작 · 대중교통 승차 안내 (versionCode 35, 2026-12-18)
+
+**사용자 요청(2026-12-18)**: *"지금 사무실에서 테스트차 가동했는데, 제자리에 있는데 벌써 좌회전하라구해? 그리고 장소 검색후, 가상테스트 바로 안되고 길안내후 경로취소해야 테스트버튼 작동하는것 같은데, 원인확인해봐. 그리고 도보시에도 이용하니, gps 최대한 정확히 위치하는법도 찾아보구. 대중교통시에도 길안내 시작합니다. 음성후 먼저 도보로 몇번버스나 지하철 이동후 지하철은 어느방향노선 타야하는지 버스는 몇번타야하는지 일단 버스정류장 도착하면, 몇번버스타라고 안내하구 오케이?"*
+
+### 🧭 실내·정지 GPS 데드밴드 + 출발 직후 "좌회전입니다" 차단 (`GpsMapMatcher`, `NavigationManager`, `StepVoiceTracker`, `WalkVoiceGuide`)
+- **정지 데드밴드**: `GpsMapMatcher` 가 속도 < **0.8m/s** (또는 속도를 모르는데 정확도 > 20m)인 fix 를 정지로 보고, 정확도(최소 8m·최대 30m) 범위 안의 좌표 흔들림을 무시해 **직전 매칭 위치·진행 거리(progress)·방위를 그대로 유지**합니다(`MatchedFix.deadbandHeld`). 제자리 흔들림으로 스텝이 넘어가거나 거리·방위가 튀지 않습니다.
+- **이동 게이트** (`GpsMovementGate`): 출발점에서 **12m 이상** 실제로 움직이고 속도 ≥0.8m/s 일 때만 "이동 시작"으로 봅니다. 이동 전에는 ① 스텝 전진(`advanceStep`, 대중교통은 제외) ② 임박 회전 음성(`좌회전입니다.`, 도보 `지금 우회전하세요`)을 보류하고, 이동을 시작하면 한 번 읽습니다(사전 안내 `약 300미터 앞…` 는 그대로).
+- `GpsFixFilter`: 실내(정확도 > 20m) 저속 이동(<1.5m/s)에서 > max(12m, 정확도×0.5) 점프는 버림, 걷는 속도에서는 방위 평활 계수 0.2 로 더 천천히.
+- **도보 GPS 정밀화** (`HudStreamingService`): 도보 안내 중 위치 요청을 **600ms**(최소 300ms)·`PRIORITY_HIGH_ACCURACY`·`Granularity.GRANULARITY_FINE`(FINE 권한 시)·`setWaitForAccurateLocation(true)` 로 등록하고, LocationManager GPS 600ms·정확도 필터 강화(도보 중 지금보다 15%+5m 넘게 나쁜 fix 무시), 모드가 바뀔 때만 재등록합니다.
+- **회전벡터 센서 방위** (`Sensor.TYPE_ROTATION_VECTOR`, `WalkHeadingFilter`, `HeadingSensorMath`): 평평하게 들면 기기 위쪽(Y), 세워 들면 뒷면 카메라(-Z)가 향하는 방위를 구해 도보 저속(<1.5m/s)에서 경로/GPS 방위에 40% 섞고 **한 번에 20° 이상 꺾지 않도록** 평활합니다 — 걷는 동안 화살표·지도가 제자리에서 빙빙 돌지 않습니다.
+
+### 🧪 장소 검색 직후 `[🧪 가상 테스트]` 즉시 시작 (`DemoStartPolicy`, `MainActivity`, `HudStreamingService`)
+- **원인**: 길안내가 켜져 있을 때 장소를 새로 검색해 고르면 `MainActivity.onItemSelected()` 가 화면만 경로 카드로 바꾸고(`navStatus` GONE) **켜져 있던 길안내를 끝내지 않아** `NavigationManager.isNavigating` 이 true 로 남았습니다. `onDemoTestClicked()` 와 `startNavigationDemoTo()` 가 이를 이유로 거부했고, 경로 취소 버튼은 숨겨진 `navStatus` 안에 있어서 다시 `길안내 시작` → `경로 취소` 를 해야만 풀렸습니다.
+- **수정**: ① 검색 결과를 새로 고르면 켜져 있던 길안내·가상 테스트를 조용히 끝냄 ② `DemoStartPolicy` 로 `[🧪 가상 테스트]` 를 누르면 실제 길안내 중이어도 **먼저 조용히 끝내고 즉시 가상 테스트를 시작**(더 이상 "길안내 중입니다"로 거부하지 않음) ③ 서비스가 아직 없으면 기동 후 연결되면 자동 시작, 권한 거부 시 대기 취소 ④ 가상 테스트 출발지는 서비스 fix → LocationManager 마지막 위치 → 기본 인천 좌표 순(`DemoStartLocation`, 0,0 으로 경로를 계산하지 않음).
+
+### 🚌 대중교통 도보 시작 · 정류장/역 도착 승차 안내 (`TransitBoardingVoice.kt`, `NavigationManager`, `NavigationDemoPlayer`, `OsrmClient`)
+- `길안내를 시작합니다.` 다음(첫 구간이 도보이면) **`도보로 240미터 약 3분 이동 후 시청앞 정류장에서 72번 버스를 타세요.`** / **`도보로 350미터 약 5분 이동 후 인천역에서 1호선 인천 방면 지하철을 타세요.`** — 도보 거리(1km 미만 `240미터`, 이상 `1.2킬로미터`)와 소요 시간(1.2m/s 기준 반올림, 최소 `약 1분`, 거리를 모르면 예전 문장)을 함께 읽습니다.
+- 승차 정류장/역에 35m 안으로 들어오면(1회, 환승 도보 포함) **`시청앞 정류장에 도착했습니다. 72번 버스에 탑승하세요.`** / **`인천역에 도착했습니다. 1호선 인천 방면 열차에 탑승하세요.`**
+- `NavigationStep.transitDirection` 추가 — ODsay `way`/`wayCode`(상행·하행), Google `headsign`, TMAP `way` 를 채우고, 없으면 하차역 기준 `○○ 방면`으로 안내합니다.
+- 같은 문장을 실제 대중교통 주행과 가상 테스트(기본 시나리오·목적지 경로·환승) 모두에서 읽습니다.
+
+### 🔊 음성(TTS)으로 이어 읽기 (`GuidanceAudioPolicy`, `MainActivity.onDemoVoice`, `BluetoothAudioRouter`)
+- 실제 주행: `NavigationManager` 가 `onGuidanceAnnouncement("길안내를 시작합니다.")`(notice) 다음에 `onWalkStepEntered` → `onTransitProgress`(승차 안내) → `onWalkAnnouncement` 순서로 보내고, `MainActivity` → `BluetoothAudioRouter.speakTransit`/`speakWalkAnnouncement` 는 notice 를 읽는 동안 `QUEUE_ADD` 로 쌓아 **끊지 않고 순서대로 읽습니다**. 정류장/역 도착 승차 안내도 `onTransitProgress` → `speakTransit`으로 TTS 출력됩니다.
+- 가상 테스트: `onDemoVoice` 가 `길안내를 시작합니다.` 로 시작하는 음성(승차 안내가 이어 붙은 문장 포함)을 안내 시작 음성(notice)으로 읽어(`speakGuidanceNotice`), 뒤따르는 구간 음성이 `QUEUE_FLUSH` 로 끊지 못하게 했습니다.
+- `GuidanceAudioPolicy` 순수 규칙으로 분리해 `TtsQueueSim`(BluetoothAudioRouter 큐 재현)으로 두 경로 모두 단위 테스트.
+
+### 검증
+- 단위 테스트 전수 통과(실패 0): **shared 31 · glasses 125 · phone 313 = 469개** — 신규 40개: `GpsDeadbandV34Test` 10(정지 데드밴드·실내 큰 점프 버림·저속 방위 평탄화·이동 게이트·사무실 제자리 25초 무음·이동 시작 후 `좌회전입니다.` 1회·도보 음성 보류), `WalkHeadingFilterTest` 7(회전행렬 방위 4가지·한 번에 20° 제한·수렴·센서 혼합), `DemoStartPolicyTest` 6(검색 직후 즉시 시작·길안내 중이어도 먼저 끝내고 시작·서비스 미실행 대기·출발지 결정), `TransitBoardingVoiceTest` 11(버스/지하철 방면/방면 미상/도보 거리·시간 표기/이름 정리·기본·목적지 경로·환승 가상 테스트·실제 도보→승차 전환), `GuidanceAudioPolicyTest` 6(시작 음성 뒤 승차 안내·도보 안내가 `QUEUE_ADD` 로 이어 읽힘, 정류장 도착 승차 안내 TTS, 가상 테스트 첫 음성 비절단). 기존 `NavigationDemoTest`·`SecurityConfigV33Test`(버전 35/3.4) 갱신.
+- `:phone:assembleRelease` `:glasses:assembleRelease` BUILD SUCCESSFUL — `aapt2` 폰·안경 모두 `versionCode='35' versionName='3.4'`, `apksigner` v3 검증 OK(기존 debug 키 지문 `e1044484…` 동일).
+- **실기기 확인 필요**: ① 사무실(실내)에서 내비를 켰을 때 이동 전에는 `좌회전입니다.` 가 나가지 않고, 출발하면 나오는지 ② 장소 검색 직후 `[🧪 가상 테스트]` 가 바로 시작되는지 ③ 도보 중 화살표·지도가 덜 떨리는지(폰을 세워 들었을 때 방향이 맞는지 포함) ④ 대중교통 시작 직후·정류장 도착 승차 안내가 실제 정류장 이름·노선으로 맞게 나오는지. 작업 환경에 폰·안경 실기기가 없어 직접 확인하지 못했습니다.
 
 ## v3.3 — 보안·정리 패치: API 키 암호화 저장 · 백업 차단 · 평문 HTTP 최소화 · 민감 알림 필터 (versionCode 34, 2026-12-18)
 

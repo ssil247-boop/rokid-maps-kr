@@ -283,6 +283,8 @@ class StepVoiceTracker {
      * @param maneuver 방향 표기(예: `right`)
      * @param distM 방향전환 지점까지 남은 거리(m)
      * @param roadClass 지금 구간의 도로 구분 — 고속도로면 500m/150m 기준
+     * @param atTurnAllowed v3.4: 실제로 이동 중일 때만 true — 출발 직후 정지 상태(내비만 켠 상태)에서는
+     *   임박 회전(`좌회전입니다.`)을 보류한다. false 면 발화하지 않고 단계도 소비하지 않아, 이동을 시작하면 읽는다.
      */
     fun announce(
         index: Int,
@@ -292,7 +294,8 @@ class StepVoiceTracker {
         roadClass: RoadClass = RoadClass.GENERAL,
         fork: Boolean = StepVoiceRules.isHighwayFork(maneuver, instruction),
         landmark: String = "",
-        underpass: UnderpassState = UnderpassState.NONE
+        underpass: UnderpassState = UnderpassState.NONE,
+        atTurnAllowed: Boolean = true
     ): String? {
         if (index != stepIndex) {
             stepIndex = index
@@ -308,6 +311,8 @@ class StepVoiceTracker {
         val stage = StepVoiceRules.stageFor(distM, roadClass, fork, underpass) ?: return null
         when (stage) {
             StepVoiceRules.Stage.AT_TURN -> {
+                // v3.4: 출발 직후 정지 상태에서는 임박 회전 음성을 보류한다(단계 표시도 하지 않는다).
+                if (!atTurnAllowed) return null
                 if (!spoken.add(StepVoiceRules.STAGE_AT_TURN)) return null
                 spoken.add(StepVoiceRules.STAGE_ADVANCE)
                 val text = StepVoiceRules.atTurnText(instruction, maneuver, underpass)

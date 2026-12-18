@@ -70,7 +70,12 @@ data class MatchedFix(
     /** 경로에서 크게 벗어남(재탐색 판단 기준) */
     val offRoute: Boolean,
     /** 정차·저속이라 직전 방위(또는 경로 접선)를 유지했는지 */
-    val bearingHeld: Boolean
+    val bearingHeld: Boolean,
+    /**
+     * v3.4: 실내·정지 데드밴드에 걸려 직전 매칭 위치를 그대로 유지했는지.
+     * true 면 좌표·진행 거리(progressM)가 직전 값 그대로다 — 제자리 흔들림으로 스텝이 넘어가지 않는다.
+     */
+    val deadbandHeld: Boolean = false
 )
 
 /**
@@ -94,6 +99,16 @@ class GpsFixFilter {
         const val STOP_JUMP_M = 12.0
         /** 방위 평활 계수(이동 중) — 1이면 그대로, 작을수록 부드럽다. */
         const val HEADING_SMOOTH_ALPHA = 0.45
+        /** v3.4: 이 속도(m/s) 미만이면 저속(도보) — 방위를 더 부드럽게 평활한다. */
+        const val WALK_SLOW_SPEED_MPS = 1.5f
+        /** v3.4: 저속 방위 평활 계수 — GPS 방위 노이즈로 화살표가 튀지 않게 더 작다. */
+        const val SLOW_HEADING_SMOOTH_ALPHA = 0.2
+        /** v3.4: 이보다 나쁜 정확도(m)는 실내 fix 로 본다. */
+        const val INDOOR_ACCURACY_M = 20f
+        /** v3.4: 실내 저속에서 이보다 크게 튀는 좌표는 버린다(최소 기준 m). */
+        const val INDOOR_JUMP_MIN_M = 12.0
+        /** v3.4: 저속에서 실내 점프로 보는 제한 속도(m/s). */
+        const val INDOOR_JUMP_MAX_SPEED_MPS = 1.5f
     }
 
     private var lastLat = 0.0
@@ -147,6 +162,11 @@ class GpsFixFilter {
             // 정차 중 좌표 흔들림
             if (speed < STOP_SPEED_MPS && moved > max(STOP_JUMP_M, (acc * 1.5).toDouble())) return null
             if (dtSec <= 3.0 && moved > max(120.0, speed * dtSec * 3.0 + acc)) return null
+            // v3.4: 실내(정확도 20m 초과) 저속 이동 중 큰 좌표 점프는 실내 튐으로 보고 버린다 — 도보 GPS 정밀화.
+            val reported = sample.speedMps
+            if (acc > INDOOR_ACCURACY_M && reported >= 0f && reported < INDOOR_JUMP_MAX_SPEED_MPS &&
+                moved > max(INDOOR_JUMP_MIN_M, acc * 0.5)
+            ) return null
         }
 
         val speed = when {
@@ -170,7 +190,9 @@ class GpsFixFilter {
             }
         }
         if (hasNewBearing) {
-            headingDeg = if (headingValid) smoothAngle(headingDeg, bearing, HEADING_SMOOTH_ALPHA) else bearing
+            // v3.4: 걷는 속도(1.5m/s 미만)에서는 방위를 더 천천히 따라가 화살표가 튀지 않게 한다.
+            val alpha = if (speed >= 0f && speed < WALK_SLOW_SPEED_MPS) SLOW_HEADING_SMOOTH_ALPHA else HEADING_SMOOTH_ALPHA
+            headingDeg = if (headingValid) smoothAngle(headingDeg, bearing, alpha) else bearing
             headingValid = true
         }
 
@@ -420,6 +442,14 @@ class GpsMapMatcher {
         const val OFF_ROUTE_M = 50.0
         /** 저속에서 스냅 좌표 흔들림을 줄이는 평활 계수 */
         const val SNAP_SMOOTH_ALPHA = 0.6
+        /** v3.4: 이 속도(m/s) 미만이면 정지 상태로 보고 좌표 데드밴드를 적용한다. */
+        const val DEADBAND_SPEED_MPS = 0.8f
+        /** v3.4: 속도를 모르는 fix 가 이보다 나쁜 정확도(m)면 실내·정지로 본다. */
+        const val INDOOR_ACCURACY_M = 20f
+        /** v3.4: 데드밴드 최소 반경(m) — 정확도가 좋아도 이 안의 미세 흔들림은 무시한다. */
+        const val DEADBAND_MIN_M = 8.0
+        /** v3.4: 데드밴드 최대 반경(m) — 정확도가 나빠도 이보다 넓게 무시하지는 않는다. */
+        const val DEADBAND_MAX_M = 30.0
     }
 
     val filter = GpsFixFilter()
@@ -466,6 +496,29 @@ class GpsMapMatcher {
         }
         val accepted = filter.accept(sample) ?: return null
         val stopped = accepted.speedMps in 0f..GpsFixFilter.STOP_SPEED_MPS
+
+        // v3.4: 실내·정지 좌표 데드밴드 — 제자리에서의 미세한 흔들림(정확도 범위 안)은 무시하고
+        //       직전 매칭 위치·진행 거리·방위를 그대로 유지한다. 그래야 제자리에서 스텝이 넘어가거나
+        //       "좌회전입니다" 같은 임박 회전 음성이 나가지 않는다.
+        val stationary = (accepted.speedMps >= 0f && accepted.speedMps < DEADBAND_SPEED_MPS) ||
+            (accepted.speedMps < 0f && accepted.accuracyM > INDOOR_ACCURACY_M)
+        if (stationary && haveAccepted) {
+            val moved = haversineM(smoothedLat, smoothedLng, accepted.lat, accepted.lng)
+            val deadband = max(DEADBAND_MIN_M, min(accepted.accuracyM.toDouble(), DEADBAND_MAX_M))
+            val prev = lastMatched
+            if (prev != null && moved <= deadband) {
+                val held = prev.copy(
+                    rawLat = accepted.lat,
+                    rawLng = accepted.lng,
+                    speedMps = accepted.speedMps,
+                    accuracyM = accepted.accuracyM,
+                    bearingHeld = true,
+                    deadbandHeld = true
+                )
+                lastMatched = held
+                return held
+            }
+        }
 
         val snap = snapper.snap(accepted.lat, accepted.lng)
         var bearing = filter.currentHeadingDeg()
@@ -533,10 +586,20 @@ class GpsMapMatcher {
             progressM = progress,
             segmentIndex = segment,
             offRoute = offRoute,
-            bearingHeld = held
+            bearingHeld = held,
+            deadbandHeld = false
         )
         lastMatched = fix
         return fix
+    }
+
+    private fun haversineM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val r = 6371000.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLng = Math.toRadians(lng2 - lng1)
+        val a = sin(dLat / 2) * sin(dLat / 2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLng / 2) * sin(dLng / 2)
+        return r * 2 * atan2(sqrt(a), sqrt(1 - a))
     }
 
     /**
@@ -548,5 +611,66 @@ class GpsMapMatcher {
         val target = snapper.progressOf(lat, lng) ?: return null
         val d = target - progressM
         return if (d >= 0.0) d else null
+    }
+}
+
+/**
+ * v3.4 **출발 직후 실제 이동 판정** — 내비를 켠 직후 제자리에 있을 때는 실제로 이동을 시작한 것으로 보지 않는다.
+ *
+ * 사무실·실내에서 내비를 켜면 첫 fix 가 경로 출발점에 스냅된 채로 머문다. 이때 스텝을 넘기거나
+ * 임박 회전(`좌회전입니다`)을 읽으면 "제자리에 있는데 벌써 좌회전"이 된다.
+ *  - 속도가 [moveSpeedMps] 이상이고 출발점(anchor)에서 [minMoveDistanceM] 넘게 움직였을 때만 **이동 시작**으로 본다.
+ *  - 한 번 이동 시작으로 판정되면 그 경로에서는 계속 true(정차 중 흔들림은 [GpsMapMatcher] 데드밴드가 막는다).
+ *  - 속도를 모르는 fix 는 거리만으로 판정한다.
+ *
+ * 안드로이드에 의존하지 않는 순수 상태라 JVM 단위 테스트로 검증한다.
+ */
+class GpsMovementGate(
+    private val moveSpeedMps: Float = GpsMapMatcher.DEADBAND_SPEED_MPS,
+    private val minMoveDistanceM: Double = 12.0
+) {
+    private var anchorLat = 0.0
+    private var anchorLng = 0.0
+    private var hasAnchor = false
+
+    /** 실제로 이동을 시작한 것으로 판정됐는지 */
+    var hasMoved: Boolean = false
+        private set
+
+    /** 경로가 새로 계산되거나 안내가 끝나면 초기화한다. */
+    fun reset() {
+        anchorLat = 0.0
+        anchorLng = 0.0
+        hasAnchor = false
+        hasMoved = false
+    }
+
+    /**
+     * fix 하나로 이동 시작 여부를 갱신한다.
+     * @return 실제로 이동을 시작했으면 true(안내 시작 직후·정지 중에는 false)
+     */
+    fun onFix(lat: Double, lng: Double, speedMps: Float): Boolean {
+        if (hasMoved) return true
+        if (!hasAnchor) {
+            anchorLat = lat
+            anchorLng = lng
+            hasAnchor = true
+            return false
+        }
+        val dist = haversineM(anchorLat, anchorLng, lat, lng)
+        if (dist < minMoveDistanceM) return false
+        // 속도를 알면 실제 이동 속도도 함께 본다 — 정지 중 좌표가 한 번 튀었다고 열리지 않게.
+        if (speedMps >= 0f && speedMps < moveSpeedMps) return false
+        hasMoved = true
+        return true
+    }
+
+    private fun haversineM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val r = 6371000.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLng = Math.toRadians(lng2 - lng1)
+        val a = sin(dLat / 2) * sin(dLat / 2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLng / 2) * sin(dLng / 2)
+        return r * 2 * atan2(sqrt(a), sqrt(1 - a))
     }
 }

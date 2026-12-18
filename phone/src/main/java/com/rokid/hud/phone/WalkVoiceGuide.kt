@@ -209,16 +209,20 @@ class WalkVoiceAnnouncer {
      * @param maneuver 다음 회전의 방향 표기
      * @param distM 다음 회전(또는 목적지)까지 남은 거리
      * @param landmark 다음 회전 지점의 대표 상점/건물(없으면 빈 문자열)
+     * @param moving v3.4: 출발 직후 정지 상태에서는 false — 임박 회전(`지금 우회전하세요`) 등을 보류한다.
      */
     fun announce(
         index: Int,
         maneuver: String,
         distM: Double,
         landmark: String = "",
-        imperial: Boolean = false
+        imperial: Boolean = false,
+        moving: Boolean = true
     ): String? {
         onStep(index)
         if (distM.isNaN() || distM < 0.0) return null
+        // v3.4: 제자리에 있을 때는 단계를 소비하지 않고 아무 말도 하지 않는다(실제로 걷기 시작하면 읽는다).
+        if (!moving) return null
 
         // 1) 목적지 — 40m 안에서 한 번만.
         if (WalkVoiceRules.isArriveManeuver(maneuver)) {

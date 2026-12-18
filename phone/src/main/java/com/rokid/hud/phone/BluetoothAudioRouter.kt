@@ -185,7 +185,11 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
     /** 안내 음성을 읽는 동안에는 앞 문장을 끊지 않고 큐에 쌓는다. */
     private fun followUpQueueMode(): Int =
-        if (isGuidanceNoticePlaying()) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
+        if (GuidanceAudioPolicy.queueForFollowUp(isGuidanceNoticePlaying()) == GuidanceAudioPolicy.Queue.ADD) {
+            TextToSpeech.QUEUE_ADD
+        } else {
+            TextToSpeech.QUEUE_FLUSH
+        }
 
     /**
      * v2.21: 도보 음성 안내 — 폰이 만든 완성 문장을 그대로 읽는다.

@@ -64,7 +64,12 @@ data class NavigationStep(
      */
     val facilityKind: String = "",
     /** v2.28: 시설물 이름(예: `문학지하차도`) — TMAP `facilityName`·`name` 에서 채운다. */
-    val facilityName: String = ""
+    val facilityName: String = "",
+    /**
+     * v3.4: 승차 방면(지하철) — `1호선 인천 방면` 의 `인천`.
+     * ODsay `way`(없으면 wayCode 1=상행·2=하행), Google `headsign`, TMAP `way` 에서 채운다. 모르면 "".
+     */
+    val transitDirection: String = ""
 )
 
 data class RouteResult(

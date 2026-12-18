@@ -138,6 +138,14 @@ object OdsayTransitClient {
                 val transitType = if (type == 1) "SUBWAY" else "BUS"
                 val typeKo = SummaryBuilder.transitTypeKo(transitType)
                 val lineName = extractLineName(sp.optJSONArray("lane"), typeKo)
+                // v3.4: 지하철 방면 — ODsay `way`(예: 인천) 또는 wayCode(1=상행, 2=하행).
+                val direction = sp.optString("way", "").trim().ifBlank {
+                    when (sp.optInt("wayCode", 0)) {
+                        1 -> "상행"
+                        2 -> "하행"
+                        else -> ""
+                    }
+                }
                 val board = sp.optString("startName", "")
                 val alight = sp.optString("endName", "")
                 val stopCount = sp.optInt("stationCount", 0)
@@ -178,7 +186,8 @@ object OdsayTransitClient {
                         boardStop = board,
                         alightStop = alight,
                         stopCount = stopCount,
-                        transitStops = transitStops
+                        transitStops = transitStops,
+                        transitDirection = direction
                     )
                 )
                 prevAlight = alight

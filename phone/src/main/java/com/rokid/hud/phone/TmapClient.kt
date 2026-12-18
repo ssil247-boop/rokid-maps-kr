@@ -660,6 +660,8 @@ object TmapClient {
                     }
                     if (stopCount > 0) append(" (").append(stopCount).append("정거장)")
                 }
+                // v3.4: 지하철 방면 — TMAP 응답에 있으면 쓰고, 없으면 빈 문자열(하차역으로 방면을 안내한다).
+                val direction = firstNonBlank(leg.optString("way", ""), leg.optString("direction", ""))
                 steps.add(
                     NavigationStep(
                         instruction = instruction,
@@ -675,7 +677,8 @@ object TmapClient {
                         stopCount = stopCount,
                         departTime = depTime,
                         arriveTime = arrTime,
-                        transitStops = transitStops
+                        transitStops = transitStops,
+                        transitDirection = direction
                     )
                 )
             }

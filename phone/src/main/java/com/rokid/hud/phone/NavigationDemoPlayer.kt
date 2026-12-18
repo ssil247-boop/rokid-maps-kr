@@ -573,7 +573,8 @@ class NavigationDemoPlayer(
                 }
             }
             // 승차 안내는 첫 구간에서 함께 읽는다(승차 스텝의 노선명·남은 정거장).
-            voices[0] = "${label}에 탑승하세요. 하차까지 ${alightIndex}정거장입니다. ${voices[0]}"
+            // v3.4: 정류장/역에 도착했을 때의 승차 안내 — “○○정류장에 도착했습니다. 72번 버스에 탑승하세요.”
+            voices[0] = "${TransitBoardingRules.arrivedText(ride)} 하차까지 ${alightIndex}정거장입니다. ${voices[0]}"
 
             val n = voices.size
             val span = (leg.endM - leg.startM).coerceAtLeast(0.0)
@@ -605,7 +606,10 @@ class NavigationDemoPlayer(
         val out = ArrayList<DemoSegment>()
         val travelMs = legs.lastOrNull()?.endMs ?: (ROUTE_TOTAL_MS - ARRIVAL_HOLD_MS)
         val totalStops = legs.firstOrNull { it.next.stopCount > 0 }?.next?.stopCount ?: 0
+        // v3.4: 경로 기반 대중교통에서 첫 승차 구간(도보 다음에 오는 승차 스텝)
+        val firstRideInRoute = routeLegs.firstOrNull { it.riding }?.ride
         var rideSeen = 0
+        var lastVoicedRideKey = ""
         var chimeUsed = false
         for (i in legs.indices) {
             val leg = legs[i]
@@ -619,21 +623,39 @@ class NavigationDemoPlayer(
                 val remaining = if (totalStops > 0) (totalStops - rideSeen).coerceAtLeast(0) else 0
                 val moving = rideSeen > 0
                 rideSeen++
-                transitInfo(leg.next, remaining, moving)
+                // v3.4: 승차 구간 정보는 이 구간에서 타고 있는 스텝(leg.ride) 기준 — 다음 스텝(하차 후 도보)이 아니다.
+                transitInfo(leg.ride ?: leg.next, remaining, moving)
             } else ""
             val voice = when {
-                leg.voice != null -> leg.voice
+                leg.voice != null ->
+                    // v3.4: 승차 구간부터 시작하는 경로는 시작 음성이 빠지지 않게 앞에 붙인다.
+                    if (i == 0 && !leg.voice.startsWith(GuidanceVoice.START_TEXT)) "${GuidanceVoice.START_TEXT} ${leg.voice}"
+                    else leg.voice
                 i == 0 -> {
+                    // v3.4: 대중교통은 시작 음성 직후 도보 거리·시간과 함께 어느 정류장/역에서 무엇을 타는지 먼저 읽는다.
+                    val boardText = if (mode == TravelMode.TRANSIT && firstRideInRoute != null && !riding) {
+                        TransitBoardingRules.walkToBoardText(firstRideInRoute, lenM)
+                    } else null
                     val start = listOfNotNull(
                         GuidanceVoice.START_TEXT,
-                        if (!riding) announceFor(leg.next, lenM) else null
+                        boardText ?: if (!riding) announceFor(leg.next, lenM) else null
                     ).joinToString(" ")
                     start
                 }
-                riding -> if (rideSeen == 1 && totalStops > 0) {
-                    "${transitLabel(leg.next)}에 탑승하세요. 하차까지 ${totalStops}정거장입니다."
-                } else null
-                else -> announceFor(leg.next, lenM)
+                riding -> {
+                    // v3.4: 승차 구간마다(첫 승차·환승 모두) 승차 정류장/역 도착 안내를 한 번 읽는다.
+                    val rideStep = leg.ride ?: leg.next
+                    val stops = if (rideStep.stopCount > 0) rideStep.stopCount else totalStops
+                    val rideKey = "${rideStep.transitType}|${rideStep.transitLine}|${rideStep.boardStop}|${rideStep.alightStop}"
+                    if (rideKey != lastVoicedRideKey && stops > 0) {
+                        lastVoicedRideKey = rideKey
+                        "${TransitBoardingRules.arrivedText(rideStep)} 하차까지 ${stops}정거장입니다."
+                    } else null
+                }
+                else -> if (mode == TravelMode.TRANSIT && isRidingStep(leg.next)) {
+                    // v3.4: 환승 도보 → 다음 승차 정류장/역까지 거리·시간과 무엇을 타는지 알려 준다.
+                    TransitBoardingRules.walkToBoardText(leg.next, lenM)
+                } else announceFor(leg.next, lenM)
             }
             out.add(
                 DemoSegment(
@@ -954,6 +976,14 @@ class NavigationDemoPlayer(
      *  - 하차 정류장 접근: `이번 정류장 ○○에서 하차하세요.`
      */
     private fun transitSegments(): List<DemoSegment> {
+        val stops = demoTransitStops
+        val alightIndex = stops.size - 1
+        // v3.4: 기본 시나리오의 72번 버스 승차 스텝 — 도보 시작·정류장 도착 승차 안내 문장에 쓴다.
+        val demoRide = NavigationStep(
+            "${stops.first()} 승차 — 72번 버스", "depart", 0.0, 0.0, 0.0, 0.0,
+            transitType = "bus", transitLine = "72",
+            boardStop = stops.first(), alightStop = stops.last(), stopCount = alightIndex
+        )
         val out = ArrayList<DemoSegment>()
         out.add(
             DemoSegment(
@@ -961,7 +991,8 @@ class NavigationDemoPlayer(
                 instruction = "직진 — 시청앞 정류장", maneuver = "straight",
                 distStartM = 120.0, distEndM = 40.0,
                 speedStartKmh = 4.5f, speedEndKmh = 4.5f,
-                voice = GuidanceVoice.START_TEXT
+                // v3.4: 시작 음성 직후 “도보로 120미터 약 2분 이동 후 시청앞 정류장에서 72번 버스를 타세요.”
+                voice = "${GuidanceVoice.START_TEXT} ${TransitBoardingRules.walkToBoardText(demoRide, 120.0)}"
             )
         )
         out.add(
@@ -974,8 +1005,6 @@ class NavigationDemoPlayer(
             )
         )
 
-        val stops = demoTransitStops
-        val alightIndex = stops.size - 1
         out.add(
             DemoSegment(
                 key = "board", startMs = 5_000, endMs = 7_400,
@@ -983,7 +1012,8 @@ class NavigationDemoPlayer(
                 distStartM = 0.0, distEndM = 0.0,
                 speedStartKmh = 2.0f, speedEndKmh = 28f,
                 transitStopInfo = "72번 버스 승차 · 하차까지 ${alightIndex}정거장",
-                voice = "72번 버스에 탑승하세요. 하차까지 ${alightIndex}정거장입니다."
+                // v3.4: 정류장에 도착하면 승차 대상을 불러 준다.
+                voice = "${TransitBoardingRules.arrivedText(demoRide)} 하차까지 ${alightIndex}정거장입니다."
             )
         )
 
