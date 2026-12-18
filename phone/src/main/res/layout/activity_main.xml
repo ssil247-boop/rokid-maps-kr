@@ -1134,7 +1134,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="도보 3분할 HUD 정중앙에 진행 방향을 가리키는 3D 바닥 화살표를 띄웁니다 (고개를 돌리면 그 방향으로 회전)"
+                        android:text="도보 3분할 HUD 발앞 보도에 두꺼운 입체 5중 셰브론을 띄웁니다 (목적지 80m 이내면 원형 타겟·핀 표시 · 고개를 돌리면 그 방향으로 회전)"
                         android:textColor="#757575"
                         android:textSize="12sp"
                         android:layout_marginTop="2dp" />
@@ -1173,7 +1173,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="차량 주행 중 안경 노면 높이에 직진·좌회전·우회전 셰브론과 차선변경 유도 화살표를 띄웁니다"
+                        android:text="차량 주행 중 노면에 차선폭 사다리꼴 레일과 직진 셰브론, 교차로 좌·우회전 가로 연속 셰브론(&lt;&lt;&lt;&lt;&lt; / &gt;&gt;&gt;&gt;&gt;), 차선변경 유도 화살표를 띄웁니다"
                         android:textColor="#757575"
                         android:textSize="12sp"
                         android:layout_marginTop="2dp" />
@@ -1212,7 +1212,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="회전·코너 50m 전방 소실점 보정에 더해 교차로 통과 직후 10초 안에 차선폭·중심을 보정합니다 (기본 OFF · 카메라 권한 필요 · 발열·배터리 절약)"
+                        android:text="회전·코너 50m 전방 소실점 보정에 더해 교차로 통과 직후 10초 안에 차선폭·중심을 보정합니다 — 사다리꼴 레일 폭·위치에 반영 (기본 OFF · 카메라 권한 필요)"
                         android:textColor="#757575"
                         android:textSize="12sp"
                         android:layout_marginTop="2dp" />
@@ -1223,6 +1223,45 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:checked="false"
+                    android:thumbTint="#00E676"
+                    android:trackTint="#424242" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#2A2A2A" />
+
+            <!-- v4.2: AR 애니메이션(스르륵) 스위치 — 기본 ON, OFF 면 정적 고정 표시 -->
+            <LinearLayout style="@style/ToggleRow">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="AR 애니메이션 (스르륵)"
+                        android:textColor="#E0E0E0"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="켜면 흐르는 셰브론 펄스와 회전·차선 보간이 스르륵 움직이고, 끄면 움직임 없이 고정 표시합니다 (기본 ON)"
+                        android:textColor="#757575"
+                        android:textSize="12sp"
+                        android:layout_marginTop="2dp" />
+                </LinearLayout>
+
+                <Switch
+                    android:id="@+id/switchArAnimation"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:checked="true"
                     android:thumbTint="#00E676"
                     android:trackTint="#424242" />
             </LinearLayout>

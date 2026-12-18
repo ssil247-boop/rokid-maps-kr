@@ -133,7 +133,12 @@ data class StateMessage(
      * v4.1: 교차로 통과 후 카메라가 추정한 차로 중심 오프셋(-1..1, 오른쪽 +) —
      * 안경 차량 AR 화살표 수평 위치 보정. 기본 0.
      */
-    val laneCenterOffset: Float = 0.0f
+    val laneCenterOffset: Float = 0.0f,
+    /**
+     * v4.2: AR 애니메이션(스르륵) 스위치 — 기본 true. false 면 안경이 흐르는 셰브론 펄스·
+     * 회전 보간·차선 슬라이드를 멈추고 정적으로 고정 표시한다(프로토콜 `arAnim`, 기본값이면 생략).
+     */
+    val arAnimationEnabled: Boolean = true
 )
 
 data class Waypoint(

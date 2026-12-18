@@ -1514,6 +1514,156 @@ object HudRenderPolicy {
     /** v4.0: 셰브론 반폭(px) — 멀수록 작아진다. */
     fun arChevronHalfWidth(halfWidth: Float, flowT: Float): Float = halfWidth * (0.44f - flowT.coerceIn(0f, 1f) * 0.16f)
 
+    // ── v4.2: AR 애니메이션 스위치 · 도보 입체(이중 테두리 띠) 셰브론 · 목적지 원형 타겟 핀 ─────────────
+    //  v4.1 의 얇은 선 5중 셰브론을 가까운 발앞은 크고 두껍고 선명하게, 먼 곳은 작고
+    //  얇고 은은하게 그리는 두꺼운 이중 테두리 띠 셰브론으로 바꾼다.
+    //  목적지 80m 이내면 5중 셰브론 끝 원근 지점(상단 핀 영역)에 원형 타겟 링 + 핀을 띄운다.
+
+    /** v4.2: AR 애니메이션 OFF 일 때 고정하는 펄스 위상 — 5개 셰브론이 고르게 보이는 정적 위치 */
+    const val AR_STATIC_PHASE = 0.10f
+    /** v4.2: AR 펄스 위상 — 애니메이션 OFF 면 고정 위상(움직이지 않음), ON 이면 시간에 따라 흐른다 */
+    fun arPulsePhase(nowMs: Long, periodMs: Long, animationEnabled: Boolean): Float =
+        if (!animationEnabled) AR_STATIC_PHASE else ArMotionSmoother.pulsePhase(nowMs, periodMs)
+
+    /** v4.2: 도보 셰브론 띠 두께 비율(영역 높이 대비) — 가까운 쪽(t=0)은 두껍게, 먼 쪽(t=1)은 얇게 */
+    const val WALK_AR_BAND_NEAR_FRAC = 0.065f
+    const val WALK_AR_BAND_FAR_FRAC = 0.022f
+    /** v4.2: 도보 셰브론 띠 두께(px) — `rectHeight` 는 핀 유무와 무관한 도보 AR 원래 영역 높이 */
+    fun walkArBandThickness(rectHeight: Float, flowT: Float): Float {
+        val t = flowT.coerceIn(0f, 1f)
+        return rectHeight * (WALK_AR_BAND_NEAR_FRAC + (WALK_AR_BAND_FAR_FRAC - WALK_AR_BAND_NEAR_FRAC) * t)
+    }
+
+    /** v4.2: 원근 밝기 — 가까운 쪽 1.0(선명), 먼 쪽 0.55(은은) */
+    const val WALK_AR_FAR_ALPHA = 0.55f
+    fun walkArPerspectiveAlpha(flowT: Float): Float =
+        1f - (1f - WALK_AR_FAR_ALPHA) * flowT.coerceIn(0f, 1f)
+
+    /** v4.2: 도보 입체 셰브론의 세로 깊이(px) — 가까운 쪽이 더 깊어 입체감이 크다 */
+    fun walkArDepth(rectHeight: Float, flowT: Float): Float =
+        rectHeight * (0.17f - flowT.coerceIn(0f, 1f) * 0.08f)
+
+    /** v4.2: 목적지 원형 핀 표시 거리(m) — 남은 거리 80m 이내(음수·미상은 표시 안 함) */
+    const val WALK_AR_DEST_NEAR_M = 80
+    fun walkArShowDestPin(remainingDestDistM: Int): Boolean =
+        remainingDestDistM in 0..WALK_AR_DEST_NEAR_M
+
+    /** v4.2: 핀 표시 시 도보 AR 상단에서 핀 영역으로 비워 두는 비율(영역 높이 대비) */
+    const val WALK_AR_PIN_ZONE_FRAC = 0.34f
+
+    /** v4.2: 셰브론 영역 — 핀이 보이면 상단 핀 영역(34%)을 비우고 그 아래에 셰브론을 그린다 */
+    fun walkArChevronRect(w: Float, h: Float, showDestPin: Boolean): FloatArray {
+        val r = walkArRect(w, h)
+        if (!showDestPin) return r
+        val top = r[1] + (r[3] - r[1]) * WALK_AR_PIN_ZONE_FRAC
+        return floatArrayOf(r[0], top, r[2], r[3])
+    }
+
+    /** v4.2: 원형 타겟 링의 중심 (x, y) — 핀 영역 가운데 */
+    fun walkArTargetCenter(w: Float, h: Float): FloatArray {
+        val r = walkArRect(w, h)
+        val rh = r[3] - r[1]
+        return floatArrayOf((r[0] + r[2]) / 2f, r[1] + rh * WALK_AR_PIN_ZONE_FRAC * 0.66f)
+    }
+
+    /** v4.2: 원형 타겟 링의 가로 반지름(px) — 세로는 0.55배 납작한 타원(바닥에 누운 느낌) */
+    fun walkArTargetRingRadius(w: Float, h: Float): Float {
+        val r = walkArRect(w, h)
+        val byWidth = (r[2] - r[0]) * 0.075f
+        val byHeight = (r[3] - r[1]) * 0.105f
+        return minOf(byWidth, byHeight).coerceIn(8f, 16f)
+    }
+
+    /** v4.2: 핀 머리 원의 반지름(px) */
+    fun walkArPinHeadRadius(w: Float, h: Float): Float = walkArTargetRingRadius(w, h) * 0.5f
+
+    /** v4.2: 핀 머리 꼭대기 y — 도보 AR 영역 위쪽 경계 안에 들어와야 한다 */
+    fun walkArPinTopY(w: Float, h: Float): Float {
+        val c = walkArTargetCenter(w, h)
+        val ringR = walkArTargetRingRadius(w, h)
+        val pinR = walkArPinHeadRadius(w, h)
+        return c[1] - ringR * 0.55f - pinR * 2.65f
+    }
+
+    // ── v4.2: 차선폭 사다리꼴 주행 레일 · 교차로 가로 연속 셰브론 ───────────────
+    //  차량 AR 노면 영역(y 285~415) 양쪽 경계에 원근 사다리꼴 가이드 레일을 그린다.
+    //  직진은 레일 안에 흐르는 5중 셰브론, 교차로 좌/우회전은 가로 연속 셰브론
+    //  (`<<<<<`/`>>>>>`)이 작은 것에서 큰 것으로 원근감 있게 흐르고 레일 안에 회전 아이콘·거리를 띄운다.
+
+    /** v4.2: 사다리꼴 레일 반폭 비율(차량 AR 폭 rwScaled 기준) — 위(먼 쪽) 0.345 · 아래(가까운 쪽) 0.55 */
+    const val DRIVE_RAIL_TOP_HALF_FRAC = 0.345f
+    const val DRIVE_RAIL_BOTTOM_HALF_FRAC = 0.55f
+
+    /** v4.2: 레일의 높이 위치 u(0=위·먼 쪽, 1=아래·가까운 쪽)에서의 반폭(px, laneWidthScale 반영 rwScaled 기준) */
+    fun driveRailHalfWidth(rwScaled: Float, u: Float): Float {
+        val v = u.coerceIn(0f, 1f)
+        return rwScaled * (DRIVE_RAIL_TOP_HALF_FRAC + (DRIVE_RAIL_BOTTOM_HALF_FRAC - DRIVE_RAIL_TOP_HALF_FRAC) * v)
+    }
+
+    /** v4.2: 셰브론 흐름 t 의 밑변 y 가 레일 위에서 차지하는 높이 위치 u(0 위 ~ 1 아래) */
+    fun driveChevronBaseU(flowT: Float): Float = 0.80f - flowT.coerceIn(0f, 1f) * 0.56f
+
+    /** v4.2: 레일이 그 높이에서 셰브론을 감싸는가 — 레일 반폭 > 셰브론 반폭(두 값 모두 영역 폭 대비 비율) */
+    fun driveRailEnclosesChevron(flowT: Float): Boolean {
+        val t = flowT.coerceIn(0f, 1f)
+        val u = driveChevronBaseU(t)
+        val rail = DRIVE_RAIL_TOP_HALF_FRAC + (DRIVE_RAIL_BOTTOM_HALF_FRAC - DRIVE_RAIL_TOP_HALF_FRAC) * u
+        val chevron = 0.44f - t * 0.16f
+        return rail > chevron
+    }
+
+    /** v4.2: 교차로 가로 연속 셰브론 개수 */
+    const val DRIVE_TURN_CHEVRON_COUNT = 5
+    /** v4.2: 가로 셰브론 줄의 세로 중심(영역 위쪽에서의 비율) — 레일 위쪽·하단 3분할과 겹침 0 */
+    const val DRIVE_TURN_ROW_CENTER_FRAC = 0.32f
+    /** v4.2: 가로 셰브론 줄의 좌우 반폭(차량 AR 폭 rwScaled 기준) — 가까운 끝 ↔ 먼 끝 */
+    const val DRIVE_TURN_ROW_HALF_FRAC = 0.62f
+    /** v4.2: 가로 셰브론 원근 배율 — 먼 쪽(작은 것) 0.55 → 가까운 쪽(큰 것) 1.0 */
+    const val DRIVE_TURN_CHEVRON_MIN_SCALE = 0.55f
+    /** v4.2: 가로 셰브론의 세로 반높이·가로 반폭 비율(영역 높이·폭 대비, 배율 1.0 기준) */
+    const val DRIVE_TURN_CHEVRON_HALF_H_FRAC = 0.115f
+    const val DRIVE_TURN_CHEVRON_HALF_W_FRAC = 0.075f
+    /** v4.2: 레일 안 회전 아이콘+남은 거리 줄의 세로 중심(영역 위쪽에서의 비율) */
+    const val DRIVE_TURN_INFO_CENTER_FRAC = 0.68f
+
+    /**
+     * v4.2: 교차로 가로 셰브론 한 개의 x — 흐름 t(0=가까운 쪽, 1=먼 쪽).
+     * `TURN_LEFT` 는 가까운 쪽이 오른쪽 → 먼 쪽이 왼쪽(`<<<<<`), `TURN_RIGHT` 는 그 반대(`>>>>>`).
+     */
+    fun driveTurnChevronX(cx: Float, rwScaled: Float, mode: DriveArMode, flowT: Float): Float {
+        val t = flowT.coerceIn(0f, 1f)
+        val halfSpan = rwScaled * DRIVE_TURN_ROW_HALF_FRAC
+        return when (mode) {
+            DriveArMode.TURN_LEFT -> cx + halfSpan - 2f * halfSpan * t
+            DriveArMode.TURN_RIGHT -> cx - halfSpan + 2f * halfSpan * t
+            else -> cx
+        }
+    }
+
+    /** v4.2: 가로 셰브론 원근 배율 — 흐름 t(0 가까움=1.0 → 1 먼 쪽=0.55) */
+    fun driveTurnChevronScale(flowT: Float): Float =
+        1f - (1f - DRIVE_TURN_CHEVRON_MIN_SCALE) * flowT.coerceIn(0f, 1f)
+
+    /** v4.2: 가로 셰브론 세로 반높이(px) */
+    fun driveTurnChevronHalfHeight(rh: Float, scale: Float): Float =
+        rh * DRIVE_TURN_CHEVRON_HALF_H_FRAC * scale.coerceAtLeast(0f)
+
+    /** v4.2: 가로 셰브론 가로 반폭(px) */
+    fun driveTurnChevronHalfWidth(rwScaled: Float, scale: Float): Float =
+        rwScaled * DRIVE_TURN_CHEVRON_HALF_W_FRAC * scale.coerceAtLeast(0f)
+
+    /** v4.2: 가로 셰브론 줄의 세로 중심 y(px) */
+    fun driveTurnRowCenterY(w: Float, h: Float): Float {
+        val r = driveArRect(w, h)
+        return r[1] + (r[3] - r[1]) * DRIVE_TURN_ROW_CENTER_FRAC
+    }
+
+    /** v4.2: 레일 안 회전 아이콘+남은 거리 줄의 세로 중심 y(px) */
+    fun driveTurnInfoCenterY(w: Float, h: Float): Float {
+        val r = driveArRect(w, h)
+        return r[1] + (r[3] - r[1]) * DRIVE_TURN_INFO_CENTER_FRAC
+    }
+
     /** v3.9: 도보 회전 임박 거리(m) — 이 안이면 거리 대신 `우회전`처럼 방향 이름을 크게 보여 준다. */
     const val TRIPLE_WALK_TURN_NEAR_M = 50.0
 

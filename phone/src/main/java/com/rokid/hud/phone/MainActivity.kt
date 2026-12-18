@@ -272,6 +272,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchDriveArArrow: android.widget.Switch
     /** v4.0: 카메라 보조 AR (코너 보정·실험) 스위치(기본 OFF) */
     private lateinit var switchCameraArAssist: android.widget.Switch
+    /** v4.2: AR 애니메이션(스르륵) 스위치(기본 ON — OFF 면 정적 고정 표시) */
+    private lateinit var switchArAnimation: android.widget.Switch
     /** v4.0: 카메라 권한 요청 결과를 기다리는 중인지(스위치 리스너 재귀 방지) */
     private var cameraAssistPending = false
     private var suppressCameraAssistListener = false
@@ -1268,6 +1270,14 @@ class MainActivity : AppCompatActivity() {
                 return@setOnCheckedChangeListener
             }
             try { CameraAssistSetting.save(this, checked) } catch (_: Exception) {}
+        }
+        // v4.2: AR 애니메이션(스르륵) 스위치(EncryptedSharedPreferences, 기본 ON)
+        //       OFF 면 안경 AR 의 펄스 흐름·회전 보간을 멈추고 정적으로 고정 표시한다.
+        switchArAnimation = findViewById(R.id.switchArAnimation)
+        switchArAnimation.isChecked = try { ArAnimationSetting.load(this) } catch (_: Exception) { ArAnimationSetting.DEFAULT_ON }
+        switchArAnimation.setOnCheckedChangeListener { _, checked ->
+            try { ArAnimationSetting.save(this, checked) } catch (_: Exception) {}
+            sendCurrentSettings()
         }
         switchMiniMap.isChecked = miniPrefs.getBoolean(PREF_MINI_MAP, true)
         val savedStyle = miniPrefs.getString(PREF_MINI_MAP_STYLE, MINI_MAP_STYLE_DEFAULT) ?: MINI_MAP_STYLE_DEFAULT

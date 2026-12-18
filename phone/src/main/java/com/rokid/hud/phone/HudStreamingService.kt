@@ -1221,7 +1221,9 @@ class HudStreamingService : Service() {
             driveArActive = demoDriveAr.active,
             driveArMode = demoDriveAr.mode,
             driveArLaneDir = demoDriveAr.laneDir,
-            driveArRelativeBearing = demoDriveAr.relativeBearingDeg
+            driveArRelativeBearing = demoDriveAr.relativeBearingDeg,
+            // v4.2: AR 애니메이션(스르륵) 스위치
+            arAnimationEnabled = arAnimationOn()
         )
     }
 
@@ -2483,7 +2485,9 @@ class HudStreamingService : Service() {
             cameraAssistOffsetDeg = camAssist,
             // v4.1: 교차로 통과 후 카메라 차선폭·중심 보정
             laneWidthScale = laneGeo.widthScale,
-            laneCenterOffset = laneGeo.centerOffset
+            laneCenterOffset = laneGeo.centerOffset,
+            // v4.2: AR 애니메이션(스르륵) 스위치 — OFF 면 안경이 정적으로 고정 표시
+            arAnimationEnabled = arAnimationOn()
         )
     }
 
@@ -2526,6 +2530,13 @@ class HudStreamingService : Service() {
         CameraAssistSetting.load(applicationContext)
     } catch (_: Exception) {
         CameraAssistSetting.DEFAULT_ON
+    }
+
+    /** v4.2: AR 애니메이션(스르륵) 스위치 (EncryptedSharedPreferences, 기본 ON). */
+    private fun arAnimationOn(): Boolean = try {
+        ArAnimationSetting.load(applicationContext)
+    } catch (_: Exception) {
+        ArAnimationSetting.DEFAULT_ON
     }
 
     /**
@@ -2778,7 +2789,8 @@ class HudStreamingService : Service() {
                 driveArRelativeBearing = RoadVanishingEstimator.applyOffsetDeg(driveAr.relativeBearingDeg, camAssist),
                 cameraAssistOffsetDeg = camAssist,
                 laneWidthScale = laneGeo.widthScale,
-                laneCenterOffset = laneGeo.centerOffset)
+                laneCenterOffset = laneGeo.centerOffset,
+                arAnimationEnabled = arAnimationOn())
         )).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }

@@ -111,6 +111,8 @@ object ProtocolCodec {
         if (msg.laneCenterOffset != 0.0f && msg.laneCenterOffset.isFinite()) {
             put(ProtocolConstants.FIELD_LANE_CENTER_OFFSET, msg.laneCenterOffset.toDouble())
         }
+        // v4.2: AR 애니메이션 OFF — 기본(true)이면 생략한다
+        if (!msg.arAnimationEnabled) put(ProtocolConstants.FIELD_AR_ANIMATION, false)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -469,7 +471,9 @@ object ProtocolCodec {
                         cameraAssistOffsetDeg = json.optDouble(ProtocolConstants.FIELD_CAMERA_ASSIST_OFFSET, 0.0).toFloat(),
                         // v4.1: 교차로 통과 후 카메라 차선폭·중심 보정 (기본 1.0·0.0)
                         laneWidthScale = json.optDouble(ProtocolConstants.FIELD_LANE_WIDTH_SCALE, 1.0).toFloat(),
-                        laneCenterOffset = json.optDouble(ProtocolConstants.FIELD_LANE_CENTER_OFFSET, 0.0).toFloat()
+                        laneCenterOffset = json.optDouble(ProtocolConstants.FIELD_LANE_CENTER_OFFSET, 0.0).toFloat(),
+                        // v4.2: AR 애니메이션 스위치 — 없으면 기본 true
+                        arAnimationEnabled = json.optBoolean(ProtocolConstants.FIELD_AR_ANIMATION, true)
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {

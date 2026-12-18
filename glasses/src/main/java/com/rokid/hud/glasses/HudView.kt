@@ -344,7 +344,9 @@ class HudView @JvmOverloads constructor(
         // v4.0: 차량 중앙 AR 안내 — 차량 주행 중·스위치 ON·실내 아님일 때 직진 셰브론/차선변경 유도 화살표
         if (mode == MapLayoutMode.BOTTOM_TRIPLE) drawDriveArOverlay(canvas, w, h)
         // v4.0: 스무스 AR 60fps 루프 — 도보·차량 AR 이 보이는 동안 매 프레임 다시 그린다
-        if (mode == MapLayoutMode.BOTTOM_TRIPLE && (isWalkArShown() || isDriveArShown())) {
+        // v4.2: AR 애니메이션 OFF 면 루프를 돌리지 않고 정적으로 고정 표시한다
+        if (mode == MapLayoutMode.BOTTOM_TRIPLE && state.arAnimationEnabled &&
+            (isWalkArShown() || isDriveArShown())) {
             postInvalidateOnAnimation()
         }
         // v2.20: 차량 내비 — 안내 교차로 300m 안에서만 화면 하단에 작은 테두리 박스로 회전 화살표만.
@@ -926,6 +928,16 @@ class HudView @JvmOverloads constructor(
         arrived = isArrivedScreen()
     )
 
+    /**
+     * v4.2: AR 보간값 — 애니메이션 ON 이면 [ArMotionSmoother] 로 스르륵 따라가고,
+     * OFF 면 지연 없이 목표값으로 즉시 스냅(고정 표시)한다.
+     */
+    private fun smoothAr(smoother: ArMotionSmoother, target: Float, now: Long, angular: Boolean = false): Float {
+        if (state.arAnimationEnabled) return smoother.update(target, now, angular = angular)
+        smoother.snapTo(if (target.isFinite()) target else 0f, now)
+        return smoother.value
+    }
+
     /** v4.0: 원근감 있는 셰브론 패스 — tip 의 x 를 bendX 만큼 옮겨 회전 시 휘어지는 느낌을 준다. */
     private fun arChevronPath(halfW: Float, y: Float, depth: Float, bendX: Float): Path {
         val tipY = y - depth * 1.6f
@@ -937,9 +949,12 @@ class HudView @JvmOverloads constructor(
     }
 
     /**
-     * v4.0: 도보 중앙 스무스 AR — 원근 5중 셰브론(v4.1)이 앞으로 흐르는 펄스로 계속 올라오고,
+     * v4.0: 도보 중앙 스무스 AR — 원근 5중 셰브론이 앞으로 흐르는 펄스로 계속 올라오고,
      * 회전각은 [ArMotionSmoother] 로 스르륵 따라가며 회전 시 셰브론이 그 방향으로 휘어진다.
      * v4.1: 영역을 발앞 보도 높이(y 275~405, 640 기준)로 낮췄다.
+     * v4.2: 얇은 선 5중 셰브론 → **두꺼운 입체(이중 테두리 띠) 셰브론** — 가까운 발앞은 크고
+     *       두껍고 선명하게, 먼 곳은 작고 얇고 은은하게(2.0초 주기 흐름).
+     *       목적지까지 80m 이내면 5중 셰브론 끝 원근 지점에 **원형 타겟 링 + 핀 아이콘**을 띄운다.
      * 정면(±15°)이면 더 밝고 굵게 정면 전진을 강조한다.
      */
     private fun drawWalkArOverlay(canvas: Canvas, w: Float, h: Float) {
@@ -955,61 +970,165 @@ class HudView @JvmOverloads constructor(
             return
         }
         val now = android.os.SystemClock.uptimeMillis()
-        val r = HudRenderPolicy.walkArRect(w, h)
+        val baseRect = HudRenderPolicy.walkArRect(w, h)
+        val baseRh = baseRect[3] - baseRect[1]
+        val showPin = HudRenderPolicy.walkArShowDestPin(state.remainingDestDistM)
+        // v4.2: 핀 표시 시 상단 핀 영역을 비우고 그 아래에 셰브론을 그린다(겹침 0)
+        val r = HudRenderPolicy.walkArChevronRect(w, h, showPin)
         val cx = (r[0] + r[2]) / 2f
         val cy = (r[1] + r[3]) / 2f
         val rw = r[2] - r[0]
         val rh = r[3] - r[1]
         val targetYaw = HudRenderPolicy.walkArYawDeg(state.walkArRelativeBearing)
-        val yaw = walkArYawSmoother.update(targetYaw, now, angular = true)
+        val yaw = smoothAr(walkArYawSmoother, targetYaw, now, angular = true)
         val straight = HudRenderPolicy.walkArStraight(state.walkArRelativeBearing)
-        val phase = ArMotionSmoother.pulsePhase(now, HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS)
+        // v4.2: AR 애니메이션 OFF 면 펄스 위상을 고정해 셰브론이 흐르지 않고 정적으로 표시된다
+        val phase = HudRenderPolicy.arPulsePhase(now, HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS, state.arAnimationEnabled)
         val bend = ArMotionSmoother.bendAmount(yaw, HudRenderPolicy.WALK_AR_MAX_YAW_DEG)
+
+        // v4.2: 목적지 근접(남은 거리 80m 이내) — 5중 셰브론 끝 원근 지점에 원형 타겟 링 + 핀
+        if (showPin) drawWalkDestPin(canvas, w, h)
+
         canvas.save()
         canvas.translate(cx, cy)
         canvas.rotate(yaw * 0.65f)
         val levels = HudRenderPolicy.AR_CHEVRON_COUNT
         for (i in 0 until levels) {
-            // t=0 아래(가까움, 크다) → t=1 위(멀음, 작다) — 앞으로 흐르는 펄스
+            // t=0 아래(가까움, 크고 두껍다) → t=1 위(멀음, 작고 얇다) — 앞으로 흐르는 펄스
             val t = ArMotionSmoother.chevronFlowT(phase, i, levels)
             val flowAlpha = ArMotionSmoother.chevronAlpha(phase, i, levels)
             val y = HudRenderPolicy.arChevronY(rh, t)
             val halfW = HudRenderPolicy.arChevronHalfWidth(rw, t)
-            val depth = rh * (0.15f - t * 0.05f)
-            val strokeW = if (straight) 3.4f - t * 0.4f else 2.4f - t * 0.4f
-            val alpha = ((if (straight) 1f else 0.86f) * (0.22f + 0.78f * flowAlpha)).coerceIn(0f, 1f)
-            val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = strokeW
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = Color.argb((255 * alpha).toInt(), 0, 0xFF, 0x66)
-            }
-            canvas.drawPath(arChevronPath(halfW, y, depth, halfW * 0.52f * bend), stroke)
-            // 눕힌 바닥면 느낌을 주는 흐린 아래 테두리
-            val under = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 1f
-                strokeCap = Paint.Cap.ROUND
-                strokeJoin = Paint.Join.ROUND
-                color = Color.argb((120 * alpha).toInt(), 0, 0x88, 0x44)
-            }
-            canvas.save()
-            canvas.translate(0f, depth * 0.38f)
-            canvas.drawPath(arChevronPath(halfW, y, depth * 0.78f, halfW * 0.52f * bend), under)
-            canvas.restore()
+            val depth = HudRenderPolicy.walkArDepth(rh, t)
+            val thickness = HudRenderPolicy.walkArBandThickness(baseRh, t)
+            val alpha = ((if (straight) 1f else 0.86f) * (0.22f + 0.78f * flowAlpha) *
+                HudRenderPolicy.walkArPerspectiveAlpha(t)).coerceIn(0f, 1f)
+            val brightness = if (straight) 1f else 0.86f
+            drawWalkChevronBand(canvas, halfW, y, depth, halfW * 0.52f * bend, thickness, alpha, brightness)
         }
         canvas.restore()
+    }
+
+    /**
+     * v4.2: 도보 입체 셰브론 한 개 — 두꺼운 띠(반투명 채움) + 밝은 위·아래 이중 테두리 선 +
+     * 아래로 살짝 내려 그린 흐린 바닥 그림자로 입체감을 낸다(안경 단색 #00FF66).
+     */
+    private fun drawWalkChevronBand(
+        canvas: Canvas,
+        halfW: Float,
+        y: Float,
+        depth: Float,
+        bendX: Float,
+        thickness: Float,
+        alpha: Float,
+        brightness: Float
+    ) {
+        val a = alpha.coerceIn(0f, 1f)
+        if (a <= 0.01f) return
+        val b = brightness.coerceIn(0f, 1f)
+        val half = thickness * 0.5f
+        val pathCenter = arChevronPath(halfW, y, depth, bendX)
+        val pathTop = arChevronPath(halfW, y - half, depth, bendX)
+        val pathBottom = arChevronPath(halfW, y + half, depth, bendX)
+
+        // 1) 바닥 그림자 — 띠를 아래로 살짝 내려 흐린 짙은 초록으로(입체감)
+        val shadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = thickness * 0.9f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = Color.argb((85 * a).toInt(), 0x00, 0x88, 0x44)
+        }
+        canvas.save()
+        canvas.translate(0f, thickness * 0.45f + depth * 0.12f)
+        canvas.drawPath(pathCenter, shadow)
+        canvas.restore()
+
+        // 2) 띠 채움 — 두꺼운 반투명 띠(가까울수록 진하고 선명)
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = thickness
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = Color.argb((150 * a).toInt(), 0x00, 0xFF, 0x66)
+        }
+        canvas.drawPath(pathCenter, fill)
+
+        // 3) 이중 테두리 — 위 테두리(밝고 굵게) + 아래 테두리(조금 얇게)
+        val edgeTop = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = max(1.3f, thickness * 0.24f)
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = Color.argb((255 * a * b).toInt(), 0x00, 0xFF, 0x66)
+        }
+        canvas.drawPath(pathTop, edgeTop)
+        val edgeBottom = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = max(1.1f, thickness * 0.16f)
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = Color.argb((190 * a * b).toInt(), 0x00, 0xFF, 0x66)
+        }
+        canvas.drawPath(pathBottom, edgeBottom)
+    }
+
+    /**
+     * v4.2: 목적지 근접 표시 — 5중 셰브론 끝 원근 지점에 원형 타겟 링(바닥에 누운 납작한 타원)과
+     * 그 위로 꼬리가 아래를 향하는 핀 아이콘을 그린다.
+     */
+    private fun drawWalkDestPin(canvas: Canvas, w: Float, h: Float) {
+        val c = HudRenderPolicy.walkArTargetCenter(w, h)
+        val cx = c[0]
+        val cy = c[1]
+        val ringR = HudRenderPolicy.walkArTargetRingRadius(w, h)
+        val pinR = HudRenderPolicy.walkArPinHeadRadius(w, h)
+        val rx = ringR
+        val ry = ringR * 0.55f
+
+        // 원형 타겟 링 — 바깥 링 + 안쪽 링 + 중심 점
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.2f
+            color = arGreen
+        }
+        canvas.drawOval(RectF(cx - rx, cy - ry, cx + rx, cy + ry), ringPaint)
+        val innerRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f
+            color = Color.argb(190, 0x00, 0xFF, 0x66)
+        }
+        canvas.drawOval(RectF(cx - rx * 0.55f, cy - ry * 0.55f, cx + rx * 0.55f, cy + ry * 0.55f), innerRing)
+        val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = arGreen }
+        canvas.drawCircle(cx, cy, max(1.8f, ringR * 0.14f), dot)
+
+        // 핀 아이콘 — 머리 원 + 꼬리 삼각형(꼬리 끝이 링 위쪽을 가리킨다) + 가운데 검은 구멍
+        val tipY = cy - ry
+        val headCy = tipY - pinR * 1.65f
+        val pinFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = arGreen }
+        canvas.drawCircle(cx, headCy, pinR, pinFill)
+        val tail = Path().apply {
+            moveTo(cx - pinR * 0.82f, headCy + pinR * 0.48f)
+            lineTo(cx, tipY)
+            lineTo(cx + pinR * 0.82f, headCy + pinR * 0.48f)
+            close()
+        }
+        canvas.drawPath(tail, pinFill)
+        val hole = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK }
+        canvas.drawCircle(cx, headCy, pinR * 0.42f, hole)
     }
 
     /**
      * v4.0: 차량 중앙 AR 안내 — 직진 유지면 앞으로 흐르는 얇은 #00FF66 원근 3중 셰브론,
      * 차선 변경·회전 진입이면 목표 차로(좌/우) 쪽으로 스르륵 미끄러지며 기울어지는 얇은 윤곽선 유도 화살표.
      * v4.1: 실제 주행 노면/차선 높이(y 285~415, 640 기준)로 낮추고, 셰브론을 5중으로 늘리고,
-     *       교차로 직진(`straight`)·좌회전(`turn_left`)·우회전(`turn_right`)에서도 회전 곡선으로
-     *       스르륵 휘어지는 셰브론을 그린다. 교차로 통과 후 카메라가 추정한 차선폭 비율
-     *       ([HudState.laneWidthScale])과 차로 중심 오프셋([HudState.laneCenterOffset])을
-     *       폭·수평 위치에 반영한다.
+     *       교차로 직진(`straight`)·좌회전(`turn_left`)·우회전(`turn_right`) 모드와
+     *       교차로 통과 후 카메라 차선폭·중심 보정([HudState.laneWidthScale]/[HudState.laneCenterOffset])을 반영한다.
+     * v4.2: 노면 영역 양쪽 경계에 **차선폭 사다리꼴 주행 레일(╱   ╲)** 을 그린다 —
+     *       직진 유지면 레일 안에 흐르는 5중 셰브론, 교차로 좌·우회전이면 레일 위에
+     *       **가로 연속 셰브론(`<<<<<`/`>>>>>`)** 5개가 작은 것에서 큰 것으로 원근감 있게 스르륵 흐르고
+     *       레일 안에는 회전 아이콘+남은 거리를 띄운다. 차선변경(`lane_left`/`lane_right`)은
+     *       기존 슬라이드·기울기 유도 화살표를 그대로 유지한다.
      */
     private fun drawDriveArOverlay(canvas: Canvas, w: Float, h: Float) {
         if (!HudRenderPolicy.driveArVisible(
@@ -1041,47 +1160,188 @@ class HudView @JvmOverloads constructor(
         val cx = (r[0] + r[2]) / 2f + centerShiftX
         val cy = (r[1] + r[3]) / 2f
         val rwScaled = rw * laneWidthScale
-        val phase = ArMotionSmoother.pulsePhase(now, HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS)
+        // v4.2: AR 애니메이션 OFF 면 펄스 위상을 고정해 정적으로 표시된다
+        val phase = HudRenderPolicy.arPulsePhase(now, HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS, state.arAnimationEnabled)
+
+        // v4.2: 차선폭 사다리꼴 주행 레일(╱   ╲) — 노면 영역 양쪽 경계, 차선폭·중심 보정 반영
+        drawDriveArRail(canvas, cx, r[1], r[3], rwScaled)
+
         if (HudRenderPolicy.driveArIsLaneChange(mode)) {
             // 차선 변경(slight/keep/merge·laneChangeDir) — 목표 차로 쪽으로 미끄러지며 기울어지는 얇은 윤곽선 유도 화살표
             val targetSlide = HudRenderPolicy.driveArSlideFrac(mode) * rw
-            val slide = driveArSlideSmoother.update(targetSlide, now)
+            val slide = smoothAr(driveArSlideSmoother, targetSlide, now)
             val relBias = state.driveArRelativeBearing.coerceIn(-25f, 25f) * 0.25f
             val targetTilt = HudRenderPolicy.driveArTiltDeg(mode) + relBias
-            val tilt = driveArYawSmoother.update(targetTilt, now, angular = true)
+            val tilt = smoothAr(driveArYawSmoother, targetTilt, now, angular = true)
             val breathe = 0.88f + 0.12f * sin(phase * 2f * PI.toFloat())
             val slidePulse = slide + sin(phase * 2f * PI.toFloat()) * rw * 0.02f
             drawDriveLaneChangeArrow(canvas, cx + slidePulse, cy, rwScaled, rh, tilt, 0.85f * breathe)
         } else {
-            // v4.1: 직진(straight)과 교차로 좌/우회전(turn_left/turn_right) 모두 흐르는 5중 셰브론.
-            // 회전은 [ArMotionSmoother] 로 각도를 스르륵 따라가며 셰브론이 그 방향으로 휘어진다.
-            driveArSlideSmoother.update(0f, now)
+            smoothAr(driveArSlideSmoother, 0f, now)
             val isTurn = HudRenderPolicy.driveArIsTurn(mode)
             val targetYaw = if (isTurn) HudRenderPolicy.driveArTurnYawDeg(mode, state.driveArRelativeBearing) else 0f
-            val yaw = driveArYawSmoother.update(targetYaw, now, angular = true)
-            val bend = if (isTurn) ArMotionSmoother.bendAmount(yaw, HudRenderPolicy.DRIVE_AR_MAX_YAW_DEG) else 0f
-            canvas.save()
-            canvas.translate(cx, cy)
-            canvas.rotate(if (isTurn) yaw * 0.65f else 0f)
-            val levels = HudRenderPolicy.AR_CHEVRON_COUNT
-            for (i in 0 until levels) {
-                val t = ArMotionSmoother.chevronFlowT(phase, i, levels)
-                val flowAlpha = ArMotionSmoother.chevronAlpha(phase, i, levels)
-                val y = HudRenderPolicy.arChevronY(rh, t)
-                val halfW = HudRenderPolicy.driveArHalfWidth(rw, t, laneWidthScale)
-                val depth = rh * (0.14f - t * 0.045f)
-                val strokeW = if (isTurn) 2.8f - t * 0.6f else 2.4f - t * 0.6f // 얇은 선
-                val alpha = ((if (isTurn) 0.92f else 0.20f + 0.80f * flowAlpha)).coerceIn(0f, 1f)
-                val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    style = Paint.Style.STROKE
-                    strokeWidth = strokeW
-                    strokeCap = Paint.Cap.ROUND
-                    strokeJoin = Paint.Join.ROUND
-                    color = Color.argb((255 * alpha).toInt(), 0, 0xFF, 0x66)
+            val yaw = smoothAr(driveArYawSmoother, targetYaw, now, angular = true)
+            if (isTurn) {
+                // v4.2: 교차로 좌·우회전 — 가로 연속 셰브론(<<<<< / >>>>>) + 레일 안 회전 아이콘·남은 거리
+                drawDriveTurnChevrons(canvas, w, h, cx, rwScaled, rh, mode, yaw, phase)
+                drawDriveTurnInfo(canvas, w, h, cx, mode)
+            } else {
+                // v4.2: 직진 유지 — 레일 안에 흐르는 5중 셰브론
+                canvas.save()
+                canvas.translate(cx, cy)
+                val levels = HudRenderPolicy.AR_CHEVRON_COUNT
+                for (i in 0 until levels) {
+                    val t = ArMotionSmoother.chevronFlowT(phase, i, levels)
+                    val flowAlpha = ArMotionSmoother.chevronAlpha(phase, i, levels)
+                    val y = HudRenderPolicy.arChevronY(rh, t)
+                    val halfW = HudRenderPolicy.driveArHalfWidth(rw, t, laneWidthScale)
+                    val depth = rh * (0.14f - t * 0.045f)
+                    val strokeW = 2.4f - t * 0.6f
+                    val alpha = (0.20f + 0.80f * flowAlpha).coerceIn(0f, 1f)
+                    val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = strokeW
+                        strokeCap = Paint.Cap.ROUND
+                        strokeJoin = Paint.Join.ROUND
+                        color = Color.argb((255 * alpha).toInt(), 0, 0xFF, 0x66)
+                    }
+                    canvas.drawPath(arChevronPath(halfW, y, depth, 0f), stroke)
                 }
-                canvas.drawPath(arChevronPath(halfW, y, depth, halfW * 0.52f * bend), stroke)
+                canvas.restore()
             }
-            canvas.restore()
+        }
+    }
+
+    /**
+     * v4.2: 차선폭 사다리꼴 주행 레일(╱   ╲) — 노면 영역 양쪽 경계에 얇은 원근 가이드 레일.
+     * 위(먼 쪽)는 좁고 아래(가까운 쪽)는 넓은 사다리꼴이며, 차선폭 비율(rwScaled)과
+     * 차로 중심 오프셋(cx)이 그대로 반영된다.
+     */
+    private fun drawDriveArRail(canvas: Canvas, cx: Float, topY: Float, bottomY: Float, rwScaled: Float) {
+        val topHalf = HudRenderPolicy.driveRailHalfWidth(rwScaled, 0f)
+        val bottomHalf = HudRenderPolicy.driveRailHalfWidth(rwScaled, 1f)
+        val corner = (bottomY - topY) * 0.14f
+        val rail = Path().apply {
+            moveTo(cx - bottomHalf, bottomY)
+            lineTo(cx - topHalf, topY + corner)
+            quadTo(cx - topHalf, topY, cx - topHalf + corner, topY)
+            lineTo(cx + topHalf - corner, topY)
+            quadTo(cx + topHalf, topY, cx + topHalf, topY + corner)
+            lineTo(cx + bottomHalf, bottomY)
+        }
+        val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3.6f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = Color.argb(52, 0x00, 0xFF, 0x66)
+        }
+        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            color = Color.argb(205, 0x00, 0xFF, 0x66)
+        }
+        canvas.drawPath(rail, glow)
+        canvas.drawPath(rail, line)
+        // 가까운 쪽 바닥 양 모서리의 짧은 기준선(사다리꼴 밑변 느낌)
+        val foot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.4f
+            strokeCap = Paint.Cap.ROUND
+            color = Color.argb(120, 0x00, 0xFF, 0x66)
+        }
+        canvas.drawLine(cx - bottomHalf, bottomY - 0.5f, cx - bottomHalf * 0.72f, bottomY - 0.5f, foot)
+        canvas.drawLine(cx + bottomHalf * 0.72f, bottomY - 0.5f, cx + bottomHalf, bottomY - 0.5f, foot)
+    }
+
+    /**
+     * v4.2: 교차로 좌·우회전 가로 연속 셰브론(`<<<<<` / `>>>>>`) — 흐름 t(0=가까운 쪽 큰 것 →
+     * 1=먼 쪽 작은 것)로 5개가 나란히 스르륵 흘러 회전 방향을 가리킨다.
+     * 회전각 평활값(yaw)으로 가로 줄을 살짝 기울여 회전 느낌을 부드럽게 준다.
+     */
+    private fun drawDriveTurnChevrons(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        cx: Float,
+        rwScaled: Float,
+        rh: Float,
+        mode: HudRenderPolicy.DriveArMode,
+        yaw: Float,
+        phase: Float
+    ) {
+        val dir = if (mode == HudRenderPolicy.DriveArMode.TURN_LEFT) -1f else 1f
+        val rowCy = HudRenderPolicy.driveTurnRowCenterY(w, h)
+        val levels = HudRenderPolicy.DRIVE_TURN_CHEVRON_COUNT
+        canvas.save()
+        canvas.translate(cx, rowCy)
+        canvas.rotate(yaw * 0.12f)
+        for (i in 0 until levels) {
+            val t = ArMotionSmoother.chevronFlowT(phase, i, levels)
+            val flowAlpha = ArMotionSmoother.chevronAlpha(phase, i, levels)
+            val x = HudRenderPolicy.driveTurnChevronX(0f, rwScaled, mode, t)
+            val scale = HudRenderPolicy.driveTurnChevronScale(t)
+            val halfH = HudRenderPolicy.driveTurnChevronHalfHeight(rh, scale)
+            val halfW = HudRenderPolicy.driveTurnChevronHalfWidth(rwScaled, scale)
+            val alpha = (0.18f + 0.82f * flowAlpha).coerceIn(0f, 1f)
+            val chevron = Path().apply {
+                moveTo(x - dir * halfW, -halfH)
+                lineTo(x + dir * halfW, 0f)
+                lineTo(x - dir * halfW, halfH)
+            }
+            val band = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 6.2f * scale
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                color = Color.argb((90 * alpha).toInt(), 0x00, 0xFF, 0x66)
+            }
+            val core = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 2.6f * scale
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+                color = Color.argb((255 * alpha).toInt(), 0x00, 0xFF, 0x66)
+            }
+            canvas.drawPath(chevron, band)
+            canvas.drawPath(chevron, core)
+        }
+        canvas.restore()
+    }
+
+    /** v4.2: 레일 안 회전 아이콘 + 남은 거리 — `↰ 80m` / `↱ 120m` (거리 미상이면 아이콘만) */
+    private fun drawDriveTurnInfo(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        cx: Float,
+        mode: HudRenderPolicy.DriveArMode
+    ) {
+        val infoY = HudRenderPolicy.driveTurnInfoCenterY(w, h)
+        val maneuver = if (mode == HudRenderPolicy.DriveArMode.TURN_LEFT) "left" else "right"
+        val dist = effectiveStepDistance()
+        val distText = if (dist >= 0.0) formatDistance(dist).replace(" ", "") else ""
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = arGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 20f
+            textAlign = Paint.Align.LEFT
+        }
+        val iconSize = 22f
+        val gap = 7f
+        val textW = if (distText.isBlank()) 0f else textPaint.measureText(distText)
+        val groupW = iconSize + if (textW > 0f) gap + textW else 0f
+        val startX = cx - groupW / 2f
+        drawManeuverArrow(canvas, startX + iconSize / 2f, infoY, iconSize, maneuver, arGreen)
+        if (textW > 0f) {
+            canvas.drawText(
+                distText,
+                startX + iconSize + gap,
+                infoY - (textPaint.descent() + textPaint.ascent()) / 2f,
+                textPaint
+            )
         }
     }
 

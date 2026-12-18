@@ -204,6 +204,8 @@ data class HudState(
     val laneWidthScale: Float = 1f,
     /** v4.1: 교차로 통과 후 카메라가 추정한 차로 중심 오프셋(-1..1, 오른쪽 +, 기본 0) — 차량 AR 수평 위치 보정 */
     val laneCenterOffset: Float = 0f,
+    /** v4.2: AR 애니메이션(스르륵) 스위치 — false 면 펄스·보간을 멈추고 정적으로 고정 표시(기본 true) */
+    val arAnimationEnabled: Boolean = true,
     /** v2.24: 안내가 끝난 시각(ms) — 도착·중지로 경로가 지워질 때 채워 "경로 안내를 종료했습니다"를 잠깐 띄운다. */
     val guidanceEndedAtMs: Long = 0L,
     /** 마지막으로 위치 상태를 받은 시각 — 오래되면 GPS 수신불량으로 본다. */

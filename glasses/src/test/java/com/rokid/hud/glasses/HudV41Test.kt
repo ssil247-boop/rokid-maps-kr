@@ -145,7 +145,8 @@ class HudV41Test {
         assertTrue(view.contains("HudRenderPolicy.driveArCenterShiftX(rw, laneCenterOffset)"))
         assertTrue(view.contains("HudRenderPolicy.driveArIsTurn(mode)"))
         assertTrue(view.contains("HudRenderPolicy.driveArTurnYawDeg(mode, state.driveArRelativeBearing)"))
-        assertTrue(view.contains("canvas.rotate(if (isTurn) yaw * 0.65f else 0f)"))
+        // v4.2: 교차로 회전은 가로 연속 셰브론(<<<<< / >>>>>)으로 그리고 회전각 평활값으로 살짝 기울인다
+        assertTrue(view.contains("canvas.rotate(yaw * 0.12f)"))
         assertTrue(view.contains("HudRenderPolicy.sanitizeLaneWidthScale(state.laneWidthScale)"))
         assertTrue(view.contains("HudRenderPolicy.sanitizeLaneCenterOffset(state.laneCenterOffset)"))
         assertTrue(view.contains("val levels = HudRenderPolicy.AR_CHEVRON_COUNT"))

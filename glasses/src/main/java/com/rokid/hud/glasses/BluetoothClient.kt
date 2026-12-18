@@ -237,6 +237,8 @@ class BluetoothClient(
                     // v4.1: 교차로 통과 후 카메라가 추정한 차선폭 비율·차로 중심 오프셋
                     laneWidthScale = parsed.msg.laneWidthScale,
                     laneCenterOffset = parsed.msg.laneCenterOffset,
+                    // v4.2: AR 애니메이션(스르륵) 스위치(기본 true)
+                    arAnimationEnabled = parsed.msg.arAnimationEnabled,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }

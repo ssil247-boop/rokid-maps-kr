@@ -151,7 +151,10 @@ class HudV40Test {
         assertTrue(view.contains("if (mode == MapLayoutMode.BOTTOM_TRIPLE) drawWalkArOverlay(canvas, w, h)"))
         assertTrue(view.contains("if (mode == MapLayoutMode.BOTTOM_TRIPLE) drawDriveArOverlay(canvas, w, h)"))
         assertTrue(view.contains("postInvalidateOnAnimation()"))
-        assertTrue(view.contains("ArMotionSmoother.pulsePhase("))
+        // v4.2: 펄스 위상은 HudRenderPolicy.arPulsePhase(애니메이션 OFF 시 고정)를 거쳐 ArMotionSmoother.pulsePhase 로 간다
+        assertTrue(view.contains("HudRenderPolicy.arPulsePhase("))
+        val policyForPhase = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudRenderPolicy.kt").readText()
+        assertTrue(policyForPhase.contains("ArMotionSmoother.pulsePhase(nowMs, periodMs)"))
         assertTrue(view.contains("ArMotionSmoother.chevronFlowT("))
         assertTrue(view.contains("ArMotionSmoother.chevronAlpha("))
         assertTrue(view.contains("ArMotionSmoother.bendAmount("))

@@ -128,6 +128,8 @@ object ProtocolConstants {
     const val FIELD_LANE_WIDTH_SCALE = "lnWSc"
     /** v4.1: 교차로 통과 후 카메라가 추정한 차로 중심 오프셋(-1..1, 오른쪽 +, 기본 0) */
     const val FIELD_LANE_CENTER_OFFSET = "lnCOff"
+    /** v4.2: AR 애니메이션(스르륵) 스위치 — false 일 때만 싣는다(기본 true 생략) */
+    const val FIELD_AR_ANIMATION = "arAnim"
     /** v4.0: 차량 중앙 AR 안내 스위치(설정) */
     const val FIELD_DRIVE_AR_ARROW = "driveAr"
     /**
