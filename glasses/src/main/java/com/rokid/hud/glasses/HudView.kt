@@ -2420,12 +2420,13 @@ class HudView @JvmOverloads constructor(
         }
         if (over) postInvalidateDelayed(HudRenderPolicy.SPEED_BLINK_PERIOD_MS)
 
-        // 3) 자동차 아이콘 + 도착 예정 시각 (🚗 20:56)
+        // 3) 이동 수단 아이콘(차량·도보·버스·지하철) + 도착 예정 시각 (🚗 20:56)
         val row = HudRenderPolicy.tripleEtaRect(w, h)
         val rowCy = (row[1] + row[3]) / 2f
-        drawTripleCarIcon(
+        val iconMode = HudRenderPolicy.tripleIconMode(state.iconMode, state.travelMode)
+        drawTripleModeIcon(
             canvas, row[0] + HudRenderPolicy.TRIPLE_ETA_CAR_W / 2f, rowCy,
-            HudRenderPolicy.TRIPLE_ETA_CAR_W
+            HudRenderPolicy.TRIPLE_ETA_CAR_W, iconMode
         )
         val etaText = HudRenderPolicy.tripleArrivalClock(now, state.etaMinutes)
         val etaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -2465,6 +2466,120 @@ class HudView @JvmOverloads constructor(
         canvas.drawCircle(right - size * 0.24f, bottom, size * 0.10f, p)
     }
 
+    /** v3.5: 현재 이동 수단·구간에 맞는 작은 아이콘을 도형으로 그린다(글자·글꼴 없음 대비). */
+    private fun drawTripleModeIcon(
+        canvas: Canvas, cx: Float, cy: Float, size: Float, mode: HudRenderPolicy.TripleIconMode
+    ) {
+        when (mode) {
+            HudRenderPolicy.TripleIconMode.CAR -> drawTripleCarIcon(canvas, cx, cy, size)
+            HudRenderPolicy.TripleIconMode.WALK -> drawTripleWalkIcon(canvas, cx, cy, size)
+            HudRenderPolicy.TripleIconMode.BUS -> drawTripleBusIcon(canvas, cx, cy, size)
+            HudRenderPolicy.TripleIconMode.SUBWAY -> drawTripleSubwayIcon(canvas, cx, cy, size)
+        }
+    }
+
+    /**
+     * v3.5: 사람 걷는 아이콘 — Material `directions_walk` 스타일의 균형 잡힌 보행자.
+     * 채운 둥근 머리 + 앞으로 기울인 굵은 상체 + 앞뒤로 흔드는 굽힌 팔 +
+     * 무릎을 살짝 굽혀 힘있게 내딛는 앞다리·뒷다리 (24 격자 좌표를 [size] 상자에 맞춘다).
+     */
+    private fun drawTripleWalkIcon(canvas: Canvas, cx: Float, cy: Float, size: Float) {
+        val u = size / 24f
+        fun gx(g: Float) = cx + (g - 12f) * u
+        fun gy(g: Float) = cy + (g - 12f) * u
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            style = Paint.Style.FILL
+        }
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
+        // 머리 (채운 원)
+        canvas.drawCircle(gx(13.6f), gy(4.4f), 2.2f * u, fill)
+        // 상체 — 앞으로 살짝 기운 굵은 선
+        stroke.strokeWidth = 2.4f * u
+        canvas.drawLine(gx(13.4f), gy(8.2f), gx(12.2f), gy(14.0f), stroke)
+        // 앞팔·뒷팔 — 팔꿈치를 살짝 굽혀 앞뒤로 흔드는 모양
+        stroke.strokeWidth = 2.0f * u
+        canvas.drawPath(Path().apply {
+            moveTo(gx(13.1f), gy(9.2f))
+            lineTo(gx(15.2f), gy(10.2f))
+            lineTo(gx(16.2f), gy(12.4f))
+        }, stroke)
+        canvas.drawPath(Path().apply {
+            moveTo(gx(12.7f), gy(9.2f))
+            lineTo(gx(10.4f), gy(10.4f))
+            lineTo(gx(9.2f), gy(12.4f))
+        }, stroke)
+        // 앞다리·뒷다리 — 무릎을 살짝 굽혀 힘있게 내딛는 자세
+        stroke.strokeWidth = 2.3f * u
+        canvas.drawPath(Path().apply {
+            moveTo(gx(12.4f), gy(13.8f))
+            lineTo(gx(14.8f), gy(16.8f))
+            lineTo(gx(15.6f), gy(21.0f))
+        }, stroke)
+        canvas.drawPath(Path().apply {
+            moveTo(gx(11.8f), gy(14.2f))
+            lineTo(gx(9.4f), gy(16.4f))
+            lineTo(gx(7.8f), gy(20.4f))
+        }, stroke)
+    }
+
+    /** v3.5: 버스 아이콘 — 둥근 차체·앞유리 띠·아래 두 바퀴. */
+    private fun drawTripleBusIcon(canvas: Canvas, cx: Float, cy: Float, size: Float) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
+        val left = cx - size * 0.44f
+        val right = cx + size * 0.44f
+        val top = cy - size * 0.34f
+        val bottom = cy + size * 0.20f
+        canvas.drawRoundRect(RectF(left, top, right, bottom), 3f, 3f, p)
+        // 앞유리 띠 (몸통 위쪽 1/3)
+        val windowY = top + (bottom - top) * 0.42f
+        canvas.drawLine(left + 2.5f, windowY, right - 2.5f, windowY, p)
+        // 바퀴 두 개
+        val wr = size * 0.095f
+        canvas.drawCircle(left + size * 0.24f, bottom + wr * 0.5f, wr, p)
+        canvas.drawCircle(right - size * 0.24f, bottom + wr * 0.5f, wr, p)
+    }
+
+    /** v3.5: 지하철(열차) 아이콘 — 좁은 차체·앞창·아래 두 등과 선로. */
+    private fun drawTripleSubwayIcon(canvas: Canvas, cx: Float, cy: Float, size: Float) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
+        val left = cx - size * 0.34f
+        val right = cx + size * 0.34f
+        val top = cy - size * 0.36f
+        val bottom = cy + size * 0.16f
+        // 차체
+        canvas.drawRoundRect(RectF(left, top, right, bottom), 4f, 4f, p)
+        // 앞창
+        canvas.drawRoundRect(
+            RectF(left + size * 0.10f, top + size * 0.10f, right - size * 0.10f, top + size * 0.34f),
+            1.5f, 1.5f, p
+        )
+        // 아래 두 등
+        val lr = size * 0.055f
+        canvas.drawCircle(left + size * 0.16f, bottom - size * 0.10f, lr, p)
+        canvas.drawCircle(right - size * 0.16f, bottom - size * 0.10f, lr, p)
+        // 선로(짧은 가로선 두 개)
+        canvas.drawLine(left - size * 0.06f, bottom + size * 0.16f, right + size * 0.06f, bottom + size * 0.16f, p)
+        canvas.drawLine(left + size * 0.06f, bottom + size * 0.28f, right - size * 0.06f, bottom + size * 0.28f, p)
+    }
+
     /** 가운데 구역 — 차선 화살표 열·회전 아이콘+남은 거리·도로/진입 안내명+배지. */
     private fun drawTripleCenterZone(canvas: Canvas, w: Float, h: Float) {
         val z = HudRenderPolicy.tripleCenterZone(w, h)
@@ -2472,6 +2587,9 @@ class HudView @JvmOverloads constructor(
 
         // 1) 차선 화살표 열 (↑ ↑ ↱) — 차량 주행에서만
         if (isDriving()) drawTripleLaneArrows(canvas, w, h)
+
+        // v3.5: 대중교통 실시간 도착 한 줄(`72번 · 3분 후 도착`) — 가운데 구역 맨 아래
+        drawTripleTransitArrival(canvas, w, h)
 
         val row = HudRenderPolicy.tripleManeuverRect(w, h)
         val rowCy = (row[1] + row[3]) / 2f
@@ -2588,6 +2706,26 @@ class HudView @JvmOverloads constructor(
         if (!arrived && HudRenderPolicy.tripleShowsNextTurn(state.nextTurnManeuver, state.nextTurnDistM)) {
             drawTripleNextTurnPreview(canvas, w, h)
         }
+    }
+
+    /**
+     * v3.5: 대중교통 실시간 도착 한 줄 — `72번 · 3분 후 도착` / `1호선 인천행 · 2분 후`.
+     * 가운데 구역 맨 아래(다다음 회전 예고 아래·상태줄 위)에 밝은 초록 굵게 그린다.
+     */
+    private fun drawTripleTransitArrival(canvas: Canvas, w: Float, h: Float) {
+        val text = state.transitArrivalText.trim()
+        if (!HudRenderPolicy.tripleShowsTransitArrival(text)) return
+        val r = HudRenderPolicy.tripleTransitArrivalRect(w, h)
+        val scale = HudRenderPolicy.tripleCenterScale(h)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = HudRenderPolicy.TRIPLE_TRANSIT_ARRIVAL_TEXT_SIZE * scale
+            textAlign = Paint.Align.CENTER
+        }
+        val fitted = truncateText(text, p, r[2] - r[0])
+        val cy = (r[1] + r[3]) / 2f
+        canvas.drawText(fitted, (r[0] + r[2]) / 2f, cy - (p.descent() + p.ascent()) / 2f, p)
     }
 
     /**

@@ -223,6 +223,23 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     }
 
     /**
+     * v3.5: 대중교통 **실시간 도착 예정** 안내 — `약 3분 후 72번 버스 도착 예정입니다.`
+     * 바로 앞의 정류장 도착·승차 안내를 끊지 않도록 `GuidanceAudioPolicy.transitArrivalQueue()`
+     * (= 항상 `QUEUE_ADD`) 로 이어 읽는다.
+     */
+    fun speakTransitArrival(text: String) {
+        if (!ttsReady) return
+        if (text.isBlank()) return
+        ensureAudioRouted()
+        val queue = if (GuidanceAudioPolicy.transitArrivalQueue() == GuidanceAudioPolicy.Queue.ADD) {
+            TextToSpeech.QUEUE_ADD
+        } else {
+            TextToSpeech.QUEUE_FLUSH
+        }
+        tts?.speak(text, queue, null, "transit_arrival")
+    }
+
+    /**
      * v2.17: 폰 앱에서 안경 연결을 끊을 때 블루투스 오디오 경로(A2DP·헤드셋)도 함께 닫는다.
      * TTS·브로드캐스트 수신기는 그대로 두어 '스트리밍 시작'으로 다시 연결할 수 있게 한다(release()와 다름).
      */

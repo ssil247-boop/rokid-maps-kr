@@ -212,6 +212,9 @@ class BluetoothClient(
                     // v3.2: 다다음 회전 예고 — 가까운 연속 회전(≤400m)이 없으면 빈 문자열·-1
                     nextTurnManeuver = parsed.msg.nextTurnManeuver,
                     nextTurnDistM = parsed.msg.nextTurnDistM,
+                    // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
+                    iconMode = parsed.msg.iconMode,
+                    transitArrivalText = parsed.msg.transitArrivalText,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }

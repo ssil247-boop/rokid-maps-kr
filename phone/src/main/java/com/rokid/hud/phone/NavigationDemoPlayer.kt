@@ -82,6 +82,15 @@ data class DemoSegment(
     val schoolZoneDistEndM: Int = -1,
     val schoolZoneName: String = "",
     val transitStopInfo: String = "",
+    /** v3.5: 하단 3분할 왼쪽 아이콘 모드 — driving | walking | bus | subway */
+    val iconMode: String = "",
+    /** v3.5: 대중교통 실시간 도착 HUD 한 줄 (예: "72번 · 3분 후 도착", "1호선 인천행 · 2분 후") */
+    val transitArrivalText: String = "",
+    /** v3.5: 이 구간에 타고 있는 대중교통 수단·노선 (스텝 메시지용, 도보·차량 구간은 빈 문자열) */
+    val transitType: String = "",
+    val transitLine: String = "",
+    val boardStop: String = "",
+    val alightStop: String = "",
     /** 이 구간에 들어설 때 한 번 읽는 문장(없으면 null) */
     val voice: String? = null,
     /** 이 구간에 들어설 때 울리는 경고음 */
@@ -135,6 +144,10 @@ data class DemoFrame(
     val schoolZoneName: String,
     val transitStopInfo: String,
     val arrived: Boolean,
+    /** v3.5: 하단 3분할 왼쪽 아이콘 모드 — driving | walking | bus | subway */
+    val iconMode: String,
+    /** v3.5: 대중교통 실시간 도착 HUD 한 줄 (없으면 빈 문자열) */
+    val transitArrivalText: String,
     /** 도착 4초 뒤 — 재생이 끝나 자동 종료해야 한다. */
     val finished: Boolean
 ) {
@@ -179,12 +192,16 @@ class NavigationDemoPlayer(
 
         /**
          * v3.1: 기본 대중교통 시나리오의 정류장 목록 — 승차(0) → 하차(마지막).
-         * 시청앞에서 타고 5개 정류장을 지나 구월사거리에서 내린다.
+         * v3.5: 시청앞에서 타고 3개 정류장을 지나 구월사거리에서 내린 뒤,
+         *       환승 도보 → 1호선 지하철 2개 역을 지나 인천에서 내린다.
          */
-        val DEMO_TRANSIT_STOPS = listOf("시청앞", "남동구청", "만수동", "인천대공원입구", "송내역", "구월사거리")
+        val DEMO_TRANSIT_STOPS = listOf("시청앞", "남동구청", "만수동", "구월사거리")
+
+        /** v3.5: 기본 대중교통 시나리오의 환승 지하철역 목록 — 승차(0) → 하차(마지막). */
+        val DEMO_SUBWAY_STOPS = listOf("부평", "동암", "인천")
 
         /** v3.1: 가상 대중교통에서 정류장 한 곳의 접근·통과 구간 길이(ms) — 두 번의 안내를 읽을 시간. */
-        const val RIDE_SEGMENT_MS = 1_600
+        const val RIDE_SEGMENT_MS = 1_100
 
         /** v3.1: 기본 대중교통 시나리오 음성 표기(버스) — `정류장`. */
         const val TRANSIT_UNIT = "정류장"
@@ -287,15 +304,25 @@ class NavigationDemoPlayer(
             schoolZoneDistM = if (finished) -1 else seg.schoolZoneDistAt(inSeg),
             schoolZoneName = seg.schoolZoneName,
             transitStopInfo = if (finished) "" else seg.transitStopInfo,
+            iconMode = seg.iconMode.ifBlank { defaultIconMode() },
+            transitArrivalText = if (finished) "" else seg.transitArrivalText,
             arrived = arrivedNow,
             finished = finished
         )
+    }
+
+    /** v3.5: 구간에 아이콘 모드가 비어 있을 때(기본값) 모드로 아이콘을 정한다 — 구버전 동작과 같다. */
+    private fun defaultIconMode(): String = when (mode) {
+        TravelMode.WALKING -> "walking"
+        TravelMode.DRIVING -> "driving"
+        TravelMode.TRANSIT -> "walking"
     }
 
     /** 안경·폰에 보낼 다음 안내 스텝(회전 지점 좌표 포함). */
     fun stepFor(elapsedMs: Int): NavigationStep {
         val seg = segmentAt(elapsedMs)
         val turn = turnPoint()
+        val demoTransit = mode == TravelMode.TRANSIT
         return NavigationStep(
             instruction = seg.instruction,
             maneuver = seg.maneuver,
@@ -303,10 +330,10 @@ class NavigationDemoPlayer(
             duration = 0.0,
             locationLat = turn.latitude,
             locationLng = turn.longitude,
-            transitType = if (mode == TravelMode.TRANSIT) "bus" else "",
-            transitLine = if (mode == TravelMode.TRANSIT) "72" else "",
-            boardStop = if (mode == TravelMode.TRANSIT) DEMO_TRANSIT_STOPS.first() else "",
-            alightStop = if (mode == TravelMode.TRANSIT) DEMO_TRANSIT_STOPS.last() else "",
+            transitType = seg.transitType.ifBlank { if (demoTransit) "bus" else "" },
+            transitLine = seg.transitLine.ifBlank { if (demoTransit) "72" else "" },
+            boardStop = seg.boardStop.ifBlank { if (demoTransit) DEMO_TRANSIT_STOPS.first() else "" },
+            alightStop = seg.alightStop.ifBlank { if (demoTransit) DEMO_TRANSIT_STOPS.last() else "" },
             stopCount = transitStopCountAt(elapsedMs),
             landmark = if (mode == TravelMode.DRIVING) "만수사거리" else ""
         )
@@ -398,8 +425,9 @@ class NavigationDemoPlayer(
             fareWon = 1_500,
             summaryPoints = listOf(
                 SummaryPoint("depart", "출발지", "가상 대중교통 테스트", 0.0),
-                SummaryPoint("ride", DEMO_TRANSIT_STOPS.first(), "72번 버스 승차 · 5정거장", 120.0),
-                SummaryPoint("transfer", DEMO_TRANSIT_STOPS.last(), "하차 후 도보 150m", 1_350.0),
+                SummaryPoint("ride", DEMO_TRANSIT_STOPS.first(), "72번 버스 승차 · ${DEMO_TRANSIT_STOPS.size - 1}정거장", 120.0),
+                SummaryPoint("transfer", DEMO_SUBWAY_STOPS.first(), "하차 후 도보 120m → 1호선 환승", 1_350.0),
+                SummaryPoint("ride", DEMO_SUBWAY_STOPS.first(), "1호선 지하철 승차 · ${DEMO_SUBWAY_STOPS.size - 1}정거장", 1_350.0),
                 SummaryPoint("arrive", "목적지", "가상 도착 지점", 1_500.0)
             )
         )
@@ -610,6 +638,8 @@ class NavigationDemoPlayer(
         val firstRideInRoute = routeLegs.firstOrNull { it.riding }?.ride
         var rideSeen = 0
         var lastVoicedRideKey = ""
+        // v3.5: 승차 구간 첫 구간에만 실시간 도착 HUD 글을 띄우기 위한 기록
+        var lastArrivalRideKey = ""
         var chimeUsed = false
         for (i in legs.indices) {
             val leg = legs[i]
@@ -657,6 +687,27 @@ class NavigationDemoPlayer(
                     TransitBoardingRules.walkToBoardText(leg.next, lenM)
                 } else announceFor(leg.next, lenM)
             }
+            // v3.5: 하단 3분할 왼쪽 아이콘 모드 — 승차 구간은 버스/지하철, 그 밖에는 도보·차량
+            val rideStepForIcon = leg.ride ?: leg.next
+            val segIconMode = when {
+                mode == TravelMode.DRIVING -> "driving"
+                mode == TravelMode.WALKING -> "walking"
+                riding -> if (TransitBoardingRules.isSubway(rideStepForIcon)) "subway" else "bus"
+                else -> "walking"
+            }
+            // v3.5: 승차 구간 첫 구간에는 경로의 실시간 도착 문자열을 HUD 한 줄로 바꿔 띄운다.
+            val rideKeyForArrival = if (riding) {
+                "${rideStepForIcon.transitType}|${rideStepForIcon.transitLine}|${rideStepForIcon.boardStop}"
+            } else ""
+            val arrivalHud = if (riding && rideKeyForArrival != lastArrivalRideKey) {
+                lastArrivalRideKey = rideKeyForArrival
+                TransitArrivalRules.hudFromRealtime(
+                    if (TransitBoardingRules.isSubway(rideStepForIcon)) "subway" else "bus",
+                    rideStepForIcon.transitLine,
+                    rideStepForIcon.transitDirection,
+                    rideStepForIcon.realtime
+                )
+            } else ""
             out.add(
                 DemoSegment(
                     key = "leg_$i",
@@ -677,6 +728,12 @@ class NavigationDemoPlayer(
                     schoolZoneDistEndM = hazard.schoolEndM,
                     schoolZoneName = hazard.schoolName,
                     transitStopInfo = transitInfo,
+                    iconMode = segIconMode,
+                    transitArrivalText = arrivalHud,
+                    transitType = if (riding) rideStepForIcon.transitType else "",
+                    transitLine = if (riding) rideStepForIcon.transitLine else "",
+                    boardStop = if (riding) rideStepForIcon.boardStop else "",
+                    alightStop = if (riding) rideStepForIcon.alightStop else "",
                     voice = voice,
                     // 경고음은 재생 전체에서 한 번만 — 카메라가 여러 번 나와도 시끄럽지 않게.
                     chime = if (!chimeUsed && hazard.overSpeed) {
@@ -693,6 +750,7 @@ class NavigationDemoPlayer(
                 instruction = arriveInstr, maneuver = "arrive",
                 distStartM = 0.0, distEndM = 0.0,
                 speedStartKmh = 0f, speedEndKmh = 0f,
+                iconMode = if (mode == TravelMode.DRIVING) "driving" else "walking",
                 voice = GuidanceVoice.ARRIVAL_TEXT, arrived = true
             )
         )
@@ -984,61 +1042,105 @@ class NavigationDemoPlayer(
             transitType = "bus", transitLine = "72",
             boardStop = stops.first(), alightStop = stops.last(), stopCount = alightIndex
         )
+        // v3.5: 환승 지하철(1호선 인천 방면) — 기본 대중교통 시나리오
+        val subwayStops = DEMO_SUBWAY_STOPS
+        val subwayAlight = subwayStops.size - 1
+        val subwayRide = NavigationStep(
+            "${subwayStops.first()}역 승차 — 1호선", "depart", 0.0, 0.0, 0.0, 0.0,
+            transitType = "subway", transitLine = "1호선",
+            boardStop = subwayStops.first(), alightStop = subwayStops.last(),
+            stopCount = subwayAlight, transitDirection = "인천"
+        )
+        // v3.5: 실시간 도착 안내 — 실제 주행과 **같은 규칙**([TransitArrivalRules])로 문장·HUD 글을 만든다.
+        val busArrivalInfo = TransitArrivalInfo(kind = "bus", line = "72", etaSec = 180, stopsLeft = 2)
+        val subwayArrivalInfo = TransitArrivalInfo(kind = "subway", line = "1호선", direction = "인천", etaSec = 120)
+        val busHud = TransitArrivalRules.hudText(busArrivalInfo)          // 72번 · 3분 후 도착
+        val busVoice = TransitArrivalRules.speechText(busArrivalInfo)     // 약 3분 후 72번 버스 도착 예정입니다.
+        val subwayHud = TransitArrivalRules.hudText(subwayArrivalInfo)    // 1호선 인천행 · 2분 후
+        val subwayVoice = TransitArrivalRules.speechText(subwayArrivalInfo) // 약 2분 후 1호선 인천 방면 열차 도착 예정입니다.
+        val subwayUnit = TransitStopVoiceRules.unit(true)
         val out = ArrayList<DemoSegment>()
+
+        // 1) 정류장까지 도보 — 사람(걷는) 아이콘
         out.add(
             DemoSegment(
-                key = "walk_to_stop", startMs = 0, endMs = 2_600,
+                key = "walk_to_stop", startMs = 0, endMs = 2_000,
                 instruction = "직진 — 시청앞 정류장", maneuver = "straight",
                 distStartM = 120.0, distEndM = 40.0,
                 speedStartKmh = 4.5f, speedEndKmh = 4.5f,
+                iconMode = "walking",
                 // v3.4: 시작 음성 직후 “도보로 120미터 약 2분 이동 후 시청앞 정류장에서 72번 버스를 타세요.”
                 voice = "${GuidanceVoice.START_TEXT} ${TransitBoardingRules.walkToBoardText(demoRide, 120.0)}"
             )
         )
         out.add(
             DemoSegment(
-                key = "walk_stop_near", startMs = 2_600, endMs = 5_000,
+                key = "walk_stop_near", startMs = 2_000, endMs = 3_600,
                 instruction = "직진 — 시청앞 정류장", maneuver = "straight",
                 distStartM = 40.0, distEndM = 0.0,
                 speedStartKmh = 4.5f, speedEndKmh = 2.0f,
+                iconMode = "walking",
                 voice = "버스 정류장까지 40미터 남았습니다. 직진하세요."
             )
         )
 
+        // 2) 버스 정류장 도착 — 버스 아이콘 + 실시간 도착 HUD 글(`72번 · 3분 후 도착`)
         out.add(
             DemoSegment(
-                key = "board", startMs = 5_000, endMs = 7_400,
+                key = "bus_stop_arrive", startMs = 3_600, endMs = 5_200,
                 instruction = "${stops.first()} 승차 — 72번 버스", maneuver = "depart",
                 distStartM = 0.0, distEndM = 0.0,
-                speedStartKmh = 2.0f, speedEndKmh = 28f,
+                speedStartKmh = 2.0f, speedEndKmh = 0f,
                 transitStopInfo = "72번 버스 승차 · 하차까지 ${alightIndex}정거장",
+                iconMode = "bus", transitArrivalText = busHud,
+                transitType = "bus", transitLine = "72",
+                boardStop = stops.first(), alightStop = stops.last(),
                 // v3.4: 정류장에 도착하면 승차 대상을 불러 준다.
                 voice = "${TransitBoardingRules.arrivedText(demoRide)} 하차까지 ${alightIndex}정거장입니다."
             )
         )
+        // 3) 버스 대기 — 정류장 도착 직후 실시간 도착 예정 음성 안내
+        out.add(
+            DemoSegment(
+                key = "bus_wait", startMs = 5_200, endMs = 6_800,
+                instruction = "${stops.first()} 승차 — 72번 버스", maneuver = "depart",
+                distStartM = 0.0, distEndM = 0.0,
+                speedStartKmh = 0f, speedEndKmh = 0f,
+                transitStopInfo = "72번 버스 승차 · 하차까지 ${alightIndex}정거장",
+                iconMode = "bus", transitArrivalText = busHud,
+                transitType = "bus", transitLine = "72",
+                boardStop = stops.first(), alightStop = stops.last(),
+                voice = busVoice
+            )
+        )
 
-        var t = 7_400
+        // 4) 72번 버스 승차 — 정류장마다 전·후 안내 (버스 아이콘 유지)
+        var t = 6_800
         for (j in 1 until alightIndex) {
             val remainingBefore = alightIndex - j + 1
             val remainingAfter = alightIndex - j
             out.add(
                 DemoSegment(
-                    key = "ride_before_$j", startMs = t, endMs = t + RIDE_SEGMENT_MS,
+                    key = "bus_ride_before_$j", startMs = t, endMs = t + RIDE_SEGMENT_MS,
                     instruction = "72번 버스 이동 중", maneuver = "straight",
                     distStartM = 0.0, distEndM = 0.0,
-                    speedStartKmh = 28f, speedEndKmh = 28f,
+                    speedStartKmh = if (j == 1) 0f else 28f, speedEndKmh = 28f,
                     transitStopInfo = "72번 버스 이동 중 · 다음 정류장: ${stops[j]} · 하차까지 ${remainingBefore}정거장",
+                    iconMode = "bus", transitType = "bus", transitLine = "72",
+                    boardStop = stops.first(), alightStop = stops.last(),
                     voice = TransitStopVoiceRules.beforeText(TRANSIT_UNIT, stops[j], remainingBefore)
                 )
             )
             t += RIDE_SEGMENT_MS
             out.add(
                 DemoSegment(
-                    key = "ride_after_$j", startMs = t, endMs = t + RIDE_SEGMENT_MS,
+                    key = "bus_ride_after_$j", startMs = t, endMs = t + RIDE_SEGMENT_MS,
                     instruction = "72번 버스 이동 중", maneuver = "straight",
                     distStartM = 0.0, distEndM = 0.0,
                     speedStartKmh = 28f, speedEndKmh = 28f,
                     transitStopInfo = "72번 버스 이동 중 · ${stops[j]} 지났습니다 · 하차까지 ${remainingAfter}정거장",
+                    iconMode = "bus", transitType = "bus", transitLine = "72",
+                    boardStop = stops.first(), alightStop = stops.last(),
                     voice = TransitStopVoiceRules.afterText(TRANSIT_UNIT, stops[j], remainingAfter)
                 )
             )
@@ -1046,32 +1148,126 @@ class NavigationDemoPlayer(
         }
         out.add(
             DemoSegment(
-                key = "ride_before_$alightIndex", startMs = t, endMs = t + RIDE_SEGMENT_MS,
+                key = "bus_alight", startMs = t, endMs = t + RIDE_SEGMENT_MS,
                 instruction = "${stops[alightIndex]} 하차", maneuver = "straight",
                 distStartM = 0.0, distEndM = 0.0,
-                speedStartKmh = 28f, speedEndKmh = 5f,
+                speedStartKmh = 28f, speedEndKmh = 4.5f,
                 transitStopInfo = "이번 정류장: ${stops[alightIndex]} · 여기서 하차",
+                iconMode = "bus", transitType = "bus", transitLine = "72",
+                boardStop = stops.first(), alightStop = stops.last(),
                 voice = TransitStopVoiceRules.alightText(TRANSIT_UNIT, stops[alightIndex])
             )
         )
         t += RIDE_SEGMENT_MS
 
+        // 5) 환승 도보 — 다시 사람(걷는) 아이콘
         out.add(
             DemoSegment(
-                key = "walk_after_ride", startMs = t, endMs = t + 3_000,
-                instruction = "직진 — 목적지까지", maneuver = "straight",
-                distStartM = 150.0, distEndM = 60.0,
-                speedStartKmh = 5.0f, speedEndKmh = 4.5f,
-                voice = "내렸습니다. 목적지까지 도보 150미터입니다."
+                key = "transfer_walk", startMs = t, endMs = t + 2_200,
+                instruction = "직진 — ${subwayStops.first()}역", maneuver = "straight",
+                distStartM = 120.0, distEndM = 0.0,
+                speedStartKmh = 4.5f, speedEndKmh = 4.5f,
+                iconMode = "walking",
+                voice = TransitBoardingRules.walkToBoardText(subwayRide, 120.0)
             )
         )
-        val arriveStart = t + 3_000
+        t += 2_200
+
+        // 6) 지하철역 도착 — 지하철 아이콘 + 실시간 도착 HUD 글(`1호선 인천행 · 2분 후`)
+        out.add(
+            DemoSegment(
+                key = "subway_stop_arrive", startMs = t, endMs = t + 1_600,
+                instruction = "${subwayStops.first()}역 승차 — 1호선", maneuver = "depart",
+                distStartM = 0.0, distEndM = 0.0,
+                speedStartKmh = 4.5f, speedEndKmh = 0f,
+                transitStopInfo = "1호선 지하철 승차 · 하차까지 ${subwayAlight}정거장",
+                iconMode = "subway", transitArrivalText = subwayHud,
+                transitType = "subway", transitLine = "1호선",
+                boardStop = subwayStops.first(), alightStop = subwayStops.last(),
+                voice = "${TransitBoardingRules.arrivedText(subwayRide)} 하차까지 ${subwayAlight}정거장입니다."
+            )
+        )
+        t += 1_600
+        // 7) 지하철 대기 — 역 도착 직후 실시간 도착 예정 음성 안내
+        out.add(
+            DemoSegment(
+                key = "subway_wait", startMs = t, endMs = t + 1_600,
+                instruction = "${subwayStops.first()}역 승차 — 1호선", maneuver = "depart",
+                distStartM = 0.0, distEndM = 0.0,
+                speedStartKmh = 0f, speedEndKmh = 0f,
+                transitStopInfo = "1호선 지하철 승차 · 하차까지 ${subwayAlight}정거장",
+                iconMode = "subway", transitArrivalText = subwayHud,
+                transitType = "subway", transitLine = "1호선",
+                boardStop = subwayStops.first(), alightStop = subwayStops.last(),
+                voice = subwayVoice
+            )
+        )
+        t += 1_600
+
+        // 8) 1호선 지하철 승차 — 역마다 전·후 안내 (지하철 아이콘 유지)
+        for (j in 1 until subwayAlight) {
+            val remainingBefore = subwayAlight - j + 1
+            val remainingAfter = subwayAlight - j
+            out.add(
+                DemoSegment(
+                    key = "subway_ride_before_$j", startMs = t, endMs = t + RIDE_SEGMENT_MS,
+                    instruction = "1호선 지하철 이동 중", maneuver = "straight",
+                    distStartM = 0.0, distEndM = 0.0,
+                    speedStartKmh = if (j == 1) 0f else 24f, speedEndKmh = 24f,
+                    transitStopInfo = "1호선 지하철 이동 중 · 다음 역: ${subwayStops[j]} · 하차까지 ${remainingBefore}정거장",
+                    iconMode = "subway", transitType = "subway", transitLine = "1호선",
+                    boardStop = subwayStops.first(), alightStop = subwayStops.last(),
+                    voice = TransitStopVoiceRules.beforeText(subwayUnit, subwayStops[j], remainingBefore)
+                )
+            )
+            t += RIDE_SEGMENT_MS
+            out.add(
+                DemoSegment(
+                    key = "subway_ride_after_$j", startMs = t, endMs = t + RIDE_SEGMENT_MS,
+                    instruction = "1호선 지하철 이동 중", maneuver = "straight",
+                    distStartM = 0.0, distEndM = 0.0,
+                    speedStartKmh = 24f, speedEndKmh = 24f,
+                    transitStopInfo = "1호선 지하철 이동 중 · ${subwayStops[j]} 지났습니다 · 하차까지 ${remainingAfter}정거장",
+                    iconMode = "subway", transitType = "subway", transitLine = "1호선",
+                    boardStop = subwayStops.first(), alightStop = subwayStops.last(),
+                    voice = TransitStopVoiceRules.afterText(subwayUnit, subwayStops[j], remainingAfter)
+                )
+            )
+            t += RIDE_SEGMENT_MS
+        }
+        out.add(
+            DemoSegment(
+                key = "subway_alight", startMs = t, endMs = t + RIDE_SEGMENT_MS,
+                instruction = "${subwayStops[subwayAlight]} 하차", maneuver = "straight",
+                distStartM = 0.0, distEndM = 0.0,
+                speedStartKmh = 24f, speedEndKmh = 4.5f,
+                transitStopInfo = "이번 역: ${subwayStops[subwayAlight]} · 여기서 하차",
+                iconMode = "subway", transitType = "subway", transitLine = "1호선",
+                boardStop = subwayStops.first(), alightStop = subwayStops.last(),
+                voice = TransitStopVoiceRules.alightText(subwayUnit, subwayStops[subwayAlight])
+            )
+        )
+        t += RIDE_SEGMENT_MS
+
+        // 9) 하차 후 도보 — 사람 아이콘 → 도착
+        out.add(
+            DemoSegment(
+                key = "walk_after_ride", startMs = t, endMs = t + 2_000,
+                instruction = "직진 — 목적지까지", maneuver = "straight",
+                distStartM = 100.0, distEndM = 40.0,
+                speedStartKmh = 4.5f, speedEndKmh = 4.5f,
+                iconMode = "walking",
+                voice = "내렸습니다. 목적지까지 도보 100미터입니다."
+            )
+        )
+        val arriveStart = t + 2_000
         out.add(
             DemoSegment(
                 key = "arrive", startMs = arriveStart, endMs = arriveStart + ARRIVAL_HOLD_MS,
                 instruction = "목적지 도착", maneuver = "arrive",
                 distStartM = 0.0, distEndM = 0.0,
                 speedStartKmh = 4.5f, speedEndKmh = 0f,
+                iconMode = "walking",
                 voice = GuidanceVoice.ARRIVAL_TEXT,
                 arrived = true
             )

@@ -24,6 +24,13 @@ interface NavigationCallback {
      */
     fun onTransitProgress(info: String, announcement: String?) {}
 
+    /**
+     * v3.5: 대중교통 실시간 도착 정보가 조회·갱신됐다.
+     * @param hudText 안경 3분할 HUD 한 줄 (예: "72번 · 3분 후 도착") — 없어지면 빈 문자열
+     * @param speech 정류장/역 도착 직후 **한 번만** 전달되는 음성 문장 (예: "약 3분 후 72번 버스 도착 예정입니다.") — 없으면 null
+     */
+    fun onTransitArrival(hudText: String, speech: String?) {}
+
     /** 현재 스텝의 회전 지점 대표 상점/건물이 나중에(비동기) 확인됐을 때 — 같은 스텝을 다시 전달한다. */
     fun onStepLandmark(step: NavigationStep) {}
 
@@ -234,6 +241,32 @@ class NavigationManager(
     /** 화면·안경에 표시할 현재 정류장/역 한 줄 (없으면 빈 문자열). */
     var transitStopInfo: String = ""
         private set
+
+    /** v3.5: 대중교통 실시간 도착 HUD 한 줄 (예: "72번 · 3분 후 도착", "1호선 인천행 · 2분 후") — 없으면 빈 문자열 */
+    @Volatile
+    var transitArrivalText: String = ""
+        private set
+
+    /**
+     * v3.5: 하단 3분할 HUD 왼쪽 아이콘 모드 — `driving` | `walking` | `bus` | `subway`.
+     * 도보 안내(대중교통 도보 구간 포함)는 `walking`, 대중교통 승차 스텝은 수단에 따라 `bus`/`subway`.
+     */
+    val activeIconMode: String
+        get() = if (!isNavigating) {
+            "driving"
+        } else {
+            TransitArrivalRules.iconModeFor(
+                travelMode.key, isWalkingGuidance,
+                currentStep?.transitType.orEmpty()
+            )
+        }
+
+    // ── v3.5: 대중교통 실시간 도착 조회 상태 ──────────────────────────────
+    private val transitArrivalVoice = TransitArrivalVoiceTracker()
+    private var transitArrivalFetchKey = ""
+    private var transitArrivalLastFetchMs = 0L
+    private var transitArrivalFetchGen = 0
+    private var transitArrivalFetchPhase = TransitArrivalRules.Phase.NONE
 
     /** 지금 안내에 적용할 이동 수단 — 대중교통 경로의 도보 구간이면 true(도보 내비 스타일). */
     val isWalkingGuidance: Boolean
@@ -632,6 +665,8 @@ class NavigationManager(
                 updateWalkLegProgress(posLat, posLng)
                 // v2.21: 대중교통 경로의 도보 구간도 같은 도보 음성 안내를 쓴다.
                 updateWalkVoice(posLat, posLng, moving)
+                // v3.5: 정류장/역 250m 안으로 걸어오면 실시간 도착을 미리 조회해 HUD에 기다린다.
+                maybeFetchTransitArrival(posLat, posLng)
             } else if (step != null && isRideStep(step)) {
                 if (gpsGood) {
                     // GPS 회복: 시간 추정 상태만 끄고(커서·안내 이력은 유지) GPS 기반 정류장 추적을 그대로 이어 간다.
@@ -639,6 +674,8 @@ class NavigationManager(
                     updateTransitProgress(posLat, posLng)
                 }
                 // GPS 수신불량 구간에서는 updateTimeBasedTransit() 틱이 시간 기반으로 추정한다.
+                // v3.5: 정류장/역에 도착·대기 중이면 실시간 도착을 조회하고 한 번 음성으로 알린다.
+                maybeFetchTransitArrival(posLat, posLng)
             }
             return
         }
@@ -1166,10 +1203,111 @@ class NavigationManager(
         lastTransitInfo = ""
         rideStartWallMs = 0L
         timeBasedTransit = false
+        // v3.5: 실시간 도착 조회·발화·HUD 글 상태도 초기화한다.
+        transitArrivalFetchGen++
+        transitArrivalFetchKey = ""
+        transitArrivalLastFetchMs = 0L
+        transitArrivalFetchPhase = TransitArrivalRules.Phase.NONE
+        transitArrivalVoice.reset()
+        val hadArrival = transitArrivalText.isNotEmpty()
+        transitArrivalText = ""
+        if (hadArrival && isNavigating) {
+            mainHandler.post { if (isNavigating) callback.onTransitArrival("", null) }
+        }
         if (clearInfo && transitStopInfo.isNotEmpty()) {
             transitStopInfo = ""
             mainHandler.post { callback.onTransitProgress("", null) }
         }
+    }
+
+    /**
+     * v3.5: 정류장/역 **접근·도착·대기** 시 공공데이터(TAGO 버스 / 서울 지하철)로 실제 실시간 도착을 조회한다.
+     *
+     * - 결과는 [transitArrivalText] 에 담겨 안경 3분할 HUD 한 줄(`72번 · 3분 후 도착` / `1호선 인천행 · 2분 후`)이 된다.
+     * - 정류장/역에 **도착·대기**(AT_STOP) 중이면 그 승차 기회(승차 스텝)에 **한 번만** 음성으로 알린다
+     *   (`TransitArrivalVoiceTracker` — 중복 발화 방지, 앞 안내는 TTS `QUEUE_ADD` 로 이어 읽는다).
+     * - 조회는 20초 간격으로 다시 해 남은 시간(3분 → 2분)을 갱신하고, 승차 정류장을 지나면 글을 내린다.
+     * - 키가 없거나 조회에 실패하면 아무것도 바꾸지 않고 조용히 지나간다(예정 시각 안내는 그대로).
+     */
+    private fun maybeFetchTransitArrival(lat: Double, lng: Double) {
+        if (travelMode != TravelMode.TRANSIT || !isNavigating) return
+        val idx = currentStepIndex
+        val cur = steps.getOrNull(idx) ?: return
+        val onRide = isRideStep(cur)
+        val next = steps.getOrNull(idx + 1)
+        val nextIsRide = next != null && isRideStep(next)
+        val rideStep = if (onRide) cur else if (nextIsRide) next else return
+        val rideIdx = if (onRide) idx else idx + 1
+        val hasStopCoords = rideStep.locationLat != 0.0 || rideStep.locationLng != 0.0
+        val stopLat: Double
+        val stopLng: Double
+        if (hasStopCoords) {
+            stopLat = rideStep.locationLat
+            stopLng = rideStep.locationLng
+        } else {
+            val firstStop = rideStep.transitStops.firstOrNull() ?: return
+            stopLat = firstStop.lat
+            stopLng = firstStop.lon
+        }
+        val dist = haversineM(lat, lng, stopLat, stopLng)
+        val phase = TransitArrivalRules.phaseFor(onRide, nextIsRide, dist, if (onRide) transitCursor else -1)
+        if (phase == TransitArrivalRules.Phase.NONE) {
+            // 승차 정류장/역을 지났으면 도착 안내 글을 내린다.
+            if (onRide && transitCursor >= 1 && transitArrivalText.isNotEmpty()) {
+                transitArrivalText = ""
+                mainHandler.post { if (isNavigating) callback.onTransitArrival("", null) }
+            }
+            return
+        }
+        val key = "ride:$rideIdx:${rideStep.transitLine}:${rideStep.boardStop}"
+        val now = System.currentTimeMillis()
+        if (key != transitArrivalFetchKey) {
+            transitArrivalFetchKey = key
+            transitArrivalLastFetchMs = 0L
+            transitArrivalFetchPhase = TransitArrivalRules.Phase.NONE
+        }
+        // 접근 → 도착으로 넘어가면 바로 다시 조회해 도착 직후 안내가 늦지 않게 한다.
+        if (phase != transitArrivalFetchPhase) {
+            transitArrivalFetchPhase = phase
+            transitArrivalLastFetchMs = 0L
+        }
+        if (!TransitArrivalRules.shouldRefresh(transitArrivalLastFetchMs, now)) return
+        transitArrivalLastFetchMs = now
+        val gen = ++transitArrivalFetchGen
+        val boardStop = rideStep.boardStop.ifBlank { TransitBoardingRules.boardStopName(rideStep) }
+        val line = rideStep.transitLine
+        val suggestedDir = TransitBoardingRules.directionName(rideStep)
+        val subway = TransitBoardingRules.isSubway(rideStep)
+        Thread {
+            val info0 = try {
+                val keys = RouteApiSettings.load(context)
+                when {
+                    subway && keys.hasSeoulSubway ->
+                        PublicTransitArrivalClient.subwayArrivalInfo(boardStop, line, keys.seoulSubwayKey)
+                    !subway && keys.hasDataGoKr ->
+                        PublicTransitArrivalClient.busArrivalInfo(stopLat, stopLng, line, keys.dataGoKrKey)
+                    else -> null
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "실시간 도착 조회 실패: ${e.message}")
+                null
+            }
+            if (gen != transitArrivalFetchGen || !isNavigating) return@Thread
+            if (info0 == null) return@Thread
+            // 지하철 방면은 경로 API 가 준 방면(ODsay way·Google headsign·TMAP way)을 우선한다.
+            val info = if (TransitArrivalRules.isSubway(info0)) {
+                info0.copy(direction = suggestedDir.ifBlank { info0.direction })
+            } else info0
+            val hud = TransitArrivalRules.hudText(info)
+            val speak = if (phase == TransitArrivalRules.Phase.AT_STOP && transitArrivalVoice.markSpoken(key)) {
+                TransitArrivalRules.speechText(info)
+            } else null
+            mainHandler.post {
+                if (!isNavigating || gen != transitArrivalFetchGen) return@post
+                transitArrivalText = hud
+                callback.onTransitArrival(hud, speak)
+            }
+        }.start()
     }
 
     /**

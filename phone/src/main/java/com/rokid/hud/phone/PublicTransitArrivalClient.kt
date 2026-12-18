@@ -86,6 +86,35 @@ object PublicTransitArrivalClient {
         return best
     }
 
+    /**
+     * v3.5: 버스 실시간 도착 **구조화 정보** — 가장 가까운 정류소에서 [routeName] 노선의 가장 빠른 도착.
+     * 정류장/역 접근·도착·대기 시 조회해 [TransitArrivalRules] 로 음성·안경 HUD 문구를 만든다.
+     */
+    fun busArrivalInfo(lat: Double, lng: Double, routeName: String, serviceKey: String): TransitArrivalInfo? {
+        val key = serviceKey.trim()
+        if (key.isBlank()) return null
+        return try {
+            val stop = nearestBusStop(lat, lng, key) ?: return null
+            val arrivals = busArrivalsAt(stop.first, stop.second, key)
+            if (arrivals.isEmpty()) return null
+            val wanted = routeDigits(routeName).trimStart('0')
+            val exact = arrivals.filter { wanted.isNotEmpty() && routeDigits(it.first).trimStart('0') == wanted }
+            val match = (if (exact.isNotEmpty()) exact else {
+                if (wanted.length >= 3) arrivals.filter { routeDigits(it.first).contains(wanted) } else emptyList()
+            }).minByOrNull { it.third } ?: return null
+            TransitArrivalInfo(
+                kind = "bus",
+                line = match.first.ifBlank { routeName },
+                direction = "",
+                etaSec = match.third.coerceAtLeast(0),
+                stopsLeft = match.second
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "버스 도착 조회 실패: ${e.message}")
+            null
+        }
+    }
+
     /** (노선명, 남은 정거장 수, 도착까지 초) 목록 */
     private fun busArrivalsAt(nodeId: String, cityCode: String, key: String): List<Triple<String, Int, Int>> {
         val q = "$TAGO_BASE/ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList" +
@@ -168,6 +197,67 @@ object PublicTransitArrivalClient {
         val n = digits.toIntOrNull() ?: return false
         if (n !in 1..9) return false
         return subwayId == "100$n"
+    }
+
+    /**
+     * v3.5: 지하철 실시간 도착 **구조화 정보** — [stationName] 역의 [lineName] 호선 첫 열차.
+     * `barvlDt`(남은 초)를 쓰고, 없으면 `arvlMsg2`("3분 후", "전역 도착" …)를 해석한다.
+     * 방면([TransitArrivalInfo.direction])은 API 의 행선지(`bstatnNm`)다 — 실제 안내에서는 노선의
+     * `transitDirection`(ODsay `way` 등)이 있으면 그것을 우선한다.
+     */
+    fun subwayArrivalInfo(stationName: String, lineName: String, apiKey: String): TransitArrivalInfo? {
+        val key = apiKey.trim()
+        if (key.isBlank()) return null
+        val station = stationName.trim().removeSuffix("역")
+        if (station.isBlank()) return null
+        return try {
+            val q = "$SEOUL_BASE/${URLEncoder.encode(key, "UTF-8")}/json/realtimeStationArrival/0/8/" +
+                URLEncoder.encode(station, "UTF-8")
+            val json = JSONObject(get(q))
+            val list = json.optJSONArray("realtimeArrivalList") ?: run {
+                val err = json.optJSONObject("errorMessage")?.optString("message", "") ?: ""
+                if (err.isNotBlank()) Log.w(TAG, "서울 지하철 API: $err")
+                return null
+            }
+            if (list.length() == 0) return null
+            val lineNo = lineDigits(lineName)
+            val candidates = (0 until list.length()).mapNotNull { list.optJSONObject(it) }
+            val chosen = candidates.firstOrNull { lineNo.isNotEmpty() && subwayIdMatches(it.optString("subwayId", ""), lineNo) }
+                ?: candidates.first()
+            val sec = chosen.optString("barvlDt", "").toIntOrNull()
+                ?: chosen.optString("arvlDt", "").toIntOrNull()
+                ?: parseSubwayMessageSeconds(chosen.optString("arvlMsg2", ""))
+                ?: return null
+            TransitArrivalInfo(
+                kind = "subway",
+                line = lineName.trim().ifBlank { subwayIdLabel(chosen.optString("subwayId", "")) },
+                direction = chosen.optString("bstatnNm", "").trim(),
+                etaSec = sec.coerceAtLeast(0)
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "지하철 도착 조회 실패: ${e.message}")
+            null
+        }
+    }
+
+    /** 서울 지하철 응답의 `arvlMsg2`(예: `3분 후 (2번째 전역)`, `전역 도착`, `곧 도착`)을 초로 바꾼다. */
+    private fun parseSubwayMessageSeconds(msg: String): Int? {
+        val t = msg.trim()
+        if (t.isEmpty()) return null
+        val m = Regex("(\\d+)\\s*분").find(t)
+        if (m != null) {
+            val mins = m.groupValues[1].toIntOrNull() ?: return null
+            val sec = Regex("(\\d+)\\s*초").find(t)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            return mins * 60 + sec
+        }
+        if (t.contains("곧") || t.contains("전역") || t.contains("도착")) return 30
+        return null
+    }
+
+    /** 서울교통공사 호선 코드(1001~1009) → `1호선` … `9호선`. */
+    private fun subwayIdLabel(subwayId: String): String {
+        val n = subwayId.toIntOrNull() ?: return ""
+        return if (n in 1001..1009) "${n - 1000}호선" else ""
     }
 
     // ── helpers ───────────────────────────────────────────────────────────

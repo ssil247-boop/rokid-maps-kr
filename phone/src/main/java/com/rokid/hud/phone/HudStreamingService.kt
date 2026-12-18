@@ -567,6 +567,11 @@ class HudStreamingService : Service() {
             override fun onTransitProgress(info: String, announcement: String?) {
                 uiCallback?.onTransitProgress(info, announcement)
             }
+            /** v3.5: 대중교통 실시간 도착 정보 — 안경 HUD 글을 바로 갱신하고 폰·음성으로 넘긴다. */
+            override fun onTransitArrival(hudText: String, speech: String?) {
+                broadcastStateNow()
+                uiCallback?.onTransitArrival(hudText, speech)
+            }
             override fun onStepLandmark(step: NavigationStep) {
                 sendStep(step)
                 uiCallback?.onStepLandmark(step)
@@ -961,6 +966,10 @@ class HudStreamingService : Service() {
                 if (frame.transitStopInfo.isNotBlank()) {
                     uiCallback?.onTransitProgress(frame.transitStopInfo, null)
                 }
+                // v3.5: 대중교통 실시간 도착 HUD 글 — 폰 화면에도 같은 한 줄을 보여 준다.
+                if (frame.transitArrivalText.isNotBlank()) {
+                    uiCallback?.onTransitArrival(frame.transitArrivalText, null)
+                }
             }
             // 안경 State — 위치·속도·제한속도·경고가 매 틱 갱신된다.
             broadcast(ProtocolCodec.encodeState(demoStateMessage(frame)))
@@ -1001,7 +1010,10 @@ class HudStreamingService : Service() {
             turnLat = turn?.latitude ?: 0.0,
             turnLng = turn?.longitude ?: 0.0,
             // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
-            etaMinutes = player?.remainingEtaMinutes(frame.elapsedMs) ?: -1
+            etaMinutes = player?.remainingEtaMinutes(frame.elapsedMs) ?: -1,
+            // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
+            iconMode = frame.iconMode,
+            transitArrivalText = frame.transitArrivalText
         )
     }
 
@@ -2206,7 +2218,10 @@ class HudStreamingService : Service() {
             highwayEntry = entry?.highway?.key.orEmpty(),
             etaMinutes = etaMinutes,
             nextTurnManeuver = nextTurn?.maneuver.orEmpty(),
-            nextTurnDistM = nextTurn?.distanceM ?: -1
+            nextTurnDistM = nextTurn?.distanceM ?: -1,
+            // v3.5: 하단 3분할 왼쪽 아이콘 모드(차량·도보·버스·지하철)·대중교통 실시간 도착 HUD 한 줄
+            iconMode = nav?.activeIconMode ?: "driving",
+            transitArrivalText = nav?.transitArrivalText.orEmpty()
         )
     }
 
@@ -2308,7 +2323,10 @@ class HudStreamingService : Service() {
                 highwayEntry = entry?.highway?.key.orEmpty(),
                 etaMinutes = etaMinutes,
                 nextTurnManeuver = nextTurn?.maneuver.orEmpty(),
-                nextTurnDistM = nextTurn?.distanceM ?: -1)
+                nextTurnDistM = nextTurn?.distanceM ?: -1,
+                // v3.5: 하단 3분할 왼쪽 아이콘 모드(차량·도보·버스·지하철)·대중교통 실시간 도착 HUD 한 줄
+                iconMode = navigationManager?.activeIconMode ?: "driving",
+                transitArrivalText = navigationManager?.transitArrivalText.orEmpty())
         )).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }

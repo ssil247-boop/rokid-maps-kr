@@ -93,6 +93,10 @@ object ProtocolConstants {
     /** v3.2: 다다음 회전 예고 — 방향(`left`·`right`·`uturn`)과 현재 회전 지점부터의 거리(m). 없으면 생략. */
     const val FIELD_NEXT_TURN_MANEUVER = "ntMv"
     const val FIELD_NEXT_TURN_DIST = "ntD"
+    /** v3.5: 하단 3분할 HUD 왼쪽 아이콘 모드 — driving | walking | bus | subway. 없으면 생략. */
+    const val FIELD_ICON_MODE = "icM"
+    /** v3.5: 대중교통 실시간 도착 HUD 한 줄 (예: "72번 · 3분 후 도착"). 없으면 생략. */
+    const val FIELD_TRANSIT_ARRIVAL = "trArv"
     /** v2.22: 안경 터치 메뉴·결과 넘기기 동작 (안경 → 폰) */
     const val FIELD_HUD_ACTION = "ha"
     const val FIELD_HUD_ACTION_VALUE = "hv"

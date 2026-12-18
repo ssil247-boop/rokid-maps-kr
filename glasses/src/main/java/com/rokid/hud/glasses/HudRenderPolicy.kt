@@ -1007,6 +1007,50 @@ object HudRenderPolicy {
         )
     }
 
+    // ── v3.5: 왼쪽 아이콘 모드(차량·도보·버스·지하철) · 대중교통 실시간 도착 줄 ──
+    // 사용자 요청(2026-12-18): "왼쪽 아래 아이콘이 항상 자동차로 고정 — 도보는 사람, 버스는 버스,
+    //  지하철은 지하철 아이콘으로 바꾸고, 정류장/역 실시간 도착을 안경 HUD 글자로도 보여 줘."
+
+    /** 하단 3분할 왼쪽 아이콘 종류 — 승용차 · 사람(도보) · 버스 · 지하철 */
+    enum class TripleIconMode { CAR, WALK, BUS, SUBWAY }
+
+    /**
+     * v3.5: 지금 구간에 맞는 아이콘 모드.
+     * [iconMode] 가 `driving`·`walking`·`bus`·`subway` 이면 그것을 쓰고, 비어 있으면(구버전 폰)
+     * [travelMode] 로 추정한다 — `walking`→사람, `transit`→버스, 그 밖에는 승용차.
+     */
+    fun tripleIconMode(iconMode: String?, travelMode: String?): TripleIconMode {
+        when (iconMode?.trim()?.lowercase()) {
+            "driving", "car", "drive" -> return TripleIconMode.CAR
+            "walking", "walk" -> return TripleIconMode.WALK
+            "bus" -> return TripleIconMode.BUS
+            "subway", "train", "rail", "metro" -> return TripleIconMode.SUBWAY
+        }
+        return when (travelMode?.trim()?.lowercase()) {
+            "walking", "walk" -> TripleIconMode.WALK
+            "transit" -> TripleIconMode.BUS
+            else -> TripleIconMode.CAR
+        }
+    }
+
+    /**
+     * v3.5: 대중교통 실시간 도착 한 줄(`72번 · 3분 후 도착`, `1호선 인천행 · 2분 후`)의 사각형.
+     * 가운데 구역 맨 아래 — 다다음 회전 예고 줄(159~179) 바로 아래(179~197), 상태줄(624) 위에 놓는다.
+     */
+    const val TRIPLE_TRANSIT_ARRIVAL_TOP = 179f
+    const val TRIPLE_TRANSIT_ARRIVAL_H = 18f
+    const val TRIPLE_TRANSIT_ARRIVAL_TEXT_SIZE = 13f
+
+    fun tripleTransitArrivalRect(w: Float, h: Float): FloatArray {
+        val z = tripleCenterZone(w, h)
+        val s = tripleCenterScale(h)
+        val top = z[1] + TRIPLE_TRANSIT_ARRIVAL_TOP * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_TRANSIT_ARRIVAL_H * s)
+    }
+
+    /** v3.5: 대중교통 실시간 도착 한 줄을 띄우는가 — 받은 글자가 비어 있지 않을 때. */
+    fun tripleShowsTransitArrival(text: String?): Boolean = !text.isNullOrBlank()
+
     // ── 가운데: 차선 화살표 열 · 회전 아이콘+남은 거리 · 도로/진입 안내명 + 배지 ──
 
     /** 차선 화살표 한 칸 폭(px) */
@@ -1344,6 +1388,8 @@ object HudRenderPolicy {
         out.add("road" to tripleRoadRect(w, h))
         out.add("badge" to tripleBadgeRect(w, h))
         out.add("nextTurn" to tripleNextTurnRect(w, h))
+        // v3.5: 대중교통 실시간 도착 한 줄 (가운데 구역 맨 아래 — 다다음 회전 예고 아래)
+        out.add("transitArrival" to tripleTransitArrivalRect(w, h))
         out.add("map" to tripleMapRect(w, h))
         out.add("status" to tripleStatusRect(w, h))
         return out

@@ -65,7 +65,17 @@ data class StateMessage(
      * 이어지는 회전이 없거나 400m 넘게 떨어져 있으면 빈 문자열·-1(안경은 예고를 띄우지 않는다).
      */
     val nextTurnManeuver: String = "",
-    val nextTurnDistM: Int = -1
+    val nextTurnDistM: Int = -1,
+    /**
+     * v3.5: 하단 3분할 HUD 왼쪽 아이콘 모드 — `driving`(승용차) | `walking`(사람) | `bus` | `subway`.
+     * 빈 문자열이면 안경이 [travelMode] 로 추정한다(구버전 폰 호환).
+     */
+    val iconMode: String = "",
+    /**
+     * v3.5: 대중교통 실시간 도착 HUD 한 줄 — `72번 · 3분 후 도착` / `1호선 인천행 · 2분 후`.
+     * 도착 정보가 없으면 빈 문자열.
+     */
+    val transitArrivalText: String = ""
 )
 
 data class Waypoint(

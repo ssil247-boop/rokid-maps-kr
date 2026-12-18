@@ -821,6 +821,9 @@ class MainActivity : AppCompatActivity() {
                 //       읽는 동안 들어오는 음성은 QUEUE_ADD 로 이어 읽힌다.
                 if (GuidanceAudioPolicy.demoVoiceAsNotice(text)) {
                     btAudioRouter.speakGuidanceNotice(text)
+                } else if (GuidanceAudioPolicy.isTransitArrivalVoice(text)) {
+                    // v3.5: 실시간 도착 예정 안내는 앞 안내를 끊지 않고 QUEUE_ADD 로 이어 읽는다.
+                    btAudioRouter.speakTransitArrival(text)
                 } else {
                     btAudioRouter.speakDrivingAnnouncement(text)
                 }
@@ -854,6 +857,21 @@ class MainActivity : AppCompatActivity() {
                     getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)
                 ) {
                     btAudioRouter.speakTransit(announcement)
+                }
+            }
+        }
+
+        /** v3.5: 대중교통 실시간 도착 정보 — 폰 화면에 같은 한 줄을 보여 주고, 도착 직후 1회 음성으로 알린다. */
+        override fun onTransitArrival(hudText: String, speech: String?) {
+            runOnUiThread {
+                if (hudText.isNotBlank()) {
+                    statusText.text = "🕑 실시간 도착: $hudText"
+                }
+                if (!speech.isNullOrBlank() &&
+                    getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)
+                ) {
+                    // 앞서 읽던 정류장 도착·승차 안내를 끊지 않도록 QUEUE_ADD 로 이어 읽는다.
+                    btAudioRouter.speakTransitArrival(speech)
                 }
             }
         }

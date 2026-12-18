@@ -12,13 +12,14 @@
 `ssil247-boop/rokid-maps-kr` — [chartmann1590/Rokid-Maps](https://github.com/chartmann1590/Rokid-Maps)(업스트림 v1.0)를 기반으로 개조한 로키드 AI 글래스용 내비게이션 앱의 개발·버전별 이력입니다. 각 버전에서 발견·수정한 오류도 함께 기록합니다.
 
 - 저장소: <https://github.com/ssil247-boop/rokid-maps-kr>
-- 최신 테스트 빌드: v3.4 (`versionCode 35`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) · v2.28 이전 안정판은 [`v2.28`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/v2.28) 로 보존
+- 최신 테스트 빌드: v3.5 (`versionCode 36`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) · v2.28 이전 안정판은 [`v2.28`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/v2.28) 로 보존
 - **이 저장소와 APK는 개인 개발·테스트용이며 일반 사용자는 다운로드·설치하지 마세요.**
 
 ## 버전 요약
 
 | 버전 | versionCode | 날짜 | 핵심 변경 | 주요 오류·수정 |
 | --- | --- | --- | --- | --- |
+| v3.5 | 36 | 2026-12-18 | **하단 3분할 왼쪽 아이콘 동적 변경 + 대중교통 실시간 도착 안내** — 구간 아이콘(`iconMode`: driving 승용차 · walking 사람 · bus 버스 · subway 지하철, 벡터 도형), **실시간 도착 HUD 한 줄**(`72번 · 3분 후 도착` / `1호선 인천행 · 2분 후`) + **음성**(`약 3분 후 72번 버스 도착 예정입니다.` / `약 2분 후 1호선 인천 방면 열차 도착 예정입니다.`, 1분 이하 `잠시 후`, `QUEUE_ADD` 로 앞 안내 유지, 승차 기회당 1회), 가상 대중교통 테스트에 정류장 도착·환승(1호선)→지하철 흐름 반영 | 3분할 왼쪽 아이콘이 항상 승용차로 고정돼 이동 수단을 알 수 없던 문제, 정류장/역에서 실시간 도착이 음성·HUD 글자로 나오지 않던 문제 |
 | v3.4 | 35 | 2026-12-18 | **GPS 정지 데드밴드·실내 좌회전 차단·도보 GPS 정밀화** — 저속(<0.8m/s) 실내 좌표 흔들림을 데드밴드(정확도 최대 30m)로 무시하고, 출발 직후 실제로 이동(속도 ≥0.8m/s·12m)하기 전에는 스텝 전진·임박 회전(`좌회전입니다.`) 음성을 보류(`GpsMovementGate`), 도보 안내 중 600ms·`GRANULARITY_FINE`·`WaitForAccurateLocation` + `TYPE_ROTATION_VECTOR` 센서 방위·방위 평활(`WalkHeadingFilter`), **장소 검색 직후 `[🧪 가상 테스트]` 즉시 시작**(`DemoStartPolicy` — 켜져 있던 길안내는 먼저 조용히 끝냄), **대중교통 승차 안내**(`TransitBoardingRules` — `도보로 240미터 약 3분 이동 후 시청앞 정류장에서 72번 버스를 타세요.` / `인천역에 도착했습니다. 1호선 인천 방면 열차에 탑승하세요.`, 지하철 방면 `transitDirection`) | 제자리에 있는데 `좌회전입니다`가 먼저 나가던 문제, 장소 검색 후 가상 테스트가 안 되고 길안내 후 경로 취소를 해야만 풀리던 문제(숨은 길안내가 버튼을 막음), 도보 저속 화살표 튐·대중교통 시작 직후 승차 노선 안내 부재 |
 | v3.3 | 34 | 2026-12-18 | **보안·정리 패치** — API 키 `EncryptedSharedPreferences`(AES256_SIV 키 이름/AES256_GCM 값·MasterKey) 암호화 저장 + v3.2 이하 평문 키 자동 이전·삭제, `allowBackup=false`·백업 규칙(sharedpref 전체 제외), 평문 HTTP 기본 금지(폰 `swopenAPI.seoul.go.kr` 한 도메인만 허용)·안경 `WRITE_SECURE_SETTINGS` 제거, 금융·인증 알림 미러링 기본 차단(`NotificationMirrorFilter`) | 기존 평문 SharedPreferences 의 API 키·금융 인증 알림이 안경으로 새던 위험, 전 도메인 평문 허용·과도한 권한·백업 노출 정리 |
 | v3.2 | 33 | 2026-12-18 | **차선 밑줄·요약 라벨 · 다다음 회전 예고** — 차선 화살표 위 1줄 요약(`오른쪽 1개 차로`·`왼쪽 2개 차로`·`오른쪽 2개 차로`·`전체 N개 차로`), 권장 차선 아래 굵은 밝은 초록 밑줄 바(`#00FF66`, 3px, 이어진 차선은 하나로 이은 바), 현재 회전을 지나 400m 안에 이어지는 회전의 `이어서 110m ↰` 예고(폰 `NextTurnPreviewPolicy` · 프로토콜 `ntMv`/`ntD`) | v3.1까지 권장 차선이 화살표 굵기·명암만으로 구분돼 한눈에 어려웠고 가까운 다음 회전을 미리 알 수 없던 문제 |
@@ -610,6 +611,34 @@
 - dex 문자열 확인: 폰 `route_hud`·`mapStyle`, 안경 `HudRenderPolicy`·`AUTO_ZOOM`·`route_hud`·`mapStyle`; 폰 APK 리소스에 `지도 표시 방식`·`순수 경로선 HUD`·`도로 단선 지도` 문구 포함.
 - sha256 — phone `861da7ade40e5674b7a9307dfcb43f23e2d05e4b35a86396496677e5d91fdc2d`, glasses `593845c84c52961e24a6cb652ae4b224331c5b24fdf52c1df6faf980781d4e79`.
 - **실기기 확인 필요**: ① 폰 설정 `지도 표시 방식`을 `순수 경로선 HUD`로 바꿨을 때 안경에 타일 없이 경로선·화살표·주요 지점·상단 안내만 뜨는지 ② 교차로 250m 안에서 지도·경로선이 한 단계 확대되고 지나면 원래 줌으로 돌아오는지 ③ 정중앙 40% 구간에 안내 글자·회전 화살표가 없는지 ④ 상단 띠에서 안내 문구가 잘리지 않는지. 작업 환경에는 폰·안경 실기기가 없어 실제 화면 동작은 직접 확인하지 못했습니다.
+
+## v3.5 — 도보·버스·지하철 아이콘 · 대중교통 실시간 도착 안내 (versionCode 36, 2026-12-18)
+
+**사용자 요청(2026-12-18)**: *"하단 3분할 HUD 왼쪽 아래 아이콘이 지금은 자동차로 고정돼 있는데 도보면 사람, 버스면 버스, 지하철이면 지하철 아이콘으로 바꿔줘. 그리고 버스정류장이나 지하철역에 도착하면 실시간 도착 예정 정보를 음성으로 안내하고 안경 HUD 글자로도 보여 줘."*
+
+### 🚶🚌🚇 하단 3분할 왼쪽 아이콘 — 구간에 맞춰 동적 변경 (`iconMode`/`icM`)
+- **프로토콜**: `StateMessage.iconMode`(필드 `icM`) 추가 — `driving`(승용차) · `walking`(사람) · `bus` · `subway`. 빈 문자열이면 안경이 기존 `travelMode` 로 추정(구버전 폰 호환: walking→사람, transit→버스, 그 밖→승용차).
+- **폰** (`NavigationManager.activeIconMode`): 도보 경로·대중교통 도보 구간(자동 도보 내비 포함)=`walking`, 대중교통 승차 스텝=`BUS`/`EXPRESSBUS`→`bus` · `SUBWAY`/`RAIL`/`TRAIN`/`METRO`→`subway`, 차량=`driving`. `HudStreamingService` 가 State 메시지에 매 틱 실어 보내고 가상 테스트(`NavigationDemoPlayer`)도 프레임별 `iconMode` 를 싣는다.
+- **안경** (`HudState.iconMode`, `HudRenderPolicy.tripleIconMode`, `HudView.drawTripleModeIcon`): 왼쪽 도착 예정 시각 옆 아이콘을 벡터 도형으로 그린다 — **사람 걷는 아이콘**(머리·몸통·앞뒤 팔·걸음 벌린 두 다리), **버스**(둥근 차체·앞유리 띠·바퀴 2), **지하철**(좁은 차체·앞창·등 2·선로 2줄), 차량은 기존 승용차. 모두 밝은 초록(`#00FF66`) 선.
+
+### 🕑 대중교통 실시간 도착 — 음성 안내 + 안경 HUD 글
+- **조회** (`PublicTransitArrivalClient.busArrivalInfo`/`subwayArrivalInfo`): 기존 공공데이터 TAGO 버스(`arrtime`·`arrprevstationcnt`)·서울 열린데이터광장 지하철(`barvlDt`·`arvlmsg2`, `bstatnNm`) 응답을 구조화(`TransitArrivalInfo`)해 돌려준다. 지하철 방면은 경로 API 의 `transitDirection`(ODsay `way`·Google `headsign`·TMAP `way`)을 우선한다.
+- **문구 규칙** (`TransitArrivalRules` 신규):
+  - HUD 한 줄: 버스 **`72번 · 3분 후 도착`** (1분 이하 `72번 · 잠시 후 도착`) / 지하철 **`1호선 인천행 · 2분 후`** (방면을 모르면 `1호선 · 2분 후`).
+  - 음성: **`약 3분 후 72번 버스 도착 예정입니다.`** / **`약 2분 후 1호선 인천 방면 열차 도착 예정입니다.`** (1분 이하 `잠시 후 72번 버스 도착 예정입니다.`). 분은 반올림(2분30초→약 3분 후), 60초 이하면 `잠시 후`.
+  - 조회 시점: 정류장/역에 **접근**(도보 250m 안)하면 HUD 글부터 채우고, 승차 스텝에서 **도착·대기**(첫 정류장을 지나기 전·300m 안) 중이면 그 승차 기회에 **한 번만** 음성으로 알린다(`TransitArrivalVoiceTracker` — 중복 발화 방지, 20초 간격으로 `3분 → 2분` 갱신, 승차 정류장을 지나면 글 내림).
+- **실제 주행** (`NavigationManager.maybeFetchTransitArrival`): 대중교통 도보 구간·승차 대기 중 위치 갱신마다 조회. 키가 없거나 실패하면 조용히 지나가고 예정 시각 안내는 그대로. 결과는 `StateMessage.transitArrivalText`(`trArv`)로 안경에, `NavigationCallback.onTransitArrival` 로 폰 화면·음성에 전달.
+- **음성 큐** (`GuidanceAudioPolicy.transitArrivalQueue()=ADD`, `BluetoothAudioRouter.speakTransitArrival`): 정류장/역 도착·승차 안내를 읽던 중이어도 **끊지 않고 `QUEUE_ADD` 로 이어 읽는다**. 가상 테스트에서도 `…도착 예정입니다.` 문장은 `speakTransitArrival` 로 읽는다.
+- **안경 HUD** (`HudRenderPolicy.tripleTransitArrivalRect`, `HudView.drawTripleTransitArrival`): 가운데 구역 맨 아래(다다음 회전 예고 줄 아래·상태줄 위, 179~197)에 밝은 초록 굵게 한 줄로 그린다. `tripleElementRects` 에 `transitArrival` 을 넣어 **상단 2/3 비움·겹침 0건**을 유지한다.
+
+### 🧪 가상 테스트 대중교통 흐름 확장 (`NavigationDemoPlayer`)
+- 도보(사람 아이콘) → **버스 정류장 도착·대기**(버스 아이콘 + `72번 · 3분 후 도착` + `약 3분 후 72번 버스 도착 예정입니다.`) → 72번 버스 3정거장 전·후 안내 → **환승 도보**(사람) → **지하철역 도착·대기**(지하철 아이콘 + `1호선 인천행 · 2분 후` + `약 2분 후 1호선 인천 방면 열차 도착 예정입니다.`) → 1호선 2정거장 전·후 안내 → 하차 후 도보 → 도착. 전체 27.0초(기존 20~30초 범위 유지).
+- 목적지 경로 기반 대중교통 가상 테스트도 승차 구간의 `iconMode`(버스/지하철)와 경로에 실린 실시간 도착 문자열을 HUD 한 줄로 변환해 보여 준다.
+- 예상화면: `screenshots/preview_glasses_v3_5.png` (도보 사람 아이콘 · 버스 정류장 + `72번 · 3분 후 도착` · 지하철역 + `1호선 인천행 · 2분 후` · 지하철 승차 중 · 차량 승용차 아이콘, `tools/hud_preview_v235.py`).
+
+### 검증
+- 단위 테스트 전수 통과(실패 0): **shared 34 · glasses 131 · phone 324 = 489개** — 신규 20개: `ProtocolV35Test` 3(`icM`/`trArv` 왕복·기본값·구버전 state), `HudV35Test` 6(아이콘 모드 매핑·travelMode 추정·실시간 도착 줄 위치·겹침 0건·상단 비움), `TransitArrivalRulesTest` 10(버스/지하철 HUD·음성 문구, 1분 이하 `잠시 후`, 노선 표기, 기존 실시간 문자열 변환, 조회 단계·20초 간격, 중복 발화 방지, 아이콘 모드, TTS `QUEUE_ADD`), `NavigationDemoTest` 가상 테스트 아이콘·실시간 도착 흐름 1개. 기존 `NavigationDemoTest` 대중교통 시나리오·`TransitBoardingVoiceTest`·`SecurityConfigV33Test`(버전 36/3.5) 갱신.
+- **실기기 확인 필요**: ① 실제 주행에서 도보 구간 사람 아이콘·버스 승차 버스 아이콘·지하철 승차 지하철 아이콘으로 바뀌는지 ② 정류장/역 도착 시 실제 정류장·노선명과 TAGO/서울 지하철 실시간 도착이 맞게 조회되는지(지하철 방면은 API 경로 데이터 의존) ③ `약 N분 후 … 도착 예정입니다.` 음성이 앞 승차 안내를 끊지 않고 이어 읽히는지 ④ 3분할 HUD 아래 실시간 도착 줄이 작은 화면에서 잘리지 않는지. 작업 환경에 폰·안경 실기기가 없어 직접 확인하지 못했습니다.
 
 ## v3.4 — GPS 정지 데드밴드 · 가상 테스트 즉시 시작 · 대중교통 승차 안내 (versionCode 35, 2026-12-18)
 

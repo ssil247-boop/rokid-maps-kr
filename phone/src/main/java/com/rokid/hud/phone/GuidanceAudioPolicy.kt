@@ -35,4 +35,16 @@ object GuidanceAudioPolicy {
     /** 가상 테스트 음성의 큐 방식 — notice 로 읽는 첫 음성은 FLUSH, 이후는 notice 재생 여부를 따른다. */
     fun demoQueue(text: String, noticePlaying: Boolean): Queue =
         if (demoVoiceAsNotice(text)) Queue.FLUSH else queueForFollowUp(noticePlaying)
+
+    /**
+     * v3.5: 대중교통 실시간 도착 예정 안내인가 —
+     * `약 3분 후 72번 버스 도착 예정입니다.` · `약 2분 후 1호선 인천 방면 열차 도착 예정입니다.`
+     */
+    fun isTransitArrivalVoice(text: String): Boolean = text.contains("도착 예정입니다")
+
+    /**
+     * v3.5: 실시간 도착 예정 안내의 TTS 큐 방식 — 정류장/역 도착·승차 안내 등
+     * 앞서 읽던 문장을 끊지 않도록 **항상 `QUEUE_ADD`** 로 이어 읽는다.
+     */
+    fun transitArrivalQueue(): Queue = Queue.ADD
 }

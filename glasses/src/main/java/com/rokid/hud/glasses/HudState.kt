@@ -160,6 +160,13 @@ data class HudState(
     /** v3.2: 다다음 회전 예고 — 방향(`left`·`right`·`uturn`)과 현재 회전 지점부터의 거리(m). 없으면 빈 문자열·-1 */
     val nextTurnManeuver: String = "",
     val nextTurnDistM: Int = -1,
+    /**
+     * v3.5: 하단 3분할 HUD 왼쪽 아이콘 모드 — `driving`(승용차) | `walking`(사람) | `bus` | `subway`.
+     * 빈 문자열이면 [travelMode] 로 추정한다(구버전 폰 호환).
+     */
+    val iconMode: String = "",
+    /** v3.5: 대중교통 실시간 도착 HUD 한 줄 (예: "72번 · 3분 후 도착", "1호선 인천행 · 2분 후") */
+    val transitArrivalText: String = "",
     /** v2.24: 안내가 끝난 시각(ms) — 도착·중지로 경로가 지워질 때 채워 "경로 안내를 종료했습니다"를 잠깐 띄운다. */
     val guidanceEndedAtMs: Long = 0L,
     /** 마지막으로 위치 상태를 받은 시각 — 오래되면 GPS 수신불량으로 본다. */

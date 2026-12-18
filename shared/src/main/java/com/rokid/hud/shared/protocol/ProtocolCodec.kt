@@ -72,6 +72,9 @@ object ProtocolCodec {
         // v3.2: 다다음 회전 예고 — 가까운 연속 회전(≤400m)이 있을 때만 싣는다
         if (msg.nextTurnManeuver.isNotEmpty()) put(ProtocolConstants.FIELD_NEXT_TURN_MANEUVER, msg.nextTurnManeuver)
         if (msg.nextTurnDistM >= 0) put(ProtocolConstants.FIELD_NEXT_TURN_DIST, msg.nextTurnDistM)
+        // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
+        if (msg.iconMode.isNotEmpty()) put(ProtocolConstants.FIELD_ICON_MODE, msg.iconMode)
+        if (msg.transitArrivalText.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_ARRIVAL, msg.transitArrivalText)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -396,7 +399,10 @@ object ProtocolCodec {
                         etaMinutes = json.optInt(ProtocolConstants.FIELD_ETA_MINUTES, -1),
                         // v3.2: 다다음 회전 예고 — 없으면 빈 문자열·-1
                         nextTurnManeuver = json.optString(ProtocolConstants.FIELD_NEXT_TURN_MANEUVER, ""),
-                        nextTurnDistM = json.optInt(ProtocolConstants.FIELD_NEXT_TURN_DIST, -1)
+                        nextTurnDistM = json.optInt(ProtocolConstants.FIELD_NEXT_TURN_DIST, -1),
+                        // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄 — 없으면 빈 문자열
+                        iconMode = json.optString(ProtocolConstants.FIELD_ICON_MODE, ""),
+                        transitArrivalText = json.optString(ProtocolConstants.FIELD_TRANSIT_ARRIVAL, "")
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {
