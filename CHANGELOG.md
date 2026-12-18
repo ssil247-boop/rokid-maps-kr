@@ -643,7 +643,7 @@
 - **④ 버전·문서·예상화면**: `versionCode 44`, `versionName "4.3"`. `tools/hud_preview_v243.py` → `screenshots/preview_glasses_v4_3.png`(7장면: 정렬 전/후·3.0초 Ease-In-Out·필요할 때만 AR 직진 숨김/좌회전/IC진입·정렬+우회전), `tools/phone_preview_v243.py` → `screenshots/preview_phone_v4_3.png`(3장면: 기본 5스위치·필요할 때만 AR ON·카메라 보조 ON 토스트).
 
 ### 검증
-- 단위 테스트 전수 통과: shared 78 · glasses 192 · phone 495 = **765개 통과(실패 0)**. 신규 `GlassesLaneDetectorTest`(7 — 합성 차선 이미지 추정·중심 치우침·좁은 차선·소실점 높이·평평/평행선 폴백·downsample/sanitize·추적 정책) · `HudV43Test`(6 — 3.0초/τ450/480, Ease-In-Out 알파·크기 곡선, 카메라 차선 정렬 정책·클램프, 필요할 때만 AR, HudView/HudActivity 배선) · `ProtocolV43Test`(3) · `ArTurnOnlyV43Test`(4).
+- 단위 테스트 전수 통과: shared 78 · glasses 192 · phone 495 = **765개 통과(실패 0)**. 신규 `GlassesLaneDetectorTest`(7 — 합성 차선 이미지 추정·중심 치우침·좁은 차선·소실점 높이·평평/평행선 폴백·downsample/sanitize·추적 정책) · `HudV43Test`(5 — 3.0초/τ450/480, Ease-In-Out 알파·크기 곡선, 카메라 차선 정렬 정책·클램프, 필요할 때만 AR, HudView/HudActivity 배선) · `ProtocolV43Test`(3) · `ArTurnOnlyV43Test`(4).
 - 예상화면 화소 검사: 레일 하단 폭 211→340px · 중심 216.0 (fit 216.8) · 상단 y 284→304 · 가로 셰브론 방향 L/R −7.2/+9.5 · 가로 셰브론↔아이콘 겹침 0 · 직진 평상시(숨김) AR 화소 0.
 - **실기기 확인 필요**: 폰·로키드 안경 실기기가 없어 실제 안경 Camera2 전방 프레임(노면·역광·차선 마모)에서의 차선 검출 정확도, 60fps 페이드 체감, 필요할 때만 AR 전환의 실제 주행 반응은 직접 확인하지 못했습니다.
 
