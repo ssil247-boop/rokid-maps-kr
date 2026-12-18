@@ -40,9 +40,9 @@ class HudV42Test {
         assertTrue(HudRenderPolicy.walkArDepth(rh, 0f) > HudRenderPolicy.walkArDepth(rh, 1f))
         assertTrue(HudRenderPolicy.walkArDepth(rh, 1f) > 0f)
 
-        // v4.1 회귀: 5중·2.0초 주기·영역 y 275~405 유지
+        // v4.3: 5중·3.0초 주기·영역 y 275~405 유지
         assertEquals(5, HudRenderPolicy.AR_CHEVRON_COUNT)
-        assertEquals(2000L, HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS)
+        assertEquals(3000L, HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS)
         val r = HudRenderPolicy.walkArRect(480f, 640f)
         assertEquals(275f, r[1], 0.01f)
         assertEquals(405f, r[3], 0.01f)
@@ -181,7 +181,7 @@ class HudV42Test {
     fun `AR 애니메이션 OFF 면 펄스 위상이 고정되고 HudState 기본값은 ON 이다`() {
         // ON 이면 시간에 따라 흐른다(주기 2.0초/1.9초)
         val a0 = HudRenderPolicy.arPulsePhase(0L, HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS, animationEnabled = true)
-        val a1 = HudRenderPolicy.arPulsePhase(500L, HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS, animationEnabled = true)
+        val a1 = HudRenderPolicy.arPulsePhase(750L, HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS, animationEnabled = true)
         assertEquals(0f, a0, 1e-6f)
         assertEquals(0.25f, a1, 1e-6f)
         assertTrue(a1 != a0)
@@ -214,18 +214,18 @@ class HudV42Test {
         assertTrue(view.contains("private fun drawWalkDestPin("))
         assertTrue(view.contains("HudRenderPolicy.walkArTargetCenter(w, h)"))
         assertTrue(view.contains("HudRenderPolicy.walkArTargetRingRadius(w, h)"))
-        assertTrue(view.contains("drawDriveArRail(canvas, cx, r[1], r[3], rwScaled)"))
+        assertTrue(view.contains("drawDriveArRail(canvas, railCx, railTopY, railBottomY, railTopHalf, railBottomHalf)"))
         assertTrue(view.contains("HudRenderPolicy.driveRailHalfWidth(rwScaled, 0f)"))
         assertTrue(view.contains("HudRenderPolicy.driveRailHalfWidth(rwScaled, 1f)"))
-        assertTrue(view.contains("drawDriveTurnChevrons(canvas, w, h, cx, rwScaled, rh, mode, yaw, phase)"))
-        assertTrue(view.contains("drawDriveTurnInfo(canvas, w, h, cx, mode)"))
+        assertTrue(view.contains("drawDriveTurnChevrons(canvas, w, h, railCx, railW, rh, mode, yaw, phase)"))
+        assertTrue(view.contains("drawDriveTurnInfo(canvas, w, h, railCx, mode)"))
         assertTrue(view.contains("HudRenderPolicy.DRIVE_TURN_CHEVRON_COUNT"))
         assertTrue(view.contains("HudRenderPolicy.driveTurnChevronX(0f, rwScaled, mode, t)"))
         assertTrue(view.contains("HudRenderPolicy.driveTurnChevronScale(t)"))
         assertTrue(view.contains("HudRenderPolicy.driveTurnRowCenterY(w, h)"))
         assertTrue(view.contains("HudRenderPolicy.driveTurnInfoCenterY(w, h)"))
         // 차선변경 유도 화살표 유지
-        assertTrue(view.contains("drawDriveLaneChangeArrow(canvas, cx + slidePulse, cy, rwScaled, rh, tilt, 0.85f * breathe)"))
+        assertTrue(view.contains("drawDriveLaneChangeArrow(canvas, railCx + slidePulse, cy, rwScaled, rh, tilt, 0.85f * breathe)"))
         // 대중교통 도보 ON / 버스·지하철 OFF 범위(v4.0)는 그대로 walkAr/driveAr 조건 사용
         assertTrue(view.contains("HudRenderPolicy.walkArVisible("))
         assertTrue(view.contains("HudRenderPolicy.driveArVisible("))

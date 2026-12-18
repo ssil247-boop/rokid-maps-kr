@@ -239,6 +239,9 @@ class BluetoothClient(
                     laneCenterOffset = parsed.msg.laneCenterOffset,
                     // v4.2: AR 애니메이션(스르륵) 스위치(기본 true)
                     arAnimationEnabled = parsed.msg.arAnimationEnabled,
+                    // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치(기본 false)
+                    arTurnOnlyEnabled = parsed.msg.arTurnOnlyEnabled,
+                    cameraAssistEnabled = parsed.msg.cameraAssistEnabled,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }
@@ -361,7 +364,10 @@ class BluetoothClient(
                     overspeedToleranceKmh = parsed.msg.overspeedToleranceKmh,
                     hudOffsetX = parsed.msg.hudOffsetX,
                     walkArArrow = parsed.msg.walkArArrow,
-                    driveArArrow = parsed.msg.driveArArrow
+                    driveArArrow = parsed.msg.driveArArrow,
+                    // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치
+                    arTurnOnlyEnabled = parsed.msg.arTurnOnlyEnabled,
+                    cameraAssistEnabled = parsed.msg.cameraAssistEnabled
                 )
             }
             is ParsedMessage.StepsList -> {

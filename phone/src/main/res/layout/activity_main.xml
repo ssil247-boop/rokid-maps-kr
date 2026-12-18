@@ -1173,7 +1173,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="차량 주행 중 노면에 차선폭 사다리꼴 레일과 직진 셰브론, 교차로 좌·우회전 가로 연속 셰브론(&lt;&lt;&lt;&lt;&lt; / &gt;&gt;&gt;&gt;&gt;), 차선변경 유도 화살표를 띄웁니다"
+                        android:text="차량 주행 중 노면에 차선폭 사다리꼴 레일과 직진 셰브론, 교차로 좌·우회전 가로 연속 셰브론(&lt;&lt;&lt;&lt;&lt; / &gt;&gt;&gt;&gt;&gt;), 차선변경 유도 화살표를 띄웁니다 — 카메라 보조 AR을 켜면 안경 카메라로 실제 차선에 맞춥니다"
                         android:textColor="#757575"
                         android:textSize="12sp"
                         android:layout_marginTop="2dp" />
@@ -1212,7 +1212,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="회전·코너 50m 전방 소실점 보정에 더해 교차로 통과 직후 10초 안에 차선폭·중심을 보정합니다 — 사다리꼴 레일 폭·위치에 반영 (기본 OFF · 카메라 권한 필요)"
+                        android:text="회전·코너 50m 전방 소실점 보정에 더해 교차로 통과 직후 10초 안에 차선폭·중심을 보정하고, 안경 자체 카메라로 전방 차선을 1.8초마다 읽어 사다리꼴 레일을 실제 차선에 맞춥니다 (기본 OFF · 카메라 권한 필요)"
                         android:textColor="#757575"
                         android:textSize="12sp"
                         android:layout_marginTop="2dp" />
@@ -1220,6 +1220,45 @@
 
                 <Switch
                     android:id="@+id/switchCameraArAssist"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:checked="false"
+                    android:thumbTint="#00E676"
+                    android:trackTint="#424242" />
+            </LinearLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="1dp"
+                android:background="#2A2A2A" />
+
+            <!-- v4.3: 필요할 때만 차량 AR 켜기 스위치 — 기본 OFF, 직진 평상시 숨김으로 눈 피로 방지 -->
+            <LinearLayout style="@style/ToggleRow">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="필요할 때만 차량 AR 켜기"
+                        android:textColor="#E0E0E0"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="켜면 평상시 직진 구간에서는 차량 AR을 숨겨 눈 피로를 줄이고, 교차로 회전(좌·우회전·유턴 250m 이내)·차선 변경·나들목/분기점/IC/JC 진입 때만 자동으로 켭니다 (기본 OFF · 도보 AR은 그대로)"
+                        android:textColor="#757575"
+                        android:textSize="12sp"
+                        android:layout_marginTop="2dp" />
+                </LinearLayout>
+
+                <Switch
+                    android:id="@+id/switchArTurnOnly"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:checked="false"
@@ -1251,7 +1290,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="켜면 흐르는 셰브론 펄스와 회전·차선 보간이 스르륵 움직이고, 끄면 움직임 없이 고정 표시합니다 (기본 ON)"
+                        android:text="켜면 흐르는 셰브론 펄스와 회전·차선 보간이 3.0초 주기로 스르륵 움직이고, 끄면 움직임 없이 고정 표시합니다 (기본 ON)"
                         android:textColor="#757575"
                         android:textSize="12sp"
                         android:layout_marginTop="2dp" />

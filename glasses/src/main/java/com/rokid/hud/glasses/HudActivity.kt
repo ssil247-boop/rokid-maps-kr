@@ -50,6 +50,10 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var btClient: BluetoothClient
     private lateinit var tileManager: TileManager
     private lateinit var wifiConnector: WifiConnector
+    /** v4.3: 안경 자체 전방 카메라 차선 추적기 — 카메라 보조 AR ON + 차량 주행 중일 때만 동작 */
+    private lateinit var laneCameraTracker: GlassesLaneCameraTracker
+    /** v4.3: 차선 추적 상태 갱신 주기(ms) — 스냅샷 자체는 정책이 1.8초 간격으로 제한한다 */
+    private val laneTickMs = 1000L
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -103,6 +107,43 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    /**
+     * v4.3: 안경 카메라 차선 추적 상태 갱신 — 카메라 보조 AR ON + 차량 주행 중일 때만
+     * 1.8초 저주기 스냅샷으로 실제 차선을 읽어 [HudView.cameraLaneFit] 에 실어 준다.
+     * 권한 없음·카메라 미지원·주행 아님·신뢰도 낮음이면 null → 기존 폰 보정/기본 레일로 폴백.
+     */
+    private val laneTickRunnable = object : Runnable {
+        override fun run() {
+            updateGlassesLaneFit()
+            mainHandler.postDelayed(this, laneTickMs)
+        }
+    }
+
+    private fun updateGlassesLaneFit() {
+        if (!::laneCameraTracker.isInitialized) return
+        val s = hudView.state
+        val driving = isDrivingForLane(s)
+        val should = GlassesLaneCameraPolicy.shouldScan(
+            cameraAssistOn = s.cameraAssistEnabled,
+            driving = driving,
+            indoorParking = s.indoorParking,
+            hasCameraPermission = laneCameraTracker.hasPermission(),
+            hasCamera = laneCameraTracker.hasCamera()
+        )
+        val fit = laneCameraTracker.update(System.currentTimeMillis(), should)
+        if (hudView.cameraLaneFit != fit) hudView.cameraLaneFit = fit
+    }
+
+    /** v4.3: 차량 주행 안내 중인가(도보·대중교통·도착·주차장/건물 내 제외). */
+    private fun isDrivingForLane(s: HudState): Boolean {
+        if (s.waypoints.isEmpty()) return false
+        if (s.instruction.contains("도착했습니다")) return false
+        if (s.travelMode.equals("walking", true) || s.travelMode.equals("transit", true)) return false
+        val icon = s.iconMode.lowercase()
+        if (icon.isNotEmpty() && icon != "driving") return false
+        return true
+    }
+
     /** v2.22: 배터리 부족(20% 이하) 안내 — 안경 스피커로 한 번만. */
     private fun speakBatteryLow(pct: Int) {
         if (!ttsReady) return
@@ -130,6 +171,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         hudView.onSwipeRight = { handleSwipe(next = false) }
 
         tts = TextToSpeech(this, this)
+        // v4.3: 안경 자체 전방 카메라 차선 추적기 — 권한·스위치·주행 조건을 만족할 때만 카메라를 연다
+        laneCameraTracker = GlassesLaneCameraTracker(applicationContext)
         wifiConnector = WifiConnector(applicationContext)
         wifiConnector.onStatusChanged = { wifiConnected ->
             Log.i(TAG, "Wi-Fi status changed: connected=$wifiConnected")
@@ -209,6 +252,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         mainHandler.postDelayed(batteryReportRunnable, 5_000L)
+        // v4.3: 안경 카메라 차선 추적 상태 갱신 시작(1초 주기 · 스냅샷은 1.8초 간격)
+        mainHandler.postDelayed(laneTickRunnable, 1_500L)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(doubleBackReceiver, IntentFilter(ROKID_DOUBLE_BACK_ACTION), Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -266,6 +311,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         exitWhenStoppedRunnable?.let { mainHandler.removeCallbacks(it) }
+        mainHandler.removeCallbacks(laneTickRunnable)
+        if (::laneCameraTracker.isInitialized) laneCameraTracker.release()
         try { unregisterReceiver(doubleBackReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) { }
         btClient.stop()
@@ -462,6 +509,10 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CHANGE_WIFI_STATE)
             != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.CHANGE_WIFI_STATE)
+        // v4.3: 안경 카메라 차선 정렬용 전방 카메라 권한(카메라 미지원 기기는 요청하지 않는다)
+        val hasCameraFeature = try { packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) } catch (_: Exception) { false }
+        if (hasCameraFeature && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+            != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.CAMERA)
         if (needed.isNotEmpty()) {
             ActivityCompat.requestPermissions(this, needed.toTypedArray(), RC_BT)
         }
@@ -474,6 +525,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onRequestPermissionsResult(rc: Int, perms: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(rc, perms, results)
         Log.i(TAG, "Permissions result: rc=$rc granted=${results.count { it == PackageManager.PERMISSION_GRANTED }}/${results.size}")
+        // v4.3: 카메라 권한 결과가 오면 다음 틱을 기다리지 않고 바로 차선 추적 조건을 다시 본다
+        updateGlassesLaneFit()
     }
 
     @Suppress("DEPRECATION")

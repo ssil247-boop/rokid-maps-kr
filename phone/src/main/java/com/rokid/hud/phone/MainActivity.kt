@@ -274,6 +274,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchCameraArAssist: android.widget.Switch
     /** v4.2: AR 애니메이션(스르륵) 스위치(기본 ON — OFF 면 정적 고정 표시) */
     private lateinit var switchArAnimation: android.widget.Switch
+    /** v4.3: 필요할 때만 차량 AR 켜기 스위치(기본 OFF) */
+    private lateinit var switchArTurnOnly: android.widget.Switch
     /** v4.0: 카메라 권한 요청 결과를 기다리는 중인지(스위치 리스너 재귀 방지) */
     private var cameraAssistPending = false
     private var suppressCameraAssistListener = false
@@ -1270,13 +1272,23 @@ class MainActivity : AppCompatActivity() {
                 return@setOnCheckedChangeListener
             }
             try { CameraAssistSetting.save(this, checked) } catch (_: Exception) {}
+            // v4.3: 안경 카메라 차선 정렬 동작 조건 — 스위치 변경을 안경에 즉시 전달
+            sendCurrentSettings()
         }
-        // v4.2: AR 애니메이션(스르륵) 스위치(EncryptedSharedPreferences, 기본 ON)
+        // v4.2: AR 애니메이션 (스르륵) 스위치(EncryptedSharedPreferences, 기본 ON)
         //       OFF 면 안경 AR 의 펄스 흐름·회전 보간을 멈추고 정적으로 고정 표시한다.
         switchArAnimation = findViewById(R.id.switchArAnimation)
         switchArAnimation.isChecked = try { ArAnimationSetting.load(this) } catch (_: Exception) { ArAnimationSetting.DEFAULT_ON }
         switchArAnimation.setOnCheckedChangeListener { _, checked ->
             try { ArAnimationSetting.save(this, checked) } catch (_: Exception) {}
+            sendCurrentSettings()
+        }
+        // v4.3: 필요할 때만 차량 AR 켜기 스위치(EncryptedSharedPreferences, 기본 OFF)
+        //       ON 이면 직진 평상시 차량 AR 을 숨기고 회전 250m·차선변경·IC/JC 진입 때만 켠다.
+        switchArTurnOnly = findViewById(R.id.switchArTurnOnly)
+        switchArTurnOnly.isChecked = try { ArTurnOnlySetting.load(this) } catch (_: Exception) { ArTurnOnlySetting.DEFAULT_ON }
+        switchArTurnOnly.setOnCheckedChangeListener { _, checked ->
+            try { ArTurnOnlySetting.save(this, checked) } catch (_: Exception) {}
             sendCurrentSettings()
         }
         switchMiniMap.isChecked = miniPrefs.getBoolean(PREF_MINI_MAP, true)
@@ -3534,12 +3546,15 @@ class MainActivity : AppCompatActivity() {
                 cameraAssistPending = false
                 if (results.isNotEmpty() && results.all { it == PackageManager.PERMISSION_GRANTED }) {
                     try { CameraAssistSetting.save(this, true) } catch (_: Exception) {}
-                    Toast.makeText(this, "카메라 보조 AR을 켰습니다 — 코너 50m 전방·교차로 통과 후 10초 보정", Toast.LENGTH_SHORT).show()
+                    // v4.3: 안경 카메라 차선 정렬 동작 조건을 안경에도 전달
+                    sendCurrentSettings()
+                    Toast.makeText(this, "카메라 보조 AR을 켰습니다 — 코너 50m 전방·교차로 통과 후 10초 보정 · 안경 카메라 차선 정렬", Toast.LENGTH_SHORT).show()
                 } else {
                     suppressCameraAssistListener = true
                     switchCameraArAssist.isChecked = false
                     suppressCameraAssistListener = false
                     try { CameraAssistSetting.save(this, false) } catch (_: Exception) {}
+                    sendCurrentSettings()
                     Toast.makeText(this, "카메라 권한이 없어 카메라 보조 AR을 사용할 수 없습니다", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -3711,7 +3726,10 @@ class MainActivity : AppCompatActivity() {
             overspeedToleranceKmh = hudPrefs.getInt(HudStreamingService.PREF_OVERSPEED_TOLERANCE, 3),
             hudOffsetX = hudPrefs.getInt(HudStreamingService.PREF_HUD_OFFSET_X, 0),
             walkArArrow = try { WalkArArrowSetting.load(this) } catch (_: Exception) { true },
-            driveArArrow = try { DriveArArrowSetting.load(this) } catch (_: Exception) { true }
+            driveArArrow = try { DriveArArrowSetting.load(this) } catch (_: Exception) { true },
+            // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치
+            arTurnOnlyEnabled = try { ArTurnOnlySetting.load(this) } catch (_: Exception) { ArTurnOnlySetting.DEFAULT_ON },
+            cameraAssistEnabled = try { CameraAssistSetting.load(this) } catch (_: Exception) { CameraAssistSetting.DEFAULT_ON }
         )
     }
 

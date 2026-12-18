@@ -28,6 +28,8 @@ object DriveArArrowPolicy {
 
     /** 회전·차선 변경 진입으로 보고 유도 화살표를 띄우는 거리(m) */
     const val TURN_ENTRY_RANGE_M = 150.0
+    /** v4.3: '필요할 때만 차량 AR 켜기' — 교차로 회전(좌·우회전·유턴)을 켜는 접근 거리(m) */
+    const val TURN_ONLY_RANGE_M = 250.0
 
     /** 직진 셰브론을 띄우기 위한 최소 속도(km/h) — 정차·주차 중에는 띄우지 않는다(선택적 안전장치) */
     const val MIN_SPEED_KMH = 3.0
@@ -135,14 +137,69 @@ object DriveArArrowPolicy {
         headingDeg: Float,
         speedKmh: Float = Float.MAX_VALUE,
         /** v4.1: 차선 변경 방향(-1 왼쪽 · 0 없음 · +1 오른쪽) — 있으면 차선변경 유도 모드 */
-        laneChangeDir: Int = 0
+        laneChangeDir: Int = 0,
+        /** v4.3: 필요할 때만 차량 AR 켜기 — ON 이면 회전·차선변경·IC/JC 진입 때만 활성 */
+        turnOnly: Boolean = false,
+        /** v4.3: 안내 문구 — 나들목/분기점/IC/JC/고속도로 진입 판정용 */
+        instruction: String = "",
+        /** v4.3: 고속도로·도시고속도로 진입 상태(`enter`/`caution`) — 있으면 필요 */
+        highwayEntry: String = ""
     ): Result {
         if (!active(driving, navigating, switchOn, indoorParking, arrived, hasFix)) return Result.INACTIVE
         if (speedKmh.isFinite() && speedKmh < MIN_SPEED_KMH) return Result.INACTIVE
+        if (turnOnly && !turnOnlyNeeded(maneuver, distToTurnM, laneChangeDir, instruction, highwayEntry)) {
+            return Result.INACTIVE
+        }
         val mode = modeFor(maneuver, distToTurnM, laneChangeDir)
         val laneDir = laneDirForMode(mode)
         val rel = if (mode == MODE_STRAIGHT) 0f else relativeBearingDeg(targetBearingDeg, headingDeg)
         return Result(active = true, mode = mode, laneDir = laneDir, relativeBearingDeg = rel)
+    }
+
+    /**
+     * v4.3: **필요할 때만 차량 AR 켜기** 판정 — 지금 차량 AR 이 필요한가.
+     *  - 차선 변경 방향([laneChangeDir]) 또는 차선변경 모드이면 ON
+     *  - 교차로 회전(좌·우회전·유턴·회전교차로) 방향 표기가 [TURN_ONLY_RANGE_M] 250m 안이면 ON
+     *  - 나들목/분기점/IC/JC 진입([highwayEntry] 또는 안내 문구 토큰)이면 ON
+     *  - 그 밖의 평상시 직진 구간은 OFF(숨김 — 눈 피로 감소)
+     */
+    fun turnOnlyNeeded(
+        maneuver: String,
+        distToTurnM: Double,
+        laneChangeDir: Int = 0,
+        instruction: String = "",
+        highwayEntry: String = ""
+    ): Boolean {
+        if (laneChangeDir != 0) return true
+        if (highwayEntry.isNotBlank()) return true
+        if (isInterchangeInstruction(instruction)) return true
+        if (!isTurnOrLaneChangeManeuver(maneuver)) return false
+        if (!distToTurnM.isFinite() || distToTurnM < 0.0) return false
+        return distToTurnM <= TURN_ONLY_RANGE_M
+    }
+
+    /** v4.3: 방향 표기가 회전·차선변경 계열인가(직진·도착·출발·시작은 아니다). */
+    fun isTurnOrLaneChangeManeuver(maneuver: String): Boolean {
+        val m = maneuver.trim().lowercase().replace('_', ' ').replace('-', ' ')
+        if (m.isEmpty()) return false
+        if (m.contains("arrive") || m.contains("depart") || m.contains("start") ||
+            m.contains("straight") || m.contains("continue")
+        ) return false
+        return m.contains("left") || m.contains("right") || m.contains("uturn") || m.contains("u turn") ||
+            m.contains("roundabout") || m.contains("rotary") || m.contains("slight") ||
+            m.contains("keep") || m.contains("merge") || m.contains("lane") ||
+            m.contains("ramp") || m.contains("fork")
+    }
+
+    /** v4.3: 안내 문구가 나들목·분기점·IC/JC·고속도로 진입을 가리키는가. */
+    fun isInterchangeInstruction(instruction: String): Boolean {
+        val t = instruction.trim()
+        if (t.isEmpty()) return false
+        if (t.contains("나들목") || t.contains("분기점") || t.contains("고속도로 진입") ||
+            t.contains("고속도로 입구") || t.contains("도시고속도로 입구") || t.contains("고속도로로 진입")
+        ) return true
+        val tokens = t.split(' ', '(', ')', '·', ',', '/', '→')
+        return tokens.any { it == "IC" || it == "JC" || it.endsWith("IC") || it.endsWith("JC") }
     }
 
     /** 회전 지점이 아직 먼 직진 유지 — 차선변경·회전 유도 없이 직진 셰브론만. */

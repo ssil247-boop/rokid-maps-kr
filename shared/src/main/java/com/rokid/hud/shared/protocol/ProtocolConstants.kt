@@ -130,6 +130,10 @@ object ProtocolConstants {
     const val FIELD_LANE_CENTER_OFFSET = "lnCOff"
     /** v4.2: AR 애니메이션(스르륵) 스위치 — false 일 때만 싣는다(기본 true 생략) */
     const val FIELD_AR_ANIMATION = "arAnim"
+    /** v4.3: 필요할 때만 차량 AR 켜기 — true 일 때만 싣는다(StateMessage, 기본 false 생략) */
+    const val FIELD_AR_TURN_ONLY = "arTurnOnly"
+    /** v4.3: 카메라 보조 AR 스위치 상태 — 안경 카메라 차선 정렬 동작 조건(StateMessage 기본 false 생략) */
+    const val FIELD_CAMERA_ASSIST_ENABLED = "camArOn"
     /** v4.0: 차량 중앙 AR 안내 스위치(설정) */
     const val FIELD_DRIVE_AR_ARROW = "driveAr"
     /**

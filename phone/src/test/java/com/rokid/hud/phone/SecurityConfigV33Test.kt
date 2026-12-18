@@ -204,11 +204,11 @@ class SecurityConfigV33Test {
     // ── 4. 버전 ──────────────────────────────────────────────────────────
 
     @Test
-    fun `폰·안경 버전이 4_2 versionCode 43`() {
+    fun `폰·안경 버전이 4_3 versionCode 44`() {
         for (module in listOf("phone", "glasses")) {
             val text = repoFile("$module/build.gradle.kts").readText()
-            assertTrue("$module versionCode = 43", Regex("""versionCode\s*=\s*43\b""").containsMatchIn(text))
-            assertTrue("$module versionName = \"4.2\"", text.contains("versionName = \"4.2\""))
+            assertTrue("$module versionCode = 44", Regex("""versionCode\s*=\s*44\b""").containsMatchIn(text))
+            assertTrue("$module versionName = \"4.3\"", text.contains("versionName = \"4.3\""))
         }
     }
 }

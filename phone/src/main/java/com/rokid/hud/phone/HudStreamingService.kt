@@ -1186,7 +1186,10 @@ class HudStreamingService : Service() {
             distToTurnM = frame.distToNextStep,
             targetBearingDeg = if (turn != null) bearingDeg(pos.latitude, pos.longitude, turn.latitude, turn.longitude).toFloat() else 0f,
             headingDeg = demoHeading,
-            speedKmh = frame.speedKmh
+            speedKmh = frame.speedKmh,
+            // v4.3: 필요할 때만 차량 AR — 가상 주행에서도 직진 평상시 숨김
+            turnOnly = arTurnOnlyOn(),
+            instruction = frame.instruction
         )
         return StateMessage(
             latitude = pos.latitude,
@@ -1223,7 +1226,10 @@ class HudStreamingService : Service() {
             driveArLaneDir = demoDriveAr.laneDir,
             driveArRelativeBearing = demoDriveAr.relativeBearingDeg,
             // v4.2: AR 애니메이션(스르륵) 스위치
-            arAnimationEnabled = arAnimationOn()
+            arAnimationEnabled = arAnimationOn(),
+            // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치
+            arTurnOnlyEnabled = arTurnOnlyOn(),
+            cameraAssistEnabled = cameraAssistOn()
         )
     }
 
@@ -1380,13 +1386,18 @@ class HudStreamingService : Service() {
         /** v3.9: 도보 중앙 AR 화살표 스위치 */
         walkArArrow: Boolean = true,
         /** v4.0: 차량 중앙 AR 안내 스위치 */
-        driveArArrow: Boolean = true
+        driveArArrow: Boolean = true,
+        /** v4.3: 필요할 때만 차량 AR 켜기 */
+        arTurnOnlyEnabled: Boolean = false,
+        /** v4.3: 카메라 보조 AR 스위치(안경 카메라 차선 정렬 조건) */
+        cameraAssistEnabled: Boolean = false
     ) {
         val msg = SettingsMessage(
             ttsEnabled, useImperial, useMiniMap, miniMapStyle, streamNotifications,
             showUpcomingSteps, showTurnAlert, tileCacheSizeMb, showSpeed, showSpeedLimit,
             travelMode, overspeedAlert, overspeedChimeOnly, mapStyle,
-            overspeedToleranceKmh, hudOffsetX, walkArArrow, driveArArrow
+            overspeedToleranceKmh, hudOffsetX, walkArArrow, driveArArrow,
+            arTurnOnlyEnabled, cameraAssistEnabled
         )
         cachedSettings = msg
         // v2.21: 도보 음성 안내도 피트·마일 설정을 따른다.
@@ -2487,7 +2498,10 @@ class HudStreamingService : Service() {
             laneWidthScale = laneGeo.widthScale,
             laneCenterOffset = laneGeo.centerOffset,
             // v4.2: AR 애니메이션(스르륵) 스위치 — OFF 면 안경이 정적으로 고정 표시
-            arAnimationEnabled = arAnimationOn()
+            arAnimationEnabled = arAnimationOn(),
+            // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치(안경 카메라 차선 정렬 조건)
+            arTurnOnlyEnabled = arTurnOnlyOn(),
+            cameraAssistEnabled = cameraAssistOn()
         )
     }
 
@@ -2539,6 +2553,13 @@ class HudStreamingService : Service() {
         ArAnimationSetting.DEFAULT_ON
     }
 
+    /** v4.3: 필요할 때만 차량 AR 켜기 스위치 (EncryptedSharedPreferences, 기본 OFF). */
+    private fun arTurnOnlyOn(): Boolean = try {
+        ArTurnOnlySetting.load(applicationContext)
+    } catch (_: Exception) {
+        ArTurnOnlySetting.DEFAULT_ON
+    }
+
     /**
      * v4.0: 차량 중앙 AR 상태 — 운전 안내 중 · 스위치 ON · 주차장/건물 내 아님일 때만 활성.
      * 다음 회전(교차로) 150m 안이면 좌/우 차선변경 유도(`lane_left`/`lane_right`), 그 밖에는 `straight`.
@@ -2550,6 +2571,8 @@ class HudStreamingService : Service() {
         val turn = nav.currentGuidanceTurn(lat, lng)
         val maneuver = turn?.step?.maneuver ?: nav.currentManeuver
         val dist = turn?.distanceM ?: -1.0
+        val instruction = turn?.step?.instruction ?: ""
+        val highwayEntry = try { nav.entryGuidance(lat, lng)?.highway?.key.orEmpty() } catch (_: Exception) { "" }
         val targetBearing = if (turn != null && (turn.step.locationLat != 0.0 || turn.step.locationLng != 0.0)) {
             bearingDeg(lat, lng, turn.step.locationLat, turn.step.locationLng).toFloat()
         } else 0f
@@ -2565,7 +2588,11 @@ class HudStreamingService : Service() {
             distToTurnM = dist,
             targetBearingDeg = targetBearing,
             headingDeg = headingDeg,
-            speedKmh = speedKmh
+            speedKmh = speedKmh,
+            // v4.3: 필요할 때만 차량 AR — 직진 평상시 숨김, 회전 250m·차선변경·IC/JC 진입 때만
+            turnOnly = arTurnOnlyOn(),
+            instruction = instruction,
+            highwayEntry = highwayEntry
         )
     }
 
@@ -2790,7 +2817,10 @@ class HudStreamingService : Service() {
                 cameraAssistOffsetDeg = camAssist,
                 laneWidthScale = laneGeo.widthScale,
                 laneCenterOffset = laneGeo.centerOffset,
-                arAnimationEnabled = arAnimationOn())
+                arAnimationEnabled = arAnimationOn(),
+                // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치(안경 카메라 차선 정렬 조건)
+                arTurnOnlyEnabled = arTurnOnlyOn(),
+                cameraAssistEnabled = cameraAssistOn())
         )).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }

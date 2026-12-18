@@ -138,7 +138,18 @@ data class StateMessage(
      * v4.2: AR 애니메이션(스르륵) 스위치 — 기본 true. false 면 안경이 흐르는 셰브론 펄스·
      * 회전 보간·차선 슬라이드를 멈추고 정적으로 고정 표시한다(프로토콜 `arAnim`, 기본값이면 생략).
      */
-    val arAnimationEnabled: Boolean = true
+    val arAnimationEnabled: Boolean = true,
+    /**
+     * v4.3: **필요할 때만 차량 AR 켜기** — true 면 평상시 직진 구간에서는 차량 AR 을 숨기고
+     * 교차로 회전(좌·우회전·유턴 250m 이내)·차선 변경·나들목/분기점/IC/JC 진입 때만 켠다.
+     * 프로토콜 `arTurnOnly`, 기본 false 는 생략.
+     */
+    val arTurnOnlyEnabled: Boolean = false,
+    /**
+     * v4.3: 카메라 보조 AR 스위치(폰 설정) — 안경 전방 카메라 차선 정렬은 이 값이 true 이고
+     * 차량 주행 중일 때만 동작한다(기본 false, 프로토콜 `camArOn`).
+     */
+    val cameraAssistEnabled: Boolean = false
 )
 
 data class Waypoint(
@@ -228,7 +239,11 @@ data class SettingsMessage(
     /** v3.9: 도보 중앙 AR 화살표 표시 스위치(폰 설정, 기본 ON) */
     val walkArArrow: Boolean = true,
     /** v4.0: 차량 중앙 AR 안내 스위치(폰 설정, 기본 ON) */
-    val driveArArrow: Boolean = true
+    val driveArArrow: Boolean = true,
+    /** v4.3: 필요할 때만 차량 AR 켜기(폰 설정, 기본 OFF) */
+    val arTurnOnlyEnabled: Boolean = false,
+    /** v4.3: 카메라 보조 AR 스위치(폰 설정, 기본 OFF) — 안경 카메라 차선 정렬 동작 조건 */
+    val cameraAssistEnabled: Boolean = false
 )
 
 data class WifiCredsMessage(

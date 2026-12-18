@@ -132,17 +132,17 @@ class HudV40Test {
     }
 
     @Test
-    fun `v4_1 스무스 AR 속도 상수 - 펄스 1_9~2_0초, 보간 반감기 약 0_24초`() {
-        assertTrue(HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS in 1900L..2000L)
-        assertTrue(HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS in 1900L..2000L)
-        assertEquals(340f, HudRenderPolicy.AR_SMOOTH_TAU_MS, 0.01f)
-        assertEquals(380f, HudRenderPolicy.AR_SLIDE_TAU_MS, 0.01f)
+    fun `v4_3 스무스 AR 속도 상수 - 펄스 3_0초, 보간 반감기 약 0_31초`() {
+        assertTrue(HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS in 3000L..3000L)
+        assertTrue(HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS in 3000L..3000L)
+        assertEquals(450f, HudRenderPolicy.AR_SMOOTH_TAU_MS, 0.01f)
+        assertEquals(480f, HudRenderPolicy.AR_SLIDE_TAU_MS, 0.01f)
         val a = ArMotionSmoother.alpha(16f, HudRenderPolicy.AR_SMOOTH_TAU_MS)
-        assertTrue("60fps 계수 $a", a in 0.04f..0.055f)
+        assertTrue("60fps 계수 $a", a in 0.03f..0.04f)
         val half = HudRenderPolicy.AR_SMOOTH_TAU_MS * kotlin.math.ln(2.0)
-        assertTrue("반감기 ${half}ms", half in 220.0..260.0)
+        assertTrue("반감기 ${half}ms", half in 295.0..330.0)
         val slideHalf = HudRenderPolicy.AR_SLIDE_TAU_MS * kotlin.math.ln(2.0)
-        assertTrue("슬라이드 반감기 ${slideHalf}ms", slideHalf in 250.0..290.0)
+        assertTrue("슬라이드 반감기 ${slideHalf}ms", slideHalf in 315.0..350.0)
     }
 
     @Test

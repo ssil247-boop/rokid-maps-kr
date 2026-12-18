@@ -14,23 +14,29 @@ import kotlin.math.ln
 class ArMotionSmootherV40Test {
 
     @Test
-    fun `v4_1 기본 시간 상수는 340ms 이고 16ms 프레임당 계수는 약 0_046, 반감기는 약 0_24초다`() {
-        assertEquals(340f, ArMotionSmoother.DEFAULT_TAU_MS, 0.01f)
+    fun `v4_3 기본 시간 상수는 450ms 이고 16ms 프레임당 계수는 약 0_035, 반감기는 약 0_31초다`() {
+        assertEquals(450f, ArMotionSmoother.DEFAULT_TAU_MS, 0.01f)
         val m = ArMotionSmoother()
-        assertEquals(340f, m.tauMs, 0.01f)
+        assertEquals(450f, m.tauMs, 0.01f)
 
         val a16 = ArMotionSmoother.alpha(16f, m.tauMs)
-        assertTrue("16ms alpha=$a16 — 0.04~0.06 사이여야 한다", a16 in 0.04f..0.06f)
-        assertTrue("alpha ≈ 0.046", a16 in 0.043f..0.050f)
+        assertTrue("16ms alpha=$a16 — 0.03~0.04 사이여야 한다", a16 in 0.03f..0.04f)
+        assertTrue("alpha ≈ 0.035", a16 in 0.033f..0.037f)
 
-        // 반감기 = τ·ln2 ≈ 0.24초 — 반감기 동안에 목표의 절반에 닿는다
+        // 반감기 = τ·ln2 ≈ 0.31초 — 반감기 동안에 목표의 절반에 닿는다
         val halfLifeMs = m.tauMs * ln(2.0)
-        assertTrue("반감기 ${halfLifeMs}ms", halfLifeMs in 220.0..260.0)
+        assertTrue("반감기 ${halfLifeMs}ms", halfLifeMs in 295.0..330.0)
         val s = ArMotionSmoother()
         s.snapTo(0f, 0L)
         val half = halfLifeMs.toLong()
-        val after = s.update(100f, half)
-        assertTrue("반감기(${half}ms) 뒤 값=$after (약 50)", after in 44f..56f)
+        // maxStep(200ms) 제한 때문에 반감기 시간을 200ms 이하 조각으로 나눠 누적한다
+        var elapsed = 0L
+        var after = 0f
+        while (elapsed < half) {
+            elapsed += minOf(200L, half - elapsed)
+            after = s.update(100f, elapsed)
+        }
+        assertTrue("반감기(${half}ms) 뒤 값=$after (약 50)", after in 47f..53f)
     }
 
     @Test
@@ -106,11 +112,11 @@ class ArMotionSmootherV40Test {
     }
 
     @Test
-    fun `v4_1 셰브론 펄스 - 주기는 1_9~2_0초이고 5중 셰브론이 앞으로 연속 흐른다`() {
-        assertEquals(2000L, HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS)
-        assertEquals(1900L, HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS)
-        assertTrue(HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS in 1900L..2000L)
-        assertTrue(HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS in 1900L..2000L)
+    fun `v4_3 셰브론 펄스 - 주기는 3_0초이고 5중 셰브론이 앞으로 연속 흐른다`() {
+        assertEquals(3000L, HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS)
+        assertEquals(3000L, HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS)
+        assertTrue(HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS in 3000L..3000L)
+        assertTrue(HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS in 3000L..3000L)
 
         assertEquals(0f, ArMotionSmoother.pulsePhase(0L, 2000L), 1e-5f)
         assertEquals(0.5f, ArMotionSmoother.pulsePhase(1000L, 2000L), 1e-5f)

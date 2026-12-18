@@ -1360,14 +1360,14 @@ object HudRenderPolicy {
 
     /** v4.1: AR 셰브론 개수 — 앞으로 흐르는 5중 셰브론 */
     const val AR_CHEVRON_COUNT = 5
-    /** v4.1: 도보 AR 셰브론 흐름 주기(ms) — 2.0초로 더 느긋하게 */
-    const val AR_WALK_PULSE_PERIOD_MS = 2000L
-    /** v4.1: 차량 AR 셰브론 흐름 주기(ms) — 1.9초 */
-    const val AR_DRIVE_PULSE_PERIOD_MS = 1900L
-    /** v4.1: AR 보간 시간 상수(ms) — 60fps 프레임당 약 0.046, 반감기 약 0.24초 */
-    const val AR_SMOOTH_TAU_MS = 340f
-    /** v4.1: 차선변경 가로 미끄러짐의 시간 상수(ms) — 더 느긋하게(반감기 약 0.26초) */
-    const val AR_SLIDE_TAU_MS = 380f
+    /** v4.3: 도보 AR 셰브론 흐름 주기(ms) — 3.0초로 더 느리고 자연스럽게 */
+    const val AR_WALK_PULSE_PERIOD_MS = 3000L
+    /** v4.3: 차량 AR 셰브론 흐름 주기(ms) — 3.0초 */
+    const val AR_DRIVE_PULSE_PERIOD_MS = 3000L
+    /** v4.3: AR 보간 시간 상수(ms) — 60fps 프레임당 약 0.035, 반감기 약 0.31초 */
+    const val AR_SMOOTH_TAU_MS = 450f
+    /** v4.3: 차선변경 가로 미끄러짐의 시간 상수(ms) — 더 느긋하게(반감기 약 0.33초) */
+    const val AR_SLIDE_TAU_MS = 480f
     /** v4.0: 차선변경 유도 화살표의 가로 미끄러짐 비율(영역 폭 대비) */
     const val DRIVE_AR_SLIDE_FRAC = 0.30f
     /** v4.0: 차선변경 유도 화살표의 기울기(도) */
@@ -1399,14 +1399,18 @@ object HudRenderPolicy {
     /**
      * v4.0: 차량 중앙 AR 안내를 그릴 조건 — 차량 안내 중 · 스위치 ON · 주차장/건물 내 아님 · 활성 · 도착 아님.
      * 도보·대중교통 승차 중에는 그리지 않는다(도보는 walkAr, 버스·지하철은 기존 하단 3분할만).
+     * v4.3: [turnOnly]('필요할 때만 차량 AR 켜기') ON 이면 [turnOnlyNeeded] 일 때만 그린다 —
+     *       평상시 직진 구간에서는 숨겨 눈 피로를 줄인다(도보 AR 은 영향 없음).
      */
     fun driveArVisible(
         driving: Boolean,
         switchOn: Boolean,
         indoorParking: Boolean,
         active: Boolean,
-        arrived: Boolean = false
-    ): Boolean = driving && switchOn && !indoorParking && active && !arrived
+        arrived: Boolean = false,
+        turnOnly: Boolean = false,
+        turnOnlyNeeded: Boolean = true
+    ): Boolean = driving && switchOn && !indoorParking && active && !arrived && (!turnOnly || turnOnlyNeeded)
 
     /** v4.1: 차량 중앙 AR 영역(left, top, right, bottom) — y 285~415(640 기준), 하단 3분할과 겹침 0, 좁은 차선폭. */
     fun driveArRect(w: Float, h: Float): FloatArray {
@@ -1900,5 +1904,141 @@ object HudRenderPolicy {
             m.contains("sharp right") || m.contains("slight right") || m.contains("keep right") || m.contains("right") -> 1
             else -> 0
         }
+    }
+
+    // ── v4.3: 안경 카메라 차선 정렬 · 3.0초 Ease-In-Out · 필요할 때만 차량 AR ─────────────────
+    //  안경 자체 전방 카메라가 추정한 LaneFitResult(신뢰도 ≥ 0.40)를 사다리꼴 레일의
+    //  상단 y(소실점 부근)·상/하단 반폭·중심 오프셋에 부드럽게 보간해 실제 차선 라인에 맞춘다.
+    //  상단 y 는 차량 AR 영역(285~415) 안에서만 움직이고(화면 위 지도 영역을 더 침범하지 않는다),
+    //  하단은 그대로 415(하단 3분할 경계 426.7과 겹침 0)를 지킨다.
+
+    /** v4.3: 안경 카메라 차선 정렬 최소 신뢰도 — 이 이상이면 레일에 적용한다 */
+    const val CAMERA_LANE_MIN_CONFIDENCE = 0.40f
+    /** v4.3: 명목 소실점 높이(프레임 높이 비율) — 이보다 아래(값이 큼)면 레일 상단을 조금 내린다 */
+    const val CAMERA_LANE_TOP_NOMINAL_HORIZON = 0.45f
+    /** v4.3: 소실점 높이 차이를 레일 상단 y 로 옮기는 비율(화면 높이 대비) */
+    const val CAMERA_LANE_TOP_SHIFT_FRAC = 0.25f
+    /** v4.3: 레일 상단 y 최대(640 기준 307) — 가로 셰브론 줄·레일 안 아이콘 자리를 남겨 둔다 */
+    const val CAMERA_LANE_TOP_MAX_FRAC = 307f / 640f
+    /** v4.3: 카메라가 잰 차선 반폭(프레임 폭 대비)을 HUD 레일 반폭(px)으로 옮길 때의 허용 범위 */
+    const val CAMERA_LANE_TOP_HALF_MIN_FRAC = 0.08f
+    const val CAMERA_LANE_TOP_HALF_MAX_FRAC = 0.32f
+    const val CAMERA_LANE_BOTTOM_HALF_MIN_FRAC = 0.10f
+    const val CAMERA_LANE_BOTTOM_HALF_MAX_FRAC = 0.42f
+    /** v4.3: 카메라 차로 중심 오프셋(-1..1)이 레일 중심을 옮기는 비율(화면 폭 대비) */
+    const val CAMERA_LANE_CENTER_SHIFT_FRAC = 0.22f
+    /** v4.3: 셰브론이 레일 안에 머무는 최대 비율(그 높이의 레일 반폭 대비) */
+    const val CHEVRON_RAIL_MAX_RATIO = 0.86f
+    /** v4.3: 셰브론 페이드 양 끝의 크기 배율 — 등장·소멸 시 자연스럽게 작아지며 나타난다 */
+    const val CHEVRON_END_SIZE_SCALE = 0.55f
+
+    /** v4.3: 카메라 추정치가 레일에 적용할 만큼 유효한가(신뢰도 ≥ 0.40). */
+    fun cameraLaneFitUsable(confidence: Float): Boolean =
+        confidence.isFinite() && confidence >= CAMERA_LANE_MIN_CONFIDENCE
+
+    /**
+     * v4.3: 카메라 소실점 높이([horizonYFrac], 0 위~1 아래)로 레일 상단 y 를 정한다.
+     * 소실점이 명목(0.45)보다 아래면 그만큼 내리고, 위면 차량 AR 영역 위(285)에서 멈춘다.
+     * 결과는 항상 차량 AR 영역 안(≥ 구역 위, ≤ 307) — 상단 지도 영역을 넘어가지 않는다.
+     */
+    fun cameraLaneTopY(w: Float, h: Float, horizonYFrac: Float): Float {
+        val r = driveArRect(w, h)
+        val rh = r[3] - r[1]
+        val hz = if (horizonYFrac.isFinite()) horizonYFrac.coerceIn(0f, 1f) else CAMERA_LANE_TOP_NOMINAL_HORIZON
+        val shifted = r[1] + (hz - CAMERA_LANE_TOP_NOMINAL_HORIZON) * h * CAMERA_LANE_TOP_SHIFT_FRAC
+        val maxTop = minOf(h * CAMERA_LANE_TOP_MAX_FRAC, r[3] - rh * 0.55f)
+        return shifted.coerceIn(r[1], maxOf(r[1], maxTop))
+    }
+
+    /** v4.3: 카메라가 잰 상단 반폭(프레임 폭 대비) → HUD 레일 상단 반폭(px), 허용 범위로 정리. */
+    fun cameraLaneTopHalfWidth(w: Float, topHalfWidthFrac: Float): Float {
+        val f = if (topHalfWidthFrac.isFinite()) topHalfWidthFrac else 0f
+        return (w * f).coerceIn(w * CAMERA_LANE_TOP_HALF_MIN_FRAC, w * CAMERA_LANE_TOP_HALF_MAX_FRAC)
+    }
+
+    /** v4.3: 카메라가 잰 하단 반폭(프레임 폭 대비) → HUD 레일 하단 반폭(px), 허용 범위로 정리. */
+    fun cameraLaneBottomHalfWidth(w: Float, bottomHalfWidthFrac: Float): Float {
+        val f = if (bottomHalfWidthFrac.isFinite()) bottomHalfWidthFrac else 0f
+        return (w * f).coerceIn(w * CAMERA_LANE_BOTTOM_HALF_MIN_FRAC, w * CAMERA_LANE_BOTTOM_HALF_MAX_FRAC)
+    }
+
+    /** v4.3: 카메라 차로 중심 오프셋(-1..1, 오른쪽 +) → HUD 레일 중심 이동량(px). */
+    fun cameraLaneCenterShiftX(w: Float, centerOffset: Float): Float {
+        val off = if (centerOffset.isFinite()) centerOffset.coerceIn(-1f, 1f) else 0f
+        return off * w * CAMERA_LANE_CENTER_SHIFT_FRAC
+    }
+
+    /** v4.3: 레일 중심이 화면 밖으로 나가지 않게 정리한다(양옆 2px 여유). */
+    fun clampCameraRailCenterX(w: Float, bottomHalf: Float, desiredCx: Float): Float {
+        val half = bottomHalf.coerceIn(0f, maxOf(0f, w / 2f - 2f))
+        val lo = half + 2f
+        val hi = w - half - 2f
+        if (lo >= hi) return w / 2f
+        return (if (desiredCx.isFinite()) desiredCx else w / 2f).coerceIn(lo, hi)
+    }
+
+    /** v4.3: 셰브론 흐름 t 위치에서의 레일 반폭(px) — 그 높이의 레일 안쪽 경계. */
+    fun railHalfWidthAt(railTopHalf: Float, railBottomHalf: Float, flowT: Float): Float {
+        val u = driveChevronBaseU(flowT)
+        return railTopHalf + (railBottomHalf - railTopHalf) * u
+    }
+
+    /** v4.3: 셰브론 크기 곡선 — 페이드 0(양 끝)이면 0.55배, 한가운데(1)면 1.0배로 부드럽게 커지고 작아진다. */
+    fun chevronSizeFade(flowAlpha: Float): Float {
+        val a = if (flowAlpha.isFinite()) flowAlpha.coerceIn(0f, 1f) else 0f
+        return CHEVRON_END_SIZE_SCALE + (1f - CHEVRON_END_SIZE_SCALE) * a
+    }
+
+    /** v4.3: '필요할 때만 차량 AR 켜기'가 켜졌을 때 차량 AR 을 활성으로 볼 회전 접근 거리(m) */
+    const val TURN_ONLY_RANGE_M = 250.0
+
+    /** v4.3: 방향 표기가 회전·차선변경 계열인가(직진·도착·출발·시작은 아니다). */
+    fun isTurnOnlyManeuver(maneuver: String): Boolean {
+        val m = maneuver.trim().lowercase().replace('_', ' ').replace('-', ' ')
+        if (m.isEmpty()) return false
+        if (m.contains("arrive") || m.contains("depart") || m.contains("start") ||
+            m.contains("straight") || m.contains("continue")
+        ) return false
+        return m.contains("left") || m.contains("right") || m.contains("uturn") || m.contains("u turn") ||
+            m.contains("roundabout") || m.contains("rotary") || m.contains("slight") ||
+            m.contains("keep") || m.contains("merge") || m.contains("lane") ||
+            m.contains("ramp") || m.contains("fork")
+    }
+
+    /** v4.3: 안내 문구가 나들목·분기점·IC/JC·고속도로 진입을 가리키는가. */
+    fun isInterchangeText(instruction: String): Boolean {
+        val t = instruction.trim()
+        if (t.isEmpty()) return false
+        if (t.contains("나들목") || t.contains("분기점") || t.contains("고속도로 진입") ||
+            t.contains("고속도로 입구") || t.contains("도시고속도로 입구") || t.contains("고속도로로 진입")
+        ) return true
+        // 'IC'·'JC' 는 대문자 토큰으로만 본다(예: '인천IC', 'JC 진입')
+        val tokens = t.split(' ', '(', ')', '·', ',', '/', '→')
+        return tokens.any { it == "IC" || it == "JC" || it.endsWith("IC") || it.endsWith("JC") }
+    }
+
+    /**
+     * v4.3: '필요할 때만 차량 AR 켜기' — 차량 AR 을 지금 켜야 하는가.
+     *  - 폰이 이미 회전·차선변경 모드([mode] = turn_left/turn_right/lane_left/lane_right)를 보냈으면 ON
+     *  - 나들목/분기점/IC/JC/고속도로 진입이면 ON
+     *  - 교차로 회전·차선변경 방향 표기가 [TURN_ONLY_RANGE_M] 250m 안이면 ON
+     *  - 그 밖의 평상시 직진 구간은 OFF(숨김 — 눈 피로 감소)
+     */
+    fun driveArTurnOnlyNeeded(
+        mode: String,
+        maneuver: String,
+        distToTurnM: Double,
+        instruction: String = "",
+        highwayEntry: String = ""
+    ): Boolean {
+        val m = normalizeDriveArMode(mode, 0)
+        if (m == DriveArMode.LANE_LEFT || m == DriveArMode.LANE_RIGHT ||
+            m == DriveArMode.TURN_LEFT || m == DriveArMode.TURN_RIGHT
+        ) return true
+        if (highwayEntry.isNotBlank()) return true
+        if (isInterchangeText(instruction)) return true
+        if (!isTurnOnlyManeuver(maneuver)) return false
+        if (!distToTurnM.isFinite() || distToTurnM < 0.0) return false
+        return distToTurnM <= TURN_ONLY_RANGE_M
     }
 }

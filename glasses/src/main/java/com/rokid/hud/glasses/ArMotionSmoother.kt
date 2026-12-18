@@ -2,12 +2,14 @@ package com.rokid.hud.glasses
 
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.sin
 
 /**
  * v4.0: **스무스 AR 애니메이션 엔진** — 안경 HUD 의 AR 화살표(도보·차량 중앙)를 60fps 로 부드럽게 움직인다.
  * v4.1: 속도를 한층 더 느긋하게(τ 260→340ms, 슬라이드 300→380ms), 셰브론을 5중으로 늘렸다.
+ * v4.3: **더 느리고 자연스럽게** — τ 450ms(슬라이드 480ms), 펄스 주기 3.0초,
+ *       셰브론 알파·크기 곡선에 부드러운 사인 Ease-In-Out 페이드 인·아웃을 적용한다.
  *
  * 사용자 요청(2026-12-18): *"기존 AR 화살표 각도가 단계별로 뚝뚝 끊가지 않도록 지수 감쇠/lerp, 60fps 루프와
  * 앞으로 흐르는 3중 셰브론 펄스 애니메이션, 회전·차선 변경 시 화살표가 스르륵 휘어지고 이동하는 시각 효과"*.
@@ -22,11 +24,11 @@ import kotlin.math.sin
  */
 class ArMotionSmoother(
     /**
-     * 시간 상수 τ(ms) — 작을수록 빠르게 따라간다. v4.1 값은 **340ms** —
-     * 16ms(60fps) 프레임당 계수 약 0.046, 반감기 약 0.24초로 한층 부드럽게 스르륵 따라간다.
-     * (v4.1 사용자 지시: "스르륵 속도 더 천천히").
+     * 시간 상수 τ(ms) — 작을수록 빠르게 따라간다. v4.3 값은 **450ms** —
+     * 16ms(60fps) 프레임당 계수 약 0.035, 반감기 약 0.31초로 한층 더 부드럽게 스르륵 따라간다.
+     * (v4.3 사용자 지시: "스르륵 속도 더 느리고 자연스럽게").
      */
-    val tauMs: Float = 340f,
+    val tauMs: Float = 450f,
     /** 한 프레임에 반영하는 최대 dt(ms) — 앱이 멈췄다 돌아올 때 한 번에 튀지 않게. */
     private val maxStepMs: Long = 200L
 ) {
@@ -74,8 +76,8 @@ class ArMotionSmoother(
     }
 
     companion object {
-        /** v4.1 시간 상수 기본값(ms) — 60fps 프레임당 계수 약 0.046, 반감기 약 0.24초 */
-        const val DEFAULT_TAU_MS = 340f
+        /** v4.3 시간 상수 기본값(ms) — 60fps 프레임당 계수 약 0.035, 반감기 약 0.31초 */
+        const val DEFAULT_TAU_MS = 450f
 
         /** 시간 기반 지수 감쇠 계수 — dt 가 클수록 1에 가까워진다. τ≤0 이면 즉시 1. */
         fun alpha(dtMs: Float, tauMs: Float): Float {
@@ -122,11 +124,28 @@ class ArMotionSmoother(
             return wrapped
         }
 
-        /** 셰브론 [index] 의 밝기(0..1) — 흐름의 양 끝에서 0, 가운데에서 1(부드럽게 나타났다 사라진다). */
+        /**
+         * v4.3: 0..1 구간의 부드러운 사인 Ease-In-Out (0→1) — 양 끝 기울기가 0 이다.
+         */
+        fun easeInOutSine(t: Float): Float {
+            val v = if (t.isFinite()) t.coerceIn(0f, 1f) else 0f
+            return (0.5 - 0.5 * cos(v * PI)).toFloat()
+        }
+
+        /**
+         * v4.3: 셰브론 흐름 페이드 인·아웃 — 흐름 t 0(맨 앞)과 1(맨 뒤)에서 0, 가운데(0.5)에서 1.
+         * 사인 Ease-In-Out 을 한 번 더 감싸 양 끝에서 훨씬 부드럽게 나타나고 사라진다.
+         */
+        fun easeInOutFade(t: Float): Float {
+            val v = if (t.isFinite()) t.coerceIn(0f, 1f) else 0f
+            val triangle = 1f - abs(2f * v - 1f) // 0 → 1 → 0
+            return easeInOutSine(triangle)
+        }
+
+        /** v4.3: 셰브론 [index] 의 밝기(0..1) — 사인 Ease-In-Out 페이드 인·아웃(양 끝 0, 가운데 1). */
         fun chevronAlpha(phase: Float, index: Int, count: Int = 5): Float {
             val t = chevronFlowT(phase, index, count)
-            val s = sin(t * PI.toFloat())
-            return if (s < 0f) 0f else s
+            return easeInOutFade(t)
         }
 
         /**

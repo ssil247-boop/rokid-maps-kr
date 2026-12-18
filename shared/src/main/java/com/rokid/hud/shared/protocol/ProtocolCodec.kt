@@ -113,6 +113,10 @@ object ProtocolCodec {
         }
         // v4.2: AR 애니메이션 OFF — 기본(true)이면 생략한다
         if (!msg.arAnimationEnabled) put(ProtocolConstants.FIELD_AR_ANIMATION, false)
+        // v4.3: 필요할 때만 차량 AR 켜기 — 기본(false)이면 생략한다
+        if (msg.arTurnOnlyEnabled) put(ProtocolConstants.FIELD_AR_TURN_ONLY, true)
+        // v4.3: 카메라 보조 AR 스위치 — 기본(false)이면 생략한다
+        if (msg.cameraAssistEnabled) put(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, true)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -240,6 +244,9 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_WALK_AR_ARROW, msg.walkArArrow)
         // v4.0: 차량 중앙 AR 안내 스위치
         put(ProtocolConstants.FIELD_DRIVE_AR_ARROW, msg.driveArArrow)
+        // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치
+        put(ProtocolConstants.FIELD_AR_TURN_ONLY, msg.arTurnOnlyEnabled)
+        put(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, msg.cameraAssistEnabled)
     }.toString()
 
     fun encodeWifiCreds(msg: WifiCredsMessage): String = JSONObject().apply {
@@ -473,7 +480,10 @@ object ProtocolCodec {
                         laneWidthScale = json.optDouble(ProtocolConstants.FIELD_LANE_WIDTH_SCALE, 1.0).toFloat(),
                         laneCenterOffset = json.optDouble(ProtocolConstants.FIELD_LANE_CENTER_OFFSET, 0.0).toFloat(),
                         // v4.2: AR 애니메이션 스위치 — 없으면 기본 true
-                        arAnimationEnabled = json.optBoolean(ProtocolConstants.FIELD_AR_ANIMATION, true)
+                        arAnimationEnabled = json.optBoolean(ProtocolConstants.FIELD_AR_ANIMATION, true),
+                        // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치 — 없으면 기본 false
+                        arTurnOnlyEnabled = json.optBoolean(ProtocolConstants.FIELD_AR_TURN_ONLY, false),
+                        cameraAssistEnabled = json.optBoolean(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, false)
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {
@@ -544,7 +554,9 @@ object ProtocolCodec {
                         overspeedToleranceKmh = json.optInt(ProtocolConstants.FIELD_OVERSPEED_TOLERANCE, 3),
                         hudOffsetX = json.optInt(ProtocolConstants.FIELD_HUD_OFFSET_X, 0),
                         walkArArrow = json.optBoolean(ProtocolConstants.FIELD_WALK_AR_ARROW, true),
-                        driveArArrow = json.optBoolean(ProtocolConstants.FIELD_DRIVE_AR_ARROW, true)
+                        driveArArrow = json.optBoolean(ProtocolConstants.FIELD_DRIVE_AR_ARROW, true),
+                        arTurnOnlyEnabled = json.optBoolean(ProtocolConstants.FIELD_AR_TURN_ONLY, false),
+                        cameraAssistEnabled = json.optBoolean(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, false)
                     )
                 )
                 ProtocolConstants.MessageType.WIFI_CREDS -> ParsedMessage.WifiCreds(

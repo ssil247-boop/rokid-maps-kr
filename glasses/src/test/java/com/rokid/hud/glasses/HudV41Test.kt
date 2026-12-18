@@ -112,13 +112,13 @@ class HudV41Test {
     }
 
     @Test
-    fun `v4_1 속도 상수 - 펄스 2_0·1_9초, 보간 τ 340ms, 슬라이드 380ms`() {
-        assertEquals(2000L, HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS)
-        assertEquals(1900L, HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS)
-        assertEquals(340f, HudRenderPolicy.AR_SMOOTH_TAU_MS, 0.01f)
-        assertEquals(380f, HudRenderPolicy.AR_SLIDE_TAU_MS, 0.01f)
-        assertEquals(340f, ArMotionSmoother.DEFAULT_TAU_MS, 0.01f)
-        assertTrue(ArMotionSmoother.alpha(16f, HudRenderPolicy.AR_SMOOTH_TAU_MS) in 0.04f..0.055f)
+    fun `v4_3 속도 상수 - 펄스 3_0초, 보간 τ 450ms, 슬라이드 480ms`() {
+        assertEquals(3000L, HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS)
+        assertEquals(3000L, HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS)
+        assertEquals(450f, HudRenderPolicy.AR_SMOOTH_TAU_MS, 0.01f)
+        assertEquals(480f, HudRenderPolicy.AR_SLIDE_TAU_MS, 0.01f)
+        assertEquals(450f, ArMotionSmoother.DEFAULT_TAU_MS, 0.01f)
+        assertTrue(ArMotionSmoother.alpha(16f, HudRenderPolicy.AR_SMOOTH_TAU_MS) in 0.03f..0.04f)
     }
 
     @Test
@@ -153,10 +153,10 @@ class HudV41Test {
 
         val policy = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudRenderPolicy.kt").readText()
         assertTrue(policy.contains("const val AR_CHEVRON_COUNT = 5"))
-        assertTrue(policy.contains("const val AR_WALK_PULSE_PERIOD_MS = 2000L"))
-        assertTrue(policy.contains("const val AR_DRIVE_PULSE_PERIOD_MS = 1900L"))
-        assertTrue(policy.contains("const val AR_SMOOTH_TAU_MS = 340f"))
-        assertTrue(policy.contains("const val AR_SLIDE_TAU_MS = 380f"))
+        assertTrue(policy.contains("const val AR_WALK_PULSE_PERIOD_MS = 3000L"))
+        assertTrue(policy.contains("const val AR_DRIVE_PULSE_PERIOD_MS = 3000L"))
+        assertTrue(policy.contains("const val AR_SMOOTH_TAU_MS = 450f"))
+        assertTrue(policy.contains("const val AR_SLIDE_TAU_MS = 480f"))
         assertTrue(policy.contains("const val WALK_AR_TOP_FRAC = 275f / 640f"))
         assertTrue(policy.contains("const val WALK_AR_BOTTOM_FRAC = 405f / 640f"))
         assertTrue(policy.contains("const val DRIVE_AR_TOP_FRAC = 285f / 640f"))
