@@ -872,6 +872,9 @@ class MainActivity : AppCompatActivity() {
                 } else if (GuidanceAudioPolicy.isTransitArrivalVoice(text)) {
                     // v3.5: 실시간 도착 예정 안내는 앞 안내를 끊지 않고 QUEUE_ADD 로 이어 읽는다.
                     btAudioRouter.speakTransitArrival(text)
+                } else if (GuidanceAudioPolicy.isAutoBoardingVoice(text)) {
+                    // v3.7: 자동 승차 확인 안내도 앞 안내를 끊지 않고 QUEUE_ADD 로 이어 읽는다.
+                    btAudioRouter.speakTransit(text)
                 } else {
                     btAudioRouter.speakDrivingAnnouncement(text)
                 }

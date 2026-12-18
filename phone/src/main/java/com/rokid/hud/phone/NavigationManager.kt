@@ -276,6 +276,18 @@ class NavigationManager(
     private var transitArrivalFetchGen = 0
     private var transitArrivalFetchPhase = TransitArrivalRules.Phase.NONE
 
+    // ── v3.7: 대중교통 자동 승차 인식 상태 ────────────────────────────────
+    /** 도보 초과 속도·방향·실시간 임박으로 승차를 확인하는 정책 — 승차 기회(키)마다 한 번만 확인한다. */
+    private val transitAutoBoarding = TransitAutoBoardingPolicy()
+    /** 마지막으로 받은 실시간 도착 구조화 정보 — 자동 승차 임박 판정에 쓴다. */
+    @Volatile private var lastTransitArrivalInfo: TransitArrivalInfo? = null
+    @Volatile private var lastTransitArrivalInfoMs: Long = 0L
+    /**
+     * 자동 승차(또는 시작 단계의 이미 승차 중)로 확인된 승차 기회 키 —
+     * 승차 뒤에는 대기용 실시간 도착 글을 다시 띄우지 않고 확인 음성도 반복하지 않는다.
+     */
+    @Volatile private var boardedRideKey: String = ""
+
     /** 지금 안내에 적용할 이동 수단 — 대중교통 경로의 도보 구간이면 true(도보 내비 스타일). */
     val isWalkingGuidance: Boolean
         get() = travelMode == TravelMode.WALKING || walkingSubNav
@@ -762,6 +774,8 @@ class NavigationManager(
             // Transit routes follow fixed lines; do not reroute off the (sparse) station polyline.
             val step = steps.getOrNull(currentStepIndex)
             if (walkingSubNav || isWalkStep(step)) {
+                // v3.7: 도보 대기 구간에서도 차량 속도·방향·실시간 도착이 맞으면 즉시 승차 스텝으로 전환한다.
+                if (maybeAutoBoardTransit(posLat, posLng, speedNow.toDouble(), nowMs)) return
                 updateWalkLegProgress(posLat, posLng)
                 // v2.21: 대중교통 경로의 도보 구간도 같은 도보 음성 안내를 쓴다.
                 updateWalkVoice(posLat, posLng, moving)
@@ -775,7 +789,10 @@ class NavigationManager(
                 }
                 // GPS 수신불량 구간에서는 updateTimeBasedTransit() 틱이 시간 기반으로 추정한다.
                 // v3.5: 정류장/역에 도착·대기 중이면 실시간 도착을 조회하고 한 번 음성으로 알린다.
-                maybeFetchTransitArrival(posLat, posLng)
+                // v3.7: 승차 대기 중(첫 정류장을 지나기 전) 차량 속도가 잡히면 자동 승차로 확인한다.
+                if (!maybeAutoBoardTransit(posLat, posLng, speedNow.toDouble(), nowMs)) {
+                    maybeFetchTransitArrival(posLat, posLng)
+                }
             }
             return
         }
@@ -837,6 +854,154 @@ class NavigationManager(
         val text = TransitBoardingRules.arrivedText(step)
         if (text.isBlank()) return
         mainHandler.post { if (isNavigating) callback.onTransitProgress("", text) }
+    }
+
+    // ── v3.7: 대중교통 자동 승차 인식 ──────────────────────────────────────
+
+    /** v3.7: 자동 승차 확인 TTS — 승차 기회당 1회. (`72번 버스에 탑승한 것으로 확인되어 안내를 시작합니다.`) */
+    private fun announceAutoBoardingConfirmed(ride: NavigationStep) {
+        val text = TransitAutoBoardingRules.confirmedText(ride)
+        if (text.isBlank()) return
+        mainHandler.post { if (isNavigating) callback.onTransitProgress("", text) }
+    }
+
+    /** 승차 정류장/역 좌표 — 승차 스텝 위치, 없으면 첫 경유 정류장. 모르면 null. */
+    private fun rideBoardPoint(ride: NavigationStep): Pair<Double, Double>? {
+        if (ride.locationLat != 0.0 || ride.locationLng != 0.0) return Pair(ride.locationLat, ride.locationLng)
+        val first = ride.transitStops.firstOrNull() ?: return null
+        if (first.lat == 0.0 && first.lon == 0.0) return null
+        return Pair(first.lat, first.lon)
+    }
+
+    /** 승차 정류장/역에서 노선이 나아가는 방향(도) — 경유 정류장 첫 구간, 없으면 경로선에서 찾는다. 모르면 NaN. */
+    private fun rideRouteBearing(ride: NavigationStep, stopLat: Double, stopLng: Double): Double {
+        val stops = ride.transitStops
+        if (stops.size >= 2) {
+            val b = TransitAutoBoardingRules.bearingDeg(stops[0].lat, stops[0].lon, stops[1].lat, stops[1].lon)
+            if (!b.isNaN()) return b
+        }
+        if (routeWaypoints.size >= 2) {
+            var best = -1
+            var bestD = Double.MAX_VALUE
+            for (i in routeWaypoints.indices) {
+                val d = haversineM(stopLat, stopLng, routeWaypoints[i].latitude, routeWaypoints[i].longitude)
+                if (d < bestD) { bestD = d; best = i }
+            }
+            if (best >= 0) {
+                val a = routeWaypoints[best]
+                val nextWp = routeWaypoints.getOrNull(best + 1)
+                val prevWp = routeWaypoints.getOrNull(best - 1)
+                val b = when {
+                    nextWp != null -> TransitAutoBoardingRules.bearingDeg(a.latitude, a.longitude, nextWp.latitude, nextWp.longitude)
+                    prevWp != null -> TransitAutoBoardingRules.bearingDeg(prevWp.latitude, prevWp.longitude, a.latitude, a.longitude)
+                    else -> Double.NaN
+                }
+                if (!b.isNaN()) return b
+            }
+        }
+        return Double.NaN
+    }
+
+    /** 승차 기회 키 — 실시간 도착 조회 키(`ride:번호:노선:승차정류장`)와 같은 형식. */
+    private fun transitArrivalKey(rideIdx: Int, ride: NavigationStep): String =
+        "ride:$rideIdx:${ride.transitLine}:${ride.boardStop}"
+
+    /**
+     * v3.7: 대중교통 자동 승차 판정 — 승차 정류장/역 대기 구간(도보 스텝 → 승차 스텝 전환 직전 또는
+     * 승차 스텝에 들어와 첫 정류장을 지나기 전)에서 GPS 속도·방향과 최근 실시간 도착 정보를 함께 보고,
+     * 이미 탑승한 것으로 확인되면 도보 대기 스텝을 건너뛰고 즉시 승차 스텝으로 전환한다.
+     *
+     * @return true 면 이번 fix 에서 승차 스텝으로 전환했다(호출한 쪽은 도보 갱신을 건너뛴다).
+     */
+    private fun maybeAutoBoardTransit(posLat: Double, posLng: Double, speedMps: Double, nowMs: Long): Boolean {
+        if (travelMode != TravelMode.TRANSIT || !isNavigating) return false
+        val idx = currentStepIndex
+        val cur = steps.getOrNull(idx) ?: return false
+        val next = steps.getOrNull(idx + 1)
+        val waitingAtWalk = isWalkStep(cur) && next != null && isRideStep(next)
+        val onRideWaiting = isRideStep(cur) && transitCursor <= 0
+        if (!waitingAtWalk && !onRideWaiting) return false
+        val rideIdx = if (waitingAtWalk) idx + 1 else idx
+        val ride = steps.getOrNull(rideIdx) ?: return false
+        val rideKey = transitArrivalKey(rideIdx, ride)
+        // 이미 탑승 확인한 승차 기회 — 확인 음성·상태 전환을 반복하지 않는다.
+        if (boardedRideKey == rideKey) return false
+        val stop = rideBoardPoint(ride) ?: return false
+        val distToStop = haversineM(posLat, posLng, stop.first, stop.second)
+        // 도보 스텝에서는 정류장/역 부근(300m 안)일 때만, 승차 스텝 대기 중에는 첫 정류장을 지나기 전까지 평가한다.
+        val atBoardingPoint = onRideWaiting || distToStop <= TransitArrivalRules.AT_STOP_RADIUS_M
+        if (!atBoardingPoint) return false
+        val routeBearing = rideRouteBearing(ride, stop.first, stop.second)
+        val progressM = if (routeBearing.isNaN()) Double.NaN
+            else TransitAutoBoardingRules.alongRouteM(stop.first, stop.second, routeBearing, posLat, posLng)
+        val info = lastTransitArrivalInfo
+        val ageMs = if (lastTransitArrivalInfoMs > 0L) {
+            (nowMs - lastTransitArrivalInfoMs).coerceAtLeast(0L)
+        } else Long.MAX_VALUE
+        val sample = AutoBoardingSample(
+            atBoardingPoint = true,
+            speedMps = speedMps,
+            accuracyM = lastAccuracy,
+            routeProgressM = progressM,
+            realtimeImminent = TransitAutoBoardingRules.isRealtimeImminent(info, ageMs),
+            realtimeVehicleMatches = TransitAutoBoardingRules.vehiclePositionMatches(info, distToStop, progressM)
+        )
+        if (!transitAutoBoarding.onFix(rideKey, sample)) return false
+        Log.i(TAG, "대중교통 자동 승차 확인 — step $rideIdx ${ride.transitLine} (${ride.boardStop})")
+        enterRideFromAutoBoarding(rideIdx, ride, posLat, posLng, nowMs)
+        return true
+    }
+
+    /**
+     * v3.7: 자동 승차 확인 — 도보 대기 스텝이 남아 있더라도 즉시 승차 스텝으로 전환하고,
+     * 안경 아이콘(`bus`/`subway`)·남은 정류장 카운트다운·확인 TTS(1회)를 켠다.
+     */
+    private fun enterRideFromAutoBoarding(rideIdx: Int, ride: NavigationStep, lat: Double, lng: Double, nowMs: Long) {
+        val wasWalking = isWalkStep(steps.getOrNull(currentStepIndex))
+        currentStepIndex = rideIdx
+        resetTransitTracking(clearInfo = true)
+        // resetTransitTracking 이 키를 비우므로 전환 뒤 다시 표시한다 — 대기용 실시간 도착 글·중복 확인 방지.
+        boardedRideKey = transitArrivalKey(rideIdx, ride)
+        rideStartWallMs = nowMs
+        refreshGuidanceMode()
+        val step = withTurnInfo(rideIdx)
+        mainHandler.post {
+            if (!isNavigating) return@post
+            callback.onStepChanged(step)
+            // 승차 기회당 1회 확인 TTS — `GuidanceAudioPolicy` 의 `QUEUE_ADD` 로 앞 안내를 끊지 않고 이어 읽는다.
+            val confirm = TransitAutoBoardingRules.confirmedText(ride)
+            if (confirm.isNotBlank()) callback.onTransitProgress("", confirm)
+        }
+        // TransitStopVoice 정류장/역 전·후 카운트다운 안내를 즉시 활성화한다.
+        updateTransitProgress(lat, lng)
+        if (wasWalking) Log.i(TAG, "도보 대기 스텝을 건너뛰고 승차 스텝 $rideIdx 로 전환")
+    }
+
+    /**
+     * v3.7: 대중교통 길안내 시작 단계 판단 — 첫 스텝이 도보여도 현재 GPS 위치·속도·정확도와
+     * 첫 승차 정류장/역까지 거리를 보고 [TransitStartStage] 를 고른다.
+     */
+    private fun decideTransitStartStage(firstRideIdx: Int, refLat: Double, refLng: Double): TransitStartStage {
+        val ride = steps.getOrNull(firstRideIdx) ?: return TransitStartStage.WALK
+        val stop = rideBoardPoint(ride) ?: return TransitStartStage.WALK
+        val hasFix = refLat != 0.0 || refLng != 0.0
+        if (!hasFix) {
+            return TransitStartStage.WALK
+        }
+        val dist = haversineM(refLat, refLng, stop.first, stop.second)
+        val bearing = rideRouteBearing(ride, stop.first, stop.second)
+        val progress = if (bearing.isNaN()) Double.NaN
+            else TransitAutoBoardingRules.alongRouteM(stop.first, stop.second, bearing, refLat, refLng)
+        val speed = if (lastSpeed >= 0f) lastSpeed.toDouble() else -1.0
+        return TransitStartStagePolicy.decide(
+            TransitStartSample(
+                hasFix = true,
+                distanceToBoardStopM = dist,
+                speedMps = speed,
+                accuracyM = lastAccuracy,
+                routeProgressM = progress
+            )
+        )
     }
 
     /**
@@ -965,12 +1130,39 @@ class NavigationManager(
         mainHandler.post {
             if (gen != routeGen) return@post
             refreshGuidanceMode()
+            val nowMs = System.currentTimeMillis()
+            val refLat = if (lastLat != 0.0 || lastLng != 0.0) lastLat else fromLat
+            val refLng = if (lastLat != 0.0 || lastLng != 0.0) lastLng else fromLng
+            val hasRefFix = refLat != 0.0 || refLng != 0.0
+            // v3.7: 대중교통 시작 단계 자동 판단 — 첫 스텝이 도보여도 무조건 도보 안내부터 시작하지 않는다.
+            //       위치·속도·정확도·첫 승차 정류장/역까지 거리를 보고 도보/도착·대기/이미 승차 중을 고른다.
+            var startStage: TransitStartStage? = null
+            val firstRideIdx = if (travelMode == TravelMode.TRANSIT) steps.indexOfFirst { isRideStep(it) } else -1
+            val initialWalkBeforeRide = firstRideIdx > 0 && (0 until firstRideIdx).all { isWalkStep(steps[it]) }
+            if (travelMode == TravelMode.TRANSIT && firstRideIdx >= 0 && (firstRideIdx == 0 || initialWalkBeforeRide)) {
+                val stage = decideTransitStartStage(firstRideIdx, refLat, refLng)
+                startStage = stage
+                if (stage != TransitStartStage.WALK) {
+                    // 도보 스텝을 건너뛰고 첫 승차 스텝으로 바로 시작한다.
+                    currentStepIndex = firstRideIdx
+                    resetTransitTracking()
+                    refreshGuidanceMode()
+                    rideStartWallMs = nowMs
+                    // 이미 승차 중으로 시작하면 승차 기회 키를 잠가 대기용 실시간 도착 글·중복 확인을 막는다.
+                    if (stage == TransitStartStage.ALREADY_RIDING) {
+                        boardedRideKey = transitArrivalKey(firstRideIdx, steps[firstRideIdx])
+                    }
+                    Log.i(TAG, "대중교통 시작 단계 $stage — 도보 스텝 건너뛰고 승차 스텝 $firstRideIdx 로 시작")
+                }
+            }
             // 첫 스텝부터 승차 구간이면 승차 시작 시각을 지금으로 잡는다.
-            if (steps.isNotEmpty() && isRideStep(steps[0])) {
-                rideStartWallMs = System.currentTimeMillis()
+            if (steps.isNotEmpty() && isRideStep(steps[currentStepIndex]) && rideStartWallMs <= 0L) {
+                rideStartWallMs = nowMs
             }
             // 대중교통 경로가 첫 승차 정류장/역으로 가는 도보로 시작하면 즉시 도보 안내 모드로 들어간다.
-            val startedWithWalk = beginInitialWalkGuidance()
+            val startedWithWalk = if (startStage == null || startStage == TransitStartStage.WALK) {
+                beginInitialWalkGuidance()
+            } else false
             // v2.23: 실제 안내가 시작되는 순간(경로 확보) 한 번만 "길안내를 시작합니다."를 읽는다.
             //        경로 재계산·경유지 추가·대중교통 경로 변경은 안내 중이므로 다시 읽지 않는다.
             if (isNavigating && steps.isNotEmpty()) {
@@ -980,15 +1172,30 @@ class NavigationManager(
             routeSummaryGate.onRouteCalculated()
             callback.onRouteCalculated(result)
             if (steps.isNotEmpty()) {
-                callback.onStepChanged(withTurnInfo(0))
-                if (startedWithWalk || isWalkStep(steps.getOrNull(0))) {
-                    onWalkStepEntered(0, announce = true)
-                } else if (travelMode == TravelMode.TRANSIT && isRideStep(steps[0])) {
+                val idx = currentStepIndex
+                callback.onStepChanged(withTurnInfo(idx))
+                val cur = steps.getOrNull(idx)
+                if (travelMode == TravelMode.TRANSIT && cur != null && isRideStep(cur)) {
                     // v3.4: 이미 승차 정류장/역에 있어 도보 구간 없이 승차 구간으로 시작하는 경우
-                    announceBoarding(steps[0])
+                    // v3.7:   이미 승차 중이면 탑승 확인 안내, 정류장 도착·대기면 승차 안내를 읽고
+                    //         남은 정류장 카운트다운·실시간 도착 조회를 바로 시작한다.
+                    if (startStage == TransitStartStage.ALREADY_RIDING) {
+                        announceAutoBoardingConfirmed(cur)
+                    } else {
+                        announceBoarding(cur)
+                        if (hasRefFix) {
+                            updateTransitProgress(refLat, refLng)
+                            maybeFetchTransitArrival(refLat, refLng)
+                        }
+                    }
+                    if (startStage == TransitStartStage.ALREADY_RIDING && hasRefFix) {
+                        updateTransitProgress(refLat, refLng)
+                    }
+                } else if (startedWithWalk || isWalkStep(cur)) {
+                    onWalkStepEntered(idx, announce = true)
+                    // v2.21: 도보 경로면 첫 회전까지 거리를 읽어 주며 안내를 시작한다.
+                    announceWalkLegStart()
                 }
-                // v2.21: 도보 경로면 첫 회전까지 거리를 읽어 주며 안내를 시작한다.
-                announceWalkLegStart()
             }
         }
     }
@@ -1297,9 +1504,11 @@ class NavigationManager(
             return "시간추정 · " + buildTransitInfo(rideIdx, step, cursor, stopsLeft, atStop)
         }
         val curName = displayStopName(stops[cursor.coerceIn(0, alightIndex)].name)
-        val nextName = displayStopName(stops[(cursor + 1).coerceAtMost(alightIndex)].name)
+        val unit = TransitStopVoiceRules.unit(isSubway(step))
+        val curLabel = TransitStopVoiceRules.label(unit, curName)
+        val alightLabel = TransitStopVoiceRules.label(unit, alightName)
         val mins = ((remainingSec + 59.0) / 60.0).toInt().coerceAtLeast(1)
-        return "시간추정 · $curName → $nextName · 하차까지 ${stopsLeft}정거장(약 ${mins}분)"
+        return "시간추정 · 현재 $curLabel · 하차할 ${alightLabel}까지 ${stopsLeft}정류장 남음(약 ${mins}분)"
     }
 
     // ── 대중교통 정류장 추적 ──────────────────────────────────────────────
@@ -1333,6 +1542,11 @@ class NavigationManager(
         transitArrivalLastFetchMs = 0L
         transitArrivalFetchPhase = TransitArrivalRules.Phase.NONE
         transitArrivalVoice.reset()
+        // v3.7: 자동 승차 판정·실시간 도착 구조화 정보·승차 확인 키도 함께 끊는다.
+        transitAutoBoarding.reset()
+        lastTransitArrivalInfo = null
+        lastTransitArrivalInfoMs = 0L
+        boardedRideKey = ""
         val hadArrival = transitArrivalText.isNotEmpty()
         transitArrivalText = ""
         if (hadArrival && isNavigating) {
@@ -1375,20 +1589,34 @@ class NavigationManager(
         }
         val dist = haversineM(lat, lng, stopLat, stopLng)
         val phase = TransitArrivalRules.phaseFor(onRide, nextIsRide, dist, if (onRide) transitCursor else -1)
+        val key = transitArrivalKey(rideIdx, rideStep)
+        // v3.7: 이미 탄 것으로 확인된 승차 기회면 대기용 실시간 도착 글을 다시 띄우지 않는다.
+        if (boardedRideKey == key) {
+            lastTransitArrivalInfo = null
+            lastTransitArrivalInfoMs = 0L
+            if (transitArrivalText.isNotEmpty()) {
+                transitArrivalText = ""
+                mainHandler.post { if (isNavigating) callback.onTransitArrival("", null) }
+            }
+            return
+        }
         if (phase == TransitArrivalRules.Phase.NONE) {
             // 승차 정류장/역을 지났으면 도착 안내 글을 내린다.
             if (onRide && transitCursor >= 1 && transitArrivalText.isNotEmpty()) {
                 transitArrivalText = ""
                 mainHandler.post { if (isNavigating) callback.onTransitArrival("", null) }
             }
+            lastTransitArrivalInfo = null
+            lastTransitArrivalInfoMs = 0L
             return
         }
-        val key = "ride:$rideIdx:${rideStep.transitLine}:${rideStep.boardStop}"
         val now = System.currentTimeMillis()
         if (key != transitArrivalFetchKey) {
             transitArrivalFetchKey = key
             transitArrivalLastFetchMs = 0L
             transitArrivalFetchPhase = TransitArrivalRules.Phase.NONE
+            lastTransitArrivalInfo = null
+            lastTransitArrivalInfoMs = 0L
         }
         // 접근 → 도착으로 넘어가면 바로 다시 조회해 도착 직후 안내가 늦지 않게 한다.
         if (phase != transitArrivalFetchPhase) {
@@ -1429,6 +1657,9 @@ class NavigationManager(
             mainHandler.post {
                 if (!isNavigating || gen != transitArrivalFetchGen) return@post
                 transitArrivalText = hud
+                // v3.7: 자동 승차 임박 판정에 쓸 구조화 실시간 도착 정보를 기억한다.
+                lastTransitArrivalInfo = info
+                lastTransitArrivalInfoMs = System.currentTimeMillis()
                 callback.onTransitArrival(hud, speak)
             }
         }.start()
@@ -1533,14 +1764,15 @@ class NavigationManager(
         }
         val dist = haversineM(lat, lng, alightLat, alightLng)
         val atStop = dist <= TRANSIT_STOP_RADIUS_M
-        val unit = if (isSubway(step)) "역" else "정거장"
+        val unit = TransitStopVoiceRules.unit(isSubway(step))
         val alightName = displayStopName(cleanStopName(step.alightStop).ifBlank { "하차 $unit" })
+        val alightLabel = TransitStopVoiceRules.label(unit, alightName)
         val next = nextAfterRide(rideIdx)
         val guide = next?.let { alightGuide(it) }.orEmpty()
         val info = if (atStop) {
-            if (guide.isNotBlank()) "이번 $unit: $alightName · $guide" else "이번 $unit: $alightName · 여기서 하차"
+            if (guide.isNotBlank()) "현재 $alightLabel · $guide" else "현재 $alightLabel · 여기서 하차"
         } else {
-            val base = "이동 중 · $alightName 하차 예정"
+            val base = "이동 중 · 하차할 $alightLabel 예정"
             if (guide.isNotBlank()) "$base · $guide" else base
         }
         if (atStop && transitAnnounced.add(-1)) {
@@ -1561,31 +1793,27 @@ class NavigationManager(
 
     private fun buildTransitInfo(rideIdx: Int, step: NavigationStep, index: Int, stopsLeft: Int, atStop: Boolean): String {
         val stops = step.transitStops
-        val unit = if (isSubway(step)) "역" else "정거장"
+        val unit = TransitStopVoiceRules.unit(isSubway(step))
         val name = displayStopName(stops[index].name)
+        val alightName = displayStopName(stops.last().name)
+        val head = "현재 ${TransitStopVoiceRules.label(unit, name)}"
+        val alightLabel = TransitStopVoiceRules.label(unit, alightName)
         val next = nextAfterRide(rideIdx)
-        if (stopsLeft <= 1 && next != null) {
-            // 하차 직전(또는 하차역 도착): 하차 + 환승·도보 안내를 한 줄에 함께 보여 준다.
-            val alightName = displayStopName(stops.last().name)
-            val guide = alightGuide(next)
-            return when {
-                stopsLeft == 0 && atStop -> "이번 $unit: $alightName · $guide"
-                stopsLeft == 0 -> "다음 $unit: $alightName · $guide"
-                atStop -> "다음 $unit $alightName 하차 · ${alightGuide(next, includeAlightPrefix = false)}"
-                else -> "다음 $unit: $name · $guide"
+        if (stopsLeft <= 0) {
+            // 하차역 도착(또는 직전): 하차 + 환승·도보 안내를 한 줄에 함께 보여 준다.
+            val guide = next?.let { alightGuide(it) }.orEmpty()
+            return buildString {
+                append(head).append(if (atStop) " · 여기서 하차" else " · 다음 ${unit}: $alightName")
+                if (guide.isNotBlank()) append(" · ").append(guide)
             }
         }
-        if (stopsLeft == 1 && next == null) {
-            val alightName = displayStopName(stops.last().name)
-            return "다음 $unit: $alightName · 하차까지 1정거장"
+        if (stopsLeft == 1) {
+            if (atStop && next != null) {
+                return "$head · 다음 $alightLabel 하차 · ${alightGuide(next, includeAlightPrefix = false)}"
+            }
+            return "$head · 1정류장 남음 · 다음 ${alightLabel}에서 내리세요"
         }
-        return when {
-            stopsLeft == 0 && atStop -> "이번 $unit: $name · 여기서 하차"
-            stopsLeft == 0 -> "다음 $unit: $name · 하차 정류장"
-            atStop -> "이번 $unit: $name · 하차까지 ${stopsLeft}정거장"
-            index == 0 -> "탑승 $unit: $name · 하차까지 ${stopsLeft}정거장"
-            else -> "다음 $unit: $name · 하차까지 ${stopsLeft}정거장"
-        }
+        return "$head · 하차할 ${alightLabel}까지 ${stopsLeft}정류장 남음"
     }
 
 

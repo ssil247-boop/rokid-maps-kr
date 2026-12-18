@@ -26,19 +26,19 @@ class TransitStopVoiceTest {
     // ── 1. 문장 규칙 ─────────────────────────────────────────────────────
 
     @Test
-    fun `접근 안내는 다음 정류장 이름과 남은 정류장 수를 읽는다`() {
+    fun `접근 안내는 곧 지날 정류장과 하차할 정류장까지 남은 수를 읽는다`() {
         assertEquals(
-            "다음 정류장 남동구청입니다. 남은 정류장 5개 남았습니다.",
-            TransitStopVoiceRules.beforeText("정류장", "남동구청", 5)
+            "곧 남동구청 정류장 지납니다. 하차할 구월사거리 정류장까지 5정류장 남았습니다.",
+            TransitStopVoiceRules.beforeText("정류장", "남동구청", 5, "구월사거리")
         )
         assertEquals(
-            "다음 역 교대역입니다. 남은 역 3개 남았습니다.",
-            TransitStopVoiceRules.beforeText("역", "교대역", 3)
+            "곧 교대역 지납니다. 하차할 서울역까지 3정류장 남았습니다.",
+            TransitStopVoiceRules.beforeText("역", "교대역", 3, "서울역")
         )
-        // 남은 수가 0 이하로 와도 "0개"라고 읽지 않는다(하차 정류장은 하차 안내를 쓴다).
+        // 남은 수가 1 이하면 다음 정류장(하차할 곳)에서 내리라고 읽는다.
         assertEquals(
-            "다음 정류장 만수동입니다. 남은 정류장 1개 남았습니다.",
-            TransitStopVoiceRules.beforeText("정류장", "만수동", 0)
+            "곧 만수동 정류장 지납니다. 다음 구월사거리 정류장에서 내리세요.",
+            TransitStopVoiceRules.beforeText("정류장", "만수동", 0, "구월사거리")
         )
     }
 
@@ -55,23 +55,23 @@ class TransitStopVoiceTest {
     }
 
     @Test
-    fun `통과 안내는 지난 정류장과 남은 정류장 수를 읽는다`() {
+    fun `통과 안내는 현재 정류장과 하차할 정류장까지 남은 수를 읽는다`() {
         assertEquals(
-            "남동구청 지났습니다. 남은 정류장 4개 남았습니다.",
-            TransitStopVoiceRules.afterText("정류장", "남동구청", 4)
+            "현재 남동구청 정류장, 하차할 구월사거리 정류장까지 4정류장 남았습니다.",
+            TransitStopVoiceRules.afterText("정류장", "남동구청", 4, "구월사거리")
         )
-        // 하차까지 1개 — 다음 정류장에서 내리라고 함께 읽는다.
+        // 하차까지 1개 — 다음 정류장(하차할 곳)에서 내리라고 함께 읽는다.
         assertEquals(
-            "송내역 지났습니다. 다음 정류장에서 하차하세요. 남은 정류장 1개 남았습니다.",
-            TransitStopVoiceRules.afterText("정류장", "송내역", 1)
+            "현재 송내역 정류장, 1정류장 남았습니다. 다음 구월사거리 정류장에서 내리세요.",
+            TransitStopVoiceRules.afterText("정류장", "송내역", 1, "구월사거리")
         )
         assertEquals(
-            "강남역 지났습니다. 다음 역에서 하차하세요. 남은 역 1개 남았습니다.",
-            TransitStopVoiceRules.afterText("역", "강남역", 1)
+            "현재 강남역, 1정류장 남았습니다. 다음 서울역에서 내리세요.",
+            TransitStopVoiceRules.afterText("역", "강남역", 1, "서울역")
         )
         // 0 이하(마지막 정류장을 지난 경우)는 "0개" 대신 하차 안내로 끝낸다.
         assertEquals(
-            "구월사거리 지났습니다. 이번 정류장에서 하차하세요.",
+            "현재 구월사거리 정류장, 이번 정류장에서 하차하세요.",
             TransitStopVoiceRules.afterText("정류장", "구월사거리", 0)
         )
     }
@@ -140,14 +140,14 @@ class TransitStopVoiceTest {
             stopNames = busStops, unit = "정류장",
             nextStopDistanceM = 200.0
         )
-        assertEquals("만수동… 이 아니라 남동구청 통과", "남동구청 지났습니다. 남은 정류장 4개 남았습니다.", passed)
+        assertEquals("남동구청 통과", "현재 남동구청 정류장, 하차할 구월사거리 정류장까지 4정류장 남았습니다.", passed)
         // 접근 안내는 아직 읽지 않은 상태로 남아 다음 틱에 나간다.
         val approach = tracker.onTick(
             previousCursor = 1, cursor = 1, alightIndex = 5,
             stopNames = busStops, unit = "정류장",
             nextStopDistanceM = 190.0
         )
-        assertEquals("다음 정류장 만수동입니다. 남은 정류장 4개 남았습니다.", approach)
+        assertEquals("곧 만수동 정류장 지납니다. 하차할 구월사거리 정류장까지 4정류장 남았습니다.", approach)
         assertNull(
             "세 번째 틱에는 아무 말도 없다",
             tracker.onTick(1, 1, 5, busStops, "정류장", nextStopDistanceM = 150.0)
@@ -249,13 +249,13 @@ class TransitStopVoiceTest {
         val texts = sim.announcements
         // 1~4번 정류장: 전 + 후, 5번(하차): 전 안내만 → 4*2 + 1 = 9
         assertEquals("발화 문장 $texts", 9, texts.size)
-        assertEquals("다음 정류장 정류장1입니다. 남은 정류장 5개 남았습니다.", texts[0])
-        assertEquals("정류장1 지났습니다. 남은 정류장 4개 남았습니다.", texts[1])
-        assertEquals("다음 정류장 정류장2입니다. 남은 정류장 4개 남았습니다.", texts[2])
-        assertEquals("정류장2 지났습니다. 남은 정류장 3개 남았습니다.", texts[3])
-        assertEquals("정류장3 지났습니다. 남은 정류장 2개 남았습니다.", texts[5])
+        assertEquals("곧 정류장1 정류장 지납니다. 하차할 정류장5 정류장까지 5정류장 남았습니다.", texts[0])
+        assertEquals("현재 정류장1 정류장, 하차할 정류장5 정류장까지 4정류장 남았습니다.", texts[1])
+        assertEquals("곧 정류장2 정류장 지납니다. 하차할 정류장5 정류장까지 4정류장 남았습니다.", texts[2])
+        assertEquals("현재 정류장2 정류장, 하차할 정류장5 정류장까지 3정류장 남았습니다.", texts[3])
+        assertEquals("현재 정류장3 정류장, 하차할 정류장5 정류장까지 2정류장 남았습니다.", texts[5])
         assertEquals(
-            "정류장4 지났습니다. 다음 정류장에서 하차하세요. 남은 정류장 1개 남았습니다.",
+            "현재 정류장4 정류장, 1정류장 남았습니다. 다음 정류장5 정류장에서 내리세요.",
             texts[7]
         )
         assertEquals(
@@ -264,8 +264,8 @@ class TransitStopVoiceTest {
         )
         // 접근 안내가 통과 안내보다 먼저다(정류장마다 전 → 후).
         for (i in 0 until 4) {
-            assertTrue("${i}번 정류장 전 안내가 먼저", texts[i * 2].startsWith("다음 정류장"))
-            assertTrue("${i}번 정류장 후 안내", texts[i * 2 + 1].contains("지났습니다"))
+            assertTrue("${i}번 정류장 전 안내가 먼저", texts[i * 2].startsWith("곧 "))
+            assertTrue("${i}번 정류장 후 안내", texts[i * 2 + 1].startsWith("현재 "))
         }
         // 남은 정류장 수는 5 → 4 → 4 → 3 … 으로 줄어든다(같은 정류장 전/후는 같은 수).
         assertEquals("남은 정류장 수가 단조 감소", true, monotoneRemaining(texts))
@@ -279,23 +279,23 @@ class TransitStopVoiceTest {
         val names = listOf("시청앞", "남동구청", "만수동", "수원역")
         // GPS 로 1번 정류장 접근·통과
         assertEquals(
-            "다음 정류장 남동구청입니다. 남은 정류장 3개 남았습니다.",
+            "곧 남동구청 정류장 지납니다. 하차할 수원역 정류장까지 3정류장 남았습니다.",
             tracker.onTick(0, 0, 3, names, "정류장", nextStopDistanceM = 250.0)
         )
         // 정류장을 지나 2번 정류장에 접근 중 GPS 가 끊겼다 — 커서는 1.
         assertEquals(
-            "남동구청 지났습니다. 남은 정류장 2개 남았습니다.",
+            "현재 남동구청 정류장, 하차할 수원역 정류장까지 2정류장 남았습니다.",
             tracker.onTick(0, 1, 3, names, "정류장", nextStopDistanceM = 420.0)
         )
         // 시간 추정이 켜져 2번 정류장 45초 전 — 접근 안내 1회
         assertEquals(
-            "다음 정류장 만수동입니다. 남은 정류장 2개 남았습니다.",
+            "곧 만수동 정류장 지납니다. 하차할 수원역 정류장까지 2정류장 남았습니다.",
             tracker.onTick(1, 1, 3, names, "정류장", nextStopEtaSec = 44.0)
         )
         assertNull("같은 정류장 접근 중복 없음", tracker.onTick(1, 1, 3, names, "정류장", nextStopEtaSec = 30.0))
         // GPS 가 돌아와 2번 정류장을 지났다 — 통과 안내 1회
         assertEquals(
-            "만수동 지났습니다. 다음 정류장에서 하차하세요. 남은 정류장 1개 남았습니다.",
+            "현재 만수동 정류장, 1정류장 남았습니다. 다음 수원역 정류장에서 내리세요.",
             tracker.onTick(1, 2, 3, names, "정류장", nextStopDistanceM = 380.0)
         )
         // 하차 정류장 접근 — 시간 추정으로도 하차 안내
@@ -306,9 +306,9 @@ class TransitStopVoiceTest {
         assertNull(tracker.onTick(3, 3, 3, names, "정류장", nextStopEtaSec = 5.0))
     }
 
-    /** 문장에 들어 있는 "남은 정류장 N개" 수가 계속 줄어드는지. */
+    /** 문장에 들어 있는 "N정류장 남았습니다" 수가 계속 줄어드는지. */
     private fun monotoneRemaining(texts: List<String>): Boolean {
-        val counts = texts.mapNotNull { Regex("남은 정류장 (\\d+)개").find(it)?.groupValues?.get(1)?.toInt() }
+        val counts = texts.mapNotNull { Regex("(\\d+)정류장 남").find(it)?.groupValues?.get(1)?.toInt() }
         if (counts.isEmpty()) return false
         for (i in 1 until counts.size) {
             if (counts[i] > counts[i - 1]) return false

@@ -226,11 +226,21 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
     /**
      * 대중교통 정류장/역 안내. 정류장당 1회만 호출되며, 지금 들리는 안내를 끊고 즉시 읽는다.
+     * v3.7: 자동 승차 확인 안내(`…탑승한 것으로 확인되어 안내를 시작합니다.`)는 앞 안내를 끊지 않고
+     *       `GuidanceAudioPolicy.autoBoardingQueue()`(항상 `QUEUE_ADD`)로 이어 읽는다.
      */
     fun speakTransit(text: String) {
         if (!ttsReady) return
+        if (text.isBlank()) return
         ensureAudioRouted()
-        tts?.speak(text, followUpQueueMode(), null, "transit_stop")
+        val queue = if (GuidanceAudioPolicy.isAutoBoardingVoice(text) &&
+            GuidanceAudioPolicy.autoBoardingQueue() == GuidanceAudioPolicy.Queue.ADD
+        ) {
+            TextToSpeech.QUEUE_ADD
+        } else {
+            followUpQueueMode()
+        }
+        tts?.speak(text, queue, null, "transit_stop")
     }
 
     /**

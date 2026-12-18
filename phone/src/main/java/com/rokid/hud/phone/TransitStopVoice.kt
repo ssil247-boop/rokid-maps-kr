@@ -13,10 +13,14 @@ import kotlin.math.max
  *
  * | 시점 | 문장 |
  * | --- | --- |
- * | 다음 정류장 접근(300m 안) | `다음 정류장 ○○입니다. 남은 정류장 3개 남았습니다.` |
- * | 하차 정류장 접근 | `이번 정류장 ○○에서 하차하세요.` (하차 후 환승·도보 안내를 이어서) |
- * | 정류장을 지난 직후 | `○○ 지났습니다. 남은 정류장 2개 남았습니다.` |
- * | 지난 뒤 하차까지 1개 | `○○ 지났습니다. 다음 정류장에서 하차하세요. 남은 정류장 1개 남았습니다.` |
+ * | 다음 정류장 접근(300m 안) | `곧 남동구청 정류장 지납니다. 하차할 구월사거리 정류장까지 3정류장 남았습니다.` |
+ * | 하차 정류장 접근 | `이번 정류장 구월사거리에서 하차하세요.` (하차 후 환승·도보 안내를 이어서) |
+ * | 정류장을 지난 직후 | `현재 남동구청 정류장, 하차할 구월사거리 정류장까지 2정류장 남았습니다.` |
+ * | 지난 뒤 하차까지 1개 | `현재 만수동 정류장, 1정류장 남았습니다. 다음 구월사거리 정류장에서 내리세요.` |
+ *
+ * v3.7 사용자 지시(2026-12-18): *"대중교통시 현재 ㅇㅇ정류장 몇정류장남았습니다. 안내"* ·
+ * *"목적지 ㅇㅇ정류장은 몇정류장남았습니다안내"* — 통과·진행 안내마다 **현재 정류장/역 이름과
+ * 하차할 정류장/역까지 남은 정류장 수**를 함께 읽는다. 남은 수는 `정류장`으로 통일해 읽는다.
  *
  * 남은 정류장 수는 **하차 정류장까지 남은 정류장 수**(지금 타고 있는 정류장 기준)이며, 접근 안내에서는
  * 다음 정류장을 포함한 수, 통과 안내에서는 방금 지난 정류장을 뺀 수다. 그래서 두 문장의 수가 하나씩 줄어든다.
@@ -53,6 +57,25 @@ object TransitStopVoiceRules {
     fun unit(isSubway: Boolean): String = if (isSubway) "역" else "정류장"
 
     /**
+     * v3.7: 정류장/역 이름에 단위를 붙인 표기 — 버스 `시청앞 정류장`, 지하철 `부평역`.
+     * 이미 단위가 붙어 있으면 두 번 붙이지 않는다.
+     */
+    fun label(unit: String, stopName: String): String {
+        val name = cleanName(stopName)
+        if (name.isBlank()) return unit
+        return when {
+            unit == "역" -> if (name.endsWith("역")) name else "${name}역"
+            else -> if (name.endsWith("정류장")) name else "$name 정류장"
+        }
+    }
+
+    private fun alightLabel(unit: String, alightName: String): String =
+        if (cleanName(alightName).isBlank()) "하차할 $unit" else label(unit, alightName)
+
+    private fun nextAlightLabel(unit: String, alightName: String): String =
+        if (cleanName(alightName).isBlank()) "다음 $unit" else "다음 ${label(unit, alightName)}"
+
+    /**
      * 정류장 이름의 부가 정보를 잘라 표시를 짧게 만든다.
      * (`역삼역.역삼동` → `역삼역`, `강남역(중)` → `강남역`)
      */
@@ -66,14 +89,18 @@ object TransitStopVoiceRules {
     }
 
     /**
-     * 정류장 통과 **전** 안내 — `다음 정류장 ○○입니다. 남은 정류장 3개 남았습니다.`
+     * 정류장 통과 **전** 안내 — `곧 남동구청 정류장 지납니다. 하차할 구월사거리 정류장까지 3정류장 남았습니다.`
      *
      * @param remainingStops 이 정류장을 지나면 하차까지 남는 정류장 수(다음 정류장 포함, 1 이상)
+     * @param alightName 하차할 정류장/역 이름(모르면 빈 문자열)
      */
-    fun beforeText(unit: String, stopName: String, remainingStops: Int): String {
-        val name = cleanName(stopName)
+    fun beforeText(unit: String, stopName: String, remainingStops: Int, alightName: String = ""): String {
+        val name = label(unit, stopName)
         val n = max(1, remainingStops)
-        return "다음 $unit ${name}입니다. 남은 $unit ${n}개 남았습니다."
+        if (n <= 1) {
+            return "곧 $name 지납니다. ${nextAlightLabel(unit, alightName)}에서 내리세요."
+        }
+        return "곧 $name 지납니다. 하차할 ${alightLabel(unit, alightName)}까지 ${n}정류장 남았습니다."
     }
 
     /**
@@ -87,17 +114,20 @@ object TransitStopVoiceRules {
     }
 
     /**
-     * 정류장을 지난 **직후** 안내 — `○○ 지났습니다. 남은 정류장 2개 남았습니다.`
+     * 정류장을 지난 **직후** 안내 —
+     * `현재 남동구청 정류장, 하차할 구월사거리 정류장까지 2정류장 남았습니다.`
+     * `현재 만수동 정류장, 1정류장 남았습니다. 다음 구월사거리 정류장에서 내리세요.`
      *
      * @param remainingStops 방금 지난 정류장을 뺀 남은 정류장 수(하차 정류장까지)
+     * @param alightName 하차할 정류장/역 이름(모르면 빈 문자열)
      */
-    fun afterText(unit: String, stopName: String, remainingStops: Int): String {
-        val name = cleanName(stopName)
+    fun afterText(unit: String, stopName: String, remainingStops: Int, alightName: String = ""): String {
+        val name = label(unit, stopName)
         val m = remainingStops.coerceAtLeast(0)
         return when {
-            m <= 0 -> "$name 지났습니다. 이번 ${unit}에서 하차하세요."
-            m == 1 -> "$name 지났습니다. 다음 ${unit}에서 하차하세요. 남은 $unit 1개 남았습니다."
-            else -> "$name 지났습니다. 남은 $unit ${m}개 남았습니다."
+            m <= 0 -> "현재 $name, 이번 ${unit}에서 하차하세요."
+            m == 1 -> "현재 $name, 1정류장 남았습니다. ${nextAlightLabel(unit, alightName)}에서 내리세요."
+            else -> "현재 $name, 하차할 ${alightLabel(unit, alightName)}까지 ${m}정류장 남았습니다."
         }
     }
 }
@@ -186,7 +216,8 @@ class TransitStopVoiceTracker {
         val passed = onCursorAdvanced(previousCursor, cursor, alightIndex)
         if (passed != null) {
             val name = stopNames.getOrNull(passed).orEmpty()
-            return TransitStopVoiceRules.afterText(unit, name, alightIndex - passed)
+            val alightName = stopNames.getOrNull(alightIndex).orEmpty()
+            return TransitStopVoiceRules.afterText(unit, name, alightIndex - passed, alightName)
         }
         val approach = cursor + 1
         if (approach > alightIndex) return null
@@ -196,7 +227,10 @@ class TransitStopVoiceTracker {
         if (!markApproach(approach)) return null
         val name = stopNames.getOrNull(approach).orEmpty()
         return if (approach < alightIndex) {
-            TransitStopVoiceRules.beforeText(unit, name, alightIndex - approach + 1)
+            TransitStopVoiceRules.beforeText(
+                unit, name, alightIndex - approach + 1,
+                stopNames.getOrNull(alightIndex).orEmpty()
+            )
         } else {
             TransitStopVoiceRules.alightText(unit, name, alightSuffix)
         }

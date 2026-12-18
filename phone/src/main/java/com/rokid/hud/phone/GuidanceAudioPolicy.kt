@@ -47,4 +47,16 @@ object GuidanceAudioPolicy {
      * 앞서 읽던 문장을 끊지 않도록 **항상 `QUEUE_ADD`** 로 이어 읽는다.
      */
     fun transitArrivalQueue(): Queue = Queue.ADD
+
+    /**
+     * v3.7: 대중교통 자동 승차 확인 안내인가 —
+     * `72번 버스에 탑승한 것으로 확인되어 안내를 시작합니다.` · `1호선 열차에 탑승한 것으로 확인되어 안내를 시작합니다.`
+     */
+    fun isAutoBoardingVoice(text: String): Boolean = text.contains(TransitAutoBoardingRules.CONFIRM_MARK)
+
+    /**
+     * v3.7: 자동 승차 확인 안내의 TTS 큐 방식 — 바로 앞의 승차 안내·실시간 도착 안내를
+     * 끊지 않도록 **항상 `QUEUE_ADD`** 로 이어 읽는다.
+     */
+    fun autoBoardingQueue(): Queue = Queue.ADD
 }

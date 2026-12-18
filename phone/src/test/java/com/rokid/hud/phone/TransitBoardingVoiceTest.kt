@@ -132,11 +132,13 @@ class TransitBoardingVoiceTest {
         )
         assertEquals("버스 정류장까지 40미터 남았습니다. 직진하세요.", voices[1])
         assertEquals(
-            "시청앞 정류장에 도착했습니다. 72번 버스에 탑승하세요. 하차까지 3정거장입니다.",
+            "시청앞 정류장에 도착했습니다. 72번 버스에 탑승하세요. 하차할 구월사거리 정류장까지 3정류장 남았습니다.",
             voices[2]
         )
         // v3.5: 정류장 도착 직후 실시간 도착 예정 음성 안내
         assertEquals("약 3분 후 72번 버스 도착 예정입니다.", voices[3])
+        // v3.7: 대기 후 도착 임박·속도 상승 시 자동 승차 확인
+        assertEquals("72번 버스에 탑승한 것으로 확인되어 안내를 시작합니다.", voices[4])
     }
 
     // ── 가상 테스트: 목적지 경로 기반 ─────────────────────────────────────
@@ -175,9 +177,9 @@ class TransitBoardingVoiceTest {
         )
         assertTrue(
             "정류장 도착 승차 안내: $voices",
-            voices.any { it.startsWith("인천역에 도착했습니다. 1호선 인천 방면 열차에 탑승하세요. 하차까지 3정거장입니다.") }
+            voices.any { it.startsWith("인천역에 도착했습니다. 1호선 인천 방면 열차에 탑승하세요. 하차할 구월사거리역까지 3정류장 남았습니다.") }
         )
-        assertTrue("다음 역 안내: $voices", voices.any { it.contains("다음 역 동인천역입니다") })
+        assertTrue("다음 역 안내: $voices", voices.any { it.contains("곧 동인천역 지납니다") })
     }
 
     @Test
@@ -210,7 +212,7 @@ class TransitBoardingVoiceTest {
         )
         assertTrue(
             "도착 승차 안내: $voices",
-            voices.any { it.startsWith("시청앞 정류장에 도착했습니다. 72번 버스에 탑승하세요. 하차까지 5정거장입니다.") }
+            voices.any { it.startsWith("시청앞 정류장에 도착했습니다. 72번 버스에 탑승하세요. 하차할 구월사거리 정류장까지 5정류장 남았습니다.") }
         )
     }
 

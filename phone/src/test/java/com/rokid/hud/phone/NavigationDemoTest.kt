@@ -196,12 +196,12 @@ class NavigationDemoTest {
         assertEquals(
             listOf(
                 "walk_to_stop", "walk_stop_near",
-                "bus_stop_arrive", "bus_wait",
+                "bus_stop_arrive", "bus_wait", "bus_board",
                 "bus_ride_before_1", "bus_ride_after_1",
                 "bus_ride_before_2", "bus_ride_after_2",
                 "bus_alight",
                 "transfer_walk",
-                "subway_stop_arrive", "subway_wait",
+                "subway_stop_arrive", "subway_wait", "subway_board",
                 "subway_ride_before_1", "subway_ride_after_1",
                 "subway_alight",
                 "walk_after_ride", "arrive"
@@ -210,59 +210,70 @@ class NavigationDemoTest {
         )
         // 정류장까지 도보 — 거리가 줄어든다
         assertTrue(demo.frameAt(0).distToNextStep > demo.frameAt(1_900).distToNextStep)
-        // 버스 정류장 도착·대기 — 버스 아이콘 + 실시간 도착 HUD 글
+        // 버스 정류장 도착·대기 — 버스 아이콘 + 실시간 도착 HUD 글 + 현재 정류장·남은 정류장 수
         val busWait = demo.frameAt(6_000)
         assertEquals("bus", busWait.iconMode)
         assertEquals("72번 · 3분 후 도착", busWait.transitArrivalText)
         assertTrue(busWait.instruction.contains("승차"))
-        assertTrue(busWait.transitStopInfo.contains("3정거장"))
+        assertTrue(busWait.transitStopInfo.contains("현재 시청앞 정류장"))
+        assertTrue(busWait.transitStopInfo.contains("3정류장 남음"))
         assertEquals(3, demo.transitStopCountAt(6_000))
-        // 하차까지 3 → 1 정거장 카운트다운(전·후 구간마다 한 칸씩)
-        assertEquals(3, demo.transitStopCountAt(7_000))
-        assertEquals(2, demo.transitStopCountAt(8_500))
+        // 하차까지 3 → 1 정류장 카운트다운(전·후 구간마다 한 칸씩)
+        assertEquals(3, demo.transitStopCountAt(7_500))
+        assertEquals(3, demo.transitStopCountAt(8_500))
         assertEquals(2, demo.transitStopCountAt(9_500))
-        assertEquals(1, demo.transitStopCountAt(10_500))
+        assertEquals(2, demo.transitStopCountAt(10_500))
+        assertEquals(1, demo.transitStopCountAt(12_000))
         // 지하철 환승(1호선 인천 방면) — 지하철 아이콘 + 실시간 도착 HUD 글
         val subwayWait = demo.frameAt(16_500)
         assertEquals("subway", subwayWait.iconMode)
         assertEquals("1호선 인천행 · 2분 후", subwayWait.transitArrivalText)
+        assertTrue(subwayWait.transitStopInfo.contains("현재 부평역"))
+        assertTrue(subwayWait.transitStopInfo.contains("2정류장 남음"))
         assertEquals(2, demo.transitStopCountAt(16_500))
         assertEquals(2, demo.transitStopCountAt(18_000))
-        assertEquals(1, demo.transitStopCountAt(19_200))
+        assertEquals(2, demo.transitStopCountAt(19_200))
+        assertEquals(1, demo.transitStopCountAt(21_500))
 
-        // v3.1: 정류장마다 "전 → 후" 문장이 실제 주행과 같은 순서로 나간다
+        // v3.1 → v3.7: 정류장마다 "곧 → 현재" 문장이 실제 주행과 같은 순서로 나간다
         val voices = demo.segments.mapNotNull { it.voice }
-        assertEquals("발화 ${voices.size}건 $voices", 17, voices.size)
+        assertEquals("발화 ${voices.size}건 $voices", 19, voices.size)
         // v3.4: 시작 음성 직후 도보 거리·시간과 함께 어느 정류장에서 무엇을 타는지, 정류장 도착 시 승차 안내를 읽는다.
         assertEquals(
             "길안내를 시작합니다. 도보로 120미터 약 2분 이동 후 시청앞 정류장에서 72번 버스를 타세요.",
             voices[0]
         )
         assertEquals("버스 정류장까지 40미터 남았습니다. 직진하세요.", voices[1])
-        assertEquals("시청앞 정류장에 도착했습니다. 72번 버스에 탑승하세요. 하차까지 3정거장입니다.", voices[2])
+        assertEquals(
+            "시청앞 정류장에 도착했습니다. 72번 버스에 탑승하세요. 하차할 구월사거리 정류장까지 3정류장 남았습니다.",
+            voices[2]
+        )
         // v3.5: 정류장 도착 직후 실시간 도착 예정 음성 안내
         assertEquals("약 3분 후 72번 버스 도착 예정입니다.", voices[3])
-        assertEquals("다음 정류장 남동구청입니다. 남은 정류장 3개 남았습니다.", voices[4])
-        assertEquals("남동구청 지났습니다. 남은 정류장 2개 남았습니다.", voices[5])
-        assertEquals("다음 정류장 만수동입니다. 남은 정류장 2개 남았습니다.", voices[6])
+        // v3.7: 대기 후 도착 임박·속도 상승 → 자동 승차 확인
+        assertEquals("72번 버스에 탑승한 것으로 확인되어 안내를 시작합니다.", voices[4])
+        assertEquals("곧 남동구청 정류장 지납니다. 하차할 구월사거리 정류장까지 3정류장 남았습니다.", voices[5])
+        assertEquals("현재 남동구청 정류장, 하차할 구월사거리 정류장까지 2정류장 남았습니다.", voices[6])
+        assertEquals("곧 만수동 정류장 지납니다. 하차할 구월사거리 정류장까지 2정류장 남았습니다.", voices[7])
         assertEquals(
-            "만수동 지났습니다. 다음 정류장에서 하차하세요. 남은 정류장 1개 남았습니다.",
-            voices[7]
+            "현재 만수동 정류장, 1정류장 남았습니다. 다음 구월사거리 정류장에서 내리세요.",
+            voices[8]
         )
-        assertEquals("이번 정류장 구월사거리에서 하차하세요.", voices[8])
-        // v3.5: 환승 도보 → 지하철역 도착·대기(실시간 도착 음성)
-        assertEquals("도보로 120미터 약 2분 이동 후 부평역에서 1호선 인천 방면 지하철을 타세요.", voices[9])
-        assertEquals("부평역에 도착했습니다. 1호선 인천 방면 열차에 탑승하세요. 하차까지 2정거장입니다.", voices[10])
-        assertEquals("약 2분 후 1호선 인천 방면 열차 도착 예정입니다.", voices[11])
-        assertEquals("다음 역 동암입니다. 남은 역 2개 남았습니다.", voices[12])
-        assertEquals("동암 지났습니다. 다음 역에서 하차하세요. 남은 역 1개 남았습니다.", voices[13])
-        assertEquals("이번 역 인천에서 하차하세요.", voices[14])
-        assertEquals("내렸습니다. 목적지까지 도보 100미터입니다.", voices[15])
-        assertEquals(GuidanceVoice.ARRIVAL_TEXT, voices[16])
+        assertEquals("이번 정류장 구월사거리에서 하차하세요.", voices[9])
+        // v3.5: 환승 도보 → 지하철역 도착·대기(실시간 도착 음성) → v3.7 자동 승차 확인
+        assertEquals("도보로 120미터 약 2분 이동 후 부평역에서 1호선 인천 방면 지하철을 타세요.", voices[10])
+        assertEquals("부평역에 도착했습니다. 1호선 인천 방면 열차에 탑승하세요. 하차할 인천역까지 2정류장 남았습니다.", voices[11])
+        assertEquals("약 2분 후 1호선 인천 방면 열차 도착 예정입니다.", voices[12])
+        assertEquals("1호선 열차에 탑승한 것으로 확인되어 안내를 시작합니다.", voices[13])
+        assertEquals("곧 동암역 지납니다. 하차할 인천역까지 2정류장 남았습니다.", voices[14])
+        assertEquals("현재 동암역, 1정류장 남았습니다. 다음 인천역에서 내리세요.", voices[15])
+        assertEquals("이번 역 인천에서 하차하세요.", voices[16])
+        assertEquals("내렸습니다. 목적지까지 도보 100미터입니다.", voices[17])
+        assertEquals(GuidanceVoice.ARRIVAL_TEXT, voices[18])
         // 같은 문장이 두 번 나가지 않는다
         assertEquals("중복 발화 없음", voices.size, voices.toSet().size)
         // 하차 후 도보 → 도착
-        val afterRide = demo.frameAt(22_000)
+        val afterRide = demo.frameAt(24_500)
         assertTrue(afterRide.instruction.contains("목적지"))
         assertTrue(afterRide.transitStopInfo.isBlank())
         assertTrue(demo.frameAt(demo.arriveMs + 1).transitStopInfo.isBlank())
@@ -287,12 +298,18 @@ class NavigationDemoTest {
         assertEquals("bus", busWait.iconMode)
         assertEquals("72번 · 3분 후 도착", busWait.transitArrivalText)
         assertEquals("약 3분 후 72번 버스 도착 예정입니다.", busWait.voice)
+        // v3.7: 대기 후 속도 상승 + 도착 임박(잠시 후) → 자동 승차 확인
+        val busBoard = demo.segments.first { it.key == "bus_board" }
+        assertEquals("bus", busBoard.iconMode)
+        assertEquals("72번 · 잠시 후 도착", busBoard.transitArrivalText)
+        assertEquals("72번 버스에 탑승한 것으로 확인되어 안내를 시작합니다.", busBoard.voice)
+        assertTrue("속도 상승 ${busBoard.speedStartKmh}→${busBoard.speedEndKmh}", busBoard.speedStartKmh == 0f && busBoard.speedEndKmh >= 12f)
         // 버스 승차 중에는 버스 아이콘 유지·도착 글은 내려간다
-        assertEquals("bus", demo.frameAt(8_000).iconMode)
-        assertEquals("", demo.frameAt(8_000).transitArrivalText)
+        assertEquals("bus", demo.frameAt(8_500).iconMode)
+        assertEquals("", demo.frameAt(8_500).transitArrivalText)
         // 환승 도보 — 다시 사람 아이콘
-        assertEquals("walking", demo.frameAt(13_000).iconMode)
-        assertEquals("", demo.frameAt(13_000).transitArrivalText)
+        assertEquals("walking", demo.frameAt(14_500).iconMode)
+        assertEquals("", demo.frameAt(14_500).transitArrivalText)
         // 지하철역 도착·대기 — 지하철 아이콘 + `1호선 인천행 · 2분 후` + 음성
         val subStop = demo.segments.first { it.key == "subway_stop_arrive" }
         val subWait = demo.segments.first { it.key == "subway_wait" }
@@ -301,11 +318,17 @@ class NavigationDemoTest {
         assertEquals("subway", subWait.iconMode)
         assertEquals("1호선 인천행 · 2분 후", subWait.transitArrivalText)
         assertEquals("약 2분 후 1호선 인천 방면 열차 도착 예정입니다.", subWait.voice)
+        // v3.7: 지하철도 대기 후 속도 상승 + 도착 임박(잠시 후) → 자동 승차 확인
+        val subBoard = demo.segments.first { it.key == "subway_board" }
+        assertEquals("subway", subBoard.iconMode)
+        assertEquals("1호선 인천행 · 잠시 후", subBoard.transitArrivalText)
+        assertEquals("1호선 열차에 탑승한 것으로 확인되어 안내를 시작합니다.", subBoard.voice)
+        assertTrue("속도 상승 ${subBoard.speedStartKmh}→${subBoard.speedEndKmh}", subBoard.speedStartKmh == 0f && subBoard.speedEndKmh >= 12f)
         // 지하철 승차 중에는 지하철 아이콘 유지·도착 글 없음
-        assertEquals("subway", demo.frameAt(18_000).iconMode)
-        assertEquals("", demo.frameAt(18_000).transitArrivalText)
+        assertEquals("subway", demo.frameAt(20_500).iconMode)
+        assertEquals("", demo.frameAt(20_500).transitArrivalText)
         // 하차 후 도보 — 사람 아이콘
-        assertEquals("walking", demo.frameAt(22_000).iconMode)
+        assertEquals("walking", demo.frameAt(24_500).iconMode)
         // 도착 4초 뒤(끝난 뒤)에는 도착 글이 없다
         assertEquals("", demo.frameAt(demo.finishMs).transitArrivalText)
         // 차량·도보 가상 테스트는 각각 승용차·사람 아이콘
@@ -319,10 +342,10 @@ class NavigationDemoTest {
     @Test
     fun `대중교통은 승차 중에는 안내 거리를 쓰지 않는다`() {
         val demo = player(TravelMode.TRANSIT)
-        // 버스 이동 중(8~11초)에는 다음 정류장까지 거리 개념이 없다 — 정거장 수로만 안내
-        val riding = demo.frameAt(8_000)
+        // 버스 이동 중(8~12초)에는 다음 정류장까지 거리 개념이 없다 — 정거장 수로만 안내
+        val riding = demo.frameAt(8_500)
         assertEquals(0.0, riding.distToNextStep, 0.001)
-        assertTrue(riding.transitStopInfo.contains("정거장"))
+        assertTrue(riding.transitStopInfo.contains("정류장"))
         // 승차 중에는 어린이보호구역·카메라 경고가 없다
         assertFalse(riding.inSchoolZone)
         assertEquals(-1, riding.cameraDistM)
@@ -573,7 +596,7 @@ class NavigationDemoTest {
         assertTrue("전체 ${demo.finishMs}ms", demo.finishMs in 25_000..35_000)
         val infos = demo.segments.map { it.transitStopInfo }.filter { it.isNotBlank() }
         assertTrue("노선 표기 $infos", infos.any { it.contains("72번 버스") })
-        assertTrue("하차까지 정거장 $infos", infos.any { it.contains("하차까지") })
+        assertTrue("하차할 정류장 $infos", infos.any { it.contains("하차할") })
         assertTrue("하차 정류장 $infos", infos.any { it.contains("남동구청") })
         val voices = demo.segments.mapNotNull { it.voice }
         assertTrue("승차 음성 $voices", voices.any { it.contains("탑승하세요") })
@@ -612,16 +635,16 @@ class NavigationDemoTest {
         )
         val demo = NavigationDemoPlayer.fromRoute(route, TravelMode.TRANSIT, routeStartLat, routeStartLng, "구월사거리")
         val voices = demo.segments.mapNotNull { it.voice }
-        val stopVoices = voices.filter { it.contains("남은 정류장") || it.contains("하차하세요") }
+        val stopVoices = voices.filter { it.contains("정류장") && (it.contains("남았습니다") || it.contains("하차하세요")) }
         assertEquals("정류장 전·후 문장 $stopVoices", 9, stopVoices.size)
         assertTrue("승차 안내", voices.any { it.contains("탑승하세요") })
-        assertTrue("첫 접근 $voices", voices.any { it.contains("다음 정류장 남동구청입니다. 남은 정류장 5개 남았습니다.") })
-        assertTrue("통과 $voices", voices.any { it.contains("송내역 지났습니다. 다음 정류장에서 하차하세요. 남은 정류장 1개 남았습니다.") })
+        assertTrue("첫 접근 $voices", voices.any { it.contains("곧 남동구청 정류장 지납니다. 하차할 구월사거리 정류장까지 5정류장 남았습니다.") })
+        assertTrue("통과 $voices", voices.any { it.contains("현재 송내역 정류장, 1정류장 남았습니다. 다음 구월사거리 정류장에서 내리세요.") })
         assertTrue("하차", voices.any { it == "이번 정류장 구월사거리에서 하차하세요." })
         // 표시줄·정거장 수도 실제 노선을 따른다
         val infos = demo.segments.map { it.transitStopInfo }.filter { it.isNotBlank() }
         assertTrue("노선 표기 $infos", infos.any { it.contains("72번 버스") })
-        assertTrue("하차까지 $infos", infos.any { it.contains("하차까지 5정거장") })
+        assertTrue("남은 정류장 $infos", infos.any { it.contains("하차할 구월사거리 정류장까지 5정류장 남음") })
         assertTrue("정류장 이름 $infos", infos.any { it.contains("남동구청") })
         // 같은 문장이 두 번 나가지 않는다
         assertEquals("중복 발화 없음", voices.size, voices.toSet().size)
