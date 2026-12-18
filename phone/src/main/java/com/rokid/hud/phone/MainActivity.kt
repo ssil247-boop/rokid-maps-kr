@@ -790,7 +790,7 @@ class MainActivity : AppCompatActivity() {
                 val mode = TravelMode.fromKey(modeKey)
                 travelMode = mode
                 routeDestText.text = "🧪 가상 체험 · ${mode.labelKo}"
-                routeInfoText.text = "실제 GPS 이동 없이 25초 동안 안내를 체험합니다"
+                routeInfoText.text = "실제 GPS 이동 없이 안내를 체험합니다"
                 navInstructionText.text = "${mode.labelKo} 가상 안내를 준비합니다..."
                 navDistanceText.text = ""
                 // 폰 지도에 가상 경로선을 그린다(체험 위치는 서비스가 재생기 좌표로 돌려준다).
@@ -799,7 +799,7 @@ class MainActivity : AppCompatActivity() {
                 updateNavMap()
                 Toast.makeText(
                     this@MainActivity,
-                    "🧪 ${mode.labelKo} 가상 체험을 시작합니다 (약 25초)",
+                    "🧪 ${mode.labelKo} 가상 체험을 시작합니다 (약 20~30초)",
                     Toast.LENGTH_SHORT
                 ).show()
             }

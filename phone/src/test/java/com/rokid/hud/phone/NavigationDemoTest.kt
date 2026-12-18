@@ -178,32 +178,57 @@ class NavigationDemoTest {
     // ── 대중교통 ──────────────────────────────────────────────────────────
 
     @Test
-    fun `대중교통은 정류장 도보 승차 카운트다운 하차 도보 순서로 진행된다`() {
+    fun `대중교통은 정류장마다 지나기 전과 지난 직후를 안내한다`() {
         val demo = player(TravelMode.TRANSIT)
         val keys = demo.segments.map { it.key }
         assertEquals(
             listOf(
                 "walk_to_stop", "walk_stop_near", "board",
-                "ride_4", "ride_3", "ride_2", "ride_1",
+                "ride_before_1", "ride_after_1",
+                "ride_before_2", "ride_after_2",
+                "ride_before_3", "ride_after_3",
+                "ride_before_4", "ride_after_4",
+                "ride_before_5",
                 "walk_after_ride", "arrive"
             ),
             keys
         )
         // 정류장까지 도보 — 거리가 줄어든다
-        assertTrue(demo.frameAt(0).distToNextStep > demo.frameAt(3_500).distToNextStep)
+        assertTrue(demo.frameAt(0).distToNextStep > demo.frameAt(2_400).distToNextStep)
         // 승차 안내
-        val board = demo.frameAt(7_500)
+        val board = demo.frameAt(6_000)
         assertTrue(board.instruction.contains("승차"))
         assertTrue(board.transitStopInfo.contains("5정거장"))
-        assertEquals(5, demo.transitStopCountAt(7_500))
-        // 하차까지 4 → 1 정거장 카운트다운
-        assertEquals(4, demo.transitStopCountAt(10_000))
-        assertEquals(3, demo.transitStopCountAt(12_000))
-        assertEquals(2, demo.transitStopCountAt(14_000))
-        assertEquals(1, demo.transitStopCountAt(16_000))
-        assertTrue(demo.segments.first { it.key == "ride_1" }.voice!!.contains("내리세요"))
+        assertEquals(5, demo.transitStopCountAt(6_000))
+        // 하차까지 5 → 1 정거장 카운트다운(전·후 구간마다 한 칸씩)
+        assertEquals(5, demo.transitStopCountAt(8_000))
+        assertEquals(4, demo.transitStopCountAt(9_600))
+        assertEquals(4, demo.transitStopCountAt(11_200))
+        assertEquals(3, demo.transitStopCountAt(12_800))
+        assertEquals(2, demo.transitStopCountAt(16_000))
+        assertEquals(1, demo.transitStopCountAt(19_200))
+
+        // v3.1: 정류장마다 "전 → 후" 문장이 실제 주행과 같은 순서로 나간다
+        val voices = demo.segments.mapNotNull { it.voice }
+        assertEquals("발화 ${voices.size}건 $voices", 14, voices.size)
+        assertEquals(GuidanceVoice.START_TEXT, voices[0])                       // 도보 시작
+        assertEquals("버스 정류장까지 40미터 남았습니다. 직진하세요.", voices[1])
+        assertEquals("72번 버스에 탑승하세요. 하차까지 5정거장입니다.", voices[2])
+        assertEquals("다음 정류장 남동구청입니다. 남은 정류장 5개 남았습니다.", voices[3])
+        assertEquals("남동구청 지났습니다. 남은 정류장 4개 남았습니다.", voices[4])
+        assertEquals("다음 정류장 만수동입니다. 남은 정류장 4개 남았습니다.", voices[5])
+        assertEquals("만수동 지났습니다. 남은 정류장 3개 남았습니다.", voices[6])
+        assertEquals(
+            "송내역 지났습니다. 다음 정류장에서 하차하세요. 남은 정류장 1개 남았습니다.",
+            voices[10]
+        )
+        assertEquals("이번 정류장 구월사거리에서 하차하세요.", voices[11])
+        assertEquals("내렸습니다. 목적지까지 도보 150미터입니다.", voices[12])
+        assertEquals(GuidanceVoice.ARRIVAL_TEXT, voices[13])
+        // 같은 문장이 두 번 나가지 않는다
+        assertEquals("중복 발화 없음", voices.size, voices.toSet().size)
         // 하차 후 도보 → 도착
-        val afterRide = demo.frameAt(18_000)
+        val afterRide = demo.frameAt(23_000)
         assertTrue(afterRide.instruction.contains("목적지"))
         assertTrue(afterRide.transitStopInfo.isBlank())
         assertTrue(demo.frameAt(demo.arriveMs + 1).transitStopInfo.isBlank())
@@ -479,6 +504,51 @@ class NavigationDemoTest {
         // 승차 중에는 다음 정류장까지 거리 개념이 없다
         val riding = demo.segments.first { it.transitStopInfo.contains("이동 중") }
         assertEquals(0.0, riding.distStartM, 0.001)
+    }
+
+    @Test
+    fun `목적지 대중교통 경로도 정류장마다 전과 후를 안내한다`() {
+        val p0 = offset(routeStartLat, routeStartLng, 0.0, 0.0)
+        val p1 = offset(routeStartLat, routeStartLng, 0.0, 200.0)
+        val p2 = offset(routeStartLat, routeStartLng, 0.0, 2200.0)
+        val p3 = offset(routeStartLat, routeStartLng, 0.0, 2300.0)
+        val stopNames = listOf("시청앞", "남동구청", "만수동", "인천대공원입구", "송내역", "구월사거리")
+        val stops = stopNames.mapIndexed { i, name ->
+            TransitStop(name, p1.latitude, p1.longitude + i * 0.004, i)
+        }
+        val ride = NavigationStep(
+            "72번 버스 승차", "depart", 2000.0, 0.0, p1.latitude, p1.longitude,
+            transitType = "bus", transitLine = "72", boardStop = "시청앞",
+            alightStop = "구월사거리", stopCount = 5, transitStops = stops
+        )
+        val route = RouteResult(
+            waypoints = listOf(p0, p1, p2, p3),
+            steps = listOf(
+                step("시청앞 정류장까지 도보", "straight", 200.0, p0.latitude, p0.longitude),
+                ride,
+                step("구월사거리 하차 후 도보", "straight", 100.0, p2.latitude, p2.longitude),
+                step("목적지 도착", "arrive", 0.0, p3.latitude, p3.longitude)
+            ),
+            totalDistance = 2300.0,
+            totalDuration = 900.0,
+            mode = TravelMode.TRANSIT.key
+        )
+        val demo = NavigationDemoPlayer.fromRoute(route, TravelMode.TRANSIT, routeStartLat, routeStartLng, "구월사거리")
+        val voices = demo.segments.mapNotNull { it.voice }
+        val stopVoices = voices.filter { it.contains("남은 정류장") || it.contains("하차하세요") }
+        assertEquals("정류장 전·후 문장 $stopVoices", 9, stopVoices.size)
+        assertTrue("승차 안내", voices.any { it.contains("탑승하세요") })
+        assertTrue("첫 접근 $voices", voices.any { it.contains("다음 정류장 남동구청입니다. 남은 정류장 5개 남았습니다.") })
+        assertTrue("통과 $voices", voices.any { it.contains("송내역 지났습니다. 다음 정류장에서 하차하세요. 남은 정류장 1개 남았습니다.") })
+        assertTrue("하차", voices.any { it == "이번 정류장 구월사거리에서 하차하세요." })
+        // 표시줄·정거장 수도 실제 노선을 따른다
+        val infos = demo.segments.map { it.transitStopInfo }.filter { it.isNotBlank() }
+        assertTrue("노선 표기 $infos", infos.any { it.contains("72번 버스") })
+        assertTrue("하차까지 $infos", infos.any { it.contains("하차까지 5정거장") })
+        assertTrue("정류장 이름 $infos", infos.any { it.contains("남동구청") })
+        // 같은 문장이 두 번 나가지 않는다
+        assertEquals("중복 발화 없음", voices.size, voices.toSet().size)
+        assertTrue("전체 ${demo.finishMs}ms", demo.finishMs in 25_000..35_000)
     }
 
     @Test

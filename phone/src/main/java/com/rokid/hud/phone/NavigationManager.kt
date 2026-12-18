@@ -204,7 +204,14 @@ class NavigationManager(
     // ── 대중교통 정류장 추적 상태 ─────────────────────────────────────────
     /** 현재 승차 구간에서의 정류장 커서(뒤로 되돌아가지 않는다). */
     private var transitCursor = -1
-    /** 이미 안내한 정류장 순번 (정류장당 1회만 음성 안내). */
+    /**
+     * v3.1: 정류장 전·후 안내 중복 방지 상태 — 정류장 번호 기반으로 접근(전)·통과(후)를 각각 한 번만 읽는다.
+     * GPS 기반 추적과 시간 기반 추정이 이 상태를 공유한다.
+     */
+    private val transitVoice = TransitStopVoiceTracker()
+    /** v3.1: 다음 정류장에 가장 가까웠던 거리 — 통과 판정(가까웠다가 멀어짐)에 쓴다. */
+    private var minDistToNextStop = Double.MAX_VALUE
+    /** 이미 안내한 정류장 순번 — 경유 정류장 목록이 없는 승차 구간(근사 추적)의 하차 안내 1회용. */
     private var transitAnnounced = HashSet<Int>()
     private var lastTransitInfo = ""
     /** 승차 구간에 들어온 벽시계 시각 — GPS 음영 구간 시간 기반 진행 추정의 시작점. */
@@ -972,6 +979,7 @@ class NavigationManager(
         // 경과 시간으로 현재 정류장 추정 (뒤로 되돌아가지 않는다 — GPS 커서와 공유).
         var est = floor(elapsedSec / segSec).toInt().coerceIn(0, alightIndex)
         if (est >= alightIndex || secToAlight <= TRANSIT_ARRIVE_LEAD_SEC) est = alightIndex
+        val oldCursor = transitCursor
         if (est > transitCursor) transitCursor = est
 
         val cursor = transitCursor.coerceIn(0, alightIndex)
@@ -981,7 +989,23 @@ class NavigationManager(
         val atStop = cursor >= alightIndex || timeIntoSeg <= dwellSec
         val remainingSec = (durationSec - elapsedSec).coerceAtLeast(0.0)
         val info = buildTimeBasedTransitInfo(rideIdx, step, cursor, stopsLeft, atStop, remainingSec)
-        return emitTransitProgress(rideIdx, step, cursor, stopsLeft, info, atStop)
+
+        // v3.1 전·후 안내 — 시간추정에서도 정류장마다 접근(남은 시간 45초 전)과 통과(한 칸 전진)를 읽는다.
+        val approach = cursor + 1
+        val secToNextStop = if (approach <= alightIndex) approach * segSec - elapsedSec else Double.NaN
+        val alightSuffix = if (approach == alightIndex) {
+            nextAfterRide(rideIdx)?.let { spokenNextAfterRide(it) }.orEmpty()
+        } else ""
+        val announcement = transitVoice.onTick(
+            previousCursor = oldCursor,
+            cursor = cursor,
+            alightIndex = alightIndex,
+            stopNames = stops.map { it.name },
+            unit = TransitStopVoiceRules.unit(isSubway(step)),
+            nextStopEtaSec = secToNextStop,
+            alightSuffix = alightSuffix
+        )
+        return emitTransitProgress(info, announcement, info != lastTransitInfo || info != transitStopInfo)
     }
 
     private fun updateTimeBasedApprox(rideIdx: Int, step: NavigationStep, elapsedSec: Double, durationSec: Double): Boolean {
@@ -1003,8 +1027,7 @@ class NavigationManager(
         }
         if (arrived && transitAnnounced.add(-1)) {
             val nextSpoken = next?.let { spokenNextAfterRide(it) }.orEmpty()
-            val announcement = "이번 $unit ${cleanStopName(alightName)}에서 하차하세요." +
-                if (nextSpoken.isNotBlank()) " $nextSpoken" else ""
+            val announcement = TransitStopVoiceRules.alightText(unit, alightName, nextSpoken)
             lastTransitInfo = info
             transitStopInfo = info
             mainHandler.post { callback.onTransitProgress(info, announcement) }
@@ -1019,23 +1042,15 @@ class NavigationManager(
         return false
     }
 
-    /** 시간 기반 추정 HUD 한 줄 — 정류장 도착/통과 시각에는 기존 음성 안내도 한 번 울린다. */
-    private fun emitTransitProgress(
-        rideIdx: Int,
-        step: NavigationStep,
-        cursor: Int,
-        stopsLeft: Int,
-        info: String,
-        atStop: Boolean
-    ): Boolean {
-        if (atStop && transitAnnounced.add(cursor)) {
-            val announcement = buildTransitAnnouncement(rideIdx, step, cursor, stopsLeft)
+    /** 시간 기반 추정 HUD 한 줄 — v3.1 부로 음성은 전·후 안내 정책이 만들고, 이 폼은 표시·변경 여부만 본다. */
+    private fun emitTransitProgress(info: String, announcement: String?, changed: Boolean): Boolean {
+        if (announcement != null) {
             lastTransitInfo = info
             transitStopInfo = info
             mainHandler.post { callback.onTransitProgress(info, announcement) }
             return true
         }
-        if (info != lastTransitInfo || info != transitStopInfo) {
+        if (changed) {
             lastTransitInfo = info
             transitStopInfo = info
             mainHandler.post { callback.onTransitProgress(info, null) }
@@ -1099,6 +1114,7 @@ class NavigationManager(
     private fun resetTransitTracking(clearInfo: Boolean = true) {
         transitCursor = -1
         transitAnnounced.clear()
+        transitVoice.reset()
         lastTransitInfo = ""
         rideStartWallMs = 0L
         timeBasedTransit = false
@@ -1111,8 +1127,9 @@ class NavigationManager(
     /**
      * GPS 위치로 승차 구간 안의 현재 정류장/역을 판정한다.
      * - 반경 150m 안에 들어온 정류장을 "이번 정류장"으로 삼고 커서를 전진시킨다(뒤로 가지 않음).
-     * - 새 정류장에 들어올 때마다 정류장당 1회만 음성 안내를 요청한다.
-     * - 하차역에 가까워지면(정거장 1개 전 또는 하차역 150m 안) 하차 + 다음 환승/도보 안내를 함께 읽는다.
+     * - v3.1: 정류장마다 **두 번** 음성 안내한다 — 다음 정류장 300m 전(접근)과 지난 직후(통과).
+     *   같은 정류장의 전/후 안내는 [TransitStopVoiceTracker]가 정류장 번호로 정확히 한 번씩만 내보낸다.
+     * - 하차 정류장에 가까워지면 `이번 정류장 ○○에서 하차하세요.` + 다음 환승/도보 안내를 함께 읽는다.
      */
     private fun updateTransitProgress(lat: Double, lng: Double) {
         val rideIdx = currentStepIndex
@@ -1132,15 +1149,32 @@ class NavigationManager(
             transitCursor = 0
             // 승차역은 승차 스텝 안내에서 이미 말했으므로 중복 안내하지 않는다.
             transitAnnounced.add(0)
+            minDistToNextStop = Double.MAX_VALUE
+        }
+        val oldCursor = transitCursor
+
+        // v3.1 정류장 통과 판정 — 다음 정류장 150m 안에 붙었다가 60m 넘게 멀어지면 "지나갔다"로 본다.
+        // (건너뛰기 규칙은 두 정류장의 중간에서 커서를 넘겨 실제 통과보다 늦다. 통과 안내는 이 판정을 우선한다.)
+        val nextBefore = transitCursor + 1
+        if (nextBefore <= alightIndex) {
+            val distNext = haversineM(lat, lng, stops[nextBefore].lat, stops[nextBefore].lon)
+            if (distNext <= TRANSIT_STOP_RADIUS_M) {
+                if (distNext < minDistToNextStop) minDistToNextStop = distNext
+            } else if (TransitStopVoiceRules.isStopPassed(distNext, minDistToNextStop)) {
+                transitCursor = nextBefore
+                minDistToNextStop = Double.MAX_VALUE
+            }
         }
 
         // 지나온 정류장 건너뛰기: 가까이 있을 때 다음 정류장이 더 가까우면 커서를 전진.
+        // (GPS가 정류장 반경 안을 한 번도 지나지 못한 경우의 대체 판정)
         while (transitCursor < alightIndex) {
             val dCur = haversineM(lat, lng, stops[transitCursor].lat, stops[transitCursor].lon)
             if (dCur > TRANSIT_SKIP_MAX_DISTANCE_M) break
             val dNext = haversineM(lat, lng, stops[transitCursor + 1].lat, stops[transitCursor + 1].lon)
             if (dNext >= dCur) break
             transitCursor++
+            minDistToNextStop = Double.MAX_VALUE
         }
 
         val current = stops[transitCursor]
@@ -1150,18 +1184,28 @@ class NavigationManager(
 
         val info = buildTransitInfo(rideIdx, step, transitCursor, stopsLeft, atStop)
 
-        if (atStop && transitAnnounced.add(transitCursor)) {
-            val announcement = buildTransitAnnouncement(rideIdx, step, transitCursor, stopsLeft)
+        // v3.1 전·후 안내 — 통과 안내가 나간 틱에서는 접근 안내를 겹쳐 읽지 않는다(다음 틱에 읽는다).
+        val approach = transitCursor + 1
+        val approachDist = if (approach <= alightIndex) {
+            haversineM(lat, lng, stops[approach].lat, stops[approach].lon)
+        } else Double.NaN
+        val alightSuffix = if (approach == alightIndex) {
+            nextAfterRide(rideIdx)?.let { spokenNextAfterRide(it) }.orEmpty()
+        } else ""
+        val announcement = transitVoice.onTick(
+            previousCursor = oldCursor,
+            cursor = transitCursor,
+            alightIndex = alightIndex,
+            stopNames = stops.map { it.name },
+            unit = TransitStopVoiceRules.unit(isSubway(step)),
+            nextStopDistanceM = approachDist,
+            alightSuffix = alightSuffix
+        )
+
+        if (announcement != null || info != lastTransitInfo) {
             lastTransitInfo = info
             transitStopInfo = info
             mainHandler.post { callback.onTransitProgress(info, announcement) }
-            return
-        }
-
-        if (info != lastTransitInfo) {
-            lastTransitInfo = info
-            transitStopInfo = info
-            mainHandler.post { callback.onTransitProgress(info, null) }
         }
     }
 
@@ -1191,8 +1235,8 @@ class NavigationManager(
         }
         if (atStop && transitAnnounced.add(-1)) {
             val nextSpoken = next?.let { spokenNextAfterRide(it) }.orEmpty()
-            val announcement = "이번 $unit ${cleanStopName(alightName)}에서 하차하세요." +
-                if (nextSpoken.isNotBlank()) " $nextSpoken" else ""
+            val spokenAlight = cleanStopName(step.alightStop).ifBlank { "하차 $unit" }
+            val announcement = TransitStopVoiceRules.alightText(unit, spokenAlight, nextSpoken)
             lastTransitInfo = info
             transitStopInfo = info
             mainHandler.post { callback.onTransitProgress(info, announcement) }
@@ -1236,27 +1280,15 @@ class NavigationManager(
 
     private fun buildTransitAnnouncement(rideIdx: Int, step: NavigationStep, index: Int, stopsLeft: Int): String {
         val stops = step.transitStops
-        val subway = isSubway(step)
-        val unit = if (subway) "역" else "정거장"
+        val unit = TransitStopVoiceRules.unit(isSubway(step))
         val name = cleanStopName(stops[index].name)
         val alightName = cleanStopName(stops.last().name)
         val next = nextAfterRide(rideIdx)
         val nextSpoken = next?.let { spokenNextAfterRide(it) }.orEmpty()
         return when {
-            stopsLeft == 0 -> {
-                val base = "이번 $unit ${name}에서 하차하세요."
-                if (nextSpoken.isNotBlank()) "$base $nextSpoken" else base
-            }
-            // 하차 1정거장 전: "잠시 후 [하차역]에서 하차하세요. 다음은 [환승 노선명/목적지] 방면 도보 [거리] 이동입니다."
-            stopsLeft == 1 -> {
-                val target = next?.label ?: "목적지"
-                val walkPart = if (next != null && next.walkDistanceM >= 1.0) {
-                    " 도보 ${formatDistSpoken(next.walkDistanceM)} 이동"
-                } else ""
-                "잠시 후 ${alightName}에서 하차하세요. 다음은 ${target} 방면${walkPart}입니다."
-            }
-            subway -> "이번 역은 ${name}입니다. 하차까지 ${stopsLeft}정거장 남았습니다."
-            else -> "이번 정거장은 ${name}입니다. 하차까지 ${stopsLeft}정거장 남았습니다."
+            stopsLeft == 0 -> TransitStopVoiceRules.alightText(unit, name, nextSpoken)
+            stopsLeft == 1 -> TransitStopVoiceRules.afterText(unit, name, 1)
+            else -> TransitStopVoiceRules.beforeText(unit, alightName, stopsLeft)
         }
     }
 
@@ -1312,14 +1344,7 @@ class NavigationManager(
         if (m >= 1000) String.format("%.1f킬로미터", m / 1000.0) else "${m.roundToInt()}미터"
 
     /** 버스 정류장 이름의 부가 정보("역삼역.역삼동", "강남역(중)")를 잘라 표시를 짧게 만든다. */
-    private fun cleanStopName(raw: String): String {
-        var s = raw.trim()
-        for (sep in listOf(".", "·", "(", "[", ",", "/")) {
-            val i = s.indexOf(sep)
-            if (i > 0) s = s.substring(0, i)
-        }
-        return s.trim().ifBlank { raw.trim() }
-    }
+    private fun cleanStopName(raw: String): String = TransitStopVoiceRules.cleanName(raw)
 
     private fun displayStopName(raw: String): String {
         val s = cleanStopName(raw)
