@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+    v3.3: 평문 HTTP 전면 금지. 안경 앱은 평문 http:// 로 호출하는 도메인이 없다
+    (지도 타일·업데이트 모두 https). 모든 도메인은 HTTPS 만 허용한다.
+-->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true">
+    <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

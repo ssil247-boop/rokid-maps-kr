@@ -1,6 +1,11 @@
 package com.rokid.hud.phone
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import java.util.Locale
 
 enum class RoutingProvider(val key: String, val labelKo: String) {
     AUTO("auto", "자동 (입력한 키 우선)"),
@@ -48,33 +53,137 @@ data class RouteApiKeys(
 }
 
 /**
- * Stores routing / map API keys entered by the user on this phone only.
- * Keys are never compiled into the APK and never shared with the glasses.
+ * v3.3: 키-값 저장소 추상화.
+ *
+ * 실제 폰에서는 [SecurePrefsFactory] 가 만든 `EncryptedSharedPreferences`(AES256-GCM)를 감싸고,
+ * JVM 단위 테스트에서는 메모리 기반 가짜 저장소를 넣어 마이그레이션·저장 정책을 그대로 검증한다.
  */
-object RouteApiSettings {
-    private const val PREFS = "rokid_route_api_prefs"
-    private const val KEY_PROVIDER = "provider"
-    private const val KEY_TMAP = "tmap_app_key"
-    private const val KEY_ODSAY = "odsay_api_key"
-    private const val KEY_GOOGLE = "google_api_key"
-    private const val KEY_NAVER_ID = "naver_client_id"
-    private const val KEY_NAVER_SECRET = "naver_client_secret"
-    private const val KEY_DATA_GO_KR = "data_go_kr_key"
-    private const val KEY_SEOUL_SUBWAY = "seoul_subway_key"
-    private const val KEY_SPONSOR_URL = "sponsor_url"
+interface KeyValueStore {
+    fun getString(key: String, defaultValue: String?): String?
+    fun contains(key: String): Boolean
+    /** 동기(commit) 저장 — 마이그레이션 중 값이 사라지지 않게 한다. */
+    fun putString(key: String, value: String)
+    fun remove(key: String)
+    fun keys(): Set<String>
+}
+
+class SharedPreferencesKeyValueStore(private val prefs: SharedPreferences) : KeyValueStore {
+    override fun getString(key: String, defaultValue: String?): String? = try {
+        prefs.getString(key, defaultValue)
+    } catch (_: ClassCastException) {
+        defaultValue
+    }
+
+    override fun contains(key: String): Boolean = prefs.contains(key)
+
+    override fun putString(key: String, value: String) {
+        prefs.edit().putString(key, value).commit()
+    }
+
+    override fun remove(key: String) {
+        prefs.edit().remove(key).commit()
+    }
+
+    override fun keys(): Set<String> = prefs.all.keys.toSet()
+}
+
+/**
+ * v3.3 암호화 저장소 정책 상수.
+ * - 파일 이름: `rokid_route_api_prefs_secure` (기존 평문 `rokid_route_api_prefs` 와 분리)
+ * - 마스터 키: Android Keystore alias `rokid_route_api_master_key` (AES256_GCM)
+ * - 키 이름 암호화: AES256_SIV / 값 암호화: AES256_GCM (AndroidX Security)
+ */
+object SecurePrefsSpec {
+    const val SECURE_PREFS_NAME = "rokid_route_api_prefs_secure"
+    const val LEGACY_PREFS_NAME = "rokid_route_api_prefs"
+    const val MASTER_KEY_ALIAS = "rokid_route_api_master_key"
+    val KEY_ENCRYPTION_SCHEME = EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV
+    val VALUE_ENCRYPTION_SCHEME = EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+    val MASTER_KEY_SCHEME = MasterKey.KeyScheme.AES256_GCM
+}
+
+/**
+ * `EncryptedSharedPreferences` 생성기.
+ * Keystore 를 쓸 수 없는 환경(에뮬레이터·테스트 등)에서는 비공개 SharedPreferences 로 대체해 앱이 죽지 않게 한다.
+ */
+object SecurePrefsFactory {
+    private const val TAG = "SecurePrefs"
+
+    @Volatile
+    private var cachedStore: KeyValueStore? = null
+
+    fun getOrCreate(context: Context): KeyValueStore {
+        cachedStore?.let { return it }
+        synchronized(this) {
+            cachedStore?.let { return it }
+            val app = context.applicationContext ?: context
+            val store = try {
+                openEncrypted(app)
+            } catch (e: Exception) {
+                Log.w(TAG, "EncryptedSharedPreferences unavailable (${e.javaClass.simpleName}: ${e.message}) — using private fallback")
+                SharedPreferencesKeyValueStore(
+                    app.getSharedPreferences(SecurePrefsSpec.SECURE_PREFS_NAME, Context.MODE_PRIVATE)
+                )
+            }
+            cachedStore = store
+            return store
+        }
+    }
+
+    /** 실제 EncryptedSharedPreferences(AES256_SIV 키 이름 / AES256_GCM 값)를 연다. */
+    fun openEncrypted(context: Context): KeyValueStore {
+        val masterKey = MasterKey.Builder(context, SecurePrefsSpec.MASTER_KEY_ALIAS)
+            .setKeyScheme(SecurePrefsSpec.MASTER_KEY_SCHEME)
+            .build()
+        val prefs = EncryptedSharedPreferences.create(
+            context,
+            SecurePrefsSpec.SECURE_PREFS_NAME,
+            masterKey,
+            SecurePrefsSpec.KEY_ENCRYPTION_SCHEME,
+            SecurePrefsSpec.VALUE_ENCRYPTION_SCHEME
+        )
+        return SharedPreferencesKeyValueStore(prefs)
+    }
+
+    /** 테스트에서 캐시를 비운다. */
+    fun resetForTests() {
+        cachedStore = null
+    }
+}
+
+/**
+ * v3.3: API 키 저장·조회·평문 마이그레이션의 **순수 로직**.
+ * 안드로이드 API 에 의존하지 않으므로 JVM 단위 테스트에서 그대로 검증한다.
+ */
+object RouteApiSettingsStore {
+    const val KEY_PROVIDER = "provider"
+    const val KEY_TMAP = "tmap_app_key"
+    const val KEY_ODSAY = "odsay_api_key"
+    const val KEY_GOOGLE = "google_api_key"
+    const val KEY_NAVER_ID = "naver_client_id"
+    const val KEY_NAVER_SECRET = "naver_client_secret"
+    const val KEY_DATA_GO_KR = "data_go_kr_key"
+    const val KEY_SEOUL_SUBWAY = "seoul_subway_key"
+    const val KEY_SPONSOR_URL = "sponsor_url"
+
+    /** v3.2 이하 평문 저장소에 있던 API 키·비밀값 키 목록. */
+    val SECRET_KEYS = listOf(
+        KEY_TMAP, KEY_ODSAY, KEY_GOOGLE, KEY_NAVER_ID, KEY_NAVER_SECRET,
+        KEY_DATA_GO_KR, KEY_SEOUL_SUBWAY
+    )
+
     /** 기본 후원 링크 — 성실님 카카오페이 송금 QR 링크 */
     const val DEFAULT_SPONSOR_URL = "https://qr.kakaopay.com/281006011000037244641399"
 
-    fun load(context: Context): RouteApiKeys {
-        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val tmap = p.getString(KEY_TMAP, "") ?: ""
-        val odsay = p.getString(KEY_ODSAY, "") ?: ""
-        val google = p.getString(KEY_GOOGLE, "") ?: ""
-        val naverId = p.getString(KEY_NAVER_ID, "") ?: ""
-        val naverSecret = p.getString(KEY_NAVER_SECRET, "") ?: ""
-        val dataGoKr = p.getString(KEY_DATA_GO_KR, "") ?: ""
-        val seoulSubway = p.getString(KEY_SEOUL_SUBWAY, "") ?: ""
-        val savedProvider = p.getString(KEY_PROVIDER, null)
+    fun load(store: KeyValueStore): RouteApiKeys {
+        val tmap = store.getString(KEY_TMAP, "") ?: ""
+        val odsay = store.getString(KEY_ODSAY, "") ?: ""
+        val google = store.getString(KEY_GOOGLE, "") ?: ""
+        val naverId = store.getString(KEY_NAVER_ID, "") ?: ""
+        val naverSecret = store.getString(KEY_NAVER_SECRET, "") ?: ""
+        val dataGoKr = store.getString(KEY_DATA_GO_KR, "") ?: ""
+        val seoulSubway = store.getString(KEY_SEOUL_SUBWAY, "") ?: ""
+        val savedProvider = store.getString(KEY_PROVIDER, null)
         val storedProvider = if (savedProvider.isNullOrBlank()) RoutingProvider.AUTO else RoutingProvider.fromKey(savedProvider)
         val hasTmap = tmap.isNotBlank()
         val hasGoogle = google.isNotBlank()
@@ -96,37 +205,96 @@ object RouteApiSettings {
         )
     }
 
+    fun save(store: KeyValueStore, keys: RouteApiKeys) {
+        store.putString(KEY_PROVIDER, keys.provider.key)
+        store.putString(KEY_TMAP, keys.tmapKey.trim())
+        store.putString(KEY_ODSAY, keys.odsayKey.trim())
+        store.putString(KEY_GOOGLE, keys.googleKey.trim())
+        store.putString(KEY_NAVER_ID, keys.naverClientId.trim())
+        store.putString(KEY_NAVER_SECRET, keys.naverClientSecret.trim())
+        store.putString(KEY_DATA_GO_KR, keys.dataGoKrKey.trim())
+        store.putString(KEY_SEOUL_SUBWAY, keys.seoulSubwayKey.trim())
+    }
+
     /** 후원 버튼(`커피 한 잔 후원하기`)에 연결할 링크 — 기본값은 카카오페이 송금 링크. */
-    fun loadSponsorUrl(context: Context): String {
-        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        return if (p.contains(KEY_SPONSOR_URL)) p.getString(KEY_SPONSOR_URL, "")?.trim().orEmpty()
+    fun loadSponsorUrl(store: KeyValueStore): String {
+        return if (store.contains(KEY_SPONSOR_URL)) store.getString(KEY_SPONSOR_URL, "")?.trim().orEmpty()
         else DEFAULT_SPONSOR_URL
     }
 
-    fun saveSponsorUrl(context: Context, url: String) {
+    fun saveSponsorUrl(store: KeyValueStore, url: String) {
+        store.putString(KEY_SPONSOR_URL, normalizeSponsorUrl(url))
+    }
+
+    fun normalizeSponsorUrl(url: String): String {
         val trimmed = url.trim()
-        val normalized = when {
+        return when {
             trimmed.isBlank() -> ""
             trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true) -> trimmed
             trimmed.contains(".") && !trimmed.contains(" ") -> "https://$trimmed"
             else -> trimmed
         }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_SPONSOR_URL, normalized)
-            .apply()
+    }
+
+    /**
+     * v3.2 이하 평문 `rokid_route_api_prefs` 의 값을 암호화 저장소로 **한 번만** 옮기고
+     * 평문 저장소의 키를 모두 삭제한다.
+     *
+     * - 암호화 저장소에 이미 있는 키는 덮어쓰지 않는다(새 값 우선).
+     * - 평문에 남은 키는 값 이전 성공 여부와 관계없이 삭제해 평문 비밀값을 남기지 않는다.
+     * - 옮기거나 지운 키가 있었으면 true, 이미 비어 있으면 false.
+     */
+    @Synchronized
+    fun migrateLegacy(secure: KeyValueStore, legacy: KeyValueStore): Boolean {
+        val legacyKeys = legacy.keys().toList()
+        if (legacyKeys.isEmpty()) return false
+
+        for (k in legacyKeys) {
+            val value = legacy.getString(k, null)
+            if (value != null && !secure.contains(k)) {
+                secure.putString(k, value)
+            }
+        }
+        // 평문 저장소에는 키를 남기지 않는다.
+        for (k in legacyKeys) {
+            legacy.remove(k)
+        }
+        return true
+    }
+}
+
+/**
+ * Stores routing / map API keys entered by the user on this phone only.
+ * Keys are never compiled into the APK and never shared with the glasses.
+ *
+ * v3.3: 저장소를 AndroidX Security `EncryptedSharedPreferences`(AES256_GCM / MasterKey)로 전환.
+ * 기존(v3.2 이하) 평문 `rokid_route_api_prefs` 값은 최초 접근 시 암호화 저장소로 자동 이전하고
+ * 평문 키를 삭제한다.
+ */
+object RouteApiSettings {
+    const val DEFAULT_SPONSOR_URL = RouteApiSettingsStore.DEFAULT_SPONSOR_URL
+
+    private fun store(context: Context): KeyValueStore {
+        val app = context.applicationContext ?: context
+        val secure = SecurePrefsFactory.getOrCreate(app)
+        val legacy = SharedPreferencesKeyValueStore(
+            app.getSharedPreferences(SecurePrefsSpec.LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+        )
+        RouteApiSettingsStore.migrateLegacy(secure, legacy)
+        return secure
+    }
+
+    fun load(context: Context): RouteApiKeys = RouteApiSettingsStore.load(store(context))
+
+    /** 후원 버튼(`커피 한 잔 후원하기`)에 연결할 링크 — 기본값은 카카오페이 송금 링크. */
+    fun loadSponsorUrl(context: Context): String = RouteApiSettingsStore.loadSponsorUrl(store(context))
+
+    fun saveSponsorUrl(context: Context, url: String) {
+        RouteApiSettingsStore.saveSponsorUrl(store(context), url)
     }
 
     fun save(context: Context, keys: RouteApiKeys) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString(KEY_PROVIDER, keys.provider.key)
-            .putString(KEY_TMAP, keys.tmapKey.trim())
-            .putString(KEY_ODSAY, keys.odsayKey.trim())
-            .putString(KEY_GOOGLE, keys.googleKey.trim())
-            .putString(KEY_NAVER_ID, keys.naverClientId.trim())
-            .putString(KEY_NAVER_SECRET, keys.naverClientSecret.trim())
-            .putString(KEY_DATA_GO_KR, keys.dataGoKrKey.trim())
-            .putString(KEY_SEOUL_SUBWAY, keys.seoulSubwayKey.trim())
-            .apply()
+        RouteApiSettingsStore.save(store(context), keys)
     }
 }
 

@@ -12,13 +12,14 @@
 `ssil247-boop/rokid-maps-kr` — [chartmann1590/Rokid-Maps](https://github.com/chartmann1590/Rokid-Maps)(업스트림 v1.0)를 기반으로 개조한 로키드 AI 글래스용 내비게이션 앱의 개발·버전별 이력입니다. 각 버전에서 발견·수정한 오류도 함께 기록합니다.
 
 - 저장소: <https://github.com/ssil247-boop/rokid-maps-kr>
-- 최신 테스트 빌드: v3.2 (`versionCode 33`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) · v2.28 이전 안정판은 [`v2.28`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/v2.28) 로 보존
+- 최신 테스트 빌드: v3.3 (`versionCode 34`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) · v2.28 이전 안정판은 [`v2.28`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/v2.28) 로 보존
 - **이 저장소와 APK는 개인 개발·테스트용이며 일반 사용자는 다운로드·설치하지 마세요.**
 
 ## 버전 요약
 
 | 버전 | versionCode | 날짜 | 핵심 변경 | 주요 오류·수정 |
 | --- | --- | --- | --- | --- |
+| v3.3 | 34 | 2026-12-18 | **보안·정리 패치** — API 키 `EncryptedSharedPreferences`(AES256_SIV 키 이름/AES256_GCM 값·MasterKey) 암호화 저장 + v3.2 이하 평문 키 자동 이전·삭제, `allowBackup=false`·백업 규칙(sharedpref 전체 제외), 평문 HTTP 기본 금지(폰 `swopenAPI.seoul.go.kr` 한 도메인만 허용)·안경 `WRITE_SECURE_SETTINGS` 제거, 금융·인증 알림 미러링 기본 차단(`NotificationMirrorFilter`) | 기존 평문 SharedPreferences 의 API 키·금융 인증 알림이 안경으로 새던 위험, 전 도메인 평문 허용·과도한 권한·백업 노출 정리 |
 | v3.2 | 33 | 2026-12-18 | **차선 밑줄·요약 라벨 · 다다음 회전 예고** — 차선 화살표 위 1줄 요약(`오른쪽 1개 차로`·`왼쪽 2개 차로`·`오른쪽 2개 차로`·`전체 N개 차로`), 권장 차선 아래 굵은 밝은 초록 밑줄 바(`#00FF66`, 3px, 이어진 차선은 하나로 이은 바), 현재 회전을 지나 400m 안에 이어지는 회전의 `이어서 110m ↰` 예고(폰 `NextTurnPreviewPolicy` · 프로토콜 `ntMv`/`ntD`) | v3.1까지 권장 차선이 화살표 굵기·명암만으로 구분돼 한눈에 어려웠고 가까운 다음 회전을 미리 알 수 없던 문제 |
 | v2.0 | 2 | 2026-12-16 | 한국어 개조판 시작: 차량·도보·대중교통 3모드, 과속 경고 HUD+TTS, 주요 지점 요약 HUD | OSM/Nominatim만 사용(한국 POI·대중교통 실시간 API 없음) |
 | v2.1 | 3 | 2026-12-16 | 네이버 지도(타일·주소·차량 경로) + 공공데이터(TAGO 버스·서울 지하철) 실시간 도착, 출처 표기 | 정적 지도 이미지 깨짐, 실시간 필드 미전달, 버스 노선·지하철 호선 매칭 오류 수정 |
@@ -608,6 +609,35 @@
 - dex 문자열 확인: 폰 `route_hud`·`mapStyle`, 안경 `HudRenderPolicy`·`AUTO_ZOOM`·`route_hud`·`mapStyle`; 폰 APK 리소스에 `지도 표시 방식`·`순수 경로선 HUD`·`도로 단선 지도` 문구 포함.
 - sha256 — phone `861da7ade40e5674b7a9307dfcb43f23e2d05e4b35a86396496677e5d91fdc2d`, glasses `593845c84c52961e24a6cb652ae4b224331c5b24fdf52c1df6faf980781d4e79`.
 - **실기기 확인 필요**: ① 폰 설정 `지도 표시 방식`을 `순수 경로선 HUD`로 바꿨을 때 안경에 타일 없이 경로선·화살표·주요 지점·상단 안내만 뜨는지 ② 교차로 250m 안에서 지도·경로선이 한 단계 확대되고 지나면 원래 줌으로 돌아오는지 ③ 정중앙 40% 구간에 안내 글자·회전 화살표가 없는지 ④ 상단 띠에서 안내 문구가 잘리지 않는지. 작업 환경에는 폰·안경 실기기가 없어 실제 화면 동작은 직접 확인하지 못했습니다.
+
+## v3.3 — 보안·정리 패치: API 키 암호화 저장 · 백업 차단 · 평문 HTTP 최소화 · 민감 알림 필터 (versionCode 34, 2026-12-18)
+
+**요청(2026-12-18)**: 알짜 보안 3종 반영 — 기존 자동 펌업·서명 유지
+
+### 🔐 API 키 암호화 저장 + 평문 자동 마이그레이션 (`RouteApiSettings.kt`)
+- 폰 API 키 저장소를 AndroidX Security `EncryptedSharedPreferences` 로 전환 — 키 이름 **AES256_SIV**, 값 **AES256_GCM**, Android Keystore `MasterKey`(**AES256_GCM**, alias `rokid_route_api_master_key`), 파일 `rokid_route_api_prefs_secure`.
+- 기존 v3.2 이하 평문 `rokid_route_api_prefs` 의 API 키 7종(TMAP·ODsay·Google·네이버 Client ID/Secret·공공데이터포털·서울 열린데이터광장) + provider + 후원 링크를 최초 접근 시 암호화 저장소로 **1회 자동 이전하고 평문 키 삭제**. 암호화 저장소에 이미 있는 값은 덮어쓰지 않으며, 두 번째 접근부터는 아무것도 쓰지 않는다(멱등).
+- 안드로이드에 의존하지 않는 `KeyValueStore` 추상화와 `RouteApiSettingsStore` 순수 로직으로 분리해 JVM 단위 테스트에서 마이그레이션을 그대로 검증했다. Keystore 초기화가 불가능한 환경에서는 비공개 SharedPreferences 폴백으로 앱이 죽지 않는다.
+
+### 🙈 백업 차단 (`allowBackup=false`)
+- `:phone`·`:glasses` `AndroidManifest.xml` 모두 `android:allowBackup="false"`, `android:fullBackupContent="@xml/backup_rules"`, `android:dataExtractionRules="@xml/data_extraction_rules"`.
+- 두 규칙 모두 `sharedpref` 도메인 전체를 제외해 **API 키(평문·암호화 저장소), 우리집/회사 좌표(`rokid_hud_prefs`), 최근 검색(`recent_searches_v1`), 저장 장소(`rokid_saved_places`)** 가 Android 11 이하 전체 백업과 Android 12+ 클라우드 백업·기기 간 이전 어디로도 내보내지지 않는다.
+
+### 🚫 평문 HTTP 최소화 · 불필요 권한 제거
+- 안경 `usesCleartextTraffic="true"` 제거. 폰·안경 `network_security_config.xml` 은 기본 `<base-config cleartextTrafficPermitted="false">`(시스템 CA만 신뢰).
+- 소스의 `http://` 호출 도메인을 전수 확인한 결과 **`swopenAPI.seoul.go.kr`(서울 열린데이터광장 실시간 지하철 도착) 하나뿐**이며 HTTPS 를 지원하지 않아(2026-12-18 확인) 폰에서 **이 도메인만** `<domain-config cleartextTrafficPermitted="true">` 로 허용한다. 안경 앱은 평문 호출 도메인이 없어 허용 도메인이 0개다.
+- 안경 매니페스트에서 일반 앱에 부여되지 않는 `android.permission.WRITE_SECURE_SETTINGS` 를 제거했다. 실제 사용하는 나머지 권한(인터넷·블루투스·위치·Wi-Fi·WRITE_SETTINGS·REQUEST_INSTALL_PACKAGES 등)은 유지한다.
+
+### 🔕 금융·인증 알림 미러링 기본 차단 (`NotificationMirrorFilter.kt`)
+- 은행·카드·간편결제·증권·보험·OTP/인증 앱 패키지와 인증번호·승인번호·이체·입출금·잔액·비밀번호·본인확인 등 내용을 감지해 **안경으로 미러링하지 않는다**. `HudNotificationListenerService.onNotificationPosted` 에 연결했고, 차단된 알림은 제목·본문을 로그에도 남기지 않는다.
+- 정책은 순수 함수(`NotificationMirrorFilter.shouldMirror`)로 분리해 단위 테스트로 검증한다.
+
+### 검증
+- 단위 테스트 전수 통과(실패 0): **shared 31 · glasses 125 · phone 273 = 429개** — 신규 30개: `RouteApiSettingsV33Test` 14(암호화 정책 AES256_SIV/AES256_GCM·저장 왕복·평문 마이그레이션/평문 삭제/덮어쓰기 방지/멱등성·후원 링크 정규화), `NotificationMirrorFilterTest` 8(민감 앱·내용 차단, 일반 알림 허용), `SecurityConfigV33Test` 8(매니페스트·network_security_config·백업 규칙·http:// 도메인 전수 스캔·버전).
+- `:phone:assembleRelease` `:glasses:assembleRelease` BUILD SUCCESSFUL — `aapt2` 폰·안경 모두 `versionCode='34' versionName='3.3'`, `apksigner` v3 검증 OK(기존 debug 키 지문 `e1044484…` 동일 → 기존 v3.2 위에 덮어쓰기·자동 펌업 가능).
+- APK 매니페스트 확인: 폰·안경 `allowBackup=false`, `usesCleartextTraffic` 없음, 안경 `WRITE_SECURE_SETTINGS` 없음. 컴파일된 `network_security_config`(폰: 기본 false + swopenapi 한 도메인만 true / 안경: 기본 false)와 `backup_rules`·`data_extraction_rules`(sharedpref 전체 제외)도 APK 안에서 확인.
+- SHA-256 — phone `66361837230a0c45652ec51067ab25151b6187a2da4187783126779c5ecc6b1c` / glasses `144086243ba09dc39fea3cf907761ebd8df225b8d5397f84284ae7b035477e85`
+- **실기기 확인 필요**: ① v3.2 위에 덮어쓰기 설치 후 기존 API 키가 그대로 남아 있는지(평문 → 암호화 마이그레이션) ② 실제 은행·인증 알림이 안경에 뜨지 않는지 ③ 서울 지하철 실시간 도착이 허용된 평문 도메인으로 계속 동작하는지. 작업 환경에 폰·안경 실기기가 없어 직접 확인하지 못했습니다.
 
 ## v3.2 — 차선 밑줄·요약 라벨 · 다다음 회전 예고 (`이어서 110m ↰`) (versionCode 33, 2026-12-18)
 

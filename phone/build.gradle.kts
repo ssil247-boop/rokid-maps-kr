@@ -18,8 +18,8 @@ android {
         applicationId = "com.rokid.hud.phone"
         minSdk = 28
         targetSdk = 36
-        versionCode = 33
-        versionName = "3.2"
+        versionCode = 34
+        versionName = "3.3"
 
         buildConfigField("String", "ROKID_CLIENT_ID",
             "\"${localProps.getProperty("rokid.client.id", "")}\"")
@@ -59,6 +59,8 @@ dependencies {
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("com.google.android.gms:play-services-location:21.1.0")
     implementation("org.osmdroid:osmdroid-android:6.1.18")
+    // v3.3: API 키 암호화 저장 (EncryptedSharedPreferences, AES256_GCM)
+    implementation("androidx.security:security-crypto:1.1.0")
 
     // Rokid CXR-M SDK for glasses connection and device control
     implementation("com.rokid.cxr:client-m:1.0.4")

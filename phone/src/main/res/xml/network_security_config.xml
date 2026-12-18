@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    v3.3: 평문 HTTP 는 기본 금지.
+    소스에서 http:// 로 호출하는 도메인을 전수 확인한 결과, 서울 열린데이터광장
+    실시간 지하철 도착 API(swopenAPI.seoul.go.kr)만 HTTPS 를 지원하지 않는다.
+    이 도메인 하나만 평문을 허용하고 나머지 모든 도메인은 HTTPS 만 허용한다.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">swopenapi.seoul.go.kr</domain>
+    </domain-config>
+</network-security-config>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    v3.3 (Android 11 이하): 자동 백업 차단 + 민감 프리퍼런스 제외.
+    allowBackup=false 와 함께 이중으로 막는다.
+    - rokid_route_api_prefs: v3.2 이하 평문 API 키
+    - rokid_route_api_prefs_secure: v3.3 암호화 API 키
+    - rokid_hud_prefs: 우리집/회사 좌표, 최근 검색, 설정
+    - rokid_saved_places: 저장한 장소 좌표
+    sharedpref 도메인 전체를 제외해 위 파일들을 포함한 모든 앱 프리퍼런스가 백업되지 않게 한다.
+-->
+<full-backup-content>
+    <exclude domain="sharedpref" path="." />
+</full-backup-content>
