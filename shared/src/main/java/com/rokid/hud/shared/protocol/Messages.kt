@@ -58,7 +58,14 @@ data class StateMessage(
      * v3.0: 도착까지 남은 예상 시간(분). 안경 하단 3분할 HUD 왼쪽의 `🚗 HH:MM` 도착 예정 시각 계산에 쓴다.
      * 안내 중이 아니거나 모르면 -1.
      */
-    val etaMinutes: Int = -1
+    val etaMinutes: Int = -1,
+    /**
+     * v3.2: 다다음 회전 예고 — 지금 회전(교차로)을 지나 바로 이어지는 회전의 방향
+     * (`left`·`right`·`uturn` …)과 현재 회전 지점에서 그 회전까지의 거리(m).
+     * 이어지는 회전이 없거나 400m 넘게 떨어져 있으면 빈 문자열·-1(안경은 예고를 띄우지 않는다).
+     */
+    val nextTurnManeuver: String = "",
+    val nextTurnDistM: Int = -1
 )
 
 data class Waypoint(

@@ -209,6 +209,9 @@ class BluetoothClient(
                     highwayEntry = parsed.msg.highwayEntry,
                     // v3.0: 도착까지 남은 예상 시간(분) — 하단 3분할 HUD 도착 예정 시각
                     etaMinutes = parsed.msg.etaMinutes,
+                    // v3.2: 다다음 회전 예고 — 가까운 연속 회전(≤400m)이 없으면 빈 문자열·-1
+                    nextTurnManeuver = parsed.msg.nextTurnManeuver,
+                    nextTurnDistM = parsed.msg.nextTurnDistM,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }

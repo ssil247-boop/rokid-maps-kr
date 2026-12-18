@@ -69,6 +69,9 @@ object ProtocolCodec {
         if (msg.highwayEntry.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_ENTRY, msg.highwayEntry)
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
         if (msg.etaMinutes >= 0) put(ProtocolConstants.FIELD_ETA_MINUTES, msg.etaMinutes)
+        // v3.2: 다다음 회전 예고 — 가까운 연속 회전(≤400m)이 있을 때만 싣는다
+        if (msg.nextTurnManeuver.isNotEmpty()) put(ProtocolConstants.FIELD_NEXT_TURN_MANEUVER, msg.nextTurnManeuver)
+        if (msg.nextTurnDistM >= 0) put(ProtocolConstants.FIELD_NEXT_TURN_DIST, msg.nextTurnDistM)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -390,7 +393,10 @@ object ProtocolCodec {
                         underpassName = json.optString(ProtocolConstants.FIELD_UNDERPASS_NAME, ""),
                         highwayEntry = json.optString(ProtocolConstants.FIELD_HIGHWAY_ENTRY, ""),
                         // v3.0: 도착까지 남은 예상 시간(분) — 없으면 -1
-                        etaMinutes = json.optInt(ProtocolConstants.FIELD_ETA_MINUTES, -1)
+                        etaMinutes = json.optInt(ProtocolConstants.FIELD_ETA_MINUTES, -1),
+                        // v3.2: 다다음 회전 예고 — 없으면 빈 문자열·-1
+                        nextTurnManeuver = json.optString(ProtocolConstants.FIELD_NEXT_TURN_MANEUVER, ""),
+                        nextTurnDistM = json.optInt(ProtocolConstants.FIELD_NEXT_TURN_DIST, -1)
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {

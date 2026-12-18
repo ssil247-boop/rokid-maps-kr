@@ -2553,41 +2553,85 @@ class HudView @JvmOverloads constructor(
         val hw = HudRenderPolicy.highwayBadgeText(state.roadClass, state.roadName)
         if (hw.isNotBlank() && hw != warn?.text) badges.add(hw)
         if (warn == null && HudRenderPolicy.isHighwayCaution(state.highwayEntry)) badges.add("진입 주의")
-        if (badges.isEmpty()) return
-        val badgeRow = HudRenderPolicy.tripleBadgeRect(w, h)
-        val measure = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textSize = HudRenderPolicy.TRIPLE_BADGE_TEXT_SIZE
-        }
-        val rowW = badgeRow[2] - badgeRow[0]
-        val fitted = badges.map { truncateText(it, measure, rowW - 2 * HudRenderPolicy.TRIPLE_BADGE_PAD_X) }
-        val rects = HudRenderPolicy.tripleBadgeRects(w, h, fitted)
-        val blinkOn = (System.currentTimeMillis() / 600L) % 2L == 0L
-        for (i in rects.indices) {
-            val r = rects[i]
-            val isWarnBadge = warn != null && i == 0
-            val inverted = isWarnBadge && warn!!.blinking && blinkOn
-            val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        if (badges.isNotEmpty()) {
+            val badgeRow = HudRenderPolicy.tripleBadgeRect(w, h)
+            val measure = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textSize = HudRenderPolicy.TRIPLE_BADGE_TEXT_SIZE
-                textAlign = Paint.Align.LEFT
             }
-            if (inverted) {
-                canvas.drawRect(r[0], r[1], r[2], r[3], overspeedBgPaint)
-                bp.color = Color.BLACK
-            } else {
-                canvas.drawRoundRect(r[0], r[1], r[2], r[3], 3f, 3f, roadBadgePaint)
-                bp.color = hudBrightGreen
+            val rowW = badgeRow[2] - badgeRow[0]
+            val fitted = badges.map { truncateText(it, measure, rowW - 2 * HudRenderPolicy.TRIPLE_BADGE_PAD_X) }
+            val rects = HudRenderPolicy.tripleBadgeRects(w, h, fitted)
+            val blinkOn = (System.currentTimeMillis() / 600L) % 2L == 0L
+            for (i in rects.indices) {
+                val r = rects[i]
+                val isWarnBadge = warn != null && i == 0
+                val inverted = isWarnBadge && warn!!.blinking && blinkOn
+                val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    textSize = HudRenderPolicy.TRIPLE_BADGE_TEXT_SIZE
+                    textAlign = Paint.Align.LEFT
+                }
+                if (inverted) {
+                    canvas.drawRect(r[0], r[1], r[2], r[3], overspeedBgPaint)
+                    bp.color = Color.BLACK
+                } else {
+                    canvas.drawRoundRect(r[0], r[1], r[2], r[3], 3f, 3f, roadBadgePaint)
+                    bp.color = hudBrightGreen
+                }
+                canvas.drawText(fitted[i], r[0] + HudRenderPolicy.TRIPLE_BADGE_PAD_X, r[3] - 4.5f, bp)
             }
-            canvas.drawText(fitted[i], r[0] + HudRenderPolicy.TRIPLE_BADGE_PAD_X, r[3] - 4.5f, bp)
+            if (warn != null && warn.blinking) postInvalidateDelayed(600L)
         }
-        if (warn != null && warn.blinking) postInvalidateDelayed(600L)
+
+        // 5) v3.2: 가까운 다다음 회전 예고 — `이어서 110m ↰` (화살표는 글자가 아니라 도형)
+        if (!arrived && HudRenderPolicy.tripleShowsNextTurn(state.nextTurnManeuver, state.nextTurnDistM)) {
+            drawTripleNextTurnPreview(canvas, w, h)
+        }
     }
 
-    /** 가운데 맨 위 — 차선 화살표 열. 활성 차선은 밝고 굵게, 비활성 차선은 연하고 얇게(직진 화살표). */
+    /**
+     * v3.2: 다다음 회전 예고 한 줄(`이어서 110m ↰`) — 가운데 구역 맨 아래(배지 줄 아래).
+     * 현재 회전을 지나 400m 안에 바로 이어지는 회전이 있을 때만 폰이 값을 보내 준다.
+     */
+    private fun drawTripleNextTurnPreview(canvas: Canvas, w: Float, h: Float) {
+        val nr = HudRenderPolicy.tripleNextTurnRect(w, h)
+        val text = HudRenderPolicy.tripleNextTurnText(state.nextTurnDistM)
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = HudRenderPolicy.TRIPLE_NEXT_TURN_TEXT_SIZE
+            textAlign = Paint.Align.LEFT
+        }
+        val arrow = HudRenderPolicy.TRIPLE_NEXT_TURN_ARROW
+        val gap = 4f
+        val textW = tp.measureText(text)
+        val groupW = textW + gap + arrow
+        val startX = (nr[0] + nr[2]) / 2f - groupW / 2f
+        val cy = (nr[1] + nr[3]) / 2f
+        canvas.drawText(text, startX, cy - (tp.descent() + tp.ascent()) / 2f, tp)
+        drawManeuverArrow(canvas, startX + textW + gap + arrow / 2f, cy, arrow, state.nextTurnManeuver, hudBrightGreen)
+    }
+
+    /** 가운데 맨 위 — v3.2: 차선 요약 라벨(`오른쪽 1개 차로`) + 차선 화살표 열 + 권장 차선 밑줄 바. */
     private fun drawTripleLaneArrows(canvas: Canvas, w: Float, h: Float) {
         val codes = HudRenderPolicy.tripleLaneCodes(state.laneTurns)
         if (codes.isEmpty()) return
+        // 0) v3.2: 차선 화살표 바로 위 1줄 요약 라벨
+        val label = HudRenderPolicy.tripleLaneSummaryLabel(state.laneTurns)
+        if (label.isNotBlank()) {
+            val lr = HudRenderPolicy.tripleLaneLabelRect(w, h)
+            val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudBrightGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = HudRenderPolicy.TRIPLE_LANE_LABEL_TEXT_SIZE
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(
+                truncateText(label, lp, lr[2] - lr[0]),
+                (lr[0] + lr[2]) / 2f, lr[3] - 3f, lp
+            )
+        }
         val row = HudRenderPolicy.tripleLaneRowRect(w, h, codes.size)
         for (i in codes.indices) {
             val cell = HudRenderPolicy.tripleLaneCellRect(row, i)
@@ -2599,6 +2643,14 @@ class HudView @JvmOverloads constructor(
             val strokeW = if (active) HudRenderPolicy.TRIPLE_LANE_ACTIVE_STROKE
                 else HudRenderPolicy.TRIPLE_LANE_INACTIVE_STROKE
             drawTripleLaneShape(canvas, ccx, ccy, shape, color, strokeW)
+        }
+        // v3.2: 권장(진입 가능) 차선 아래 굵은 밝은 초록 밑줄 바 — 이어진 차선은 하나로 이은 바
+        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tripleLaneActiveColor
+            style = Paint.Style.FILL
+        }
+        for (bar in HudRenderPolicy.tripleLaneUnderlineRects(w, h, codes)) {
+            canvas.drawRoundRect(bar[0], bar[1], bar[2], bar[3], 1.5f, 1.5f, barPaint)
         }
     }
 

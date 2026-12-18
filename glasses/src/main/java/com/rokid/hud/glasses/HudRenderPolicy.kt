@@ -1015,8 +1015,19 @@ object HudRenderPolicy {
     const val TRIPLE_LANE_ROW_H = 28f
     /** 차선 화살표 최대 칸 수 */
     const val TRIPLE_LANE_MAX = 5
-    /** 차선 줄 위쪽 오프셋(px) */
-    const val TRIPLE_LANE_TOP = 6f
+    /**
+     * v3.2: 차선 화살표 열 위 1줄 요약 라벨(`오른쪽 1개 차로`) — 라벨 높이와 글자 크기.
+     * 라벨은 가운데 구역 맨 위(offset 2)에 놓고, 차선 화살표 열은 그 바로 아래(offset 20)에 온다.
+     */
+    const val TRIPLE_LANE_LABEL_TOP = 2f
+    const val TRIPLE_LANE_LABEL_H = 16f
+    const val TRIPLE_LANE_LABEL_TEXT_SIZE = 13f
+    /** 차선 줄 위쪽 오프셋(px) — v3.2부터 요약 라벨 바로 아래(20) */
+    const val TRIPLE_LANE_TOP = 20f
+    /** v3.2: 권장 차선 아래 밑줄 바 — 두께 3px · 밝은 초록 · 칸 좌우 여백 2px */
+    const val TRIPLE_LANE_UNDERLINE_H = 3f
+    const val TRIPLE_LANE_UNDERLINE_INSET = 2f
+    const val TRIPLE_LANE_UNDERLINE_GAP = 0.5f
     /** 활성(회전 차선) 화살표 색 — 밝고 굵은 초록 */
     const val TRIPLE_LANE_ACTIVE_COLOR = 0xFF00FF66.toInt()
     /** 비활성(직진) 화살표 색 — 연한 초록. 단색 OLED 에서도 활성과 명암이 확실히 다르다 */
@@ -1026,14 +1037,56 @@ object HudRenderPolicy {
     /** 비활성 화살표 선 굵기(px) */
     const val TRIPLE_LANE_INACTIVE_STROKE = 2f
 
+    /**
+     * v3.2: 가운데 구역 세로 배율 — 480×640(구역 높이 197.3px)에서 1.0,
+     * 480×480·640×480(구역 144px)처럼 작은 화면에서는 약 0.73으로 줄여 라벨·예고 줄까지 겹침 0건을 유지한다.
+     */
+    fun tripleCenterScale(h: Float): Float {
+        val zoneH = tripleBandBottom(h) - tripleBandTop(h)
+        return (zoneH / 197.33333f).coerceIn(0.70f, 1f)
+    }
+
+    /** v3.2: 차선 요약 라벨 줄의 사각형 (left, top, right, bottom) — 가운데 구역 맨 위. */
+    fun tripleLaneLabelRect(w: Float, h: Float): FloatArray {
+        val z = tripleCenterZone(w, h)
+        val s = tripleCenterScale(h)
+        val top = z[1] + TRIPLE_LANE_LABEL_TOP * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_LANE_LABEL_H * s)
+    }
+
+    /** v3.2: 차선 요약 라벨 문구 — `오른쪽 1개 차로` · `왼쪽 2개 차로` · `오른쪽 2개 차로` … 없으면 빈 문자열. */
+    fun tripleLaneSummaryLabel(laneTurns: String?): String =
+        com.rokid.hud.shared.guide.LaneGuidePolicy.laneSummaryLabel(tripleLaneCodes(laneTurns))
+
+    /** v3.2: 권장 차선이 이어진 구간(칸 인덱스 범위) — 구간마다 밑줄 바를 하나씩 그린다. */
+    fun tripleLaneUnderlineRuns(codes: List<String>): List<IntRange> =
+        com.rokid.hud.shared.guide.LaneGuidePolicy.recommendedRuns(codes)
+
+    /**
+     * v3.2: 권장 차선 아래 **굵은 밑줄 바**의 사각형 목록 — 이어진 권장 차선은 하나로 이은 바, 띄엄띄엄이면 따로.
+     * 차선 화살표 줄(row) 맨 아래 3px 안에 놓인다(화살표와 겹치지 않고 다음 회전 줄 위에 머문다).
+     */
+    fun tripleLaneUnderlineRects(w: Float, h: Float, codes: List<String>): List<FloatArray> {
+        if (codes.isEmpty()) return emptyList()
+        val row = tripleLaneRowRect(w, h, codes.size)
+        val bottom = row[3] - TRIPLE_LANE_UNDERLINE_GAP
+        val top = bottom - TRIPLE_LANE_UNDERLINE_H
+        return tripleLaneUnderlineRuns(codes).map { run ->
+            val firstCell = tripleLaneCellRect(row, run.first)
+            val lastCell = tripleLaneCellRect(row, run.last)
+            floatArrayOf(firstCell[0] + TRIPLE_LANE_UNDERLINE_INSET, top, lastCell[2] - TRIPLE_LANE_UNDERLINE_INSET, bottom)
+        }
+    }
+
     /** 차선 화살표 줄의 사각형 (left, top, right, bottom) — 가운데 구역 안 가로 가운데 정렬. */
     fun tripleLaneRowRect(w: Float, h: Float, count: Int): FloatArray {
         val z = tripleCenterZone(w, h)
         val n = count.coerceIn(0, TRIPLE_LANE_MAX)
         val rowW = n * TRIPLE_LANE_CELL_W
         val cx = (z[0] + z[2]) / 2f
-        val top = z[1] + TRIPLE_LANE_TOP
-        return floatArrayOf(cx - rowW / 2f, top, cx + rowW / 2f, top + TRIPLE_LANE_ROW_H)
+        val s = tripleCenterScale(h)
+        val top = z[1] + TRIPLE_LANE_TOP * s
+        return floatArrayOf(cx - rowW / 2f, top, cx + rowW / 2f, top + TRIPLE_LANE_ROW_H * s)
     }
 
     /** 차선 화살표 칸 하나의 사각형. */
@@ -1066,36 +1119,79 @@ object HudRenderPolicy {
     }
 
     /** 회전 아이콘 + 남은 거리 줄의 사각형 (left, top, right, bottom) — 가운데 구역. */
-    const val TRIPLE_MANEUVER_TOP = 40f
+    const val TRIPLE_MANEUVER_TOP = 52f
     const val TRIPLE_MANEUVER_H = 50f
     const val TRIPLE_MANEUVER_ICON = 46f
     const val TRIPLE_DIST_TEXT_SIZE = 32f
     fun tripleManeuverRect(w: Float, h: Float): FloatArray {
         val z = tripleCenterZone(w, h)
-        val top = z[1] + TRIPLE_MANEUVER_TOP
-        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_MANEUVER_H)
+        val s = tripleCenterScale(h)
+        val top = z[1] + TRIPLE_MANEUVER_TOP * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_MANEUVER_H * s)
     }
 
     /** 도로/진입 안내명 줄 사각형 */
-    const val TRIPLE_ROAD_TOP = 98f
+    const val TRIPLE_ROAD_TOP = 108f
     const val TRIPLE_ROAD_H = 24f
     const val TRIPLE_ROAD_TEXT_SIZE = 20f
     fun tripleRoadRect(w: Float, h: Float): FloatArray {
         val z = tripleCenterZone(w, h)
-        val top = z[1] + TRIPLE_ROAD_TOP
-        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_ROAD_H)
+        val s = tripleCenterScale(h)
+        val top = z[1] + TRIPLE_ROAD_TOP * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_ROAD_H * s)
     }
 
     /** 배지 줄 사각형 */
-    const val TRIPLE_BADGE_TOP = 126f
+    const val TRIPLE_BADGE_TOP = 136f
     const val TRIPLE_BADGE_H = 18f
     const val TRIPLE_BADGE_TEXT_SIZE = 12f
     const val TRIPLE_BADGE_PAD_X = 5f
     fun tripleBadgeRect(w: Float, h: Float): FloatArray {
         val z = tripleCenterZone(w, h)
-        val top = z[1] + TRIPLE_BADGE_TOP
-        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_BADGE_H)
+        val s = tripleCenterScale(h)
+        val top = z[1] + TRIPLE_BADGE_TOP * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_BADGE_H * s)
     }
+
+    // ── v3.2: 다다음 회전 예고 (`이어서 110m ↰`) ────────────────────────────
+    // 사용자 요청(2026-12-18): "가까운 다다음 회전 예고(이어서 ○○m ↰)" — 현재 회전을 지나
+    // 400m 안에 바로 이어지는 회전이 있으면 가운데 구역 맨 아래(배지 줄 아래)에 한 줄로 띄운다.
+
+    /** v3.2: 다다음 회전 예고 줄 — 배지 줄 아래 · 상태줄 위 */
+    const val TRIPLE_NEXT_TURN_TOP = 159f
+    const val TRIPLE_NEXT_TURN_H = 20f
+    const val TRIPLE_NEXT_TURN_TEXT_SIZE = 14f
+    /** v3.2: 예고 줄 안 화살표 아이콘 한 변(px) — 글자 대신 도형으로 그린다 */
+    const val TRIPLE_NEXT_TURN_ARROW = 16f
+    /** v3.2: 다다음 회전 예고를 띄우는 최대 거리(m) — 이보다 멀면 띄우지 않는다 */
+    const val TRIPLE_NEXT_TURN_MAX_M = 400
+
+    /** v3.2: 다다음 회전 예고 줄의 사각형 (left, top, right, bottom). */
+    fun tripleNextTurnRect(w: Float, h: Float): FloatArray {
+        val z = tripleCenterZone(w, h)
+        val s = tripleCenterScale(h)
+        val top = z[1] + TRIPLE_NEXT_TURN_TOP * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_NEXT_TURN_H * s)
+    }
+
+    /** v3.2: 다다음 회전 예고를 띄우는가 — 방향이 있고 거리가 0..400m 일 때. */
+    fun tripleShowsNextTurn(maneuver: String?, distM: Int): Boolean =
+        !maneuver.isNullOrBlank() && distM in 0..TRIPLE_NEXT_TURN_MAX_M
+
+    /** v3.2: 예고 거리 글자 — `110m` (1km 미만만 띄우므로 m 단위, 10m 반올림은 폰이 한다). */
+    fun tripleNextTurnDistance(distM: Int): String = if (distM < 0) "" else "${distM}m"
+
+    /** v3.2: 예고 문구 — `이어서 110m ↰` / `이어서 90m ↱` / `이어서 60m ↶`. 없으면 빈 문자열. */
+    fun tripleNextTurnLabel(distM: Int, maneuver: String?): String {
+        if (!tripleShowsNextTurn(maneuver, distM)) return ""
+        val code = com.rokid.hud.shared.guide.LaneGuidePolicy.turnCode(maneuver!!)
+        val glyph = com.rokid.hud.shared.guide.LaneGuidePolicy.glyph(code)
+        val d = tripleNextTurnDistance(distM)
+        return if (glyph.isBlank()) "이어서 $d" else "이어서 $d $glyph"
+    }
+
+    /** v3.2: 예고 문구 중 화살표 글자를 뺀 글자(`이어서 110m`) — 안경 HudView 는 화살표를 도형으로 그린다. */
+    fun tripleNextTurnText(distM: Int): String = if (distM < 0) "" else "이어서 ${tripleNextTurnDistance(distM)}"
 
     /**
      * 가운데 아래에 한 줄로 띄울 **도로/진입 안내명**.
@@ -1234,10 +1330,11 @@ object HudRenderPolicy {
      * 이름과 사각형을 함께 돌려준다(호출부는 영역별로 검사).
      */
     fun tripleElementRects(w: Float, h: Float, laneCount: Int = 4): List<Pair<String, FloatArray>> {
-        val out = ArrayList<Pair<String, FloatArray>>(12)
+        val out = ArrayList<Pair<String, FloatArray>>(14)
         out.add("gauge" to tripleGaugeRect(w, h))
         out.add("limit" to tripleLimitRect(w, h))
         out.add("eta" to tripleEtaRect(w, h))
+        out.add("laneLabel" to tripleLaneLabelRect(w, h))
         if (laneCount > 0) {
             val row = tripleLaneRowRect(w, h, laneCount)
             val n = laneCount.coerceIn(0, TRIPLE_LANE_MAX)
@@ -1246,6 +1343,7 @@ object HudRenderPolicy {
         out.add("maneuver" to tripleManeuverRect(w, h))
         out.add("road" to tripleRoadRect(w, h))
         out.add("badge" to tripleBadgeRect(w, h))
+        out.add("nextTurn" to tripleNextTurnRect(w, h))
         out.add("map" to tripleMapRect(w, h))
         out.add("status" to tripleStatusRect(w, h))
         return out

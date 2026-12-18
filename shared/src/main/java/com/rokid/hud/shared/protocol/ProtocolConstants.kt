@@ -90,6 +90,9 @@ object ProtocolConstants {
     const val FIELD_HIGHWAY_ENTRY = "hwE"
     /** v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각. 모르면 생략(-1). */
     const val FIELD_ETA_MINUTES = "eta"
+    /** v3.2: 다다음 회전 예고 — 방향(`left`·`right`·`uturn`)과 현재 회전 지점부터의 거리(m). 없으면 생략. */
+    const val FIELD_NEXT_TURN_MANEUVER = "ntMv"
+    const val FIELD_NEXT_TURN_DIST = "ntD"
     /** v2.22: 안경 터치 메뉴·결과 넘기기 동작 (안경 → 폰) */
     const val FIELD_HUD_ACTION = "ha"
     const val FIELD_HUD_ACTION_VALUE = "hv"

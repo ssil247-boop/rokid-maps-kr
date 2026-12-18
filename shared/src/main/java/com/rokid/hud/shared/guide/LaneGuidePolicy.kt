@@ -132,4 +132,62 @@ object LaneGuidePolicy {
         CODE_STRAIGHT -> "\u2191"
         else -> ""
     }
+
+    // ── v3.2: 권장 차선 판별 유틸 (밑줄 바 + 1줄 요약 라벨) ────────────────────
+
+    /** v3.2: 이 칸이 이번 회전에 쓸 수 있는 **권장 차선**인가 (`L`·`R`·`U`·`S`). `-`·빈 값은 아니다. */
+    fun isRecommended(code: String?): Boolean {
+        val c = code?.trim()?.uppercase() ?: return false
+        return c == CODE_LEFT || c == CODE_RIGHT || c == CODE_UTURN || c == CODE_STRAIGHT
+    }
+
+    /** v3.2: 권장 차선 번호 목록(왼쪽부터 1번). 권장 차선이 없으면 빈 목록. */
+    fun recommendedLaneNumbers(cells: List<String>): List<Int> =
+        cells.mapIndexedNotNull { i, c -> if (isRecommended(c)) i + 1 else null }
+
+    /**
+     * v3.2: **권장 차선이 이어진 구간**의 인덱스 범위 목록 — 안경은 구간마다 밑줄 바를 하나씩 그린다.
+     * 예: `L,L,-,-` → `[0..1]`, `-,-,R,R` → `[2..3]`, `L,-,-,R` → `[0..0, 3..3]`.
+     */
+    fun recommendedRuns(cells: List<String>): List<IntRange> {
+        val runs = ArrayList<IntRange>()
+        var start = -1
+        for (i in cells.indices) {
+            if (isRecommended(cells[i])) {
+                if (start < 0) start = i
+            } else if (start >= 0) {
+                runs.add(start..(i - 1))
+                start = -1
+            }
+        }
+        if (start >= 0) runs.add(start..(cells.size - 1))
+        return runs
+    }
+
+    /**
+     * v3.2: 차선 화살표 열의 **1줄 요약 라벨** — `왼쪽 2개 차로` / `오른쪽 1개 차로` / `오른쪽 2개 차로` 등.
+     *
+     *  - 왼쪽 끝부터 이어진 권장 차선 → `왼쪽 N개 차로`
+     *  - 오른쪽 끝까지 이어진 권장 차선 → `오른쪽 N개 차로`
+     *  - 가운데 구간 → `2·3차로`, 띄엄띄엄 → `1·4차로`
+     *  - 모든 차로가 권장 → `전체 N개 차로` (1칸뿐이면 `1개 차로`)
+     *  - 권장 차선이 없으면 빈 문자열 (라벨을 띄우지 않는다)
+     */
+    fun laneSummaryLabel(cells: List<String>): String {
+        val nums = recommendedLaneNumbers(cells)
+        if (nums.isEmpty()) return ""
+        val first = nums.first()
+        val last = nums.last()
+        val n = nums.size
+        val total = cells.size
+        val contiguous = nums == (first..last).toList()
+        if (!contiguous) return "${nums.joinToString("·")}차로"
+        return when {
+            first == 1 && last == total -> if (total == 1) "1개 차로" else "전체 ${n}개 차로"
+            first == 1 -> "왼쪽 ${n}개 차로"
+            last == total -> "오른쪽 ${n}개 차로"
+            first == last -> "${first}차로"
+            else -> "${first}·${last}차로"
+        }
+    }
 }

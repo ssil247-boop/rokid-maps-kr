@@ -2046,6 +2046,8 @@ class HudStreamingService : Service() {
         val laneTurns = if (driving && hasFix) nav?.laneTurnsAt(lat, lng).orEmpty() else ""
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
         val etaMinutes = if (driving) nav?.remainingEtaMinutes() ?: -1 else -1
+        // v3.2: 가까운 다다음 회전 예고 — 현재 회전을 지나 400m 안에 이어지는 회전
+        val nextTurn = if (driving && hasFix) nav?.nextTurnPreview(lat, lng) else null
         return StateMessage(
             lat, lng, bearing, lastSpeed, lastAccuracy,
             speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
@@ -2067,7 +2069,9 @@ class HudStreamingService : Service() {
             underpass = entry?.underpass?.key.orEmpty(),
             underpassName = entry?.underpassName.orEmpty(),
             highwayEntry = entry?.highway?.key.orEmpty(),
-            etaMinutes = etaMinutes
+            etaMinutes = etaMinutes,
+            nextTurnManeuver = nextTurn?.maneuver.orEmpty(),
+            nextTurnDistM = nextTurn?.distanceM ?: -1
         )
     }
 
@@ -2128,6 +2132,8 @@ class HudStreamingService : Service() {
         val laneTurns = if (driving) navigationManager?.laneTurnsAt(outLat, outLng).orEmpty() else ""
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
         val etaMinutes = if (driving) navigationManager?.remainingEtaMinutes() ?: -1 else -1
+        // v3.2: 가까운 다다음 회전 예고 — 현재 회전을 지나 400m 안에 이어지는 회전
+        val nextTurn = if (driving) navigationManager?.nextTurnPreview(outLat, outLng) else null
         // v2.28: 주변 지하차도·고속도로 램프(OSM)를 백그라운드로 갱신해 둔다 — 다음 상태부터 반영된다.
         if (driving) RoadFeatureClient.refresh(outLat, outLng)
         // v2.22: 주행 중이면 주변 주유소 가격을 가끔 다시 조회해 안경 지도에 보낸다.
@@ -2153,7 +2159,9 @@ class HudStreamingService : Service() {
                 underpass = entry?.underpass?.key.orEmpty(),
                 underpassName = entry?.underpassName.orEmpty(),
                 highwayEntry = entry?.highway?.key.orEmpty(),
-                etaMinutes = etaMinutes)
+                etaMinutes = etaMinutes,
+                nextTurnManeuver = nextTurn?.maneuver.orEmpty(),
+                nextTurnDistM = nextTurn?.distanceM ?: -1)
         )).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }

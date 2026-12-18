@@ -365,6 +365,26 @@ class NavigationManager(
         val lanes = step.lanes.ifEmpty { turnPoints[turn.index]?.lanes.orEmpty() }
         return LaneGuidePolicy.encode(LaneGuidePolicy.laneCells(step.maneuver, lanes))
     }
+
+    /**
+     * v3.2: **가까운 다다음 회전 예고** — 지금 안내 중인 회전을 지나 400m 안에 바로 이어지는 회전이 있으면
+     * 그 방향과 **현재 회전 지점부터의 거리**를 돌려준다. 없으면 null.
+     *
+     * 거리는 경로선을 따라 잰다 — 현재 위치에서 다다음 회전까지의 경로 거리에서 현재 회전까지의 거리를 뺀 값이고,
+     * 경로 매칭이 없으면 두 회전점 사이 직선거리로 대신한다.
+     */
+    fun nextTurnPreview(lat: Double, lng: Double): NextTurnPreview? {
+        if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return null
+        val cur = currentGuidanceTurn(lat, lng) ?: return null
+        val pos = matchedLatLng() ?: Pair(lat, lng)
+        return NextTurnPreviewPolicy.find(steps, cur.index) { next ->
+            val straightHere = haversineM(pos.first, pos.second, next.locationLat, next.locationLng)
+            val nextFromHere = alongRouteDistanceTo(next.locationLat, next.locationLng, straightHere)
+            val gap = nextFromHere - cur.distanceM
+            if (gap >= 0.0) gap
+            else haversineM(cur.step.locationLat, cur.step.locationLng, next.locationLat, next.locationLng)
+        }
+    }
     /**
      * v2.27: 화면·안경에 보낼 매칭 위치 한 벌.
      * 스냅 좌표와 방위(경로 접선), 도로 구분을 함께 돌려줘 지도 회전·화살표·배지가 같은 값을 쓴다.

@@ -157,6 +157,9 @@ data class HudState(
     val highwayEntry: String = "",
     /** v3.0: 도착까지 남은 예상 시간(분) — 하단 3분할 왼쪽 `🚗 HH:MM` 도착 예정 시각. 모르면 -1 */
     val etaMinutes: Int = -1,
+    /** v3.2: 다다음 회전 예고 — 방향(`left`·`right`·`uturn`)과 현재 회전 지점부터의 거리(m). 없으면 빈 문자열·-1 */
+    val nextTurnManeuver: String = "",
+    val nextTurnDistM: Int = -1,
     /** v2.24: 안내가 끝난 시각(ms) — 도착·중지로 경로가 지워질 때 채워 "경로 안내를 종료했습니다"를 잠깐 띄운다. */
     val guidanceEndedAtMs: Long = 0L,
     /** 마지막으로 위치 상태를 받은 시각 — 오래되면 GPS 수신불량으로 본다. */
