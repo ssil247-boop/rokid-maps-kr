@@ -1278,19 +1278,6 @@ class NavigationManager(
         }
     }
 
-    private fun buildTransitAnnouncement(rideIdx: Int, step: NavigationStep, index: Int, stopsLeft: Int): String {
-        val stops = step.transitStops
-        val unit = TransitStopVoiceRules.unit(isSubway(step))
-        val name = cleanStopName(stops[index].name)
-        val alightName = cleanStopName(stops.last().name)
-        val next = nextAfterRide(rideIdx)
-        val nextSpoken = next?.let { spokenNextAfterRide(it) }.orEmpty()
-        return when {
-            stopsLeft == 0 -> TransitStopVoiceRules.alightText(unit, name, nextSpoken)
-            stopsLeft == 1 -> TransitStopVoiceRules.afterText(unit, name, 1)
-            else -> TransitStopVoiceRules.beforeText(unit, alightName, stopsLeft)
-        }
-    }
 
     /** 승차 스텝 다음에 오는 도보 + (환승 승차 또는 목적지) 정보 */
     private data class NextAfterRide(
