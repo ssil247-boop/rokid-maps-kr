@@ -75,7 +75,12 @@ data class StateMessage(
      * v3.5: 대중교통 실시간 도착 HUD 한 줄 — `72번 · 3분 후 도착` / `1호선 인천행 · 2분 후`.
      * 도착 정보가 없으면 빈 문자열.
      */
-    val transitArrivalText: String = ""
+    val transitArrivalText: String = "",
+    /**
+     * v3.6: 지금 안내 중인 전방 카메라가 사용자가 직접 제보한 **이동식 단속 카메라**인지.
+     * true 면 안경 경고 배지가 `이동식 단속카메라`로 표시된다.
+     */
+    val cameraIsMobile: Boolean = false
 )
 
 data class Waypoint(
@@ -124,7 +129,9 @@ data class StepMessage(
      */
     val nextManeuver: String = "",
     val nextInstruction: String = "",
-    val nextLandmark: String = ""
+    val nextLandmark: String = "",
+    /** v3.6: 전방 카메라가 사용자 제보 이동식 단속 카메라인지 */
+    val cameraIsMobile: Boolean = false
 )
 
 data class NotificationMessage(

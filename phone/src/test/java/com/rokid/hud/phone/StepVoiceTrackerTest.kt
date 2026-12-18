@@ -61,9 +61,10 @@ class StepVoiceTrackerTest {
         val t = StepVoiceTracker()
         assertEquals("유턴입니다.", t.announce(0, "유턴 — 인천시청", "uturn", 40.0))
         val t2 = StepVoiceTracker()
-        assertEquals("오른쪽 방향입니다.", t2.announce(0, "오른쪽 방향 — 만수사거리", "slight_right", 40.0))
+        // v3.6: 안내 문구 통일 — 대각선 방향도 `우회전입니다.` / `좌회전입니다.`
+        assertEquals("우회전입니다.", t2.announce(0, "오른쪽 방향 — 만수사거리", "slight_right", 40.0))
         val t3 = StepVoiceTracker()
-        assertEquals("왼쪽 방향입니다.", t3.announce(0, "왼쪽 방향 — 만수사거리", "slight_left", 40.0))
+        assertEquals("좌회전입니다.", t3.announce(0, "왼쪽 방향 — 만수사거리", "slight_left", 40.0))
     }
 
     @Test
@@ -78,12 +79,14 @@ class StepVoiceTrackerTest {
     // ── 직진 무음 ────────────────────────────────────────────────────
 
     @Test
-    fun `직진 스텝은 거리와 무관하게 아무 말도 하지 않는다`() {
+    fun `직진 스텝은 사전 안내 없이 임박할 때 직진입니다 한 번만 읽는다`() {
+        // v3.6: 직진은 사전 안내(≈300m) 없이, 50m 안에서 `직진입니다.` 딱 1회만
         val t = StepVoiceTracker()
         assertNull(t.announce(0, "직진 — 인주대로", "straight", 900.0))
         assertNull(t.announce(0, "직진 — 인주대로", "straight", 300.0))
-        assertNull(t.announce(0, "직진 — 인주대로", "straight", 40.0))
-        assertTrue(t.spokenKeys().isEmpty())
+        assertNull(t.announce(0, "직진 — 인주대로", "straight", 80.0))
+        assertEquals("직진입니다.", t.announce(0, "직진 — 인주대로", "straight", 40.0))
+        assertNull(t.announce(0, "직진 — 인주대로", "straight", 20.0))
     }
 
     @Test

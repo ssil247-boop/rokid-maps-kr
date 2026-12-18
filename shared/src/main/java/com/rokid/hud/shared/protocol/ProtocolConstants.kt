@@ -97,6 +97,8 @@ object ProtocolConstants {
     const val FIELD_ICON_MODE = "icM"
     /** v3.5: 대중교통 실시간 도착 HUD 한 줄 (예: "72번 · 3분 후 도착"). 없으면 생략. */
     const val FIELD_TRANSIT_ARRIVAL = "trArv"
+    /** v3.6: 전방 카메라가 사용자 제보 이동식 단속 카메라인지 */
+    const val FIELD_CAMERA_MOBILE = "camMob"
     /** v2.22: 안경 터치 메뉴·결과 넘기기 동작 (안경 → 폰) */
     const val FIELD_HUD_ACTION = "ha"
     const val FIELD_HUD_ACTION_VALUE = "hv"

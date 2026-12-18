@@ -24,14 +24,16 @@ object WalkVoiceRules {
 
     /** "직진 OO미터 후 회전"을 미리 알려 주는 거리(m) */
     const val FAR_M = 120.0
-    /** "OO미터 앞 회전입니다"로 짧게 알려 주는 거리(m) */
+    /** "OO미터 앞 회전입니다"로 짧게 알려 주는 거리(m) — v3.6 부터는 한 회전당 최대 2회(미리+지금)만 말한다. */
     const val MID_M = 50.0
     /** "지금 회전하세요" — 도보 스텝 전진 반경(15m)보다 조금 넓게 잡아 회전 직전에 반드시 들리게 한다. */
     const val NOW_M = 18.0
-    /** 곧은 길 거리 안내를 다시 읽는 간격(m) */
+    /** 곧은 길 거리 안내를 다시 읽는 간격(m) — v3.6 부터는 쓰지 않는다(스텝당 최대 2회). */
     const val STRAIGHT_BUCKET_M = 100.0
     /** 곧은 길이라도 이보다 짧으면 거리 안내를 하지 않는다(짧은 스텝마다 말하면 시끄럽다). */
     const val STRAIGHT_MIN_ANNOUNCE_M = 60.0
+    /** v3.6: 곧은 길의 두 번째(가까운) 안내를 읽는 거리(m) — 이 안에 들어오면 한 번 더 읽고 끝낸다. */
+    const val STRAIGHT_NEAR_M = 100.0
     /** 회전이 시야에 들어오기 전(120m 밖)엦은 + 여유분 — 경계에서 "직진 120미터"와 "110미터 후 회전"이 겹치지 않게. */
     const val STRAIGHT_MARGIN_M = 10.0
     /** 목적지 안내 거리(m) */
@@ -190,11 +192,15 @@ class WalkVoiceAnnouncer {
         if (distM.isNaN() || distM < 0.0) return
         // 시작 안내는 그 스텝(기본 0번)에서 나온 것이다 — 첫 announce 가 이력을 지우지 않도록 맞춰 둔다.
         stepIndex = index
-        // 회전이 이미 120m 안이라면 시작 안내가 그 회전을 미리 말했다.
-        if (WalkVoiceRules.isTurnManeuver(maneuver) && distM <= WalkVoiceRules.FAR_M) spoken.add("far")
+        // 회전이 이미 120m 안이라면 시작 안내가 그 회전을 미리 말했다(18m 안이면 지금 안내도 지난 것으로 본다).
+        if (WalkVoiceRules.isTurnManeuver(maneuver)) {
+            if (distM <= WalkVoiceRules.FAR_M) spoken.add("far")
+            if (distM <= WalkVoiceRules.NOW_M) spoken.add("now")
+            return
+        }
         if (distM < WalkVoiceRules.STRAIGHT_MIN_ANNOUNCE_M) return
-        lastStraightBucket = floor(distM / WalkVoiceRules.STRAIGHT_BUCKET_M).toInt()
-        lastStraightDigits = digitsOf(WalkVoiceRules.straightText(distM, imperial, first = true))
+        // v3.6: 시작 안내가 직진 거리 안내를 이미 말했다 — 같은 단계를 다시 읽지 않는다(스텝당 최대 2회).
+        if (distM > WalkVoiceRules.STRAIGHT_NEAR_M) spoken.add("straight_far") else spoken.add("straight_near")
     }
 
     private fun digitsOf(text: String): String = text.filter { it.isDigit() }
@@ -230,36 +236,32 @@ class WalkVoiceAnnouncer {
             return if (spoken.add("arrive")) WalkVoiceRules.arriveText(distM, imperial) else null
         }
 
-        // 2) 회전 — 가까운 단계부터. 더 가까운 단계를 읽으면 먼 단계는 이미 지난 것으로 표시한다.
+        // 2) 회전 — v3.6: 한 회전당 **최대 2회**만. 미리(120m 안) 1회 + 지금(18m 안) 1회.
+        //    중간(50m) 안내와 곧은 길 거리 반복 안내는 없앴다 — 한 지점에서 말이 너무 많았다.
         if (WalkVoiceRules.isTurnManeuver(maneuver)) {
             if (distM <= WalkVoiceRules.NOW_M) {
                 val announce = spoken.add("now")
-                spoken.add("mid"); spoken.add("far")
-                return if (announce) WalkVoiceRules.nowText(maneuver) else null
-            }
-            if (distM <= WalkVoiceRules.MID_M) {
-                val announce = spoken.add("mid")
                 spoken.add("far")
-                return if (announce) WalkVoiceRules.nearText(maneuver, distM, imperial) else null
+                return if (announce) WalkVoiceRules.nowText(maneuver) else null
             }
             if (distM <= WalkVoiceRules.FAR_M) {
                 return if (spoken.add("far")) WalkVoiceRules.farText(maneuver, distM, landmark, imperial) else null
             }
-            // 회전이 아직 120m 밖이면(곧은 길) 100m 단위로 "직진 OO미터 더 가세요"를 읽어 준다.
+            // 회전이 120m 밖이면 조용히 기다린다 — 이 스텝에서는 더 말하지 않는다.
+            return null
         }
 
-        // 3) 곧은 길 거리 — 100m 단위로 한 번씩. 너무 짧은 구간은 조용히 넘긴다.
-        //    (회전이 120m 밖일 때도 읽지만, 회전 안내 구간과 겹치지 않도록 여유를 둔다)
-        val minStraight = if (WalkVoiceRules.isTurnManeuver(maneuver)) {
-            WalkVoiceRules.FAR_M + WalkVoiceRules.STRAIGHT_MARGIN_M
-        } else WalkVoiceRules.STRAIGHT_MIN_ANNOUNCE_M
-        if (distM < minStraight) return null
-        // 이미 회전 직전 안내를 읽었으면 거리 안내로 되돌아가지 않는다(GPS 흔들림 방지).
-        if (spoken.contains("mid") || spoken.contains("now")) return null
-        val bucket = floor(distM / WalkVoiceRules.STRAIGHT_BUCKET_M).toInt()
-        if (bucket >= lastStraightBucket) return null
-        lastStraightBucket = bucket
-        val text = WalkVoiceRules.straightText(distM, imperial, first = straightCount == 0)
+        // 3) 곧은 길 — v3.6: 스텝당 **최대 2회**. 멀 때 1회("직진 OO미터 가세요") + 100m 안에서 1회("직진 OO미터 더 가세요").
+        if (distM < WalkVoiceRules.STRAIGHT_MIN_ANNOUNCE_M) return null
+        if (distM > WalkVoiceRules.STRAIGHT_NEAR_M) {
+            return if (spoken.add("straight_far")) {
+                straightCount++
+                WalkVoiceRules.straightText(distM, imperial, first = true)
+            } else null
+        }
+        if (!spoken.add("straight_near")) return null
+        val first = !spoken.contains("straight_far")
+        val text = WalkVoiceRules.straightText(distM, imperial, first = first)
         val digits = digitsOf(text)
         if (digits == lastStraightDigits) return null
         lastStraightDigits = digits

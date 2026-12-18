@@ -31,17 +31,92 @@ object RoutingEngine {
         toLng: Double,
         mode: TravelMode,
         /** v2.22: 경유지(최대 3곳) — 차량 경로에서만 쓴다. */
-        via: List<Waypoint> = emptyList()
-    ): RouteResult {
+        via: List<Waypoint> = emptyList(),
+        /** v3.6: `자주 가는 경로` 모드인지 */
+        frequentMode: Boolean = false,
+        /** v3.6: 목적지 키(자주 가는 경로 이력 조회) — 비어 있으면 좌표로 만든다. */
+        destinationKey: String = ""
+    ): RouteResult = getRouteChoice(context, fromLat, fromLng, toLat, toLng, mode, via, frequentMode, destinationKey).result
+
+    /**
+     * v3.6: 경로 방식(추천 도로 vs 자주 가는 경로)을 적용해 경로를 고른다.
+     * - 추천 도로(기본) 또는 차량 외 모드: 지금까지의 기본 추천 경로 1순위.
+     * - 자주 가는 경로(차량): 추천·대안 후보 중 내 주행 이력(도로명·좌표 셀)과 가장 비슷한 후보.
+     *   이력이 없으면 추천 도로로 폴백하고 안내 문구를 함께 돌려준다.
+     */
+    fun getRouteChoice(
+        context: Context,
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double,
+        mode: TravelMode,
+        via: List<Waypoint> = emptyList(),
+        frequentMode: Boolean = false,
+        destinationKey: String = ""
+    ): RouteChoice {
         if (mode == TravelMode.TRANSIT) {
             // 단일 경로 API 호환: 다중 후보 중 가장 빠른(첫) 경로.
             // 안내에 쓸 단일 경로이므로 실시간 도착 정보까지 보강한다.
-            return refreshTransitSchedule(context, getTransitRoutes(context, fromLat, fromLng, toLat, toLng).first().result)
+            val r = refreshTransitSchedule(context, getTransitRoutes(context, fromLat, fromLng, toLat, toLng).first().result)
+            return RouteChoice(r)
         }
         val keys = RouteApiSettings.load(context)
-        val result = route(keys, mode, fromLat, fromLng, toLat, toLng, via)
-        val summary = SummaryBuilder.build(result.steps, mode)
-        return result.copy(mode = mode.key, summaryPoints = summary)
+        val primary = route(keys, mode, fromLat, fromLng, toLat, toLng, via)
+        val summary = SummaryBuilder.build(primary.steps, mode)
+        val recommended = primary.copy(mode = mode.key, summaryPoints = summary)
+        if (!frequentMode || mode != TravelMode.DRIVING) return RouteChoice(recommended, candidateLabel = "추천")
+
+        val destKey = destinationKey.ifBlank { FrequentRouteStore.destKey(toLat, toLng) }
+        val history = try { FrequentRoutePrefs.get(context).entriesFor(destKey) } catch (_: Exception) { emptyList() }
+        val candidates = ArrayList<RouteCandidate>()
+        candidates.add(FrequentRoutePolicy.candidate("추천", recommended))
+        // 대안 후보: TMAP 경로 옵션 1·2, OSRM alternatives. 실패는 조용히 건넌다(추천 경로는 이미 확보).
+        if (keys.hasTmap) {
+            for ((idx, opt) in listOf("1" to "최적", "2" to "최단")) {
+                try {
+                    val r = routeWith(keys, mode, fromLat, fromLng, toLat, toLng, via, tmapSearchOption = idx) ?: continue
+                    val sum = SummaryBuilder.build(r.steps, mode)
+                    candidates.add(FrequentRoutePolicy.candidate("$opt 대안", r.copy(mode = mode.key, summaryPoints = sum)))
+                } catch (_: Exception) {}
+            }
+        }
+        try {
+            val alts = OsrmClient.getAlternativeRoutes(fromLat, fromLng, toLat, toLng, mode, via, limit = 3)
+            alts.drop(1).forEachIndexed { i, r ->
+                val sum = SummaryBuilder.build(r.steps, mode)
+                candidates.add(FrequentRoutePolicy.candidate("대안 ${i + 1}", r.copy(mode = mode.key, summaryPoints = sum)))
+            }
+        } catch (_: Exception) {}
+
+        // 같은 경로(거리·기하가 거의 같은 것)는 중복 후보로 쌓지 않는다.
+        val distinct = ArrayList<RouteCandidate>()
+        for (c in candidates) {
+            val dup = distinct.any { d ->
+                kotlin.math.abs(d.result.totalDistance - c.result.totalDistance) < 30.0 &&
+                    d.result.waypoints.size == c.result.waypoints.size &&
+                    d.cells.intersect(c.cells.toSet()).size >= (c.cells.size * 0.9).toInt().coerceAtLeast(1)
+            }
+            if (!dup) distinct.add(c)
+        }
+        val choice = FrequentRoutePolicy.choose(distinct, history)
+        return choice ?: RouteChoice(recommended, FrequentRoutePolicy.NOTICE_NO_HISTORY, candidateLabel = "추천")
+    }
+
+    /** v3.6: TMAP 경로 옵션을 바꿔 부른 차량 경로 1순위 — 대안 후보용. */
+    private fun routeWith(
+        keys: RouteApiKeys,
+        mode: TravelMode,
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double,
+        via: List<Waypoint>,
+        tmapSearchOption: String
+    ): RouteResult? {
+        if (tmapSearchOption == "0") return route(keys, mode, fromLat, fromLng, toLat, toLng, via)
+        if (!keys.hasTmap) return null
+        return TmapClient.getRoute(fromLat, fromLng, toLat, toLng, mode, keys.tmapKey, via, searchOption = tmapSearchOption)
     }
 
     /**

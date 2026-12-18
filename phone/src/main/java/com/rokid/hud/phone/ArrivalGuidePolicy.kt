@@ -21,8 +21,8 @@ class ArrivalGuidePolicy(private val teardownDelayMs: Long = DEFAULT_TEARDOWN_DE
     companion object {
         /** 도착 안내·종료 안내를 읽을 시간을 주는 정리 지연(ms) — 두 문장 합쳐 약 3.5초 */
         const val DEFAULT_TEARDOWN_DELAY_MS = 4_000L
-        /** 도착할 때 읽는 문장 — 사용자가 지정한 문구(v2.24) */
-        const val ARRIVAL_TEXT = "목적지에 도착하였습니다."
+        /** 도착할 때 읽는 문장 — v3.6: `도착하였습니다.` (집·회사는 [ArrivalSpeechPolicy]) */
+        const val ARRIVAL_TEXT = ArrivalSpeechPolicy.DEFAULT_TEXT
 
         /** 도착으로 안내를 끝낼 때 이어 읽는 문장 */
         const val ARRIVAL_END_TEXT = "안내를 종료합니다."

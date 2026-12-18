@@ -52,14 +52,26 @@ object StepVoiceRules {
      */
     fun isGuidanceTurn(maneuver: String, underpass: UnderpassState = UnderpassState.NONE): Boolean {
         if (underpass.isActive) return true
-        val m = maneuver.trim().lowercase().replace('_', ' ').replace('-', ' ')
+        val m = normalizeManeuver(maneuver)
         if (m.isEmpty()) return false
         if (m.contains("arrive") || m.contains("depart") || m.contains("start")) return false
-        if (m.contains("straight") || m.contains("continue")) return false
+        if (m.contains("continue")) return false
         if (m.contains("keep")) return false
+        // v3.6: 명시적인 직진 스텝도 진입 시 `직진입니다.` 한 번 읽는다(계속 직진·차선 유지는 무음).
+        if (m.contains("straight")) return true
         return m.contains("left") || m.contains("right") || m.contains("uturn") || m.contains("u turn") ||
             m.contains("roundabout") || m.contains("rotary") || m.contains("fork") || m.contains("ramp") ||
             m.contains("merge") || m.contains("exit")
+    }
+
+    /** v3.6: 안내 방향 표기 정규화 — 소문자, '-'/'_' 를 공백으로. */
+    internal fun normalizeManeuver(maneuver: String): String =
+        maneuver.trim().lowercase().replace('_', ' ').replace('-', ' ')
+
+    /** v3.6: 명시적인 직진 스텝인지(계속 직진·차선 유지는 제외). */
+    fun isStraightStep(maneuver: String): Boolean {
+        val m = normalizeManeuver(maneuver)
+        return m.contains("straight") && !m.contains("continue") && !m.contains("keep")
     }
 
     /** 고속도로 분기·진출(IC·JC·분기점·램프·갈림길)인지 — 사전 안내를 1km 로 넓힌다. */
@@ -131,12 +143,23 @@ object StepVoiceRules {
         // v2.28: 지하차도 진입·옆길은 안내문구의 `직진` 대신 이 구절을 그대로 읽는다.
         if (underpass.isActive) return UnderpassClassifier.phraseKo(underpass)
         val (label, _) = splitInstruction(instruction, maneuver)
-        val word = WalkVoiceRules.turnWord(maneuver)
-        if (word == "갈림길" || word == "진입로") {
-            if (label.isNotBlank() && label != word && label != "직진") return label
+        val m = normalizeManeuver(maneuver)
+        // v3.6: 좌·우회전(급·완만 포함)·유턴·직진은 간결한 네 가지 표현으로 통일한다.
+        val canonical = when {
+            m.contains("uturn") || m.contains("u turn") || m.contains("reverse") -> "유턴"
+            m.contains("roundabout") || m.contains("rotary") -> "회전교차로"
+            m.contains("left") -> "좌회전"
+            m.contains("right") -> "우회전"
+            m.contains("fork") -> "갈림길"
+            m.contains("ramp") || m.contains("merge") || m.contains("exit") -> "진입로"
+            m.contains("straight") || m.isEmpty() -> "직진"
+            else -> WalkVoiceRules.turnWord(maneuver)
         }
-        if (word == "회전교차로" && label.contains("회전교차로")) return label
-        return word
+        if (canonical == "갈림길" || canonical == "진입로") {
+            if (label.isNotBlank() && label != canonical && label != "직진") return label
+        }
+        if (canonical == "회전교차로" && label.contains("회전교차로")) return label
+        return canonical
     }
 
     /** 안내문구를 `동작`, `지점명` 으로 나눈다 — TMAP·네이버는 `회전 — 지점명` 형태로 준다. */
@@ -197,6 +220,7 @@ object StepVoiceRules {
     ): String {
         if (underpass.isActive) return UnderpassClassifier.atTurnVoice(underpass)
         val phrase = turnPhrase(instruction, maneuver)
+        // v3.6: `좌회전입니다.` `우회전입니다.` `직진입니다.` `유턴입니다.` — 거리·수식어 없이 동작만 깔끔하게.
         return "$phrase 입니다.".replace(" 입니다", "입니다")
     }
 
@@ -320,6 +344,8 @@ class StepVoiceTracker {
                 return text
             }
             StepVoiceRules.Stage.ADVANCE -> {
+                // v3.6: 단순 직진은 진입 시 `직진입니다.` 한 번만 — 사전 안내는 하지 않는다(최대 1회).
+                if (StepVoiceRules.isStraightStep(maneuver) && !underpass.isActive) return null
                 if (!spoken.add(StepVoiceRules.STAGE_ADVANCE)) return null
                 val text = StepVoiceRules.advanceText(instruction, maneuver, distM, roadClass, fork, underpass)
                 lastText = text

@@ -44,7 +44,7 @@ class ArrivalGuidePolicyTest {
         p.onNavigationStarted(7)
         val plan = p.onArrived(7, 0L)!!
         assertEquals(GuidanceVoice.ARRIVAL_TEXT, ArrivalGuidePolicy.ARRIVAL_TEXT)
-        assertEquals("목적지에 도착하였습니다.", ArrivalGuidePolicy.ARRIVAL_TEXT)
+        assertEquals("도착하였습니다.", ArrivalGuidePolicy.ARRIVAL_TEXT)
         assertEquals("안내를 종료합니다.", GuidanceVoice.ARRIVAL_END_TEXT)
 
         // 아직 이르면 정리하지 않는다

@@ -75,6 +75,8 @@ object ProtocolCodec {
         // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
         if (msg.iconMode.isNotEmpty()) put(ProtocolConstants.FIELD_ICON_MODE, msg.iconMode)
         if (msg.transitArrivalText.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_ARRIVAL, msg.transitArrivalText)
+        // v3.6: 사용자 제보 이동식 단속 카메라 여부
+        if (msg.cameraIsMobile) put(ProtocolConstants.FIELD_CAMERA_MOBILE, true)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -113,6 +115,7 @@ object ProtocolCodec {
         if (msg.nextManeuver.isNotEmpty()) put(ProtocolConstants.FIELD_NEXT_MANEUVER, msg.nextManeuver)
         if (msg.nextInstruction.isNotEmpty()) put(ProtocolConstants.FIELD_NEXT_INSTRUCTION, msg.nextInstruction)
         if (msg.nextLandmark.isNotEmpty()) put(ProtocolConstants.FIELD_NEXT_LANDMARK, msg.nextLandmark)
+        if (msg.cameraIsMobile) put(ProtocolConstants.FIELD_CAMERA_MOBILE, true)
     }.toString()
 
     private fun JSONObject.putTransitFields(
@@ -402,7 +405,9 @@ object ProtocolCodec {
                         nextTurnDistM = json.optInt(ProtocolConstants.FIELD_NEXT_TURN_DIST, -1),
                         // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄 — 없으면 빈 문자열
                         iconMode = json.optString(ProtocolConstants.FIELD_ICON_MODE, ""),
-                        transitArrivalText = json.optString(ProtocolConstants.FIELD_TRANSIT_ARRIVAL, "")
+                        transitArrivalText = json.optString(ProtocolConstants.FIELD_TRANSIT_ARRIVAL, ""),
+                        // v3.6: 사용자 제보 이동식 단속 카메라 여부
+                        cameraIsMobile = json.optBoolean(ProtocolConstants.FIELD_CAMERA_MOBILE, false)
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {
@@ -440,7 +445,8 @@ object ProtocolCodec {
                         lanes = json.readLanes(),
                         nextManeuver = json.optString(ProtocolConstants.FIELD_NEXT_MANEUVER, ""),
                         nextInstruction = json.optString(ProtocolConstants.FIELD_NEXT_INSTRUCTION, ""),
-                        nextLandmark = json.optString(ProtocolConstants.FIELD_NEXT_LANDMARK, "")
+                        nextLandmark = json.optString(ProtocolConstants.FIELD_NEXT_LANDMARK, ""),
+                        cameraIsMobile = json.optBoolean(ProtocolConstants.FIELD_CAMERA_MOBILE, false)
                     )
                 )
                 ProtocolConstants.MessageType.NOTIFICATION -> ParsedMessage.Notification(

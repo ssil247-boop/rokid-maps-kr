@@ -77,15 +77,16 @@ class StepVoiceSimulationTest {
     }
 
     @Test
-    fun `직진 구간에서는 음성이 나오지 않는다`() {
+    fun `직진 구간에서는 임박할 때 직진입니다 한 번만 나온다`() {
         val voice = StepVoiceTracker()
-        // 3km 직진 경로 — 방향전환이 없으면 아무 말도 없다
+        // v3.6: 3km 직진 경로 — 사전 안내 없이, 50m 안에서 `직진입니다.` 딱 1회만
+        val spoken = ArrayList<String>()
         var pos = 0.0
         while (pos < 3000.0) {
-            assertNull(voice.announce(1, "직진 — 경인로", "straight", 3000.0 - pos))
+            voice.announce(1, "직진 — 경인로", "straight", 3000.0 - pos)?.let { spoken.add(it) }
             pos += 16.67
         }
-        assertTrue(voice.spokenKeys().isEmpty())
+        assertEquals(listOf("직진입니다."), spoken)
     }
 
     @Test

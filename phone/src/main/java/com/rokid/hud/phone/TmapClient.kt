@@ -81,7 +81,9 @@ object TmapClient {
         mode: TravelMode,
         appKey: String,
         /** v2.22: 경유지(최대 3곳) — TMAP `passList` 로 넘긴다(차량 경로만 지원). */
-        via: List<Waypoint> = emptyList()
+        via: List<Waypoint> = emptyList(),
+        /** v3.6: 자주 가는 경로 후보용 TMAP 경로 옵션 — 0 추천(기본), 1 최적, 2 최단 */
+        searchOption: String = "0"
     ): RouteResult {
         val key = appKey.trim()
         if (key.isBlank()) {
@@ -93,7 +95,7 @@ object TmapClient {
                     put("startX", fromLng); put("startY", fromLat)
                     put("endX", toLng); put("endY", toLat)
                     put("reqCoordType", "WGS84GEO"); put("resCoordType", "WGS84GEO")
-                    put("searchOption", "0"); put("sort", "index")
+                    put("searchOption", searchOption); put("sort", "index")
                     put("trafficInfo", "0")
                     // 경유지: "경도,위도_경도,위도" 형식. TMAP 은 최대 5곳까지 받는다.
                     if (via.isNotEmpty()) {

@@ -192,6 +192,7 @@ class BluetoothClient(
                     gpsQuality = parsed.msg.gpsQuality.ifBlank { currentState.gpsQuality },
                     cameraDistM = parsed.msg.cameraDistM,
                     cameraLimitKmh = parsed.msg.cameraLimitKmh,
+                    cameraIsMobile = parsed.msg.cameraIsMobile,
                     sectionRemainingM = parsed.msg.sectionRemainingM,
                     sectionAvgKmh = parsed.msg.sectionAvgKmh,
                     schoolZoneDistM = parsed.msg.schoolZoneDistM,

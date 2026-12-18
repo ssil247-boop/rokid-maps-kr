@@ -27,6 +27,8 @@ import kotlin.math.sqrt
  * 상식 범위를 벗어나면(예: 고속국도인데 50) 그 값을 버리고 등급 표준 제한속도를 쓴다.
  */
 enum class SpeedLimitSource {
+    /** v3.6: 사용자가 직접 제보한 제한속도(위치·도로명·카메라 ID) — 최우선 */
+    USER_OVERRIDE,
     SCHOOL_ZONE,
     SECTION,
     CAMERA_AHEAD,
@@ -50,7 +52,9 @@ data class SpeedLimitInputs(
     /** TMAP nearToRoad 제한속도(없으면 -1) */
     val tmapLimitKmh: Int = -1,
     /** TMAP nearToRoad 원도로등급(0~12, 모르면 -1) */
-    val tmapRoadCategory: Int = -1
+    val tmapRoadCategory: Int = -1,
+    /** v3.6: 사용자 제보 제한속도(없으면 -1) — 가장 먼저 적용한다. */
+    val userOverrideKmh: Int = -1
 )
 
 /** 판정 결과 — 제한속도와 그 근거. */
@@ -123,6 +127,10 @@ class SpeedLimitResolver {
 
     /** 입력을 우선순위대로 판정한다. */
     fun resolve(input: SpeedLimitInputs): SpeedLimitChoice {
+        // v3.6: 사용자가 직접 제보한 제한속도가 있으면 최우선으로 적용한다 — 같은 지점/도로를 다시 지날 때도 유지된다.
+        if (input.userOverrideKmh in 5..180) {
+            return SpeedLimitChoice(input.userOverrideKmh, SpeedLimitSource.USER_OVERRIDE)
+        }
         if (input.inSchoolZone) return SpeedLimitChoice(SCHOOL_ZONE_LIMIT_KMH, SpeedLimitSource.SCHOOL_ZONE)
         if (input.sectionActive && input.sectionLimitKmh > 0) {
             return SpeedLimitChoice(input.sectionLimitKmh, SpeedLimitSource.SECTION)

@@ -582,6 +582,8 @@ object HudRenderPolicy {
         val sectionAvgKmh: Float = -1f,
         val cameraDistM: Int = -1,
         val cameraLimitKmh: Int = -1,
+        /** v3.6: 전방 카메라가 사용자 제보 이동식 단속 카메라인지 */
+        val cameraIsMobile: Boolean = false,
         /** v2.28: 경로는 일반도로인데 옆에 고속도로 진입 램프·IC가 있다 */
         val highwayEntryCaution: Boolean = false
     )
@@ -629,8 +631,10 @@ object HudRenderPolicy {
         }
         if (input.cameraDistM in 1..500) {
             val limit = if (input.cameraLimitKmh > 0) " · 제한 ${input.cameraLimitKmh}km/h" else ""
+            // v3.6: 사용자가 제보한 이동식 단속 카메라는 문구를 구분한다.
+            val what = if (input.cameraIsMobile) "이동식 단속카메라" else "과속카메라"
             return HudWarning(
-                "! ${warningDistance(input.cameraDistM)} 전방 과속카메라$limit",
+                "! ${warningDistance(input.cameraDistM)} 전방 $what$limit",
                 blinking = false,
                 priority = WARNING_PRIORITY_CAMERA
             )
@@ -1099,8 +1103,8 @@ object HudRenderPolicy {
     }
 
     /** v3.2: 차선 요약 라벨 문구 — `오른쪽 1개 차로` · `왼쪽 2개 차로` · `오른쪽 2개 차로` … 없으면 빈 문자열. */
-    fun tripleLaneSummaryLabel(laneTurns: String?): String =
-        com.rokid.hud.shared.guide.LaneGuidePolicy.laneSummaryLabel(tripleLaneCodes(laneTurns))
+    fun tripleLaneSummaryLabel(laneTurns: String?, maneuver: String = ""): String =
+        com.rokid.hud.shared.guide.LaneGuidePolicy.laneSummaryLabel(tripleLaneCodes(laneTurns), maneuver)
 
     /** v3.2: 권장 차선이 이어진 구간(칸 인덱스 범위) — 구간마다 밑줄 바를 하나씩 그린다. */
     fun tripleLaneUnderlineRuns(codes: List<String>): List<IntRange> =
@@ -1144,15 +1148,15 @@ object HudRenderPolicy {
      * 활성 차선은 밝고 굵게, 비활성 차선은 연하고 얇은 **직진 화살표**로 그린다(사진의 `↑ ↑ ↱`).
      */
     fun tripleLaneActive(code: String?): Boolean =
-        code?.trim()?.uppercase()?.let { it == "L" || it == "R" || it == "U" || it == "S" } == true
+        com.rokid.hud.shared.guide.LaneGuidePolicy.cellChars(code).isNotEmpty()
 
-    /** 차선 칸에 그릴 화살표 종류 — 비활성(`-`)은 직진(`S`). */
+    /**
+     * 차선 칸에 그릴 화살표 종류 — 비활성(`-`)은 직진(`S`).
+     * v3.6: 겸용 차선은 복합 코드 그대로 돌려준다 — `SR` 이면 `↑↱` 두 화살표를 한 칸에 그린다.
+     */
     fun tripleLaneShape(code: String?): String {
-        val c = code?.trim()?.uppercase()
-        return when (c) {
-            "L", "R", "U", "S" -> c
-            else -> "S"
-        }
+        val normalized = com.rokid.hud.shared.guide.LaneGuidePolicy.normalizeCell(code)
+        return if (normalized == com.rokid.hud.shared.guide.LaneGuidePolicy.CODE_NONE) "S" else normalized
     }
 
     /** `L,L,-,-` 같은 차선 코드 문자열을 칸 목록으로 — 비어 있으면 빈 목록. */

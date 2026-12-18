@@ -127,7 +127,9 @@ class DrivingSimulationV228Test {
             StepVoiceRules.advanceText("지하차도옆", "straight", 300.0, RoadClass.GENERAL, false, UnderpassState.SIDE)
         )
         // 직진 스텝이라도 지하차도면 방향전환으로 본다
-        assertFalse(StepVoiceRules.isGuidanceTurn("straight"))
+        // v3.6: 명시적 직진 스텝도 `직진입니다.` 를 읽으므로 방향 안내 대상이다.
+        assertTrue(StepVoiceRules.isGuidanceTurn("straight"))
+        assertFalse(StepVoiceRules.isGuidanceTurn("depart"))
         assertTrue(StepVoiceRules.isGuidanceTurn("straight", UnderpassState.ENTER))
         assertTrue(StepVoiceRules.isGuidanceTurn("straight", UnderpassState.SIDE))
     }
@@ -201,7 +203,8 @@ class DrivingSimulationV228Test {
             LaneInfo(listOf("straight"), valid = false),
             LaneInfo(listOf("right"), valid = false)
         )
-        assertEquals(listOf("L", "L", "-", "-"), LaneGuidePolicy.laneCells("left", lanes))
+        // v3.6: 겸용 차선(좌회전+직진)은 복합 코드 `SL`(↑↰)로 보존한다.
+        assertEquals(listOf("L", "SL", "-", "-"), LaneGuidePolicy.laneCells("left", lanes))
         assertEquals("1·2차선", LaneGuidePolicy.label(LaneGuidePolicy.laneCells("left", lanes)))
         assertEquals(2, LaneGuidePolicy.usableCount(LaneGuidePolicy.laneCells("left", lanes)))
 
@@ -235,7 +238,8 @@ class DrivingSimulationV228Test {
         val six = (1..6).map { LaneInfo(listOf("straight", "right"), valid = true) }
         val cells = LaneGuidePolicy.laneCells("right", six)
         assertEquals(5, cells.size)
-        assertEquals("R", cells.last())
+        // v3.6: 직진+우회전 겸용 차선은 `SR` 복합 코드(↑↱)
+        assertEquals("SR", cells.last())
         val leftSix = (1..6).map { LaneInfo(listOf("left"), valid = true) }
         val leftCells = LaneGuidePolicy.laneCells("left", leftSix)
         assertEquals(5, leftCells.size)
@@ -406,10 +410,10 @@ class DrivingSimulationV228Test {
         assertTrue(pcm.size > 20_000)
         assertTrue(WarningChimeSynth.peak(pcm) < 32_000)
         // 음 사이에 실제 무음이 있어 '띠링 띠링'으로 끊어 들린다
-        //  1음 95ms → 40ms 무음 → 2음 130ms → **120ms 무음** → 3음 95ms → 40ms → 4음 180ms
+        // v3.6:  1음 105ms → 50ms 무음 → 2음 150ms → **130ms 무음** → 3음 105ms → 50ms → 4음 210ms
         val ms = { m: Int -> WarningChimeSynth.SAMPLE_RATE * m / 1000 }
-        val gapStart = ms(95) + ms(40) + ms(130)
-        val gapEnd = gapStart + ms(120)
+        val gapStart = ms(105) + ms(50) + ms(150)
+        val gapEnd = gapStart + ms(130)
         for (i in gapStart until gapEnd) {
             assertEquals("무음 구간 샘플 $i", 0, pcm[i].toInt())
         }

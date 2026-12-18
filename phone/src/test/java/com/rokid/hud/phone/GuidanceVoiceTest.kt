@@ -69,8 +69,10 @@ class GuidanceVoiceTest {
     fun `문장은 요구한 문구 그대로다`() {
         assertEquals("길안내를 시작합니다.", GuidanceVoice.START_TEXT)
         assertEquals("길안내를 마칩니다.", GuidanceVoice.END_TEXT)
-        // v2.24: 사용자가 지정한 도착 문구
-        assertEquals("목적지에 도착하였습니다.", GuidanceVoice.ARRIVAL_TEXT)
+        // v3.6: 도착 문구 통일 — 일반 목적지는 `도착하였습니다.` (집·회사는 ArrivalSpeechPolicy 전용 문구)
+        assertEquals("도착하였습니다.", GuidanceVoice.ARRIVAL_TEXT)
+        assertEquals("집에 도착하였습니다.", ArrivalSpeechPolicy.arrivalText(HomeWorkSlot.HOME))
+        assertEquals("회사에 도착하였습니다.", ArrivalSpeechPolicy.arrivalText(HomeWorkSlot.WORK))
         assertEquals("안내를 종료합니다.", GuidanceVoice.ARRIVAL_END_TEXT)
         assertEquals(GuidanceVoice.ARRIVAL_TEXT, ArrivalGuidePolicy.ARRIVAL_TEXT)
     }

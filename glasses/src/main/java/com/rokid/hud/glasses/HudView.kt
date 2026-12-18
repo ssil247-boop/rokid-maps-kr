@@ -273,10 +273,18 @@ class HudView @JvmOverloads constructor(
         return gestureDetector.onTouchEvent(event) || super.onTouchEvent(event)
     }
 
+    /** v3.6: Heading-Up 부드러운 회전 — 서비스가 보낸 방위를 짧은 쪽 호로 조금씩 따라간다(지도·나침반·자차 화살표 공통). */
+    private var displayBearingDeg: Float = 0f
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
+        if (state.bearing.isFinite() && state.bearing >= 0f) {
+            displayBearingDeg = com.rokid.hud.shared.guide.HeadingUpPolicy.smoothBearingDeg(
+                displayBearingDeg.toDouble(), state.bearing.toDouble(), 0.35
+            ).toFloat()
+        }
         canvas.drawRect(0f, 0f, w, h, bgPaint)
         // v2.22: 안경 화면 좌우 위치 조정 — 운전자 눈 위치에 맞춰 전체 HUD 를 좌우로 민다.
         val offsetX = state.hudOffsetX.toFloat()
@@ -404,6 +412,23 @@ class HudView @JvmOverloads constructor(
     private fun drawLaneArrow(canvas: Canvas, cell: FloatArray, code: String) {
         val cx = (cell[0] + cell[2]) / 2f
         val cy = (cell[1] + cell[3]) / 2f
+        // v3.6: 겸용 차선(`SR` = 직진+우회전)은 두 화살표를 작게 나란히 그린다.
+        val chars = com.rokid.hud.shared.guide.LaneGuidePolicy.cellChars(code)
+        if (chars.isEmpty()) return
+        val scale = if (chars.size <= 1) 1f else 0.58f
+        val spacing = if (chars.size <= 1) 0f else 5.5f
+        val startX = cx - spacing * (chars.size - 1) / 2f
+        chars.forEachIndexed { i, c ->
+            canvas.save()
+            canvas.translate(startX + spacing * i, cy)
+            canvas.scale(scale, scale)
+            drawLaneArrowUnit(canvas, c)
+            canvas.restore()
+        }
+    }
+
+    /** 차선 칸 화살표 하나를 (0,0) 기준으로 그린다 — 복합 칸은 이 단위를 나란히 그린다. */
+    private fun drawLaneArrowUnit(canvas: Canvas, code: String) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = hudBrightGreen
             style = Paint.Style.STROKE
@@ -416,28 +441,28 @@ class HudView @JvmOverloads constructor(
             "L", "R" -> {
                 val s = if (code == "L") -1f else 1f
                 // 아래에서 올라와 회전 방향으로 꺾이는 모양 + 열린 화살촉
-                path.moveTo(cx - s * 3f, cy + 8f)
-                path.lineTo(cx - s * 3f, cy - 4f)
-                path.lineTo(cx + s * 4f, cy - 4f)
-                path.moveTo(cx + s * 1f, cy - 7f)
-                path.lineTo(cx + s * 4f, cy - 4f)
-                path.lineTo(cx + s * 1f, cy - 1f)
+                path.moveTo(-s * 3f, 8f)
+                path.lineTo(-s * 3f, -4f)
+                path.lineTo(s * 4f, -4f)
+                path.moveTo(s * 1f, -7f)
+                path.lineTo(s * 4f, -4f)
+                path.lineTo(s * 1f, -1f)
             }
             "U" -> {
-                path.moveTo(cx + 3f, cy + 8f)
-                path.lineTo(cx + 3f, cy - 2f)
-                path.lineTo(cx - 3f, cy - 2f)
-                path.lineTo(cx - 3f, cy + 3f)
-                path.moveTo(cx - 6f, cy)
-                path.lineTo(cx - 3f, cy + 3f)
-                path.lineTo(cx, cy)
+                path.moveTo(3f, 8f)
+                path.lineTo(3f, -2f)
+                path.lineTo(-3f, -2f)
+                path.lineTo(-3f, 3f)
+                path.moveTo(-6f, 0f)
+                path.lineTo(-3f, 3f)
+                path.lineTo(0f, 0f)
             }
             else -> {
-                path.moveTo(cx, cy + 8f)
-                path.lineTo(cx, cy - 5f)
-                path.moveTo(cx - 3f, cy - 2f)
-                path.lineTo(cx, cy - 5f)
-                path.lineTo(cx + 3f, cy - 2f)
+                path.moveTo(0f, 8f)
+                path.lineTo(0f, -5f)
+                path.moveTo(-3f, -2f)
+                path.lineTo(0f, -5f)
+                path.lineTo(3f, -2f)
             }
         }
         canvas.drawPath(path, paint)
@@ -609,9 +634,10 @@ class HudView @JvmOverloads constructor(
                 (if (state.sectionAvgKmh > 0f) " · 평균 ${state.sectionAvgKmh.roundToInt()}km/h" else "") + lim
             canvas.drawText(truncateText(secText, camPaint, w), left, noteY, camPaint)
         } else if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) {
+            val what = if (state.cameraIsMobile) "이동식 단속카메라" else "과속카메라"
             val camText = if (state.cameraLimitKmh > 0) {
-                "! ${state.cameraDistM}m 전방 과속카메라 · 제한 ${state.cameraLimitKmh}"
-            } else "! ${state.cameraDistM}m 전방 과속카메라"
+                "! ${state.cameraDistM}m 전방 $what · 제한 ${state.cameraLimitKmh}"
+            } else "! ${state.cameraDistM}m 전방 $what"
             canvas.drawText(truncateText(camText, camPaint, w), left, noteY, camPaint)
         } else if (!hasFix) {
             val waitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1094,7 +1120,8 @@ class HudView @JvmOverloads constructor(
                     state.transitStopInfo.takeIf { it.isNotBlank() },
                     if (state.sectionRemainingM >= 0) "구간단속 ${formatDistance(state.sectionRemainingM.toDouble())}" +
                         (if (state.sectionAvgKmh > 0f) " 평균${state.sectionAvgKmh.roundToInt()}" else "")
-                    else if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) "카메라 ${state.cameraDistM}m" else null
+                    else if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M)
+                        (if (state.cameraIsMobile) "이동식 카메라 " else "카메라 ") + "${state.cameraDistM}m" else null
                 ).joinToString(" · ")
                 if (extra.isNotBlank()) {
                     val extraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1282,15 +1309,15 @@ class HudView @JvmOverloads constructor(
         val aheadPx = if (isWalking() && !focus) h * WALK_AHEAD_FRACTION else 0f
         val aheadWorld = if (scale > 0f) aheadPx / scale else aheadPx
         val gpxX = if (aheadPx > 0f) {
-            fracX * TILE_SIZE + sin(Math.toRadians(state.bearing.toDouble())) * aheadWorld
+            fracX * TILE_SIZE + sin(Math.toRadians(displayBearingDeg.toDouble())) * aheadWorld
         } else fracX * TILE_SIZE
         val gpxY = if (aheadPx > 0f) {
-            fracY * TILE_SIZE - cos(Math.toRadians(state.bearing.toDouble())) * aheadWorld
+            fracY * TILE_SIZE - cos(Math.toRadians(displayBearingDeg.toDouble())) * aheadWorld
         } else fracY * TILE_SIZE
 
         // Rotate map so heading points up
         canvas.save()
-        canvas.rotate(-state.bearing, cx, cy)
+        canvas.rotate(-displayBearingDeg, cx, cy)
 
         val routeHud = HudRenderPolicy.isRouteHudMode(state.mapStyle)
         if (routeHud) {
@@ -1372,7 +1399,7 @@ class HudView @JvmOverloads constructor(
         val fy = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * n
         val dx = ((fx * TILE_SIZE - gpxX) * scale).toFloat()
         val dy = ((fy * TILE_SIZE - gpxY) * scale).toFloat()
-        val b = Math.toRadians(state.bearing.toDouble())
+        val b = Math.toRadians(displayBearingDeg.toDouble())
         val cosB = cos(b).toFloat()
         val sinB = sin(b).toFloat()
         return floatArrayOf(cx + dx * cosB + dy * sinB, cy - dx * sinB + dy * cosB)
@@ -1403,7 +1430,7 @@ class HudView @JvmOverloads constructor(
         if (items.isEmpty()) return
         // 아주 작은 지도(미니 띠 등)에서는 이름표가 지도를 덮으므로 그리지 않는다.
         if (w < 120f || h < 100f) return
-        val bearingRad = Math.toRadians(state.bearing.toDouble())
+        val bearingRad = Math.toRadians(displayBearingDeg.toDouble())
         val cosB = cos(bearingRad).toFloat()
         val sinB = sin(bearingRad).toFloat()
         val occupied = ArrayList<RectF>(MAX_LANDMARK_LABELS + 1)
@@ -1469,6 +1496,7 @@ class HudView @JvmOverloads constructor(
                 sectionAvgKmh = if (driving) state.sectionAvgKmh else -1f,
                 cameraDistM = if (driving) state.cameraDistM else -1,
                 cameraLimitKmh = if (driving) state.cameraLimitKmh else -1,
+                cameraIsMobile = driving && state.cameraIsMobile,
                 // v2.28: 경로는 일반도로(옆길)인데 바로 옆에 고속도로 진입 램프·IC가 있다
                 highwayEntryCaution = driving && HudRenderPolicy.isHighwayCaution(state.highwayEntry)
             )
@@ -1522,7 +1550,7 @@ class HudView @JvmOverloads constructor(
         val items = FuelPriceLabels.priced(state.fuelStations)
         if (items.isEmpty()) return
         if (w < 160f || h < 120f) return
-        val bearingRad = Math.toRadians(state.bearing.toDouble())
+        val bearingRad = Math.toRadians(displayBearingDeg.toDouble())
         val cosB = cos(bearingRad).toFloat()
         val sinB = sin(bearingRad).toFloat()
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1665,19 +1693,19 @@ class HudView @JvmOverloads constructor(
      * 회전 구간에서는 안내 아이콘(좌·우회전)과 같은 쪽으로 꺾인다.
      */
     private fun playerArrowAngleDeg(): Float {
-        val travel = if (state.bearing.isFinite() && state.bearing != 0f) {
-            state.bearing.toDouble()
+        val travel = if (displayBearingDeg.isFinite() && displayBearingDeg != 0f) {
+            displayBearingDeg.toDouble()
         } else {
             HudRenderPolicy.routeTangentHeadingDeg(
                 state.waypoints, state.latitude, state.longitude
-            ) ?: state.bearing.toDouble()
+            ) ?: displayBearingDeg.toDouble()
         }
         val turnKnown = state.turnLat != 0.0 || state.turnLng != 0.0
         val exit = if (turnKnown) {
             HudRenderPolicy.turnExitHeadingDeg(state.waypoints, state.turnLat, state.turnLng)
         } else null
         return HudRenderPolicy.playerArrowAngleDeg(
-            mapBearingDeg = state.bearing.toDouble(),
+            mapBearingDeg = displayBearingDeg.toDouble(),
             travelHeadingDeg = travel,
             turnExitHeadingDeg = exit,
             distToTurnM = effectiveStepDistance(),
@@ -1710,13 +1738,13 @@ class HudView @JvmOverloads constructor(
     private fun drawCompass(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
         canvas.drawCircle(cx, cy, radius, compassPaint)
         canvas.save()
-        canvas.rotate(-state.bearing, cx, cy)
+        canvas.rotate(-displayBearingDeg, cx, cy)
         val nPaint = Paint(textPaint).apply { textSize = 14f; textAlign = Paint.Align.CENTER; color = hudGreen }
         canvas.drawText("N", cx, cy - radius + 14f, nPaint)
         canvas.drawLine(cx, cy, cx, cy - radius + 4f, dotPaint)
         canvas.restore()
         val degPaint = Paint(smallTextPaint).apply { textSize = 11f; textAlign = Paint.Align.CENTER }
-        canvas.drawText("${state.bearing.toInt()}°", cx, cy + radius + 14f, degPaint)
+        canvas.drawText("${displayBearingDeg.toInt()}°", cx, cy + radius + 14f, degPaint)
     }
 
     // ── Directions ────────────────────────────────────────────────────────
@@ -2755,8 +2783,8 @@ class HudView @JvmOverloads constructor(
     private fun drawTripleLaneArrows(canvas: Canvas, w: Float, h: Float) {
         val codes = HudRenderPolicy.tripleLaneCodes(state.laneTurns)
         if (codes.isEmpty()) return
-        // 0) v3.2: 차선 화살표 바로 위 1줄 요약 라벨
-        val label = HudRenderPolicy.tripleLaneSummaryLabel(state.laneTurns)
+        // 0) v3.2: 차선 화살표 바로 위 1줄 요약 라벨 — v3.6: 직진 안내면 `모든 차로 직진`/`직진 가능 차로`
+        val label = HudRenderPolicy.tripleLaneSummaryLabel(state.laneTurns, state.maneuver)
         if (label.isNotBlank()) {
             val lr = HudRenderPolicy.tripleLaneLabelRect(w, h)
             val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -2792,10 +2820,34 @@ class HudView @JvmOverloads constructor(
         }
     }
 
-    /** 차선 화살표 한 칸 — 글자가 아니라 도형(기둥 + 삼각 화살촉). */
+    /**
+     * 차선 화살표 한 칸 — 글자가 아니라 도형(기둥 + 삼각 화살촉).
+     * v3.6: `SR`(직진+우회전) 같은 복합 코드는 두 화살표를 작게 나란히 그린다 — `↑↱`.
+     */
     private fun drawTripleLaneShape(
         canvas: Canvas, cx: Float, cy: Float, shape: String, color: Int, strokeW: Float
     ) {
+        val chars = com.rokid.hud.shared.guide.LaneGuidePolicy.cellChars(shape)
+        val list = if (chars.isEmpty()) listOf("S") else chars
+        if (list.size == 1) {
+            drawTripleLaneShapeUnit(canvas, cx, cy, list[0], color, strokeW, 1f)
+            return
+        }
+        val scale = 0.62f
+        val spacing = 5.8f
+        val startX = cx - spacing * (list.size - 1) / 2f
+        list.forEachIndexed { i, c ->
+            drawTripleLaneShapeUnit(canvas, startX + spacing * i, cy, c, color, strokeW, scale)
+        }
+    }
+
+    /** 한 방향 화살표를 (cx,cy) 기준으로 [scale] 만큼 줄여 그린다. */
+    private fun drawTripleLaneShapeUnit(
+        canvas: Canvas, cx: Float, cy: Float, shape: String, color: Int, strokeW: Float, scale: Float
+    ) {
+        canvas.save()
+        canvas.translate(cx, cy)
+        canvas.scale(scale, scale)
         val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.color = color
             style = Paint.Style.STROKE
@@ -2812,39 +2864,40 @@ class HudView @JvmOverloads constructor(
         when (shape) {
             "L", "R" -> {
                 val s = if (shape == "L") -1f else 1f
-                path.moveTo(cx - s * 5f, cy + 10f)
-                path.lineTo(cx - s * 5f, cy - 1f)
-                path.lineTo(cx + s * 4f, cy - 1f)
+                path.moveTo(-s * 5f, 10f)
+                path.lineTo(-s * 5f, -1f)
+                path.lineTo(s * 4f, -1f)
                 canvas.drawPath(path, stroke)
-                head.moveTo(cx + s * 11f, cy - 1f)
-                head.lineTo(cx + s * 2.5f, cy - 7.5f)
-                head.lineTo(cx + s * 2.5f, cy + 5.5f)
+                head.moveTo(s * 11f, -1f)
+                head.lineTo(s * 2.5f, -7.5f)
+                head.lineTo(s * 2.5f, 5.5f)
                 head.close()
                 canvas.drawPath(head, fill)
             }
             "U" -> {
-                path.moveTo(cx + 5f, cy + 10f)
-                path.lineTo(cx + 5f, cy - 4f)
-                path.lineTo(cx - 4f, cy - 4f)
-                path.lineTo(cx - 4f, cy + 2f)
+                path.moveTo(5f, 10f)
+                path.lineTo(5f, -4f)
+                path.lineTo(-4f, -4f)
+                path.lineTo(-4f, 2f)
                 canvas.drawPath(path, stroke)
-                head.moveTo(cx - 4f, cy + 9f)
-                head.lineTo(cx - 9f, cy + 1f)
-                head.lineTo(cx + 1f, cy + 1f)
+                head.moveTo(-4f, 9f)
+                head.lineTo(-9f, 1f)
+                head.lineTo(1f, 1f)
                 head.close()
                 canvas.drawPath(head, fill)
             }
             else -> { // "S" 직진
-                path.moveTo(cx, cy + 10f)
-                path.lineTo(cx, cy - 5f)
+                path.moveTo(0f, 10f)
+                path.lineTo(0f, -5f)
                 canvas.drawPath(path, stroke)
-                head.moveTo(cx, cy - 11f)
-                head.lineTo(cx - 6f, cy - 2f)
-                head.lineTo(cx + 6f, cy - 2f)
+                head.moveTo(0f, -11f)
+                head.lineTo(-6f, -2f)
+                head.lineTo(6f, -2f)
                 head.close()
                 canvas.drawPath(head, fill)
             }
         }
+        canvas.restore()
     }
 
     /**
@@ -2879,7 +2932,7 @@ class HudView @JvmOverloads constructor(
         val gpxY = fracY * TILE_SIZE
 
         canvas.save()
-        canvas.rotate(-state.bearing, cx, cy)
+        canvas.rotate(-displayBearingDeg, cx, cy)
         // 건물 없이 도로 1px 단선만 — 차량용 majorOnly 타일을 0.7 배율로 그려 더 넓은 교차로를 얇게 보여 준다.
         drawTiles(canvas, cx, cy, gpxX, gpxY, mw, mh, n, zoom, majorOnly = true, scale = scale)
         if (state.waypoints.size >= 2) {

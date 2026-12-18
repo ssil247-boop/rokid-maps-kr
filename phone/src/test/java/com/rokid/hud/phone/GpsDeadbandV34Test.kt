@@ -130,9 +130,11 @@ class GpsDeadbandV34Test {
         val base = north(0.0)
         assertFalse("첫 fix — 기준점만 잡는다", gate.onFix(base.latitude, base.longitude, 0.2f))
         assertFalse("정지 중 흔들림", gate.onFix(north(2.0, 3.0).latitude, north(2.0, 3.0).longitude, 0.3f))
-        // 속도가 없어도 12m 넘게 움직였으면 이동으로 본다
-        val far = north(15.0)
-        assertTrue("거리 15m · 속도 모름", gate.onFix(far.latitude, far.longitude, -1f))
+        // v3.6: 속도가 없어도 누적 25m 이상 움직였으면 이동으로 본다(기존 12m → 25m 강화)
+        val short = north(15.0)
+        assertFalse("거리 15m 는 아직", gate.onFix(short.latitude, short.longitude, -1f))
+        val far = north(26.0)
+        assertTrue("누적 26m · 속도 모름", gate.onFix(far.latitude, far.longitude, -1f))
         assertTrue("한 번 열리면 유지", gate.onFix(base.latitude, base.longitude, 0f))
     }
 
@@ -141,11 +143,13 @@ class GpsDeadbandV34Test {
         val gate = GpsMovementGate()
         gate.onFix(north(0.0).latitude, north(0.0).longitude, 0f)
         val near = north(10.0)
-        assertFalse("12m 미만", gate.onFix(near.latitude, near.longitude, 5f))
+        assertFalse("25m 미만", gate.onFix(near.latitude, near.longitude, 5f))
         val far = north(20.0)
         assertFalse("속도 0.5m/s 는 정지로 본다", gate.onFix(far.latitude, far.longitude, 0.5f))
         val walk = north(20.0)
-        assertTrue("걷는 속도로 20m", gate.onFix(walk.latitude, walk.longitude, 1.3f))
+        assertFalse("v3.6: 1.3m/s 는 기준(1.5m/s) 미만", gate.onFix(walk.latitude, walk.longitude, 1.3f))
+        val drive = north(30.0)
+        assertTrue("누적 30m · 1.6m/s", gate.onFix(drive.latitude, drive.longitude, 1.6f))
     }
 
     // ── 임박 회전 음성 차단 ───────────────────────────────────────────────

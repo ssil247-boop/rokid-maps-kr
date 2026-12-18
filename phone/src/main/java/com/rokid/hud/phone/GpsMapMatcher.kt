@@ -615,23 +615,41 @@ class GpsMapMatcher {
 }
 
 /**
- * v3.4 **출발 직후 실제 이동 판정** — 내비를 켠 직후 제자리에 있을 때는 실제로 이동을 시작한 것으로 보지 않는다.
+ * v3.4 → v3.6 **출발 직후 실제 이동 판정** — 내비를 켠 직후 제자리·주차장 저속 이동에서는
+ * 스텝 전진·임박 회전 음성을 보류한다.
  *
- * 사무실·실내에서 내비를 켜면 첫 fix 가 경로 출발점에 스냅된 채로 머문다. 이때 스텝을 넘기거나
- * 임박 회전(`좌회전입니다`)을 읽으면 "제자리에 있는데 벌써 좌회전"이 된다.
- *  - 속도가 [moveSpeedMps] 이상이고 출발점(anchor)에서 [minMoveDistanceM] 넘게 움직였을 때만 **이동 시작**으로 본다.
- *  - 한 번 이동 시작으로 판정되면 그 경로에서는 계속 true(정차 중 흔들림은 [GpsMapMatcher] 데드밴드가 막는다).
- *  - 속도를 모르는 fix 는 거리만으로 판정한다.
+ * v3.6 사용자 피드백(2026-12-18): *"출발시 바로 좌회전등 하지말것 — 특히 출발전 주차장에서 유턴등 안내"*
+ *  - 기존(12m, 0.8m/s)은 주차장에서 조금 움직여도 열려 버렸다.
+ *  - **누적 실제 이동 ≥ [minMoveDistanceM](25m) AND 속도 ≥ [moveSpeedMps](1.5m/s ≈ 5.4km/h)** 일 때만 이동 시작.
+ *  - 경로선에 안정적으로 붙었으면([routeStable]) 누적 [routeStableMinMoveM](15m) + 같은 속도 조건에서 열 수 있다.
+ *  - 정지 중 순간 점프(한 fix 100m 초과)는 누적 거리에서 뺀다.
+ *  - 한 번 이동 시작으로 판정되면 그 경로에서는 계속 true.
  *
  * 안드로이드에 의존하지 않는 순수 상태라 JVM 단위 테스트로 검증한다.
  */
 class GpsMovementGate(
-    private val moveSpeedMps: Float = GpsMapMatcher.DEADBAND_SPEED_MPS,
-    private val minMoveDistanceM: Double = 12.0
+    private val moveSpeedMps: Float = DEFAULT_MOVE_SPEED_MPS,
+    private val minMoveDistanceM: Double = DEFAULT_MIN_MOVE_M,
+    private val routeStableMinMoveM: Double = DEFAULT_ROUTE_STABLE_MIN_MOVE_M
 ) {
-    private var anchorLat = 0.0
-    private var anchorLng = 0.0
+    companion object {
+        /** v3.6: 출발 검증 최소 속도(m/s) — 약 5.4km/h */
+        const val DEFAULT_MOVE_SPEED_MPS = 1.5f
+        /** v3.6: 출발 검증 누적 이동 거리(m) */
+        const val DEFAULT_MIN_MOVE_M = 25.0
+        /** v3.6: 도로 매칭이 안정될 때 허용하는 누적 이동 거리(m) */
+        const val DEFAULT_ROUTE_STABLE_MIN_MOVE_M = 15.0
+        /** v3.6: 한 fix 사이에 이보다 크게 뛰면 GPS 순간 점프로 보고 누적 거리에서 뺀다(m). */
+        const val MAX_SINGLE_STEP_M = 100.0
+    }
+
+    private var prevLat = 0.0
+    private var prevLng = 0.0
     private var hasAnchor = false
+
+    /** 출발점부터 누적한 실제 이동 거리(m) */
+    var cumulativeM: Double = 0.0
+        private set
 
     /** 실제로 이동을 시작한 것으로 판정됐는지 */
     var hasMoved: Boolean = false
@@ -639,30 +657,50 @@ class GpsMovementGate(
 
     /** 경로가 새로 계산되거나 안내가 끝나면 초기화한다. */
     fun reset() {
-        anchorLat = 0.0
-        anchorLng = 0.0
+        prevLat = 0.0
+        prevLng = 0.0
         hasAnchor = false
+        cumulativeM = 0.0
         hasMoved = false
+    }
+
+    /** 정밀화된 출발 좌표로 기준점을 직접 잡는다(출발 위치 필터가 수렴했을 때). */
+    fun anchor(lat: Double, lng: Double) {
+        prevLat = lat
+        prevLng = lng
+        hasAnchor = true
+        cumulativeM = 0.0
     }
 
     /**
      * fix 하나로 이동 시작 여부를 갱신한다.
-     * @return 실제로 이동을 시작했으면 true(안내 시작 직후·정지 중에는 false)
+     * @param routeStable 경로선 스냅이 연속으로 안정적인지(도로 매칭 안정화)
+     * @return 실제로 이동을 시작했으면 true(안내 시작 직후·주차장 저속 중에는 false)
      */
-    fun onFix(lat: Double, lng: Double, speedMps: Float): Boolean {
+    fun onFix(lat: Double, lng: Double, speedMps: Float, routeStable: Boolean = false): Boolean {
         if (hasMoved) return true
         if (!hasAnchor) {
-            anchorLat = lat
-            anchorLng = lng
+            prevLat = lat
+            prevLng = lng
             hasAnchor = true
             return false
         }
-        val dist = haversineM(anchorLat, anchorLng, lat, lng)
-        if (dist < minMoveDistanceM) return false
-        // 속도를 알면 실제 이동 속도도 함께 본다 — 정지 중 좌표가 한 번 튀었다고 열리지 않게.
-        if (speedMps >= 0f && speedMps < moveSpeedMps) return false
-        hasMoved = true
-        return true
+        val step = haversineM(prevLat, prevLng, lat, lng)
+        // GPS 순간 점프는 누적하지 않는다.
+        if (step.isFinite() && step <= MAX_SINGLE_STEP_M) cumulativeM += step
+        prevLat = lat
+        prevLng = lng
+        val speedOk = speedMps < 0f || speedMps >= moveSpeedMps
+        if (!speedOk) return false
+        if (cumulativeM >= minMoveDistanceM) {
+            hasMoved = true
+            return true
+        }
+        if (routeStable && cumulativeM >= routeStableMinMoveM) {
+            hasMoved = true
+            return true
+        }
+        return false
     }
 
     private fun haversineM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
@@ -672,5 +710,186 @@ class GpsMovementGate(
         val a = sin(dLat / 2) * sin(dLat / 2) +
             cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLng / 2) * sin(dLng / 2)
         return r * 2 * atan2(sqrt(a), sqrt(1 - a))
+    }
+}
+
+/**
+ * v3.6 **출발 위치 정밀화 필터** — 내비를 시작한 순간의 고정밀 출발 좌표를 고른다.
+ *
+ *  - 정확도(accuracy)가 [maxAccuracyM] 보다 나쁜 fix(네트워크·실내 초기 점프)는 버린다.
+ *  - 좋은 fix 가 [requiredGoodFixes] 번 **연속으로 수렴**(직전 fix 와의 이동이 속도·정확도에 비해 제자리 튐이 아님)해야
+ *    출발 좌표로 인정한다.
+ *  - 수렴 전에는 움직임 게이트·회전 음성을 열지 않아, 출발 직후 좌표가 튀어도 안내가 나가지 않는다.
+ */
+class DeparturePositionFilter(
+    private val maxAccuracyM: Float = DEFAULT_MAX_ACCURACY_M,
+    private val requiredGoodFixes: Int = DEFAULT_REQUIRED_FIXES
+) {
+    companion object {
+        /** 출발 좌표로 인정하는 최소 정확도(m) */
+        const val DEFAULT_MAX_ACCURACY_M = 25f
+        /** 연속으로 수렴해야 하는 좋은 fix 수 */
+        const val DEFAULT_REQUIRED_FIXES = 3
+        /** 정확도를 모르는 fix(accuracy<=0)도 허용하되 수렴 판정은 그대로 한다. */
+        const val UNKNOWN_ACCURACY = 0f
+    }
+
+    private var lastLat = 0.0
+    private var lastLng = 0.0
+    private var lastTimeMs = 0L
+    private var goodCount = 0
+
+    /** 수렴한 출발 좌표(아직이면 NaN) */
+    var anchorLat: Double = Double.NaN
+        private set
+    var anchorLng: Double = Double.NaN
+        private set
+    var converged: Boolean = false
+        private set
+    /** 정확도 때문에 버린 fix 수(테스트·진단용) */
+    var rejectedAccuracy: Int = 0
+        private set
+
+    fun reset() {
+        lastLat = 0.0
+        lastLng = 0.0
+        lastTimeMs = 0L
+        goodCount = 0
+        anchorLat = Double.NaN
+        anchorLng = Double.NaN
+        converged = false
+        rejectedAccuracy = 0
+    }
+
+    /**
+     * fix 하나를 검사한다.
+     * @return 이번 fix 가 좋은 출발 후보였으면 true, 정확도 나쁨·점프로 버렸으면 false.
+     */
+    fun onFix(sample: GpsSample): Boolean {
+        if (!sample.lat.isFinite() || !sample.lng.isFinite()) return false
+        if (sample.lat == 0.0 && sample.lng == 0.0) return false
+        val acc = sample.accuracyM
+        if (acc > 0f && acc > maxAccuracyM) {
+            // 정확도 나쁜 초기·네트워크 좌표 — 버리고 연속 수렴도 끊는다.
+            rejectedAccuracy++
+            goodCount = 0
+            return false
+        }
+        if (goodCount > 0 && lastTimeMs > 0L && sample.timeMs > lastTimeMs) {
+            val dt = (sample.timeMs - lastTimeMs) / 1000.0
+            val moved = haversineM(lastLat, lastLng, sample.lat, sample.lng)
+            val allowed = maxOf(stepLimitM(sample, dt), (acc * 3f).toDouble() + 15.0)
+            if (moved > allowed) {
+                // 이전 후보와 너무 멀다 — 튀는 값으로 보고 새 수렴을 이 fix 부터 시작한다.
+                goodCount = 1
+                lastLat = sample.lat
+                lastLng = sample.lng
+                lastTimeMs = sample.timeMs
+                return true
+            }
+        }
+        goodCount++
+        lastLat = sample.lat
+        lastLng = sample.lng
+        lastTimeMs = sample.timeMs
+        if (goodCount >= requiredGoodFixes) {
+            converged = true
+            anchorLat = sample.lat
+            anchorLng = sample.lng
+        }
+        return true
+    }
+
+    private fun stepLimitM(sample: GpsSample, dtSec: Double): Double {
+        val speed = if (sample.speedMps > 0f) sample.speedMps.toDouble() else 40.0
+        return maxOf(60.0, speed * dtSec * 2.5 + 20.0)
+    }
+
+    private fun haversineM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val r = 6371000.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLng = Math.toRadians(lng2 - lng1)
+        val a = sin(dLat / 2) * sin(dLat / 2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLng / 2) * sin(dLng / 2)
+        return r * 2 * atan2(sqrt(a), sqrt(1 - a))
+    }
+}
+
+/**
+ * v3.6 **출발 유턴(U-turn) 가드** — 출발 지점 반경(주차장·출차로)에서 속도가 낮고 방위가 불안정할 때
+ * `유턴입니다.` 같은 첫 스텝 유턴 안내가 절대 나오지 않게 막는다.
+ *
+ *  - 출발 반경 [departureRadiusM] 안에서는 이동이 검증([departed])되기 전까지 모든 유턴 안내를 막는다.
+ *  - 이동을 시작했더라도 출발 반경 안에서 속도 < [minSpeedMps] 이거나 방위가 불안정하면(최근 방위 변화가 큼) 막는다.
+ *  - 첫 안내 지점이 유턴이고 출발점에서 [firstTurnRadiusM] 안이면 이동 전에는 특히 막는다.
+ */
+class DepartureUturnGuard(
+    private val departureRadiusM: Double = DEFAULT_DEPARTURE_RADIUS_M,
+    private val minSpeedMps: Float = 1.5f,
+    private val stableDeltaDeg: Double = 30.0,
+    private val stableFixesNeeded: Int = 3
+) {
+    companion object {
+        /** 주차장·출발 구역으로 보는 출발점 반경(m) */
+        const val DEFAULT_DEPARTURE_RADIUS_M = 60.0
+    }
+
+    private var lastHeadingDeg = Double.NaN
+    private var stableCount = 0
+    var bearingStable: Boolean = false
+        private set
+
+    fun reset() {
+        lastHeadingDeg = Double.NaN
+        stableCount = 0
+        bearingStable = false
+    }
+
+    /** 진행 방위를 넣어 안정 여부를 갱신한다. 방위가 없으면 불안정으로 본다. */
+    fun onHeading(headingDeg: Double?) {
+        if (headingDeg == null || !headingDeg.isFinite()) {
+            stableCount = 0
+            bearingStable = false
+            return
+        }
+        if (lastHeadingDeg.isFinite()) {
+            val d = abs(normalizeDeg(headingDeg) - normalizeDeg(lastHeadingDeg))
+            val delta = min(d, 360.0 - d)
+            if (delta <= stableDeltaDeg) stableCount++ else stableCount = 0
+        } else {
+            stableCount = 1
+        }
+        lastHeadingDeg = headingDeg
+        bearingStable = stableCount >= stableFixesNeeded
+    }
+
+    /**
+     * 이 유턴 안내를 막아야 하는가.
+     * @param isUturn 안내 방향이 유턴인지
+     * @param distanceFromStartM 출발점에서 지금 위치까지 거리(m)
+     * @param speedMps 지금 속도(m/s, 모르면 음수)
+     * @param departed 실제 이동이 검증됐는지([GpsMovementGate.hasMoved])
+     * @param bearingStable 방위가 안정적인지(기본은 [onHeading] 으로 갱신된 값)
+     */
+    fun shouldBlock(
+        isUturn: Boolean,
+        distanceFromStartM: Double,
+        speedMps: Float,
+        departed: Boolean,
+        bearingStable: Boolean = this.bearingStable
+    ): Boolean {
+        if (!isUturn) return false
+        if (!departed) return true
+        if (distanceFromStartM <= departureRadiusM && (speedMps < minSpeedMps || !bearingStable)) return true
+        return false
+    }
+
+    /** 방위가 두 값 사이에서 얼마나 흔들렸는지(도) — 테스트·진단용. */
+    fun lastHeading(): Double = lastHeadingDeg
+
+    private fun normalizeDeg(deg: Double): Double {
+        var d = deg % 360.0
+        if (d < 0.0) d += 360.0
+        return d
     }
 }

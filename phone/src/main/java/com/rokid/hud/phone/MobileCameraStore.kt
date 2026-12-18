@@ -19,7 +19,15 @@ class MobileCameraStore(
     private val clock: () -> Long = { System.currentTimeMillis() }
 ) {
 
-    data class Report(val lat: Double, val lng: Double, val reportedAtMs: Long) {
+    data class Report(
+        val lat: Double,
+        val lng: Double,
+        val reportedAtMs: Long,
+        /** v3.6: 제보할 때의 진행 방위(도, 0=북) — 모르면 -1 */
+        val headingDeg: Float = -1f,
+        /** v3.6: 제보할 때 고른 제한속도(km/h) — 모르면 -1 */
+        val limitKmh: Int = -1
+    ) {
         val key: String get() = String.format(java.util.Locale.US, "%.5f,%.5f", lat, lng)
         fun ageDays(nowMs: Long): Double = (nowMs - reportedAtMs) / 86_400_000.0
     }
@@ -32,11 +40,17 @@ class MobileCameraStore(
      * 40m 안에 이미 제보가 있으면 새로 쌓지 않고 그 제보의 시각만 갱신한다.
      * @return 이번에 새로 만든(또는 갱신한) 제보.
      */
-    fun add(lat: Double, lng: Double, nowMs: Long = clock()): Report {
+    fun add(
+        lat: Double,
+        lng: Double,
+        nowMs: Long = clock(),
+        headingDeg: Float = -1f,
+        limitKmh: Int = -1
+    ): Report {
         if (lat == 0.0 && lng == 0.0) throw IllegalArgumentException("좌표가 없습니다")
         val list = load(nowMs).toMutableList()
         val near = list.firstOrNull { AheadGeometry.haversineM(lat, lng, it.lat, it.lng) <= dedupeRadiusM }
-        val report = Report(lat, lng, nowMs)
+        val report = Report(lat, lng, nowMs, headingDeg, limitKmh)
         if (near != null) {
             list.remove(near)
         }
@@ -90,7 +104,9 @@ class MobileCameraStore(
                 val lng = o.optDouble("lng", 0.0)
                 val at = o.optLong("at", 0L)
                 if (lat == 0.0 && lng == 0.0) continue
-                out.add(Report(lat, lng, at))
+                val heading = o.optDouble("hdg", -1.0).toFloat()
+                val limit = o.optInt("lim", -1)
+                out.add(Report(lat, lng, at, heading, limit))
             }
             out
         } catch (e: Exception) {
@@ -107,6 +123,8 @@ class MobileCameraStore(
                     put("lat", r.lat)
                     put("lng", r.lng)
                     put("at", r.reportedAtMs)
+                    if (r.headingDeg.isFinite() && r.headingDeg >= 0f) put("hdg", r.headingDeg.toDouble())
+                    if (r.limitKmh > 0) put("lim", r.limitKmh)
                 })
             }
             file.writeText(arr.toString())

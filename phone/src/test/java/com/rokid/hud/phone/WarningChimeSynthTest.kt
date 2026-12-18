@@ -20,31 +20,32 @@ import kotlin.math.abs
  */
 class WarningChimeSynthTest {
 
-    private val c6 = 1046.50
-    private val e6 = 1318.51
+    // v3.6: 부드러운 저자극 톤 — G5(785Hz) → B5(988Hz), 1kHz 아래
+    private val g5 = 783.99
+    private val b5 = 987.77
 
     @Test
     fun `과속 경고음은 띠링띠링 두 쌍이다`() {
         val notes = WarningChimeSynth.overspeedWarningNotes()
         assertEquals(4, notes.size)
-        // 띠(C6) → 링(E6) → 띠(C6) → 링(E6)
-        assertTrue(abs(notes[0].freqHz - c6) < 2.0)
-        assertTrue(abs(notes[1].freqHz - e6) < 2.0)
-        assertTrue(abs(notes[2].freqHz - c6) < 2.0)
-        assertTrue(abs(notes[3].freqHz - e6) < 2.0)
+        // 띠(G5) → 링(B5) → 띠(G5) → 링(B5)
+        assertTrue(abs(notes[0].freqHz - g5) < 2.0)
+        assertTrue(abs(notes[1].freqHz - b5) < 2.0)
+        assertTrue(abs(notes[2].freqHz - g5) < 2.0)
+        assertTrue(abs(notes[3].freqHz - b5) < 2.0)
         // 두 쌍이 같은 음높이 — `띠링` 이 두 번 들린다
         assertEquals(notes[0].freqHz, notes[2].freqHz, 1e-9)
         assertEquals(notes[1].freqHz, notes[3].freqHz, 1e-9)
         // 각 쌍은 올라간다(띠 → 링)
         assertTrue(notes[0].freqHz < notes[1].freqHz)
         assertTrue(notes[2].freqHz < notes[3].freqHz)
-        // 종소리 음역 — 어떤 음도 1.4kHz 를 넘지 않는다
-        assertTrue("최고 음 ${notes.maxOf { it.freqHz }}Hz", notes.maxOf { it.freqHz } < 1_400.0)
-        // 전체 길이 95+40+130+120+95+40+180 = 700ms
-        assertEquals(700, WarningChimeSynth.durationMs(notes))
+        // v3.6: 부드러운 음역 — 어떤 음도 1kHz 를 넘지 않는다
+        assertTrue("최고 음 ${notes.maxOf { it.freqHz }}Hz", notes.maxOf { it.freqHz } < 1_000.0)
+        // 전체 길이 105+50+150+130+105+50+210 = 800ms
+        assertEquals(800, WarningChimeSynth.durationMs(notes))
         val pcm = WarningChimeSynth.overspeedWarningPcm()
         assertEquals(WarningChimeSynth.totalSamples(notes), pcm.size)
-        assertEquals(30_869, pcm.size)
+        assertEquals(35_279, pcm.size)
         // 마지막 음이 가장 길어 여운이 남는다
         assertTrue(notes[3].durationMs > notes[1].durationMs)
     }
@@ -53,11 +54,11 @@ class WarningChimeSynthTest {
     fun `과속 주의음은 띠 링 한 쌍이다`() {
         val notes = WarningChimeSynth.overspeedNoticeNotes()
         assertEquals(2, notes.size)
-        assertTrue(abs(notes[0].freqHz - c6) < 2.0)
-        assertTrue(abs(notes[1].freqHz - e6) < 2.0)
+        assertTrue(abs(notes[0].freqHz - g5) < 2.0)
+        assertTrue(abs(notes[1].freqHz - b5) < 2.0)
         assertTrue(notes[1].freqHz > notes[0].freqHz)
-        // 90 + 45 + 160 = 295ms
-        assertEquals(295, WarningChimeSynth.durationMs(notes))
+        // 100 + 50 + 185 = 335ms
+        assertEquals(335, WarningChimeSynth.durationMs(notes))
         val pcm = WarningChimeSynth.overspeedNoticePcm()
         assertEquals(WarningChimeSynth.totalSamples(notes), pcm.size)
     }
@@ -75,10 +76,11 @@ class WarningChimeSynthTest {
         for (pcm in listOf(WarningChimeSynth.overspeedWarningPcm(), WarningChimeSynth.overspeedNoticePcm())) {
             val peak = WarningChimeSynth.peak(pcm)
             val db = WarningChimeSynth.peakDbfs(pcm)
-            assertTrue("피크가 너무 작다: $peak ($db dBFS)", peak > 12_000)
+            // v3.6: 부드러운 저자극 톤 — 약 −9dBFS(피크 10,000~13,000)
+            assertTrue("피크가 너무 작다: $peak ($db dBFS)", peak > 9_000)
             assertTrue("클리핑 위험: $peak", peak < 32_000)
-            assertTrue("너무 크다: $db dBFS", db <= -4.0)
-            assertTrue("너무 작다: $db dBFS", db >= -5.5)
+            assertTrue("너무 크다: $db dBFS", db <= -7.5)
+            assertTrue("너무 작다: $db dBFS", db >= -10.0)
             // 16bit 범위를 벗어난 값이 없다
             assertTrue(pcm.all { it > Short.MIN_VALUE && it < Short.MAX_VALUE })
         }
@@ -96,6 +98,9 @@ class WarningChimeSynthTest {
         // 어택이 끝나면 파형이 충분히 커져 있다(사인 파형이라 한 점이 아니라 구간 최대값으로 본다)
         val attackWindow = (attack..attack + 200).maxOf { abs(pcm[it].toInt()) }
         assertTrue("어택 끝 구간 최대 $attackWindow", attackWindow > 5_000)
+        // v3.6: 완만한 어택(15~25ms)과 자연 감쇠(55~70ms)
+        assertTrue(WarningChimeSynth.ATTACK_MS in 15..25)
+        assertTrue(WarningChimeSynth.RELEASE_MS in 45..75)
 
         // 각 음이 끝나는 지점(무음 간격 직전)도 0에 가깝다 — "틱" 잡음 없음
         var offset = 0
@@ -143,9 +148,10 @@ class WarningChimeSynthTest {
         // 배음을 더해도 클리핑이 없다
         assertTrue(WarningChimeSynth.peak(withHarmonic) < 32_000)
         assertTrue(WarningChimeSynth.peak(pure) < 32_000)
-        assertEquals(0.15, WarningChimeSynth.HARMONIC_GAIN, 1e-9)
-        assertEquals(12, WarningChimeSynth.ATTACK_MS)
-        assertTrue(WarningChimeSynth.RELEASE_MS in 25..35)
+        assertEquals(0.10, WarningChimeSynth.HARMONIC_GAIN, 1e-9)
+        assertEquals(18, WarningChimeSynth.ATTACK_MS)
+        assertTrue(WarningChimeSynth.RELEASE_MS in 45..75)
+        assertTrue(WarningChimeSynth.AMPLITUDE <= 0.45)
     }
 
     @Test

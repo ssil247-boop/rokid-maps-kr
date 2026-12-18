@@ -92,13 +92,11 @@ class WalkVoiceGuideTest {
     @Test
     fun eachThresholdIsSpokenOnlyOncePerStep() {
         val a = WalkVoiceAnnouncer()
-        // 120m → 미리 안내
+        // v3.6: 도보도 한 회전당 최대 2회 — 미리(120m 안) 1회 + 지금(18m 안) 1회, 중간 반복 없음
         assertEquals("직진 120미터 후 우회전입니다", a.announce(0, "right", 119.0))
-        // 같은 단계에서 다시 불러도 조용하다
         assertNull(a.announce(0, "right", 110.0))
         assertNull(a.announce(0, "right", 90.0))
-        // 50m → 짧게
-        assertEquals("45미터 앞 우회전입니다", a.announce(0, "right", 46.0))
+        assertNull(a.announce(0, "right", 46.0))
         assertNull(a.announce(0, "right", 40.0))
         // 18m → 지금
         assertEquals("지금 우회전하세요", a.announce(0, "right", 17.0))
@@ -110,22 +108,25 @@ class WalkVoiceGuideTest {
     @Test
     fun closerThresholdMarksFartherOnesAsDone() {
         val a = WalkVoiceAnnouncer()
-        // GPS 가 튀어 100m 에서 시작해도, 50m 단계가 먼저 불리면 뒤늦게 "직진 120미터"가 나오지 않는다.
-        assertEquals("50미터 앞 우회전입니다", a.announce(0, "right", 49.0))
+        // v3.6: 120m 안에서 먼저 불린 미리 안내 뒤로는 거리만 멀어져도 다시 말하지 않는다.
+        assertEquals("직진 50미터 후 우회전입니다", a.announce(0, "right", 49.0))
         assertNull(a.announce(0, "right", 130.0))
         assertEquals("지금 우회전하세요", a.announce(0, "right", 16.0))
     }
 
     @Test
-    fun longStraightSegmentsAnnounceEveryHundredMeters() {
+    fun longStraightSegmentsAnnounceAtMostTwicePerStep() {
         val a = WalkVoiceAnnouncer()
+        // v3.6: 곧은 길도 스텝당 최대 2회 — 멀 때 1회 + 100m 안에서 1회
         assertEquals("직진 360미터 가세요", a.announce(0, "straight", 355.0))
         assertNull(a.announce(0, "straight", 320.0))
-        assertEquals("직진 260미터 더 가세요", a.announce(0, "straight", 255.0))
-        assertEquals("직진 160미터 더 가세요", a.announce(0, "straight", 160.0))
-        assertNull(a.announce(0, "straight", 120.0))  // 100m 구간은 이미 읽었다
-        // 너무 짧은 구간은 조용히 넘긴다
-        assertNull(a.announce(1, "straight", 40.0))
+        assertNull(a.announce(0, "straight", 255.0))
+        assertNull(a.announce(0, "straight", 160.0))
+        assertEquals("직진 95미터 더 가세요", a.announce(0, "straight", 95.0))
+        assertNull(a.announce(0, "straight", 70.0))
+        // 너무 짧은 직진 구간은 조용히 넘긴다
+        val b = WalkVoiceAnnouncer()
+        assertNull(b.announce(0, "straight", 40.0))
     }
 
     @Test
@@ -255,13 +256,12 @@ class WalkVoiceGuideTest {
         assertTrue(spoken.first().contains("우회전"))
         // (2) 시작 안내에 "직진 OO미터"가 들어 있다("직진 200미터 후 우회전")
         assertTrue(spoken.first(), Regex("직진 \\d+미터").containsMatchIn(spoken.first()))
-        // (3) "직진 OO미터 후 우회전", "OO미터 앞 우회전", "지금 우회전하세요"가 순서대로 나온다
+        // (3) v3.6: "직진 OO미터 후 우회전" → "지금 우회전하세요" (한 회전당 최대 2회, 중간 50m 안내 없음)
         val farRight = spoken.indexOfFirst { Regex("^직진 \\d+미터 후 .*우회전입니다$").matches(it) }
-        val nearRight = spoken.indexOfFirst { Regex("^\\d+미터 앞 우회전입니다$").matches(it) }
         val nowRight = spoken.indexOf("지금 우회전하세요")
         assertTrue("먼 안내 없음: $spoken", farRight >= 0)
-        assertTrue("가까운 안내 없음: $spoken", nearRight > farRight)
-        assertTrue("지금 안내 없음: $spoken", nowRight > nearRight)
+        assertTrue("중간(50m) 안내는 없어야: $spoken", spoken.none { Regex("^\\d+미터 앞 우회전입니다$").matches(it) })
+        assertTrue("지금 안내 없음: $spoken", nowRight > farRight)
         // (4) 두 번째 회전(좌회전)도 같은 방식으로 안내한다
         assertTrue(spoken.any { Regex("^직진 \\d+미터 후 .*좌회전입니다$").matches(it) })
         assertTrue(spoken.contains("지금 좌회전하세요"))
@@ -277,8 +277,8 @@ class WalkVoiceGuideTest {
     }
 
     @Test
-    fun simulatedWalkKeepsStraightUpdatesOnALongBlock() {
-        // 인천대로변 곧은 보도 900m — 100m 단위로 "직진 OO미터"를 다시 읽는다
+    fun simulatedWalkLongBlockAnnouncesTurnAtMostTwice() {
+        // 인천대로변 곧은 보도 900m — v3.6: 100m 마다 반복하지 않고 회전 미리 1회 + 지금 1회만
         val route = listOf(
             Triple(37.5450, 126.6760, "depart"),
             Triple(37.5531, 126.6760, "right"),
@@ -286,14 +286,11 @@ class WalkVoiceGuideTest {
         )
         val spoken = simulateWalk(route)
         println("긴 직진 구간 음성 안내: ${spoken.joinToString(" | ")}")
-        val straight = spoken.filter { it.matches(Regex("^직진 \\d+미터 (더 )?가세요$")) }
-        assertTrue("직진 거리 안내가 부족: $straight", straight.size >= 5)
-        assertTrue(straight.first().matches(Regex("^직진 \\d+미터 가세요$")))
-        assertTrue(straight.drop(1).all { it.matches(Regex("^직진 \\d+미터 더 가세요$")) })
-        // 거리는 줄어들기만 한다
-        val numbers = straight.map { it.replace(Regex("[^0-9]"), "").toInt() }
-        numbers.zipWithNext().forEach { (a, b) -> assertTrue("거리 증가: $numbers", a >= b) }
-        // 마지막 회전도 안내된다
+        // 회전 미리 안내는 120m 안에서 딱 1회
+        val farTurns = spoken.filter { it.matches(Regex("^직진 \\d+미터 후 .*우회전입니다$")) }
+        assertEquals("미리 안내 1회", 1, farTurns.size)
+        // 100m 마다 반복하던 "직진 OO미터 더 가세요" 는 없앴다
+        assertTrue(spoken.none { it.matches(Regex("^직진 \\d+미터 더 가세요$")) })
         assertTrue(spoken.any { it == "지금 우회전하세요" })
     }
 

@@ -419,6 +419,77 @@
                     android:insetBottom="0dp"
                     android:layout_marginTop="8dp" />
 
+                <!-- v3.6: 지금 고른 목적지를 집/회사로 바로 저장 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:layout_marginTop="8dp">
+
+                    <Button
+                        android:id="@+id/btnSaveHome"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_weight="1"
+                        android:minWidth="0dp"
+                        android:text="🏠 집으로 저장"
+                        android:backgroundTint="#2A2A2A"
+                        android:textColor="#B9F6CA"
+                        android:textSize="12sp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:layout_marginEnd="6dp" />
+
+                    <Button
+                        android:id="@+id/btnSaveWork"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_weight="1"
+                        android:minWidth="0dp"
+                        android:text="🏢 회사로 저장"
+                        android:backgroundTint="#2A2A2A"
+                        android:textColor="#B9F6CA"
+                        android:textSize="12sp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp" />
+                </LinearLayout>
+
+                <!-- v3.6: 경로 방식 — 추천 도로(기본) ↔ 자주 가는 경로(내 주행 이력 기반) -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:layout_marginTop="10dp">
+
+                    <Button
+                        android:id="@+id/btnPrefRecommended"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_weight="1"
+                        android:minWidth="0dp"
+                        android:text="추천 도로"
+                        android:backgroundTint="#00E676"
+                        android:textColor="#000000"
+                        android:textStyle="bold"
+                        android:textSize="12sp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:layout_marginEnd="6dp" />
+
+                    <Button
+                        android:id="@+id/btnPrefFrequent"
+                        android:layout_width="0dp"
+                        android:layout_height="38dp"
+                        android:layout_weight="1"
+                        android:minWidth="0dp"
+                        android:text="자주 가는 경로"
+                        android:backgroundTint="#2A2A2A"
+                        android:textColor="#B0BEC5"
+                        android:textSize="12sp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp" />
+                </LinearLayout>
+
                 <!-- 대중교통 경로 선택 목록 (버스 / 지하철 / 버스+지하철 / 최단시간 / 최소환승) -->
                 <LinearLayout
                     android:id="@+id/transitOptionsContainer"
@@ -689,6 +760,43 @@
                 android:textStyle="bold"
                 android:layout_marginBottom="12dp"
                 android:visibility="gone" />
+
+            <!-- v3.6: 현재 제한속도 상태 + 제한속도 제보 버튼 -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginBottom="8dp">
+
+                <TextView
+                    android:id="@+id/navSpeedLimitText"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:background="#1C2B1C"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="8dp"
+                    android:text="제한속도 확인 중"
+                    android:textColor="#D0FFD0"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnReportSpeedLimit"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:minWidth="0dp"
+                    android:text="제한속도 제보"
+                    android:backgroundTint="#33691E"
+                    android:textColor="#CCFF90"
+                    android:textStyle="bold"
+                    android:textSize="12sp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:paddingHorizontal="14dp"
+                    android:layout_marginStart="6dp" />
+            </LinearLayout>
 
             <!-- Transit: current stop/station while riding (shown only on transit rides) -->
             <TextView

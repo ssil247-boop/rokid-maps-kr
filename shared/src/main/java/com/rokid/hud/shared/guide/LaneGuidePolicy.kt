@@ -52,6 +52,58 @@ object LaneGuidePolicy {
     }
 
     /**
+     * v3.6: 명시적인 직진 안내인가(계속 직진·차선 유지·출발·도착 제외).
+     * 직진 안내에서도 차선 자료가 있으면 직진 가능 차로를 강조한다.
+     */
+    fun isStraightManeuver(maneuver: String): Boolean {
+        val m = maneuver.trim().lowercase().replace('_', ' ').replace('-', ' ')
+        if (m.isEmpty()) return false
+        if (m.contains("arrive") || m.contains("depart") || m.contains("start")) return false
+        if (m.contains("continue") || m.contains("keep")) return false
+        return m.contains("straight")
+    }
+
+    /** v3.6: 복합 칸 코드의 표시 순서 — 직진(`S`) → 좌(`L`) → 우(`R`) → 유턴(`U`). `↑↱` 처럼 직진이 먼저다. */
+    private val CELL_ORDER = listOf(CODE_STRAIGHT, CODE_LEFT, CODE_RIGHT, CODE_UTURN)
+
+    /** v3.6: 차선의 허용 방향 목록(`straight`, `slight_left`, `right` …) → 복합 칸 코드(`S`, `SL`, `SR`, `SU` …). */
+    fun codeFromDirections(directions: List<String>): String {
+        var s = false; var l = false; var r = false; var u = false
+        for (raw in directions) {
+            val d = raw.trim().lowercase().replace('_', ' ').replace('-', ' ')
+            if (d.isEmpty()) continue
+            when {
+                d.contains("uturn") || d.contains("u turn") || d.contains("reverse") -> u = true
+                d.contains("left") -> l = true
+                d.contains("right") -> r = true
+                d.contains("straight") || d.contains("through") || d == "none" -> s = true
+            }
+        }
+        val sb = StringBuilder()
+        if (s) sb.append(CODE_STRAIGHT)
+        if (l) sb.append(CODE_LEFT)
+        if (r) sb.append(CODE_RIGHT)
+        if (u) sb.append(CODE_UTURN)
+        return sb.toString()
+    }
+
+    /** v3.6: 칸 코드 문자열을 정규화한다 — 소문자·순서 뒤바뀜·모르는 글자를 정리(모르면 `-`). */
+    fun normalizeCell(raw: String?): String {
+        val v = raw?.trim()?.uppercase().orEmpty()
+        if (v.isEmpty() || v == CODE_NONE || v == "NONE") return CODE_NONE
+        val sb = StringBuilder()
+        for (c in CELL_ORDER) if (v.contains(c)) sb.append(c)
+        return if (sb.isEmpty()) CODE_NONE else sb.toString()
+    }
+
+    /** v3.6: 복합 칸 코드를 글자 코드 목록으로 — `SR` → `[S, R]`, `-` → `[]`. */
+    fun cellChars(code: String?): List<String> {
+        val norm = normalizeCell(code)
+        if (norm == CODE_NONE) return emptyList()
+        return norm.map { it.toString() }
+    }
+
+    /**
      * 차선 칸 목록을 만든다.
      *
      * @param maneuver 다음 회전 방향 표기(`left`·`right`·`uturn` …)
@@ -59,19 +111,36 @@ object LaneGuidePolicy {
      * @return 칸 코드 목록(`L`·`R`·`U`·`S`·`-`). 표시할 것이 없으면 빈 목록.
      */
     fun laneCells(maneuver: String, lanes: List<LaneInfo>): List<String> {
+        val straight = isStraightManeuver(maneuver)
         val code = turnCode(maneuver)
-        if (code.isEmpty()) return emptyList()
-        if (lanes.isEmpty()) return defaultCells(code)
-        val cells = lanes.map { lane ->
-            when {
-                !lane.valid -> CODE_NONE
-                code == CODE_UTURN && lane.directions.any { it.contains("uturn") } -> CODE_UTURN
-                code == CODE_LEFT && lane.directions.any { it.contains("left") } -> CODE_LEFT
-                code == CODE_RIGHT && lane.directions.any { it.contains("right") } -> CODE_RIGHT
-                // 회전에 쓸 수 없는 차선이지만 직진은 되는 칸 — 빈 칸으로 둔다(안경은 테두리만 흐리게).
-                lane.directions.any { it.contains("straight") } -> CODE_NONE
-                else -> CODE_NONE
+        if (code.isEmpty() && !straight) return emptyList()
+        if (lanes.isEmpty()) {
+            // v3.6: 직진은 실제 차선 자료가 있을 때만 보여 준다 — 기본값으로 모든 차선을 강조하지 않는다.
+            return if (straight) emptyList() else defaultCells(code)
+        }
+        if (straight) {
+            // v3.6: 직진 안내 — 직진 가능한 차선을 균형 있게 권장한다.
+            //       겸용 차선(직진+우회전 등)은 복합 코드(`SR` → `↑↱`)로 그대로 보존하고,
+            //       우회전·좌회전 전용 차선은 권장하지 않는다(`-`).
+            val cells = lanes.map { lane ->
+                val full = codeFromDirections(lane.directions)
+                if (full.contains(CODE_STRAIGHT)) full else CODE_NONE
             }
+            if (cells.none { it != CODE_NONE }) return emptyList()
+            return trim(cells, CODE_STRAIGHT)
+        }
+        val cells = lanes.map { lane ->
+            if (!lane.valid) return@map CODE_NONE
+            // v3.6: 이번 회전에 쓸 수 있는 차선은 **허용 방향 전체**를 복합 코드로 담는다.
+            //       (직진+우회전 겸용 차선이 `R` 하나로 보이던 문제 — `SR` → ↑↱)
+            val full = codeFromDirections(lane.directions)
+            val usable = when (code) {
+                CODE_UTURN -> full.contains(CODE_UTURN)
+                CODE_LEFT -> full.contains(CODE_LEFT)
+                CODE_RIGHT -> full.contains(CODE_RIGHT)
+                else -> false
+            }
+            if (usable) full else CODE_NONE
         }
         if (cells.none { it != CODE_NONE }) return defaultCells(code)
         return trim(cells, code)
@@ -101,10 +170,7 @@ object LaneGuidePolicy {
     fun parse(encoded: String?): List<String> {
         val raw = encoded?.trim().orEmpty()
         if (raw.isEmpty()) return emptyList()
-        return raw.split(",").map { c ->
-            val v = c.trim().uppercase()
-            if (v in setOf(CODE_LEFT, CODE_RIGHT, CODE_UTURN, CODE_STRAIGHT)) v else CODE_NONE
-        }.take(MAX_LANES)
+        return raw.split(",").map { c -> normalizeCell(c) }.take(MAX_LANES)
     }
 
     /** 회전 가능한 칸 수 — 폰 화면·음성 보조 문구에 쓴다. */
@@ -125,20 +191,26 @@ object LaneGuidePolicy {
      * 안경에 그릴 화살표 글자. 빈 칸은 빈 문자열이다.
      * (안경은 모노스페이스 글꼴이라 `↰`·`↱`·`↶`·`↑` 를 그대로 그린다)
      */
-    fun glyph(code: String): String = when (code) {
-        CODE_LEFT -> "\u21B0"
-        CODE_RIGHT -> "\u21B1"
-        CODE_UTURN -> "\u21B6"
-        CODE_STRAIGHT -> "\u2191"
-        else -> ""
+    fun glyph(code: String): String {
+        val chars = cellChars(code)
+        if (chars.isEmpty()) return ""
+        return chars.joinToString("") { c ->
+            when (c) {
+                CODE_LEFT -> "\u21B0"
+                CODE_RIGHT -> "\u21B1"
+                CODE_UTURN -> "\u21B6"
+                CODE_STRAIGHT -> "\u2191"
+                else -> ""
+            }
+        }
     }
 
     // ── v3.2: 권장 차선 판별 유틸 (밑줄 바 + 1줄 요약 라벨) ────────────────────
 
     /** v3.2: 이 칸이 이번 회전에 쓸 수 있는 **권장 차선**인가 (`L`·`R`·`U`·`S`). `-`·빈 값은 아니다. */
     fun isRecommended(code: String?): Boolean {
-        val c = code?.trim()?.uppercase() ?: return false
-        return c == CODE_LEFT || c == CODE_RIGHT || c == CODE_UTURN || c == CODE_STRAIGHT
+        // v3.6: 복합 코드(`SR`·`SL` 등)도 권장 차선이다. `-`·빈 값만 권장이 아니다.
+        return cellChars(code).isNotEmpty()
     }
 
     /** v3.2: 권장 차선 번호 목록(왼쪽부터 1번). 권장 차선이 없으면 빈 목록. */
@@ -173,9 +245,13 @@ object LaneGuidePolicy {
      *  - 모든 차로가 권장 → `전체 N개 차로` (1칸뿐이면 `1개 차로`)
      *  - 권장 차선이 없으면 빈 문자열 (라벨을 띄우지 않는다)
      */
-    fun laneSummaryLabel(cells: List<String>): String {
+    fun laneSummaryLabel(cells: List<String>, maneuver: String = ""): String {
         val nums = recommendedLaneNumbers(cells)
         if (nums.isEmpty()) return ""
+        // v3.6: 직진 안내는 `모든 차로 직진` / `직진 가능 차로` 로 알려 준다.
+        if (isStraightManeuver(maneuver)) {
+            return if (nums.size == cells.size) "모든 차로 직진" else "직진 가능 차로"
+        }
         val first = nums.first()
         val last = nums.last()
         val n = nums.size

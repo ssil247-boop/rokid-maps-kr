@@ -38,6 +38,7 @@ import android.content.pm.ServiceInfo
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.rokid.hud.shared.cache.DiskTileCache
+import com.rokid.hud.shared.guide.HeadingUpPolicy
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import kotlin.math.roundToInt
@@ -226,6 +227,19 @@ class HudStreamingService : Service() {
 
     // ── 제한속도: v2.24 우선순위 판정기 (보호구역→구간단속→전방카메라→OSM→TMAP) ──
     private val speedLimitResolver = SpeedLimitResolver()
+    /** v3.6: 사용자가 제보한 제한속도 오버라이드 저장소(암호화 SharedPreferences) */
+    private val speedLimitOverrideStore by lazy { SpeedLimitOverridePrefs.get(applicationContext) }
+    /** v3.6: 지금 주행 중인 도로의 최종 제한속도(안경 배지·과속 판정·폰 표시가 같은 값) */
+    @Volatile var currentLimitKmh: Int = -1
+        private set
+    /** v3.6: TMAP 이 알려 준 현재 도로명 — 제보 오버라이드 도로명 매칭·폰 표시용 */
+    @Volatile private var tmapRoadName: String = ""
+    /** v3.6: 지금 안내 중인 전방 카메라가 사용자 제보 이동식 단속 카메라인지 */
+    @Volatile private var cameraIsMobileFlag: Boolean = false
+    /** v3.6: 마지막으로 유효했던 진행 방위 — 정지·데드밴드 중에도 지도가 0° 로 튀지 않게 유지한다. */
+    @Volatile private var lastValidHeadingDeg: Float = -1f
+    /** v3.6: 실제 길안내 ↔ 가상 테스트 상호 배제 상태 */
+    private val modeArbiter = NavigationModeArbiter()
     @Volatile private var tmapLimitKmh: Int = -1
     @Volatile private var tmapLimitAtMs: Long = 0L
     @Volatile private var tmapLimitLat: Double = 0.0
@@ -437,6 +451,7 @@ class HudStreamingService : Service() {
         // v2.25: 가상 체험 틱 정리
         demoHandler.removeCallbacks(demoTicker)
         demoPlayer = null
+        modeArbiter.reset()
         // v2.24: AudioTrack 경고음 정리
         try { warningChime.release() } catch (_: Exception) {}
         tmapSpeedExecutor.shutdownNow()
@@ -475,6 +490,7 @@ class HudStreamingService : Service() {
      */
     fun disconnectAndStop() {
         running = false
+        modeArbiter.reset()
         stateTickerHandler.removeCallbacksAndMessages(null)
         landmarkTickHandler.removeCallbacksAndMessages(null)
         transitTickHandler.removeCallbacksAndMessages(null)
@@ -545,6 +561,10 @@ class HudStreamingService : Service() {
             override fun onNavigationError(message: String) {
                 uiCallback?.onNavigationError(message)
             }
+            /** v3.6: 도착 안내 문구(집·회사는 전용 문구) */
+            override fun onArrivalSpeech(text: String) {
+                uiCallback?.onArrivalSpeech(text)
+            }
             override fun onArrived() {
                 sendStep(NavigationStep(ArrivalGuidePolicy.ARRIVAL_TEXT, "arrive", 0.0, 0.0, lastLat, lastLng))
                 // v2.24: 도착하면 안내를 자동으로 끝낸다 — 안경·폰 화면에 도착 상태를 먼저 보여 주고,
@@ -592,6 +612,14 @@ class HudStreamingService : Service() {
             }
             override fun onMobileCameraReported(text: String, ok: Boolean) {
                 uiCallback?.onMobileCameraReported(text, ok)
+            }
+            /** v3.6: 제한속도 제보 결과 */
+            override fun onSpeedLimitReported(text: String, ok: Boolean) {
+                uiCallback?.onSpeedLimitReported(text, ok)
+            }
+            /** v3.6: 경로 방식 안내(자주 가는 경로 이력 없음 등) */
+            override fun onRoutePreferenceNotice(text: String) {
+                uiCallback?.onRoutePreferenceNotice(text)
             }
             override fun onWaypointsChanged(count: Int, addedLabel: String) {
                 uiCallback?.onWaypointsChanged(count, addedLabel)
@@ -681,10 +709,14 @@ class HudStreamingService : Service() {
         destLat: Double,
         destLng: Double,
         mode: TravelMode,
-        via: List<Waypoint> = emptyList()
+        via: List<Waypoint> = emptyList(),
+        frequentMode: Boolean = false
     ) {
-        // v2.25: 가상 체험이 돌고 있었으면 실제 길안내 시작 전에 즉시 정리한다.
-        if (isDemoRunning()) stopNavigationDemo(announce = false)
+        // v3.6: 실제 길안내 ↔ 가상 테스트 엄격한 상호 배제 — 가상 테스트를 완전히 정리한 뒤에만 시작한다.
+        val plan = modeArbiter.planReal()
+        demoPrepareGen++
+        if (plan.stopDemo || isDemoRunning()) stopNavigationDemo(announce = false)
+        if (plan.stopReal && navigationManager?.isNavigating == true) stopNavigation(announce = false)
         // 폰에서 내비를 시작하면 진행 중이던 음성 목적지 대화("목적지를 말씀하세요")를 조용히 정리하고
         // 안경에는 idle을 보내 음성 오버레이를 바로 지운다.
         voiceNavigator?.cancelSilent()
@@ -698,17 +730,24 @@ class HudStreamingService : Service() {
         sectionTracker.clear()
         navSession++
         arrivalPolicy.onNavigationStarted(navSession)
-        navigationManager?.startNavigation(destLat, destLng, lastLat, lastLng, mode, via)
+        navigationManager?.startNavigation(destLat, destLng, lastLat, lastLng, mode, via, frequentMode)
+        modeArbiter.markRealStarted()
         // v3.4: 도보 안내이면 600ms·FINE·WaitForAccurateLocation 위치 요청으로 바꿔 등록한다.
         refreshLocationTuningIfNeeded()
     }
 
     /** 폰의 "대중교통 경로 선택" 목록에서 사용자가 고른 경로로 바로 안내를 시작한다. */
-    fun startNavigationWithRoute(destLat: Double, destLng: Double, mode: TravelMode, chosen: RouteResult) {
+    fun startNavigationWithRoute(destLat: Double, destLng: Double, mode: TravelMode, chosen: RouteResult, frequentMode: Boolean = false) {
+        // v3.6: 가상 테스트·기존 실제 안내를 완전히 정리한 뒤에만 새 안내를 시작한다.
+        val plan = modeArbiter.planReal()
+        demoPrepareGen++
+        if (plan.stopDemo || isDemoRunning()) stopNavigationDemo(announce = false)
+        if (plan.stopReal && navigationManager?.isNavigating == true) stopNavigation(announce = false)
         voiceNavigator?.cancelSilent()
         navSession++
         arrivalPolicy.onNavigationStarted(navSession)
-        navigationManager?.startNavigationWithResult(destLat, destLng, mode, chosen)
+        navigationManager?.startNavigationWithResult(destLat, destLng, mode, chosen, frequentMode)
+        modeArbiter.markRealStarted()
         refreshLocationTuningIfNeeded()
     }
 
@@ -717,6 +756,7 @@ class HudStreamingService : Service() {
         // v2.24: 도착으로 예약된 자동 정리도 함께 취소한다(중복 정리 방지).
         arrivalPolicy.onNavigationStopped()
         navigationManager?.stopNavigation(announce)
+        modeArbiter.onRealStopped()
         sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))
         sendRoute(emptyList(), 0.0, 0.0, "driving")
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(emptyList(), 0)))
@@ -771,11 +811,13 @@ class HudStreamingService : Service() {
      * @return 시작했으면 true.
      */
     fun startNavigationDemo(mode: TravelMode): Boolean {
-        if (navigationManager?.isNavigating == true) {
+        // v3.6: 실제 길안내·기존 가상 테스트를 완전히 정리한 뒤에만 가상 테스트를 시작한다.
+        val plan = modeArbiter.planDemo()
+        if (plan.stopReal || navigationManager?.isNavigating == true) {
             Log.i(TAG, "가상 체험 시작 전 실제 길안내 종료")
             stopNavigation(announce = false)
         }
-        stopNavigationDemo(announce = false)
+        if (plan.stopDemo || isDemoRunning()) stopNavigationDemo(announce = false)
         val (lat0, lng0) = getLastLocation()
         val known = lastKnownSystemLocation()
         val (lat, lng) = DemoStartLocation.resolve(lat0, lng0, known?.first ?: 0.0, known?.second ?: 0.0)
@@ -799,13 +841,13 @@ class HudStreamingService : Service() {
         mode: TravelMode,
         chosen: RouteResult? = null
     ): Boolean {
-        // v3.4: 실제 길안내가 켜져 있어도 먼저 조용히 끝내고 가상 테스트를 바로 시작한다.
-        //       (v3.3까지는 여기서 false를 돌려줘 장소 검색 직후 [가상 테스트]가 막혔다.)
-        if (navigationManager?.isNavigating == true) {
+        // v3.4 → v3.6: 실제 길안내가 켜져 있어도 먼저 완전히 끝내고 가상 테스트만 시작한다.
+        val plan = modeArbiter.planDemo()
+        if (plan.stopReal || navigationManager?.isNavigating == true) {
             Log.i(TAG, "목적지 가상 테스트 전에 진행 중이던 실제 길안내 종료")
             stopNavigation(announce = false)
         }
-        stopNavigationDemo(announce = false)
+        if (plan.stopDemo || isDemoRunning()) stopNavigationDemo(announce = false)
         val (lat0, lng0) = getLastLocation()
         val known = lastKnownSystemLocation()
         val (fromLat, fromLng) = DemoStartLocation.resolve(lat0, lng0, known?.first ?: 0.0, known?.second ?: 0.0)
@@ -827,6 +869,8 @@ class HudStreamingService : Service() {
             }
             mainHandler.post {
                 if (gen != demoPrepareGen) return@post
+                // v3.6: 준비 중에 실제 길안내가 시작됐으면 가상 테스트를 시작하지 않는다(상호 배제).
+                if (!modeArbiter.canStartDemo || navigationManager?.isNavigating == true) return@post
                 val player = if (route != null && route.waypoints.size >= 2) {
                     NavigationDemoPlayer.fromRoute(route, mode, fromLat, fromLng, destName, hazards)
                 } else {
@@ -845,8 +889,14 @@ class HudStreamingService : Service() {
 
     /** 재생기(기본 시나리오 또는 실제 경로)를 안경·폰·음성에 연결해 돌린다. */
     private fun startDemoPlayer(player: NavigationDemoPlayer): Boolean {
+        // v3.6: 실제 길안내가 살아 있으면 가상 테스트를 시작하지 않는다(레이스 방어).
+        if (navigationManager?.isNavigating == true) {
+            Log.i(TAG, "가상 테스트 시작 직전 실제 길안내 발견 — 조용히 종료")
+            stopNavigation(announce = false)
+        }
         demoPlayer = player
         demoStartedAtMs = System.currentTimeMillis()
+        modeArbiter.markDemoStarted()
         demoLastSegmentIndex = -1
         val mode = player.mode
         // 폰 음성 대화("목적지를 말씀하세요")가 떠 있으면 조용히 정리한다.
@@ -920,11 +970,16 @@ class HudStreamingService : Service() {
      * @return 멈출 체험이 있었으면 true
      */
     fun stopNavigationDemo(announce: Boolean = false): Boolean {
-        if (demoPlayer == null) return false
+        if (demoPlayer == null) {
+            modeArbiter.onDemoStopped()
+            return false
+        }
         demoPlayer = null
         demoPrepareGen++
         demoLastSegmentIndex = -1
+        demoStartedAtMs = 0L
         demoHandler.removeCallbacks(demoTicker)
+        modeArbiter.onDemoStopped()
         // 안경·폰의 안내 상태를 실제 중지와 똑같이 정리한다(경로를 비우면 안경이 "경로 안내를 종료했습니다").
         sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))
         sendRoute(emptyList(), 0.0, 0.0, "driving")
@@ -941,6 +996,12 @@ class HudStreamingService : Service() {
     private val demoTicker = object : Runnable {
         override fun run() {
             val player = demoPlayer ?: return
+            // v3.6: 레이스 방어 — 실제 길안내가 살아 있으면 가상 테스트 틱을 즉시 멈춘다(겹침 금지).
+            if (navigationManager?.isNavigating == true) {
+                Log.w(TAG, "가상 테스트 틱 중 실제 길안내 감지 — 데모 중지")
+                stopNavigationDemo(announce = false)
+                return
+            }
             val elapsed = (System.currentTimeMillis() - demoStartedAtMs).toInt()
             val frame = player.frameAt(elapsed)
             val index = player.segmentIndexAt(elapsed)
@@ -2164,7 +2225,8 @@ class HudStreamingService : Service() {
         val pos = nav?.displayState()
         val lat = pos?.lat ?: lastLat
         val lng = pos?.lng ?: lastLng
-        val rawBearing = if (pos != null && pos.bearingDeg >= 0.0) pos.bearingDeg.toFloat() else lastBearing
+        // v3.6: Heading-Up — 진행 방위가 없거나 정지·데드밴드 중이면 0°로 튀지 않고 직전 유효 방위를 유지한다.
+        val rawBearing = resolveDisplayBearing(pos, lastBearing, lastSpeed)
         // v3.4: 도보 안내 중이면 평활한 방위(회전벡터 센서 반영)로 화살표·지도가 튀지 않게 한다.
         val bearing = if (nav?.activeModeKey == TravelMode.WALKING.key && walkHeadingFilter.headingDeg.isFinite()) {
             walkHeadingFilter.headingDeg.toFloat()
@@ -2182,6 +2244,7 @@ class HudStreamingService : Service() {
         if (speedLimit <= 0 && driving && cameraLimitKmh > 0) speedLimit = cameraLimitKmh
         // v2.27: 고속도로 구간 제한속도 보정(옆 일반도로 오인 방지)
         if (driving) speedLimit = HighwayClassifier.effectiveSpeedLimitKmh(speedLimit, roadClass)
+        if (hasFix && speedLimit > 0 && driving) currentLimitKmh = speedLimit
         val speedKmh = lastSpeed.coerceAtLeast(0f) * 3.6f
         val overSpeed = speedLimit > 0 && speedKmh > speedLimit + overspeedToleranceKmh()
         val camDist = if (driving) cameraDistM else -1
@@ -2203,6 +2266,7 @@ class HudStreamingService : Service() {
             gpsQuality = gpsQualityKey(),
             cameraDistM = camDist,
             cameraLimitKmh = camLimit,
+            cameraIsMobile = driving && cameraIsMobileFlag,
             sectionRemainingM = if (driving) sectionRemainingM else -1,
             sectionAvgKmh = if (driving) sectionAvgKmh else -1f,
             schoolZoneDistM = if (driving) schoolZoneDistM else -1,
@@ -2249,7 +2313,8 @@ class HudStreamingService : Service() {
         val pos = navigationManager?.displayState()
         val outLat = pos?.lat ?: loc.latitude
         val outLng = pos?.lng ?: loc.longitude
-        val outBearing = if (pos != null && pos.bearingDeg >= 0.0) pos.bearingDeg.toFloat() else loc.bearing
+        // v3.6: Heading-Up — 정지·데드밴드 중에는 직전 유효 진행 방위를 유지한다(0°로 튀지 않게).
+        val outBearing = resolveDisplayBearing(pos, if (loc.hasBearing()) loc.bearing else -1f, if (loc.hasSpeed()) loc.speed else -1f)
         // v3.4: 도보 안내 중이면 방위를 부드럽게 다듬는다 — 저속(걸음)에서는 회전벡터 센서 방위를 보태 화살표가 튀지 않게.
         val walkingGuidance = navigationManager?.activeModeKey == TravelMode.WALKING.key
         val displayBearing = if (walkingGuidance) {
@@ -2274,6 +2339,7 @@ class HudStreamingService : Service() {
         if (speedLimit <= 0 && driving && cameraLimitKmh > 0) speedLimit = cameraLimitKmh
         // v2.27: 고속도로 구간에서는 옆 일반도로의 낮은 제한속도를 쓰지 않고 고속도로 기본값으로 보정한다.
         if (driving) speedLimit = HighwayClassifier.effectiveSpeedLimitKmh(speedLimit, roadClass)
+        if (speedLimit > 0 && driving) currentLimitKmh = speedLimit
         val speedKmh = loc.speed.coerceAtLeast(0f) * 3.6f
         val overSpeed = speedLimit > 0 && speedKmh > speedLimit + overspeedToleranceKmh()
         if (overSpeed) {
@@ -2308,6 +2374,7 @@ class HudStreamingService : Service() {
                 gpsQuality = gpsQualityKey(),
                 cameraDistM = if (driving) cameraDistM else -1,
                 cameraLimitKmh = if (driving) cameraLimitKmh else -1,
+                cameraIsMobile = driving && cameraIsMobileFlag,
                 sectionRemainingM = if (driving) sectionRemainingM else -1,
                 sectionAvgKmh = if (driving) sectionAvgKmh else -1f,
                 schoolZoneDistM = if (driving) schoolZoneDistM else -1,
@@ -2554,19 +2621,31 @@ class HudStreamingService : Service() {
         }
     }
 
-    /** 지금 위치를 이동식 단속 카메라로 제보한다(30일 로컬 저장, 개인정보 없음). */
-    fun reportMobileCameraHere(): Boolean = reportMobileCameraAtCurrent()
-
-    private fun reportMobileCameraAtCurrent(): Boolean {
-        if (lastLat == 0.0 && lastLng == 0.0) {
+    /**
+     * v3.6: 지금 위치를 이동식 단속 카메라로 제보한다(30일 로컬 저장, 개인정보 없음).
+     * 진행 방위([headingDeg])와 제한속도([limitKmh])를 함께 저장해 경고 시 그대로 쓴다.
+     * @param limitKmh 제보 시 고른 제한속도(기본 -1 = 지금 주행 중인 제한속도)
+     */
+    fun reportMobileCameraHere(limitKmh: Int = -1): Boolean {
+        val pos = navigationManager?.displayState()
+        var lat = pos?.lat ?: lastLat
+        var lng = pos?.lng ?: lastLng
+        if (lat == 0.0 && lng == 0.0) {
             uiCallback?.onMobileCameraReported("아직 위치를 잡지 못해 제보하지 못했습니다", false)
             return false
         }
+        val heading = when {
+            pos != null && pos.bearingDeg >= 0.0 -> pos.bearingDeg.toFloat()
+            lastValidHeadingDeg >= 0f -> lastValidHeadingDeg
+            else -> -1f
+        }
+        val chosenLimit = if (limitKmh > 0) limitKmh else currentLimitKmh
         return try {
-            mobileCameraStore.add(lastLat, lastLng)
-            val text = "현재 위치를 이동식 카메라로 제보했습니다 · 30일간 이 기기에서 경고합니다"
+            mobileCameraStore.add(lat, lng, headingDeg = heading, limitKmh = chosenLimit)
+            val limitPart = if (chosenLimit > 0) " · 제한 ${chosenLimit}km/h" else ""
+            val text = "현재 위치를 이동식 단속 카메라로 제보했습니다$limitPart · 30일간 이 기기에서 경고합니다"
             uiCallback?.onMobileCameraReported(text, true)
-            sendNotification("이동식 카메라 제보", "현재 위치를 이동식 카메라로 저장했습니다 (30일)", null)
+            sendNotification("이동식 카메라 제보", "현재 위치(${convertLatLngShort(lat, lng)})를 저장했습니다 (30일)", null)
             true
         } catch (e: Exception) {
             Log.w(TAG, "이동식 카메라 제보 실패: ${e.message}")
@@ -2574,6 +2653,31 @@ class HudStreamingService : Service() {
             false
         }
     }
+
+    private fun reportMobileCameraAtCurrent(): Boolean = reportMobileCameraHere()
+
+    private fun convertLatLngShort(lat: Double, lng: Double): String =
+        String.format(java.util.Locale.US, "%.5f,%.5f", lat, lng)
+
+    /**
+     * v3.6: 화면·안경에 보낼 진행 방위 — Heading-Up 지도 회전의 기준.
+     * 매칭된 경로 접선 방위([pos])가 있으면 그것을 쓰고, 없으면 직전 유효 방위를 유지한다.
+     * 속도가 낮은데(정지·데드밴드) 후보가 직전 방위와 60° 넘게 다르면 노이즈로 보고 직전 방위를 유지한다.
+     */
+    private fun resolveDisplayBearing(pos: NavDisplay?, rawLocBearing: Float, speedMps: Float): Float {
+        val posB = if (pos != null && pos.bearingDeg.isFinite() && pos.bearingDeg >= 0.0) pos.bearingDeg.toFloat() else -1f
+        val candidate = when {
+            posB >= 0f -> posB
+            !isDemoRunning() && rawLocBearing.isFinite() && rawLocBearing >= 0f && speedMps >= 2.0f -> rawLocBearing
+            else -> -1f
+        }
+        val resolved = HeadingUpPolicy.resolveBearing(lastValidHeadingDeg, candidate, speedMps, deadbandHeld = false)
+        if (resolved >= 0f) lastValidHeadingDeg = resolved
+        return resolved
+    }
+
+    /** v3.6: 폰 지도가 Heading-Up 으로 회전할 기준 방위(도) — 직전 유효 방위 유지. */
+    fun mapBearingDeg(): Float = if (lastValidHeadingDeg >= 0f) lastValidHeadingDeg else 0f
 
     /** 저장된 이동식 카메라 제보 수(폰 화면 안내용). */
     fun mobileCameraReportCount(): Int = try { mobileCameraStore.active().size } catch (_: Exception) { 0 }
@@ -2618,6 +2722,11 @@ class HudStreamingService : Service() {
         val heading = lastHeadingDeg
         val osm = speedLimitClient.getCachedSpeedLimit(lat, lng, heading?.toDouble())
         val tmap = cachedTmapSpeedLimit(lat, lng)
+        // v3.6: 사용자가 제보한 제한속도 오버라이드 — 위치(반경 150m)·도로명·카메라 ID 로 찾아 최우선 적용한다.
+        val roadName = navigationManager?.currentRoadName?.ifBlank { tmapRoadName }.orEmpty()
+        val override = try {
+            speedLimitOverrideStore.find(lat, lng, roadName, nearestCameraKey)
+        } catch (_: Exception) { null }
         val choice = speedLimitResolver.resolve(
             SpeedLimitInputs(
                 inSchoolZone = inSchoolZone,
@@ -2626,15 +2735,66 @@ class HudStreamingService : Service() {
                 cameraAheadLimitKmh = cameraAheadLimitKmh,
                 osmLimitKmh = osm,
                 tmapLimitKmh = tmap,
-                tmapRoadCategory = tmapRoadCategory
+                tmapRoadCategory = tmapRoadCategory,
+                userOverrideKmh = override?.limitKmh ?: -1
             )
         )
         if (choice.limitKmh > 0 && choice.limitKmh != lastLoggedLimitKmh) {
             lastLoggedLimitKmh = choice.limitKmh
             lastLoggedLimitSource = choice.source
-            Log.i(TAG, "제한속도 ${choice.limitKmh}km/h (${choice.source}) — OSM=$osm TMAP=$tmap 등급=$tmapRoadCategory 전방카메라=$cameraAheadLimitKmh")
+            Log.i(TAG, "제한속도 ${choice.limitKmh}km/h (${choice.source}) — OSM=$osm TMAP=$tmap 등급=$tmapRoadCategory 전방카메라=$cameraAheadLimitKmh 제보=${override?.limitKmh ?: -1}")
         }
         return choice
+    }
+
+    /** v3.6: 지금 주행 중인 도로명 — 제보 다이얼로그·표시용. */
+    fun currentRoadNameForReport(): String =
+        navigationManager?.currentRoadName?.ifBlank { tmapRoadName }?.ifBlank { "" }.orEmpty()
+
+    /** v3.6: 폰 주행 화면 제한속도 상태 한 줄. */
+    fun speedLimitStatusLabel(): String {
+        val road = currentRoadNameForReport()
+        val base = if (currentLimitKmh > 0) "제한속도 ${currentLimitKmh} km/h" else "제한속도 확인 중"
+        return if (road.isBlank()) base else "$base · $road"
+    }
+
+    /**
+     * v3.6: 지금 위치의 제한속도를 사용자가 직접 제보한다 — 즉시 현재 주행 제한속도(`currentLimitKmh`)와
+     * 안경 원형 제한속도 배지·과속 판정에 반영되고, 이 위치(반경 150m)·도로명·카메라 ID 로 영구 저장된다.
+     */
+    fun reportSpeedLimitHere(limitKmh: Int): Boolean {
+        if (!SpeedLimitOverrideStore.isValidKmh(limitKmh)) {
+            uiCallback?.onSpeedLimitReported("제한속도를 확인해 주세요 (10~160 km/h)", false)
+            return false
+        }
+        val pos = navigationManager?.displayState()
+        var lat = pos?.lat ?: 0.0
+        var lng = pos?.lng ?: 0.0
+        if ((lat == 0.0 && lng == 0.0) && (lastLat != 0.0 || lastLng != 0.0)) {
+            lat = lastLat
+            lng = lastLng
+        }
+        if (lat == 0.0 && lng == 0.0) {
+            uiCallback?.onSpeedLimitReported("아직 위치를 잡지 못해 제보하지 못했습니다", false)
+            return false
+        }
+        val road = currentRoadNameForReport()
+        val camKey = nearestCameraKey
+        val saved = try {
+            speedLimitOverrideStore.add(lat, lng, limitKmh, roadName = road, cameraKey = camKey)
+        } catch (_: Exception) { null }
+        if (saved == null) {
+            uiCallback?.onSpeedLimitReported("제보를 저장하지 못했습니다", false)
+            return false
+        }
+        // 즉시 현재 주행 제한속도에 반영한다 — 안경 HUD 배지·과속 판정도 바로 따라간다.
+        currentLimitKmh = limitKmh
+        lastLoggedLimitKmh = limitKmh
+        Log.i(TAG, "제한속도 제보: ${limitKmh}km/h @ ($lat,$lng) road=$road cam=$camKey")
+        val roadPart = if (road.isBlank()) "" else " · $road"
+        uiCallback?.onSpeedLimitReported("제한속도 ${limitKmh} km/h 로 제보됨$roadPart · 이 위치 150m 안에서 우선 적용", true)
+        broadcastStateNow()
+        return true
     }
 
     /**
@@ -2663,6 +2823,7 @@ class HudStreamingService : Service() {
                     tmapRoadCategory = info?.roadCategory?.takeIf { it in 0..12 } ?: -1
                     tmapLimitHeading = queryHeading
                     tmapRoadHash = KoreaSpeedCameraDb.roadNameHash(info?.roadName)
+                    tmapRoadName = info?.roadName.orEmpty()
                     tmapLimitLat = lat
                     tmapLimitLng = lng
                     tmapLimitAtMs = System.currentTimeMillis()
@@ -2686,6 +2847,7 @@ class HudStreamingService : Service() {
         cameraDistM = -1
         cameraLimitKmh = -1
         cameraAheadLimitKmh = -1
+        cameraIsMobileFlag = false
         lastCameraChimeMs = 0L
         prevFixLat = 0.0
         prevFixLng = 0.0
@@ -2764,10 +2926,10 @@ class HudStreamingService : Service() {
             // 내장 DB 가 비어 있을 때만 OSM 비상 조회를 쓴다.
             speedLimitClient.getNearbySpeedCameras(lat, lng)
         }
-        // v2.22: 사용자가 제보한 이동식 카메라(30일 로컬)를 같은 목록에 합쳐 경고한다.
+        // v2.22 → v3.6: 사용자가 제보한 이동식 카메라를 같은 목록에 합쳐 경고한다 — 제보한 제한속도도 함께 쓴다.
         val reportedCameras = try {
             mobileCameraStore.nearby(lat, lng, CAMERA_ALERT_RANGE_M + 100.0).map {
-                SpeedCamera(lat = it.lat, lng = it.lng, maxspeedKmh = 0, isMobile = true)
+                SpeedCamera(lat = it.lat, lng = it.lng, maxspeedKmh = if (it.limitKmh > 0) it.limitKmh else 0, isMobile = true)
             }
         } catch (e: Exception) {
             emptyList()
@@ -2832,6 +2994,7 @@ class HudStreamingService : Service() {
             cameraDistM = -1
             cameraLimitKmh = -1
             cameraAheadLimitKmh = -1
+            cameraIsMobileFlag = false
             lastCameraChimeMs = 0L
             return
         }
@@ -2845,11 +3008,14 @@ class HudStreamingService : Service() {
             else -> effectiveSpeedLimitKmh(lat, lng)
         }
         nearestCameraKey = best.key
+        cameraIsMobileFlag = best.isMobile
         cameraDistM = bestDist.roundToInt()
         cameraLimitKmh = limit
 
         // TTS 1회: 카메라가 처음 500m 안으로 들어왔을 때
         if (cameraSpoken.add(best.key)) {
+            // v3.6: 사용자 제보 이동식 단속 카메라는 접근 즉시 `띠링띠링` 알림음을 함께 울린다.
+            if (best.isMobile) playOverspeedNoticeChime()
             uiCallback?.onSpeedCameraAlert(bestDist.roundToInt(), limit, best.isMobile)
         }
 

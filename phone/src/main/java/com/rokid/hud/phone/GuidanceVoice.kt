@@ -21,8 +21,8 @@ class GuidanceVoice {
         /** 안내가 끝날 때 읽는 문장 — 사용자가 중지·취소한 경우 */
         const val END_TEXT = "길안내를 마칩니다."
 
-        /** v2.24: 목적지 도착 안내 — 사용자가 지정한 문구 */
-        const val ARRIVAL_TEXT = "목적지에 도착하였습니다."
+        /** v2.24 → v3.6: 목적지 도착 안내 — `도착하였습니다.` (집·회사는 별도 문구, [ArrivalSpeechPolicy]) */
+        const val ARRIVAL_TEXT = ArrivalSpeechPolicy.DEFAULT_TEXT
 
         /** v2.24: 목적지 도착으로 안내를 끝낼 때 읽는 문장 — 도착 안내 뒤에 이어 읽는다. */
         const val ARRIVAL_END_TEXT = "안내를 종료합니다."

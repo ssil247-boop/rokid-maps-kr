@@ -61,16 +61,18 @@ object TurnLandmarkClient {
     /** 이미 조회된 결과(없으면 null). 어느 스레드에서 읽어도 된다. */
     fun cached(lat: Double, lon: Double): TurnPointInfo? = cache[key(lat, lon)]
 
-    /** 회전 스텝들의 좌표를 미리 조회해 둔다(경로 계산 직후 호출). */
+    /** 회전 스텝들의 좌표를 미리 조회해 둔다(경로 계산 직후 호출). v3.6: 직진 차선 안내용 스텝도 미리 조회한다. */
     fun prefetch(context: Context, steps: List<NavigationStep>) {
-        val targets = steps.asSequence()
-            .filter { isTurnStep(it) }
+        val all = steps.asSequence()
+            .filter { isLaneStep(it) }
             .map { Triple(it.locationLat, it.locationLng, it.maneuver) }
             .filter { it.first != 0.0 || it.second != 0.0 }
             .filter { cache[key(it.first, it.second)] == null }
             .distinct()
-            .take(MAX_PREFETCH)
-            .toList()
+        // 회전 스텝을 먼저, 그 다음 직진 스텝을 조회한다(직진이 많아 회전 조회를 굶기지 않게).
+        val turns = all.filter { isTurnManeuver(it.third) }.take(MAX_PREFETCH).toList()
+        val straights = all.filter { !isTurnManeuver(it.third) }.take(3).toList()
+        val targets = (turns + straights).distinct()
         if (targets.isEmpty()) return
         val appContext = context.applicationContext
         executor.execute {
@@ -83,6 +85,22 @@ object TurnLandmarkClient {
                 try { Thread.sleep(QUERY_GAP_MS) } catch (_: InterruptedException) { return@execute }
             }
         }
+    }
+
+    /** v3.6: 차선 안내 자료를 조회할 스텝인지 — 회전 + 명시적 직진(출발·도착·계속 직진 제외). */
+    fun isLaneStep(step: NavigationStep): Boolean {
+        if (isTurnStep(step)) return true
+        val m = step.maneuver.lowercase().replace('_', ' ').replace('-', ' ')
+        if (step.transitType.isNotBlank() && !step.transitType.equals("WALK", true)) return false
+        if (m.contains("depart") || m.contains("arrive") || m.contains("continue") || m.contains("keep")) return false
+        return m.contains("straight")
+    }
+
+    private fun isTurnManeuver(maneuver: String): Boolean {
+        val m = maneuver.lowercase()
+        return m.contains("left") || m.contains("right") || m.contains("uturn") ||
+            m.contains("roundabout") || m.contains("rotary") || m.contains("fork") ||
+            m.contains("ramp") || m.contains("merge")
     }
 
     /** 한 지점을 지금 조회한다(백그라운드 스레드에서만 호출). 캐시가 있으면 그대로 돌려준다. */
@@ -308,6 +326,8 @@ object TurnLandmarkClient {
             m.contains("sharp_right") -> setOf("sharp_right", "right")
             m.contains("slight_right") -> setOf("slight_right", "right")
             m.contains("right") -> setOf("right", "slight_right", "sharp_right")
+            // v3.6: 직진 안내 차선 조회 — 직진 가능 차선만 유효로 표시한다.
+            m.contains("straight") -> setOf("straight")
             else -> emptySet()
         }
     }

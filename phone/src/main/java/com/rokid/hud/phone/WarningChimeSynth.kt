@@ -32,39 +32,39 @@ object WarningChimeSynth {
     const val SAMPLE_RATE = 44_100
 
     /**
-     * 기본 진폭(0~1) — 피크 약 19,000 (16bit).
-     * `20·log10(0.58) ≈ −4.7dBFS` 로 또렷하게 들리되 클리핑 여유를 남긴다.
+     * 기본 진폭(0~1) — v3.6: 티맵·카카오내비처럼 부드럽고 듣기 편한 저자극 톤으로 낮췄다.
+     * 피크 약 11,800 (16bit) — `20·log10(0.36) ≈ −8.9dBFS` 로 은은하다.
      */
-    const val AMPLITUDE = 0.58
+    const val AMPLITUDE = 0.36
 
-    /** 음 시작의 코사인 어택 길이(ms) — 0에서 부드럽게 올라간다. */
-    const val ATTACK_MS = 12
+    /** 음 시작의 완만한 코사인 어택 길이(ms) — 0에서 부드럽게 올라간다(15~25ms). */
+    const val ATTACK_MS = 18
 
-    /** 음 끝의 코사인 여운 길이(ms) — 25~35ms 범위의 부드러운 감쇠. */
-    const val RELEASE_MS = 30
+    /** 음 끝의 자연스러운 여운 길이(ms) — 55~70ms 범위의 부드러운 감쇄. */
+    const val RELEASE_MS = 60
 
-    /** 2배음 가중치 — 작은 스피커에서도 또렷한 종소리가 되도록 15%. */
-    const val HARMONIC_GAIN = 0.15
+    /** 2배음(따뜻한 배음) 가중치 — 날카로운 고주파 없이 부드럽게 10%. */
+    const val HARMONIC_GAIN = 0.10
 
     /** 한 음 — [gapMs] 는 이 음이 끝난 뒤 무음 길이. */
     data class Note(val freqHz: Double, val durationMs: Int, val gapMs: Int = 0)
 
-    // 음이름 → 주파수(12평균율, A4=440Hz 기준) — 1.4kHz 아래의 맑은 종소리 음역
-    private const val C6 = 1046.50
-    private const val E6 = 1318.51
+    // 음이름 → 주파수(12평균율, A4=440Hz 기준) — v3.6: 1kHz 아래의 부드럽고 따뜻한 종소리 음역
+    private const val G5 = 783.99
+    private const val B5 = 987.77
 
-    /** 과속 중 — `띠링 띠링` 두 쌍 (C6 → E6 · C6 → E6). */
+    /** 과속 중 — `띠링 띠링` 두 쌍 (G5 → B5 · G5 → B5). */
     fun overspeedWarningNotes(): List<Note> = listOf(
-        Note(C6, durationMs = 95, gapMs = 40),
-        Note(E6, durationMs = 130, gapMs = 120),
-        Note(C6, durationMs = 95, gapMs = 40),
-        Note(E6, durationMs = 180, gapMs = 0)
+        Note(G5, durationMs = 105, gapMs = 50),
+        Note(B5, durationMs = 150, gapMs = 130),
+        Note(G5, durationMs = 105, gapMs = 50),
+        Note(B5, durationMs = 210, gapMs = 0)
     )
 
-    /** 일반 과속 주의 — 한 쌍 `"띠-링!"` (C6 → E6). */
+    /** 일반 과속 주의 — 한 쌍 `"띠-링!"` (G5 → B5). */
     fun overspeedNoticeNotes(): List<Note> = listOf(
-        Note(C6, durationMs = 90, gapMs = 45),
-        Note(E6, durationMs = 160, gapMs = 0)
+        Note(G5, durationMs = 100, gapMs = 50),
+        Note(B5, durationMs = 185, gapMs = 0)
     )
 
     /** 과속 경고음 PCM(모노·16bit). */
@@ -136,7 +136,8 @@ object WarningChimeSynth {
             else -> 1.0
         }
         val t = i.toDouble() / (n - 1)
-        val sustain = 1.0 - 0.25 * t
+        // v3.6: 완만한 자연 감쇠(1 → 0.72) — 종소리가 서서히 잦아드는 느낌
+        val sustain = 1.0 - 0.28 * t
         return a * r * sustain
     }
 

@@ -67,6 +67,10 @@ class MainActivity : AppCompatActivity() {
         private const val PREF_MAP_STYLE = "map_style"
         private const val PREFS_GLASSES = "rokid_glasses"
         private const val PREFS_HUD = "rokid_hud_prefs"
+        /** v3.6: 경로 방식 — recommended(추천 도로, 기본) | frequent(자주 가는 경로) */
+        const val PREF_ROUTE_PREFERENCE = "route_preference_mode"
+        const val ROUTE_PREF_RECOMMENDED = "recommended"
+        const val ROUTE_PREF_FREQUENT = "frequent"
     }
 
     private lateinit var btAudioRouter: BluetoothAudioRouter
@@ -132,6 +136,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSavePlace: Button
     /** v2.25: 내비안내 테스트(가상 주행 체험) 버튼 — 실행 중에는 `[테스트 중지]` 로 바뀐다. */
     private lateinit var btnDemoTest: Button
+    /** v3.6: 경로 방식 토글 — 추천 도로 ↔ 자주 가는 경로 (선택은 영구 저장) */
+    private lateinit var btnPrefRecommended: Button
+    private lateinit var btnPrefFrequent: Button
+    private var routePreference: String = ROUTE_PREF_RECOMMENDED
+    /** v3.6: 선택한 목적지를 집/회사로 바로 저장 */
+    private lateinit var btnSaveHome: Button
+    private lateinit var btnSaveWork: Button
+    /** v3.6: 도착 안내 문구 — NavigationManager.onArrivalSpeech 가 먼저 알려 준다 */
+    private var pendingArrivalSpeech: String = GuidanceVoice.ARRIVAL_TEXT
     private var demoRunning = false
     /** v2.25: 서비스가 아직 안 떠 있어 `내비안내 테스트` 를 눌렀을 때 — 연결되면 바로 시작한다. */
     private var pendingDemoStart = false
@@ -153,6 +166,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var navDistanceText: TextView
     /** v2.27: `고속도로` 배지 (고속도로·자동차전용도로 구간에서만 보인다) */
     private lateinit var navRoadClassText: TextView
+    /** v3.6: 현재 제한속도 상태 한 줄 + 제한속도 제보 버튼 */
+    private lateinit var navSpeedLimitText: TextView
+    private lateinit var btnReportSpeedLimit: Button
     private lateinit var navTransitText: TextView
     private lateinit var navFullStepsPanel: LinearLayout
     private lateinit var navFullStepsList: ListView
@@ -256,6 +272,8 @@ class MainActivity : AppCompatActivity() {
     private val clearOverspeedRunnable = Runnable { navOverspeedText.visibility = View.GONE }
 
     private val navMapHandler = Handler(Looper.getMainLooper())
+    /** v3.6: 폰 지도 Heading-Up 회전각(캔버스 회전값, 도) — 진행 방향이 항상 위로 오게 부드럽게 돈다. */
+    private var navMapOrientationDeg: Double = 0.0
     private val navMapUpdateRunnable = object : Runnable {
         override fun run() {
             if (!::navMapView.isInitialized || navStatus.visibility != View.VISIBLE) return
@@ -263,6 +281,19 @@ class MainActivity : AppCompatActivity() {
             navMapView.controller.setCenter(GeoPoint(lat, lng))
             navMapView.controller.setZoom(17.0)
             navMapHandler.postDelayed(this, 2000L)
+        }
+    }
+    /** v3.6: 100ms 마다 지도 회전각을 진행 방위(Heading-Up) 쪽으로 부드럽게 옮긴다. */
+    private val mapHeadingRunnable = object : Runnable {
+        override fun run() {
+            if (!::navMapView.isInitialized || navStatus.visibility != View.VISIBLE) return
+            val targetBearing = service?.mapBearingDeg() ?: 0f
+            navMapOrientationDeg =
+                com.rokid.hud.shared.guide.HeadingUpPolicy.stepMapRotationDeg(
+                    navMapOrientationDeg, targetBearing.toDouble(), 14.0
+                )
+            try { navMapView.setMapOrientation(navMapOrientationDeg.toFloat()) } catch (_: Exception) {}
+            navMapHandler.postDelayed(this, 100L)
         }
     }
 
@@ -280,6 +311,10 @@ class MainActivity : AppCompatActivity() {
             }
             // v2.27: 안경 HUD와 같은 `고속도로` 배지를 폰 화면에도 1초마다 맞춘다.
             updateRoadClassBadge()
+            // v3.6: 현재 제한속도 상태 한 줄(제보 반영 즉시 보임)
+            if (::navSpeedLimitText.isInitialized) {
+                navSpeedLimitText.text = service?.speedLimitStatusLabel() ?: "제한속도 확인 중"
+            }
             walkDistanceHandler.postDelayed(this, 1000L)
         }
     }
@@ -722,6 +757,10 @@ class MainActivity : AppCompatActivity() {
                 navStatus.visibility = View.GONE
             }
         }
+        /** v3.6: 도착 안내 문구 — 집/회사는 `집에/회사에 도착하였습니다.` */
+        override fun onArrivalSpeech(text: String) {
+            runOnUiThread { pendingArrivalSpeech = text.ifBlank { GuidanceVoice.ARRIVAL_TEXT } }
+        }
         override fun onArrived() {
             runOnUiThread {
                 // v2.24: 도착하면 안내를 자동 종료한다 — 서비스가 4초 뒤 stopNavigation(false)로
@@ -729,17 +768,24 @@ class MainActivity : AppCompatActivity() {
                 //        다시 띄우지 않도록 도착 표시를 남긴다.
                 arrivedCleanupPending = true
                 stopWalkDistanceTicker()
-                navInstructionText.text = GuidanceVoice.ARRIVAL_TEXT
+                // v3.6: 자주 검색·도착하는 곳 이력에 도착 기록(집·회사 저장 제안용)
+                selectedDest?.let { d ->
+                    try { PlaceFrequencyPrefs.get(this@MainActivity).recordArrival(d.displayName, d.lat, d.lng) } catch (_: Exception) {}
+                }
+                val arrivalText = pendingArrivalSpeech
+                pendingArrivalSpeech = GuidanceVoice.ARRIVAL_TEXT
+                navInstructionText.text = arrivalText
                 navDistanceText.text = ""
                 navTransitText.text = ""
                 navTransitText.visibility = View.GONE
                 navOverspeedText.visibility = View.GONE
-                // v2.24: 도착 안내 — "목적지에 도착하였습니다." 이어서 "안내를 종료합니다."를 읽는다
+                // v3.6: 도착 안내 — `도착하였습니다.`(집·회사는 전용 문구) 이어서 `안내를 종료합니다.`를 읽는다
                 //        (종료 문장은 onGuidanceAnnouncement 로 큐에 이어 붙는다).
                 if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) {
-                    btAudioRouter.speakAlert(GuidanceVoice.ARRIVAL_TEXT)
+                    btAudioRouter.speakAlert(arrivalText)
                 }
-                Toast.makeText(this@MainActivity, GuidanceVoice.ARRIVAL_TEXT, Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, arrivalText, Toast.LENGTH_SHORT).show()
+                refreshHomeWorkShortcuts()
             }
         }
         override fun onRerouting() {
@@ -790,6 +836,8 @@ class MainActivity : AppCompatActivity() {
          */
         override fun onDemoStarted(modeKey: String) {
             runOnUiThread {
+                // v3.6: 실제 길안내 음성·큐를 완전히 멈춘 뒤 가상 테스트만 재생한다(겹침 금지).
+                btAudioRouter.stopSpeech()
                 demoRunning = true
                 updateDemoButton()
                 val mode = TravelMode.fromKey(modeKey)
@@ -949,6 +997,21 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread { Toast.makeText(this@MainActivity, text, Toast.LENGTH_SHORT).show() }
         }
 
+        /** v3.6: 제한속도 제보 결과 */
+        override fun onSpeedLimitReported(text: String, ok: Boolean) {
+            runOnUiThread {
+                Toast.makeText(this@MainActivity, text, Toast.LENGTH_SHORT).show()
+                navSpeedLimitText.text = service?.speedLimitStatusLabel() ?: ""
+            }
+        }
+
+        /** v3.6: 경로 방식 안내 — 자주 가는 경로 이력이 없을 때 등 */
+        override fun onRoutePreferenceNotice(text: String) {
+            runOnUiThread {
+                if (text.isNotBlank()) Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
+            }
+        }
+
         /** v2.22: 경유지 변경 — 폰 화면 경유지 칩을 다시 그린다. */
         override fun onWaypointsChanged(count: Int, addedLabel: String) {
             runOnUiThread {
@@ -1016,6 +1079,10 @@ class MainActivity : AppCompatActivity() {
         btnNavigate = findViewById(R.id.btnNavigate)
         btnSavePlace = findViewById(R.id.btnSavePlace)
         btnDemoTest = findViewById(R.id.btnDemoTest)
+        btnPrefRecommended = findViewById(R.id.btnPrefRecommended)
+        btnPrefFrequent = findViewById(R.id.btnPrefFrequent)
+        btnSaveHome = findViewById(R.id.btnSaveHome)
+        btnSaveWork = findViewById(R.id.btnSaveWork)
 
         navStatus = findViewById(R.id.navStatus)
         navMapView = findViewById(R.id.navMapView)
@@ -1023,6 +1090,8 @@ class MainActivity : AppCompatActivity() {
         navInstructionText = findViewById(R.id.navInstructionText)
         navDistanceText = findViewById(R.id.navDistanceText)
         navRoadClassText = findViewById(R.id.navRoadClassText)
+        navSpeedLimitText = findViewById(R.id.navSpeedLimitText)
+        btnReportSpeedLimit = findViewById(R.id.btnReportSpeedLimit)
         navTransitText = findViewById(R.id.navTransitText)
         navFullStepsPanel = findViewById(R.id.navFullStepsPanel)
         navFullStepsList = findViewById(R.id.navFullStepsList)
@@ -1217,19 +1286,199 @@ class MainActivity : AppCompatActivity() {
         // 경유지 추가 버튼: 다음에 고르는 장소를 경유지로 넣는다.
         btnAddWaypoint.setOnClickListener { toggleAddWaypointMode() }
 
-        // 이동식 카메라 제보
-        btnReportCamera.setOnClickListener {
-            val svc = service
-            if (svc == null) {
-                Toast.makeText(this, "먼저 스트리밍을 시작하세요", Toast.LENGTH_SHORT).show()
-            } else if (!svc.reportMobileCameraHere()) {
-                Toast.makeText(this, "현재 위치를 아직 받지 못했습니다", Toast.LENGTH_SHORT).show()
-            }
-            refreshMobileCameraText()
-        }
+        // v3.6: 이동식 단속 카메라 제보 — 현재 GPS·진행 방위·제한속도(선택, 기본=현재 제한속도)로 저장
+        btnReportCamera.setOnClickListener { showReportMobileCameraDialog() }
+        // v3.6: 제한속도 제보 — km/h 입력 후 즉시 반영·영구 저장
+        btnReportSpeedLimit.setOnClickListener { showReportSpeedLimitDialog() }
 
         btnFuelNearby.setOnClickListener { showNearbyFuelDialog() }
+        // v3.6: 선택한 목적지를 집/회사로 바로 저장
+        btnSaveHome.setOnClickListener { saveSelectedDestAs(HomeWorkSlot.HOME) }
+        btnSaveWork.setOnClickListener { saveSelectedDestAs(HomeWorkSlot.WORK) }
         refreshMobileCameraText()
+        setupRoutePreferenceUi()
+    }
+
+    /** v3.6: 지금 고른 목적지(selectedDest)를 집/회사로 즉시 저장한다. */
+    private fun saveSelectedDestAs(slot: HomeWorkSlot) {
+        val dest = selectedDest
+        if (dest == null) {
+            Toast.makeText(this, "먼저 장소를 검색해 목적지를 골라 주세요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        HomeWorkPlaces.save(this, slot, HomeWorkPlace(slot.defaultLabel, dest.displayName, dest.lat, dest.lng))
+        refreshHomeWorkShortcuts()
+        Toast.makeText(
+            this,
+            "${slot.emoji} ${slot.defaultLabel}(으)로 저장됨 — 버튼을 누르면 바로 안내합니다",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    // ── v3.6: 제한속도 제보 · 이동식 단속 카메라 제보 다이얼로그 ──────────────
+
+    /** v3.6: `[제한속도 제보]` — 빠른 선택 칩(30/50/60/70/80/90/100/110) + 직접 입력. */
+    private fun showReportSpeedLimitDialog() {
+        val svc = service
+        if (svc == null) {
+            Toast.makeText(this, "먼저 스트리밍을 시작하세요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val currentLimit = svc.currentLimitKmh
+        val road = svc.currentRoadNameForReport()
+        val loc = svc.getLastLocation()
+        val where = buildString {
+            if (road.isNotBlank()) append(road).append(" · ")
+            append(String.format(java.util.Locale.US, "%.5f, %.5f", loc.first, loc.second))
+        }
+        val quick = listOf(30, 50, 60, 70, 80, 90, 100, 110)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 8)
+        }
+        val header = TextView(this).apply {
+            text = "현재 위치: $where\n현재 제한속도: ${if (currentLimit > 0) "${currentLimit} km/h" else "확인 중"}"
+            setTextColor(0xFFB0BEC5.toInt())
+            textSize = 13f
+            setPadding(0, 0, 0, 12)
+        }
+        container.addView(header)
+        val edit = EditText(this).apply {
+            hint = "제한속도 (km/h)"
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0xFF757575.toInt())
+            if (currentLimit > 0) setText(currentLimit.toString())
+        }
+        // 빠른 선택 칩 — 두 줄로 나눠 큰 글씨 버튼
+        var row: LinearLayout? = null
+        quick.forEachIndexed { i, kmh ->
+            if (i % 4 == 0) {
+                row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, 4, 0, 4)
+                }
+                container.addView(row)
+            }
+            val chip = Button(this).apply {
+                text = "$kmh"
+                textSize = 13f
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(8, 0, 8, 0)
+                setBackgroundColor(0xFF2A2A2A.toInt())
+                setTextColor(0xFF00E676.toInt())
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { edit.setText(kmh.toString()); edit.setSelection(edit.text.length) }
+            }
+            row?.addView(chip)
+        }
+        container.addView(edit)
+        AlertDialog.Builder(this)
+            .setTitle("제한속도 제보")
+            .setView(android.widget.ScrollView(this).apply { addView(container) })
+            .setPositiveButton("반영") { _, _ ->
+                val kmh = edit.text.toString().trim().toIntOrNull()
+                if (kmh == null || !SpeedLimitOverrideStore.isValidKmh(kmh)) {
+                    Toast.makeText(this, "10~160 사이 숫자를 입력해 주세요", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                if (svc.reportSpeedLimitHere(kmh)) {
+                    navSpeedLimitText.text = svc.speedLimitStatusLabel()
+                }
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    /** v3.6: `[이동식 카메라 제보]` — 현재 GPS·진행 방위·제한속도(기본=현재 제한속도, 선택 가능)를 저장. */
+    private fun showReportMobileCameraDialog() {
+        val svc = service
+        if (svc == null) {
+            Toast.makeText(this, "먼저 스트리밍을 시작하세요", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val currentLimit = svc.currentLimitKmh
+        val road = svc.currentRoadNameForReport()
+        val loc = svc.getLastLocation()
+        val where = buildString {
+            if (road.isNotBlank()) append(road).append(" · ")
+            append(String.format(java.util.Locale.US, "%.5f, %.5f", loc.first, loc.second))
+        }
+        val choices = listOf(30, 50, 60, 70, 80, 100, 110)
+        val defaultIdx = choices.indexOf(currentLimit).let { if (it < 0) 0 else it }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 8)
+        }
+        container.addView(TextView(this).apply {
+            text = "이 곳을 이동식 단속 카메라로 제보합니다\n위치: $where\n기본 제한속도: ${if (currentLimit > 0) "${currentLimit} km/h" else "모름"} (아래에서 바꿀 수 있음)"
+            setTextColor(0xFFB0BEC5.toInt())
+            textSize = 13f
+            setPadding(0, 0, 0, 12)
+        })
+        var selectedLimit = choices[defaultIdx]
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chips = ArrayList<Button>()
+        choices.forEachIndexed { i, kmh ->
+            val chip = Button(this).apply {
+                text = "$kmh"
+                textSize = 12f
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(2, 0, 2, 0)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    selectedLimit = kmh
+                    chips.forEachIndexed { j, b ->
+                        b.setBackgroundColor(if (j == i) 0xFF00E676.toInt() else 0xFF2A2A2A.toInt())
+                        b.setTextColor(if (j == i) 0xFF000000.toInt() else 0xFF00E676.toInt())
+                    }
+                }
+            }
+            chips.add(chip)
+            row.addView(chip)
+        }
+        chips[defaultIdx].setBackgroundColor(0xFF00E676.toInt())
+        chips[defaultIdx].setTextColor(0xFF000000.toInt())
+        container.addView(row)
+        AlertDialog.Builder(this)
+            .setTitle("이동식 카메라 제보")
+            .setView(container)
+            .setPositiveButton("등록") { _, _ ->
+                if (!svc.reportMobileCameraHere(selectedLimit)) {
+                    Toast.makeText(this, "현재 위치를 아직 받지 못했습니다", Toast.LENGTH_SHORT).show()
+                }
+                refreshMobileCameraText()
+            }
+            .setNegativeButton("취소", null)
+            .show()
+    }
+
+    // ── v3.6: 경로 방식 토글(추천 도로 ↔ 자주 가는 경로) ─────────────────────
+
+    private fun setupRoutePreferenceUi() {
+        routePreference = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+            .getString(PREF_ROUTE_PREFERENCE, ROUTE_PREF_RECOMMENDED) ?: ROUTE_PREF_RECOMMENDED
+        btnPrefRecommended.setOnClickListener { setRoutePreference(ROUTE_PREF_RECOMMENDED) }
+        btnPrefFrequent.setOnClickListener { setRoutePreference(ROUTE_PREF_FREQUENT) }
+        renderRoutePreference()
+    }
+
+    private fun setRoutePreference(pref: String) {
+        routePreference = pref
+        getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit()
+            .putString(PREF_ROUTE_PREFERENCE, pref).apply()
+        renderRoutePreference()
+    }
+
+    private fun renderRoutePreference() {
+        if (!::btnPrefRecommended.isInitialized) return
+        val rec = routePreference != ROUTE_PREF_FREQUENT
+        btnPrefRecommended.setBackgroundColor(if (rec) 0xFF00E676.toInt() else 0xFF2A2A2A.toInt())
+        btnPrefRecommended.setTextColor(if (rec) 0xFF000000.toInt() else 0xFFB0BEC5.toInt())
+        btnPrefFrequent.setBackgroundColor(if (!rec) 0xFF00E676.toInt() else 0xFF2A2A2A.toInt())
+        btnPrefFrequent.setTextColor(if (!rec) 0xFF000000.toInt() else 0xFFB0BEC5.toInt())
     }
 
     private fun updateHudOffsetLabel(offset: Int) {
@@ -2009,16 +2258,29 @@ class MainActivity : AppCompatActivity() {
 
     /** 저장된 위치가 있으면 카드에 주소를, 없으면 "탭해서 저장"을 보여 준다. */
     private fun refreshHomeWorkShortcuts() {
-        updateShortcutCard(HomeWorkSlot.HOME, homeShortcutTitle, homeShortcutSubtitle)
-        updateShortcutCard(HomeWorkSlot.WORK, workShortcutTitle, workShortcutSubtitle)
+        val candidate = try { PlaceFrequencyPrefs.get(this).topCandidate() } catch (_: Exception) { null }
+        updateShortcutCard(HomeWorkSlot.HOME, homeShortcutTitle, homeShortcutSubtitle, candidate)
+        updateShortcutCard(HomeWorkSlot.WORK, workShortcutTitle, workShortcutSubtitle, candidate)
     }
 
-    private fun updateShortcutCard(slot: HomeWorkSlot, title: TextView, subtitle: TextView) {
+    private fun updateShortcutCard(
+        slot: HomeWorkSlot,
+        title: TextView,
+        subtitle: TextView,
+        candidate: PlaceFrequencyEntry? = null
+    ) {
         val place = HomeWorkPlaces.load(this, slot)
         title.text = "${slot.emoji} ${slot.defaultLabel}"
         if (place == null) {
-            subtitle.text = "탭해서 저장"
-            subtitle.setTextColor(0xFF9E9E9E.toInt())
+            // v3.6: 자주 검색·도착한 후보가 있으면 저장 제안 배지를 보여 준다.
+            if (candidate != null) {
+                val name = candidate.name.substringBefore(",").trim().take(14)
+                subtitle.text = "\u2B50 자주 찾음: $name (${candidate.score}점) · 탭해서 저장"
+                subtitle.setTextColor(0xFFFFD54F.toInt())
+            } else {
+                subtitle.text = "탭해서 저장"
+                subtitle.setTextColor(0xFF9E9E9E.toInt())
+            }
         } else {
             val addr = place.address.ifBlank { String.format("%.5f, %.5f", place.lat, place.lng) }
             subtitle.text = "$addr · 길게 눌러 변경"
@@ -2026,11 +2288,36 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** 한 번 탭: 저장된 위치로 **바로** 안내를 시작한다. 저장 전이면 저장 다이얼로그를 연다. */
+    /**
+     * 한 번 탭: 저장된 위치로 **바로** 안내를 시작한다.
+     * v3.6: 아직 저장 전이면 — 선택된 목적지가 있으면 즉시 집/회사로 저장하고,
+     *       없으면 자주 찾는 후보를 제안(이력 있을 때)하거나 저장 시트를 연다.
+     */
     private fun onHomeWorkShortcutTapped(slot: HomeWorkSlot) {
         pendingHomeWorkSave = null
         val place = HomeWorkPlaces.load(this, slot)
         if (place == null) {
+            val dest = selectedDest
+            if (dest != null) {
+                HomeWorkPlaces.save(this, slot, HomeWorkPlace(slot.defaultLabel, dest.displayName, dest.lat, dest.lng))
+                refreshHomeWorkShortcuts()
+                Toast.makeText(this, "${slot.emoji} ${slot.defaultLabel}(으)로 저장됨 · 다시 누르면 바로 안내합니다", Toast.LENGTH_LONG).show()
+                return
+            }
+            val cand = try { PlaceFrequencyPrefs.get(this).topCandidate() } catch (_: Exception) { null }
+            if (cand != null) {
+                AlertDialog.Builder(this)
+                    .setTitle("${slot.emoji} 자주 찾는 곳을 ${slot.defaultLabel}(으)로 저장")
+                    .setMessage("${cand.name}\n(검색 ${cand.searches}회 · 도착 ${cand.arrivals}회)\n이 곳을 ${slot.defaultLabel}(으)로 저장할까요?")
+                    .setPositiveButton("저장") { _, _ ->
+                        HomeWorkPlaces.save(this, slot, HomeWorkPlace(slot.defaultLabel, cand.name, cand.lat, cand.lng))
+                        refreshHomeWorkShortcuts()
+                        Toast.makeText(this, "${slot.emoji} ${slot.defaultLabel} 저장됨", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("다른 곳 선택") { _, _ -> showHomeWorkSheet(slot) }
+                    .show()
+                return
+            }
             showHomeWorkSheet(slot)
             return
         }
@@ -2348,6 +2635,9 @@ class MainActivity : AppCompatActivity() {
         refreshRecentButton()
 
         val dest = selectedDest!!
+        // v3.6: 자주 검색·도착하는 곳 이력 — 집/회사 저장 제안에 쓴다.
+        try { PlaceFrequencyPrefs.get(this).recordSearch(dest.displayName, dest.lat, dest.lng) } catch (_: Exception) {}
+        refreshHomeWorkShortcuts()
         if (recordRecent) {
             recentSearchesManager.add(
                 RecentSearch(
@@ -2426,7 +2716,11 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "먼저 스트리밍을 시작하세요", Toast.LENGTH_SHORT).show()
             return
         }
+        // v3.6: 가상 테스트 음성이 남아 있으면 멈추고 실제 길안내만 시작한다(상호 배제).
+        btAudioRouter.stopSpeech()
+        val frequentMode = routePreference == ROUTE_PREF_FREQUENT && travelMode == TravelMode.DRIVING
         routeInfoText.text = "${travelMode.labelKo} 경로 계산 중..."
+        if (frequentMode) routeInfoText.text = "자주 가는 경로로 안내 준비 중..."
         // v2.12: 내비 시작 시 음성 듣기/재시도 루프를 즉시 정지 (서비스 쪽 startNavigation에서도 호출).
         service?.cancelVoicePrompt()
         btnNavigate.isEnabled = false
@@ -2447,7 +2741,7 @@ class MainActivity : AppCompatActivity() {
             val via = if (travelMode == TravelMode.DRIVING) {
                 selectedWaypoints.map { Waypoint(it.lat, it.lng) }
             } else emptyList()
-            service!!.startNavigation(dest.lat, dest.lng, travelMode, via)
+            service!!.startNavigation(dest.lat, dest.lng, travelMode, via, frequentMode)
         }
     }
 
@@ -2616,6 +2910,9 @@ class MainActivity : AppCompatActivity() {
         navFullStepsPanel.visibility = if (showFullSteps) View.VISIBLE else View.GONE
         if (showFullSteps) updateFullStepsList()
         navMapHandler.postDelayed(navMapUpdateRunnable, 500L)
+        // v3.6: Heading-Up 지도 회전 틱 시작(좌·우회전 때 지도가 진행 방향을 위로 향한다).
+        navMapHandler.removeCallbacks(mapHeadingRunnable)
+        navMapHandler.post(mapHeadingRunnable)
         startWalkDistanceTicker()
     }
 
@@ -2631,6 +2928,11 @@ class MainActivity : AppCompatActivity() {
     /** 내비게이션 안내 화면·상태를 초기화한다(중지 버튼·음성 취소 공용). */
     private fun resetNavUi() {
         navMapHandler.removeCallbacks(navMapUpdateRunnable)
+        navMapHandler.removeCallbacks(mapHeadingRunnable)
+        navMapOrientationDeg = 0.0
+        if (::navMapView.isInitialized) {
+            try { navMapView.setMapOrientation(0f) } catch (_: Exception) {}
+        }
         stopWalkDistanceTicker()
         overspeedClearHandler.removeCallbacks(clearOverspeedRunnable)
         navStatus.visibility = View.GONE
@@ -2672,10 +2974,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun speakRouteSummary(result: RouteResult) {
+        // v3.6: 경로 요약은 출발(세션)당 딱 1회만 — 재탐색·경유지 재계산·모드 전환 콜백에서는 다시 읽지 않는다.
+        if (service?.navigationManager?.consumeRouteSummaryAnnouncement() != true) return
         if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return
-        // v2.23: 방금 "길안내를 시작합니다."를 읽기 시작했다면 경로 요약은 건너뛰다 —
-        // 첫 안내 문장이 요약 뒤로 밀리지 않게 한다(요약은 화면에 그대로 있다).
-        if (btAudioRouter.isGuidanceNoticePlaying()) return
         val pts = result.summaryPoints
         val mode = TravelMode.fromKey(result.mode)
         // 대중교통은 "도보 240미터, 72번 버스 5정거장, 환승 후 15번 버스 3정거장 순으로 안내합니다."를 먼저 읽는다.
@@ -2689,9 +2990,10 @@ class MainActivity : AppCompatActivity() {
         val keyPoints = pts.filter { it.kind != "depart" && it.kind != "arrive" }.take(4)
         for (p in keyPoints) {
             sb.append(p.title)
-            if (p.detail.isNotBlank()) sb.append(", ${p.detail}")
+            if (p.detail.isNotBlank()) sb.append(p.detail)
             sb.append(". ")
         }
+        // v3.6: "길안내를 시작합니다." 뒤에 QUEUE_ADD 로 이어 읽어 시작 안내를 끊지 않는다.
         btAudioRouter.speakSummary(sb.toString())
     }
 

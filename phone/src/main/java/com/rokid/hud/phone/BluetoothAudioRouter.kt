@@ -183,6 +183,17 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     fun isGuidanceNoticePlaying(): Boolean =
         noticePlaying && System.currentTimeMillis() < noticeUntilMs
 
+    /**
+     * v3.6: 지금 읽고 있거나 큐에 쌓인 음성을 모두 멈추고 지운다 — 실제 길안내 ↔ 가상 테스트를 전환할 때
+     * 섞인 음성이 겹치지 않게 한다.
+     */
+    fun stopSpeech() {
+        try { tts?.stop() } catch (_: Exception) {}
+        noticePlaying = false
+        noticeUntilMs = 0L
+        lastSpokenInstruction = ""
+    }
+
     /** 안내 음성을 읽는 동안에는 앞 문장을 끊지 않고 큐에 쌓는다. */
     private fun followUpQueueMode(): Int =
         if (GuidanceAudioPolicy.queueForFollowUp(isGuidanceNoticePlaying()) == GuidanceAudioPolicy.Queue.ADD) {

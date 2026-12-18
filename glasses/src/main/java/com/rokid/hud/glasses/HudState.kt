@@ -107,6 +107,8 @@ data class HudState(
     val cameraDistM: Int = -1,
     /** 전방 카메라/도로의 제한속도(km/h) — 모르면 -1 */
     val cameraLimitKmh: Int = -1,
+    /** v3.6: 전방 카메라가 사용자 제보 이동식 단속 카메라인지 */
+    val cameraIsMobile: Boolean = false,
     /** v2.15: 구간단속 구간 안에 있을 때 종점까지 남은 거리(m) — 구간 밖이면 -1 */
     val sectionRemainingM: Int = -1,
     /** v2.22: 구간단속 구간 안 평균 속도(km/h) — 구간 밖이면 -1 */

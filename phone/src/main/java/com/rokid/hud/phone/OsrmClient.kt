@@ -130,6 +130,31 @@ object OsrmClient {
         throw RuntimeException("무료 경로 서버에 연결하지 못했습니다: ${lastError?.message ?: "알 수 없는 오류"}")
     }
 
+    /**
+     * v3.6: OSRM `alternatives=true` 로 차량 경로 후보(최대 [limit]개)를 받아 온다.
+     * 무료 공개 서버가 대안 경로를 지원하지 않으면 첫 경로만 돌려준다(자주 가는 경로 선택용).
+     */
+    fun getAlternativeRoutes(
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double,
+        mode: TravelMode = TravelMode.DRIVING,
+        via: List<Waypoint> = emptyList(),
+        limit: Int = 3
+    ): List<RouteResult> {
+        if (mode == TravelMode.TRANSIT) return emptyList()
+        var lastError: Exception? = null
+        for (base in baseUrls(mode)) {
+            try {
+                return requestRoutes(base, fromLat, fromLng, toLat, toLng, mode, via, alternatives = true, limit = limit)
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw RuntimeException("무료 경로 서버에 연결하지 못했습니다: ${lastError?.message ?: "알 수 없는 오류"}")
+    }
+
     private fun requestRoute(
         baseUrl: String,
         fromLat: Double,
@@ -138,7 +163,19 @@ object OsrmClient {
         toLng: Double,
         mode: TravelMode,
         via: List<Waypoint> = emptyList()
-    ): RouteResult {
+    ): RouteResult = requestRoutes(baseUrl, fromLat, fromLng, toLat, toLng, mode, via, false, 1).first()
+
+    private fun requestRoutes(
+        baseUrl: String,
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double,
+        mode: TravelMode,
+        via: List<Waypoint> = emptyList(),
+        alternatives: Boolean = false,
+        limit: Int = 1
+    ): List<RouteResult> {
         val coords = buildString {
             append(String.format(java.util.Locale.US, "%.7f,%.7f", fromLng, fromLat))
             for (v in via.take(3)) {
@@ -146,7 +183,8 @@ object OsrmClient {
             }
             append(";").append(String.format(java.util.Locale.US, "%.7f,%.7f", toLng, toLat))
         }
-        val url = URL("$baseUrl/$coords?overview=full&geometries=geojson&steps=true")
+        val alt = if (alternatives) "&alternatives=true" else ""
+        val url = URL("$baseUrl/$coords?overview=full&geometries=geojson&steps=true$alt")
         val conn = url.openConnection() as HttpURLConnection
         conn.setRequestProperty("User-Agent", USER_AGENT)
         conn.connectTimeout = 10000
@@ -156,64 +194,71 @@ object OsrmClient {
             val code = conn.responseCode
             if (code != 200) throw RuntimeException("OSRM HTTP $code")
             val body = conn.inputStream.bufferedReader().readText()
-            parseRouteResponse(body, mode)
+            parseRouteResponses(body, mode, limit)
         } finally {
             conn.disconnect()
         }
     }
 
-    private fun parseRouteResponse(body: String, mode: TravelMode): RouteResult {
+    private fun parseRouteResponses(body: String, mode: TravelMode, limit: Int = 1): List<RouteResult> {
         val json = JSONObject(body)
         if (json.getString("code") != "Ok") {
             throw RuntimeException("경로를 찾지 못했습니다 (${json.optString("message", json.getString("code"))})")
         }
+        val arr = json.getJSONArray("routes")
+        val out = ArrayList<RouteResult>(arr.length())
+        for (ri in 0 until minOf(arr.length(), limit.coerceAtLeast(1))) {
+            val route = arr.getJSONObject(ri)
+            val totalDistance = route.getDouble("distance")
+            val totalDuration = route.getDouble("duration")
 
-        val route = json.getJSONArray("routes").getJSONObject(0)
-        val totalDistance = route.getDouble("distance")
-        val totalDuration = route.getDouble("duration")
-
-        val coords = route.getJSONObject("geometry").getJSONArray("coordinates")
-        val waypoints = mutableListOf<Waypoint>()
-        val stride = maxOf(1, coords.length() / 500)
-        for (i in 0 until coords.length() step stride) {
-            val c = coords.getJSONArray(i)
-            waypoints.add(Waypoint(latitude = c.getDouble(1), longitude = c.getDouble(0)))
-        }
-        if (waypoints.size > 1) {
-            val last = coords.getJSONArray(coords.length() - 1)
-            val lastWp = Waypoint(latitude = last.getDouble(1), longitude = last.getDouble(0))
-            if (waypoints.last() != lastWp) waypoints.add(lastWp)
-        }
-
-        val steps = mutableListOf<NavigationStep>()
-        val legs = route.getJSONArray("legs")
-        for (li in 0 until legs.length()) {
-            val legSteps = legs.getJSONObject(li).getJSONArray("steps")
-            for (si in 0 until legSteps.length()) {
-                val s = legSteps.getJSONObject(si)
-                val m = s.getJSONObject("maneuver")
-                val loc = m.getJSONArray("location")
-                val type = m.getString("type")
-                val modifier = m.optString("modifier", "")
-                val name = s.optString("name", "")
-
-                steps.add(NavigationStep(
-                    instruction = buildInstruction(type, modifier, name),
-                    maneuver = toManeuverKey(type, modifier),
-                    distance = s.getDouble("distance"),
-                    duration = s.getDouble("duration"),
-                    locationLat = loc.getDouble(1),
-                    locationLng = loc.getDouble(0),
-                    lanes = parseLanes(s),
-                    // v2.27: 고속도로 구분 근거 — OSRM 은 도로명(`name`)만 준다.
-                    roadName = name.trim(),
-                    roadClass = HighwayClassifier.fromRoadName(name)?.key ?: ""
-                ))
+            val coords = route.getJSONObject("geometry").getJSONArray("coordinates")
+            val waypoints = mutableListOf<Waypoint>()
+            val stride = maxOf(1, coords.length() / 500)
+            for (i in 0 until coords.length() step stride) {
+                val c = coords.getJSONArray(i)
+                waypoints.add(Waypoint(latitude = c.getDouble(1), longitude = c.getDouble(0)))
             }
-        }
+            if (waypoints.size > 1) {
+                val last = coords.getJSONArray(coords.length() - 1)
+                val lastWp = Waypoint(latitude = last.getDouble(1), longitude = last.getDouble(0))
+                if (waypoints.last() != lastWp) waypoints.add(lastWp)
+            }
 
-        return RouteResult(waypoints, steps, totalDistance, totalDuration, mode.key)
+            val steps = mutableListOf<NavigationStep>()
+            val legs = route.getJSONArray("legs")
+            for (li in 0 until legs.length()) {
+                val legSteps = legs.getJSONObject(li).getJSONArray("steps")
+                for (si in 0 until legSteps.length()) {
+                    val s = legSteps.getJSONObject(si)
+                    val m = s.getJSONObject("maneuver")
+                    val loc = m.getJSONArray("location")
+                    val type = m.getString("type")
+                    val modifier = m.optString("modifier", "")
+                    val name = s.optString("name", "")
+
+                    steps.add(NavigationStep(
+                        instruction = buildInstruction(type, modifier, name),
+                        maneuver = toManeuverKey(type, modifier),
+                        distance = s.getDouble("distance"),
+                        duration = s.getDouble("duration"),
+                        locationLat = loc.getDouble(1),
+                        locationLng = loc.getDouble(0),
+                        lanes = parseLanes(s),
+                        // v2.27: 고속도로 구분 근거 — OSRM 은 도로명(`name`)만 준다.
+                        roadName = name.trim(),
+                        roadClass = HighwayClassifier.fromRoadName(name)?.key ?: ""
+                    ))
+                }
+            }
+
+            out.add(RouteResult(waypoints, steps, totalDistance, totalDuration, mode.key))
+        }
+        return out
     }
+
+    private fun parseRouteResponse(body: String, mode: TravelMode): RouteResult =
+        parseRouteResponses(body, mode, 1).first()
 
     /**
      * OSRM `step.maneuver` 옆 `intersections[].lanes` 에서 차선별 허용 방향과 valid 여부를 읽는다.
