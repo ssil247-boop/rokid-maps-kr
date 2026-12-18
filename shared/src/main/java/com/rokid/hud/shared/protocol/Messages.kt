@@ -123,7 +123,17 @@ data class StateMessage(
      * v4.0: 코너 카메라 보조 AR 보정 각도(도, ±12 범위) — 실험 스위치 ON · 회전/코너 50m 안 ·
      * 카메라 권한 있음일 때만 계산되며, 그 밖에는 0(나침반+GPS만 사용).
      */
-    val cameraAssistOffsetDeg: Float = 0f
+    val cameraAssistOffsetDeg: Float = 0f,
+    /**
+     * v4.1: 교차로(직진·좌회전·우회전) 통과 후 10초 안에 카메라 스냅샷 1~2회로 추정한
+     * 차선폭 비율(0.75~1.25) — 안경 차량 AR 화살표 폭 보정. 카메라 OFF·권한 없음·신뢰도 낮음은 1.0.
+     */
+    val laneWidthScale: Float = 1.0f,
+    /**
+     * v4.1: 교차로 통과 후 카메라가 추정한 차로 중심 오프셋(-1..1, 오른쪽 +) —
+     * 안경 차량 AR 화살표 수평 위치 보정. 기본 0.
+     */
+    val laneCenterOffset: Float = 0.0f
 )
 
 data class Waypoint(

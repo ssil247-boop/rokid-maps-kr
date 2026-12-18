@@ -142,12 +142,12 @@ class HudV39Test {
     }
 
     @Test
-    fun `AR 화살표는 정중앙 y 180에서 330 이고 하단 3분할과 겹치지 않는다`() {
+    fun `AR 화살표는 v4_1 낮아진 y 275에서 405 이고 하단 3분할과 겹치지 않는다`() {
         val w = 480f
         val h = 640f
         val r = HudRenderPolicy.walkArRect(w, h)
-        assertEquals(180f, r[1], 0.01f)
-        assertEquals(330f, r[3], 0.01f)
+        assertEquals(275f, r[1], 0.01f)
+        assertEquals(405f, r[3], 0.01f)
         assertEquals(w / 2f, (r[0] + r[2]) / 2f, 0.01f)
         assertTrue(HudRenderPolicy.walkArClearOfTriple(w, h))
         // 하단 3분할 띠 시작(640의 2/3 ≈ 426.7)보다 위에 있어야 한다

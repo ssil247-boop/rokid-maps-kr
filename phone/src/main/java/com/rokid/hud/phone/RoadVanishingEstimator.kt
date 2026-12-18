@@ -35,6 +35,22 @@ data class RoadVanishing(
     }
 }
 
+/**
+ * v4.1: 교차로 통과 후 카메라 프레임에서 추정한 **차선폭 비율·차로 중심 오프셋**.
+ * - [widthScale] 0.75~1.25 (1.0 = 기준 차선폭)
+ * - [centerOffset] -1..1 (오른쪽 +, 0 = 화면 중심)
+ * - [confidence] 0..1 — 낮으면 [IDENTITY] 로 폴백한다.
+ */
+data class LaneGeometry(
+    val widthScale: Float = 1f,
+    val centerOffset: Float = 0f,
+    val confidence: Float = 0f
+) {
+    companion object {
+        val IDENTITY = LaneGeometry(1f, 0f, 0f)
+    }
+}
+
 object RoadVanishingEstimator {
 
     /** AR 상대 각도에 더하는 미세 보정의 최대 크기(도) */
@@ -51,6 +67,13 @@ object RoadVanishingEstimator {
     /** 카메라 프레임을 줄여 분석할 크기 */
     const val SAMPLE_W = 64
     const val SAMPLE_H = 48
+    /** v4.1: 기준 차선폭(화면 폭 대비 비율) — 이 값이면 widthScale = 1.0 */
+    const val REF_LANE_WIDTH_FRAC = 0.55f
+    /** v4.1: 차선폭 비율 허용 범위 */
+    const val MIN_LANE_WIDTH_SCALE = 0.75f
+    const val MAX_LANE_WIDTH_SCALE = 1.25f
+    /** v4.1: 차로 중심 오프셋 허용 범위 */
+    const val MAX_LANE_CENTER_OFFSET = 1f
 
     /**
      * 휘도 배열에서 소실점·기울기를 추정한다.
@@ -114,6 +137,74 @@ object RoadVanishingEstimator {
         val strength = (weightSum / (matched * 255.0)).toFloat().coerceIn(0f, 1f)
         val confidence = (coverage * (0.35f + 0.65f * strength)).coerceIn(0f, 1f)
         return RoadVanishing(offsetNorm, tiltDeg, confidence)
+    }
+
+    /**
+     * v4.1: 교차로 통과 후 차선 보정 — 좌우 최강 에지 사이의 **차로 폭**과 **중심**을 추정한다.
+     * 화면 폭 대비 평균 차로 폭을 기준([REF_LANE_WIDTH_FRAC])과 비교해 widthScale(0.75~1.25)을,
+     * 차로 중심이 화면 중심에서 벗어난 정도를 centerOffset(-1..1, 오른쪽 +)으로 돌려준다.
+     * 신뢰도가 낮거나 평평한 화면·너무 작은 배열은 [LaneGeometry.IDENTITY](1.0/0.0) 폴백.
+     */
+    fun estimateLane(lum: IntArray, w: Int, h: Int): LaneGeometry {
+        if (w < 8 || h < 4 || lum.size < w * h) return LaneGeometry.IDENTITY
+        val top = max(1, floor(h * ROW_BAND_TOP_FRAC).toInt())
+        val bottom = minOf(h - 2, floor(h * ROW_BAND_BOTTOM_FRAC).toInt())
+        if (bottom <= top) return LaneGeometry.IDENTITY
+        val centerX = (w - 1) / 2.0
+        val halfW = w / 2
+
+        var weightSum = 0.0
+        var midSum = 0.0
+        var widthSum = 0.0
+        var rows = 0
+        var matched = 0
+        for (y in top..bottom) {
+            val rowOff = y * w
+            var lx = -1
+            var lv = MIN_EDGE
+            for (x in 1 until halfW) {
+                val v = abs(lum[rowOff + x + 1] - lum[rowOff + x - 1])
+                if (v > lv) { lv = v; lx = x }
+            }
+            var rx = -1
+            var rv = MIN_EDGE
+            for (x in halfW until w - 1) {
+                val v = abs(lum[rowOff + x + 1] - lum[rowOff + x - 1])
+                if (v > rv) { rv = v; rx = x }
+            }
+            rows += 1
+            if (lx < 0 || rx < 0 || rx <= lx) continue
+            val weight = minOf(lv, rv).toDouble()
+            weightSum += weight
+            midSum += ((lx + rx) / 2.0) * weight
+            widthSum += (rx - lx).toDouble() * weight
+            matched += 1
+        }
+        if (matched == 0 || weightSum <= 0.0) return LaneGeometry.IDENTITY
+        val avgMid = midSum / weightSum
+        val avgWidth = widthSum / weightSum
+        val coverage = matched.toFloat() / rows.coerceAtLeast(1)
+        val strength = (weightSum / (matched * 255.0)).toFloat().coerceIn(0f, 1f)
+        val confidence = (coverage * (0.35f + 0.65f * strength)).coerceIn(0f, 1f)
+        if (confidence < MIN_CONFIDENCE) return LaneGeometry.IDENTITY
+        val rawScale = ((avgWidth / w) / REF_LANE_WIDTH_FRAC).toFloat()
+            .coerceIn(MIN_LANE_WIDTH_SCALE, MAX_LANE_WIDTH_SCALE)
+        val widthScale = (1f + (rawScale - 1f) * confidence).coerceIn(MIN_LANE_WIDTH_SCALE, MAX_LANE_WIDTH_SCALE)
+        val centerOffset = (((avgMid - centerX) / (w / 2.0)).toFloat() * confidence)
+            .coerceIn(-MAX_LANE_CENTER_OFFSET, MAX_LANE_CENTER_OFFSET)
+        return LaneGeometry(widthScale, centerOffset, confidence)
+    }
+
+    /** v4.1: 추정 차선 보정을 안전 범위로 정리한다 — 신뢰도 낮으면 1.0/0.0 폴백. */
+    fun sanitizeLane(g: LaneGeometry): LaneGeometry {
+        if (g.confidence < MIN_CONFIDENCE || !g.widthScale.isFinite() || !g.centerOffset.isFinite()) {
+            return LaneGeometry.IDENTITY
+        }
+        return LaneGeometry(
+            g.widthScale.coerceIn(MIN_LANE_WIDTH_SCALE, MAX_LANE_WIDTH_SCALE),
+            g.centerOffset.coerceIn(-MAX_LANE_CENTER_OFFSET, MAX_LANE_CENTER_OFFSET),
+            g.confidence
+        )
     }
 
     /**

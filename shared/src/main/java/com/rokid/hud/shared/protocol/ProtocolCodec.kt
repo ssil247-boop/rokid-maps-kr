@@ -104,6 +104,13 @@ object ProtocolCodec {
         if (msg.cameraAssistOffsetDeg != 0f) {
             put(ProtocolConstants.FIELD_CAMERA_ASSIST_OFFSET, msg.cameraAssistOffsetDeg.toDouble())
         }
+        // v4.1: 교차로 통과 후 카메라 차선폭·중심 보정 — 기본값(1.0·0.0)이 아니면 싣는다
+        if (msg.laneWidthScale != 1.0f && msg.laneWidthScale.isFinite()) {
+            put(ProtocolConstants.FIELD_LANE_WIDTH_SCALE, msg.laneWidthScale.toDouble())
+        }
+        if (msg.laneCenterOffset != 0.0f && msg.laneCenterOffset.isFinite()) {
+            put(ProtocolConstants.FIELD_LANE_CENTER_OFFSET, msg.laneCenterOffset.toDouble())
+        }
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -459,7 +466,10 @@ object ProtocolCodec {
                         driveArLaneDir = json.optInt(ProtocolConstants.FIELD_DRIVE_AR_LANE_DIR, 0),
                         driveArRelativeBearing = json.optDouble(ProtocolConstants.FIELD_DRIVE_AR_REL, 0.0).toFloat(),
                         // v4.0: 코너 카메라 보조 AR 보정 각도
-                        cameraAssistOffsetDeg = json.optDouble(ProtocolConstants.FIELD_CAMERA_ASSIST_OFFSET, 0.0).toFloat()
+                        cameraAssistOffsetDeg = json.optDouble(ProtocolConstants.FIELD_CAMERA_ASSIST_OFFSET, 0.0).toFloat(),
+                        // v4.1: 교차로 통과 후 카메라 차선폭·중심 보정 (기본 1.0·0.0)
+                        laneWidthScale = json.optDouble(ProtocolConstants.FIELD_LANE_WIDTH_SCALE, 1.0).toFloat(),
+                        laneCenterOffset = json.optDouble(ProtocolConstants.FIELD_LANE_CENTER_OFFSET, 0.0).toFloat()
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {

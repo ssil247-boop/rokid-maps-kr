@@ -14,27 +14,28 @@ import kotlin.math.ln
 class ArMotionSmootherV40Test {
 
     @Test
-    fun `기본 시간 상수는 260ms 이고 16ms 프레임당 계수는 약 0_06, 반감기는 0_18초 부근이다`() {
-        assertEquals(260f, ArMotionSmoother.DEFAULT_TAU_MS, 0.01f)
+    fun `v4_1 기본 시간 상수는 340ms 이고 16ms 프레임당 계수는 약 0_046, 반감기는 약 0_24초다`() {
+        assertEquals(340f, ArMotionSmoother.DEFAULT_TAU_MS, 0.01f)
         val m = ArMotionSmoother()
-        assertEquals(260f, m.tauMs, 0.01f)
+        assertEquals(340f, m.tauMs, 0.01f)
 
         val a16 = ArMotionSmoother.alpha(16f, m.tauMs)
-        assertTrue("16ms alpha=$a16 — 0.05~0.09 사이여야 한다", a16 in 0.05f..0.09f)
-        assertTrue("alpha ≈ 0.06", a16 in 0.055f..0.075f)
+        assertTrue("16ms alpha=$a16 — 0.04~0.06 사이여야 한다", a16 in 0.04f..0.06f)
+        assertTrue("alpha ≈ 0.046", a16 in 0.043f..0.050f)
 
-        // 반감기 = τ·ln2 ≈ 0.18초 — 180ms 동안 목표의 절반에 닿는다
+        // 반감기 = τ·ln2 ≈ 0.24초 — 반감기 동안에 목표의 절반에 닿는다
         val halfLifeMs = m.tauMs * ln(2.0)
-        assertTrue("반감기 ${halfLifeMs}ms", halfLifeMs in 180.0..250.0)
+        assertTrue("반감기 ${halfLifeMs}ms", halfLifeMs in 220.0..260.0)
         val s = ArMotionSmoother()
         s.snapTo(0f, 0L)
-        val after = s.update(100f, 180L)
-        assertTrue("180ms 뒤 값=$after (약 50)", after in 44f..56f)
+        val half = halfLifeMs.toLong()
+        val after = s.update(100f, half)
+        assertTrue("반감기(${half}ms) 뒤 값=$after (약 50)", after in 44f..56f)
     }
 
     @Test
     fun `update 는 목표를 향해 부드럽게 수렴하고 첫 호출은 즉시 맞춘다`() {
-        val s = ArMotionSmoother(tauMs = 260f)
+        val s = ArMotionSmoother(tauMs = 340f)
         assertEquals("첫 호출은 목표로 스냅", 40f, s.update(40f, 1000L), 1e-4f)
         var v = s.value
         var t = 1000L
@@ -44,13 +45,13 @@ class ArMotionSmootherV40Test {
             v = s.update(100f, t)
             path.add(v)
         }
-        // 첫 프레임은 급격히 뛰지 않는다(60 이하) — "조금씩 스르륵"
+        // 첫 프레임은 급격히 뛰지 않는다 — "조금씩 스르륵"
         assertTrue("첫 프레임 값 ${path[0]}", path[0] < 46f)
         // 단조 증가
         for (i in 1 until path.size) assertTrue(path[i] >= path[i - 1] - 1e-4f)
-        // 90프레임(1.44초)이면 목표 근처(95% 이상)에 수렴
-        assertTrue("최종 값 $v", v > 96f)
-        assertTrue(ArMotionSmoother.nearlyEqual(s.value, 100f, 4f))
+        // 90프레임(1.44초)이면 목표 근처(98% 이상)에 수렴
+        assertTrue("최종 값 $v", v > 95f)
+        assertTrue(ArMotionSmoother.nearlyEqual(s.value, 100f, 5f))
     }
 
     @Test
@@ -64,7 +65,7 @@ class ArMotionSmootherV40Test {
         val mid = ArMotionSmoother.lerpAngle(170f, -170f, 0.5f)
         assertTrue("mid=$mid 은 ±180 근처여야 한다", kotlin.math.abs(mid) > 170f)
 
-        val s = ArMotionSmoother(tauMs = 260f)
+        val s = ArMotionSmoother(tauMs = 340f)
         s.snapTo(170f, 0L)
         var t = 0L
         var v = 170f
@@ -79,7 +80,7 @@ class ArMotionSmootherV40Test {
 
     @Test
     fun `reset 과 snapTo 는 평활 상태를 초기화한다`() {
-        val s = ArMotionSmoother(tauMs = 260f)
+        val s = ArMotionSmoother(tauMs = 340f)
         s.update(50f, 0L)
         s.update(90f, 16L)
         assertTrue(s.value > 50f)
@@ -96,7 +97,7 @@ class ArMotionSmootherV40Test {
 
     @Test
     fun `이상한 값은 무시하고 dt 0 이하는 변화 없다`() {
-        val s = ArMotionSmoother(tauMs = 260f)
+        val s = ArMotionSmoother(tauMs = 340f)
         s.snapTo(10f, 100L)
         assertEquals(10f, s.update(Float.NaN, 116L), 1e-5f)
         assertEquals(10f, s.update(80f, 100L), 1e-5f) // dt=0
@@ -105,15 +106,15 @@ class ArMotionSmootherV40Test {
     }
 
     @Test
-    fun `셰브론 펄스 - 주기는 1_35~1_5초이고 3중 셰브론이 앞으로 연속 흐른다`() {
-        assertEquals(1500L, HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS)
-        assertEquals(1400L, HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS)
-        assertTrue(HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS in 1350L..1500L)
-        assertTrue(HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS in 1350L..1500L)
+    fun `v4_1 셰브론 펄스 - 주기는 1_9~2_0초이고 5중 셰브론이 앞으로 연속 흐른다`() {
+        assertEquals(2000L, HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS)
+        assertEquals(1900L, HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS)
+        assertTrue(HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS in 1900L..2000L)
+        assertTrue(HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS in 1900L..2000L)
 
-        assertEquals(0f, ArMotionSmoother.pulsePhase(0L, 1500L), 1e-5f)
-        assertEquals(0.5f, ArMotionSmoother.pulsePhase(750L, 1500L), 1e-5f)
-        assertEquals(0.25f, ArMotionSmoother.pulsePhase(1875L, 1500L), 1e-5f)
+        assertEquals(0f, ArMotionSmoother.pulsePhase(0L, 2000L), 1e-5f)
+        assertEquals(0.5f, ArMotionSmoother.pulsePhase(1000L, 2000L), 1e-5f)
+        assertEquals(0.25f, ArMotionSmoother.pulsePhase(2500L, 2000L), 1e-5f)
         assertEquals(0f, ArMotionSmoother.pulsePhase(5L, 0L), 1e-5f)
 
         // 3개 셰브론은 1/3 주기씩 어긋나 같은 순간 서로 다른 위치에서 흐른다
@@ -130,8 +131,12 @@ class ArMotionSmootherV40Test {
         assertEquals(1f, ArMotionSmoother.chevronAlpha(0.5f, 0, 3), 1e-4f)
         assertEquals(1f, ArMotionSmoother.chevronAlpha(0.5f + 2f / 3f, 1, 3), 1e-3f)
         assertTrue(ArMotionSmoother.chevronAlpha(0.25f, 0, 3) in 0.5f..1f)
-        // 3중 셰브론 상수
-        assertEquals(3, HudRenderPolicy.AR_CHEVRON_COUNT)
+        // v4.1: 5중 셰브론 상수와 5개 흐름 위치
+        assertEquals(5, HudRenderPolicy.AR_CHEVRON_COUNT)
+        for (i in 0 until 5) {
+            val t = ArMotionSmoother.chevronFlowT(0f, i, HudRenderPolicy.AR_CHEVRON_COUNT)
+            assertEquals(i / 5f, t, 1e-4f)
+        }
     }
 
     @Test

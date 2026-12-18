@@ -234,6 +234,9 @@ class BluetoothClient(
                     driveArLaneDir = parsed.msg.driveArLaneDir,
                     driveArRelativeBearing = parsed.msg.driveArRelativeBearing,
                     cameraAssistOffsetDeg = parsed.msg.cameraAssistOffsetDeg,
+                    // v4.1: 교차로 통과 후 카메라가 추정한 차선폭 비율·차로 중심 오프셋
+                    laneWidthScale = parsed.msg.laneWidthScale,
+                    laneCenterOffset = parsed.msg.laneCenterOffset,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }

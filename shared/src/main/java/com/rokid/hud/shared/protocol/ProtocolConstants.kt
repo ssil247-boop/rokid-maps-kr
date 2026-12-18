@@ -124,6 +124,10 @@ object ProtocolConstants {
     const val FIELD_DRIVE_AR_REL = "drArB"
     /** v4.0: 코너 카메라 보조 AR 보정 각도(도, ±12) */
     const val FIELD_CAMERA_ASSIST_OFFSET = "camArC"
+    /** v4.1: 교차로 통과 후 카메라가 추정한 차선폭 비율(0.75~1.25, 기본 1.0) */
+    const val FIELD_LANE_WIDTH_SCALE = "lnWSc"
+    /** v4.1: 교차로 통과 후 카메라가 추정한 차로 중심 오프셋(-1..1, 오른쪽 +, 기본 0) */
+    const val FIELD_LANE_CENTER_OFFSET = "lnCOff"
     /** v4.0: 차량 중앙 AR 안내 스위치(설정) */
     const val FIELD_DRIVE_AR_ARROW = "driveAr"
     /**

@@ -937,8 +937,9 @@ class HudView @JvmOverloads constructor(
     }
 
     /**
-     * v4.0: 도보 중앙 스무스 AR — 원근 3중 셰브론이 앞으로 흐르는 펄스로 계속 올라오고,
+     * v4.0: 도보 중앙 스무스 AR — 원근 5중 셰브론(v4.1)이 앞으로 흐르는 펄스로 계속 올라오고,
      * 회전각은 [ArMotionSmoother] 로 스르륵 따라가며 회전 시 셰브론이 그 방향으로 휘어진다.
+     * v4.1: 영역을 발앞 보도 높이(y 275~405, 640 기준)로 낮췄다.
      * 정면(±15°)이면 더 밝고 굵게 정면 전진을 강조한다.
      */
     private fun drawWalkArOverlay(canvas: Canvas, w: Float, h: Float) {
@@ -1004,6 +1005,11 @@ class HudView @JvmOverloads constructor(
     /**
      * v4.0: 차량 중앙 AR 안내 — 직진 유지면 앞으로 흐르는 얇은 #00FF66 원근 3중 셰브론,
      * 차선 변경·회전 진입이면 목표 차로(좌/우) 쪽으로 스르륵 미끄러지며 기울어지는 얇은 윤곽선 유도 화살표.
+     * v4.1: 실제 주행 노면/차선 높이(y 285~415, 640 기준)로 낮추고, 셰브론을 5중으로 늘리고,
+     *       교차로 직진(`straight`)·좌회전(`turn_left`)·우회전(`turn_right`)에서도 회전 곡선으로
+     *       스르륵 휘어지는 셰브론을 그린다. 교차로 통과 후 카메라가 추정한 차선폭 비율
+     *       ([HudState.laneWidthScale])과 차로 중심 오프셋([HudState.laneCenterOffset])을
+     *       폭·수평 위치에 반영한다.
      */
     private fun drawDriveArOverlay(canvas: Canvas, w: Float, h: Float) {
         if (!HudRenderPolicy.driveArVisible(
@@ -1020,14 +1026,24 @@ class HudView @JvmOverloads constructor(
         }
         val now = android.os.SystemClock.uptimeMillis()
         val r = HudRenderPolicy.driveArRect(w, h)
-        val cx = (r[0] + r[2]) / 2f
-        val cy = (r[1] + r[3]) / 2f
         val rw = r[2] - r[0]
         val rh = r[3] - r[1]
         val mode = HudRenderPolicy.normalizeDriveArMode(state.driveArMode, state.driveArLaneDir)
+        if (mode == HudRenderPolicy.DriveArMode.OFF) {
+            driveArYawSmoother.reset()
+            driveArSlideSmoother.reset()
+            return
+        }
+        // v4.1: 교차로 통과 후 카메라 차선폭·중심 보정 (카메라 OFF·권한 없음이면 1.0/0.0)
+        val laneWidthScale = HudRenderPolicy.sanitizeLaneWidthScale(state.laneWidthScale)
+        val laneCenterOffset = HudRenderPolicy.sanitizeLaneCenterOffset(state.laneCenterOffset)
+        val centerShiftX = HudRenderPolicy.driveArCenterShiftX(rw, laneCenterOffset)
+        val cx = (r[0] + r[2]) / 2f + centerShiftX
+        val cy = (r[1] + r[3]) / 2f
+        val rwScaled = rw * laneWidthScale
         val phase = ArMotionSmoother.pulsePhase(now, HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS)
         if (HudRenderPolicy.driveArIsLaneChange(mode)) {
-            // 차선 변경·회전 진입 — 목표 차로 쪽으로 미끄러지며 기울어지는 얇은 윤곽선 유도 화살표
+            // 차선 변경(slight/keep/merge·laneChangeDir) — 목표 차로 쪽으로 미끄러지며 기울어지는 얇은 윤곽선 유도 화살표
             val targetSlide = HudRenderPolicy.driveArSlideFrac(mode) * rw
             val slide = driveArSlideSmoother.update(targetSlide, now)
             val relBias = state.driveArRelativeBearing.coerceIn(-25f, 25f) * 0.25f
@@ -1035,21 +1051,27 @@ class HudView @JvmOverloads constructor(
             val tilt = driveArYawSmoother.update(targetTilt, now, angular = true)
             val breathe = 0.88f + 0.12f * sin(phase * 2f * PI.toFloat())
             val slidePulse = slide + sin(phase * 2f * PI.toFloat()) * rw * 0.02f
-            drawDriveLaneChangeArrow(canvas, cx + slidePulse, cy, rw, rh, tilt, 0.85f * breathe)
+            drawDriveLaneChangeArrow(canvas, cx + slidePulse, cy, rwScaled, rh, tilt, 0.85f * breathe)
         } else {
+            // v4.1: 직진(straight)과 교차로 좌/우회전(turn_left/turn_right) 모두 흐르는 5중 셰브론.
+            // 회전은 [ArMotionSmoother] 로 각도를 스르륵 따라가며 셰브론이 그 방향으로 휘어진다.
             driveArSlideSmoother.update(0f, now)
-            driveArYawSmoother.update(0f, now, angular = true)
+            val isTurn = HudRenderPolicy.driveArIsTurn(mode)
+            val targetYaw = if (isTurn) HudRenderPolicy.driveArTurnYawDeg(mode, state.driveArRelativeBearing) else 0f
+            val yaw = driveArYawSmoother.update(targetYaw, now, angular = true)
+            val bend = if (isTurn) ArMotionSmoother.bendAmount(yaw, HudRenderPolicy.DRIVE_AR_MAX_YAW_DEG) else 0f
             canvas.save()
             canvas.translate(cx, cy)
+            canvas.rotate(if (isTurn) yaw * 0.65f else 0f)
             val levels = HudRenderPolicy.AR_CHEVRON_COUNT
             for (i in 0 until levels) {
                 val t = ArMotionSmoother.chevronFlowT(phase, i, levels)
                 val flowAlpha = ArMotionSmoother.chevronAlpha(phase, i, levels)
                 val y = HudRenderPolicy.arChevronY(rh, t)
-                val halfW = HudRenderPolicy.arChevronHalfWidth(rw, t)
+                val halfW = HudRenderPolicy.driveArHalfWidth(rw, t, laneWidthScale)
                 val depth = rh * (0.14f - t * 0.045f)
-                val strokeW = 2.4f - t * 0.6f // 얇은 선
-                val alpha = (0.20f + 0.80f * flowAlpha).coerceIn(0f, 1f)
+                val strokeW = if (isTurn) 2.8f - t * 0.6f else 2.4f - t * 0.6f // 얇은 선
+                val alpha = ((if (isTurn) 0.92f else 0.20f + 0.80f * flowAlpha)).coerceIn(0f, 1f)
                 val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     style = Paint.Style.STROKE
                     strokeWidth = strokeW
@@ -1057,7 +1079,7 @@ class HudView @JvmOverloads constructor(
                     strokeJoin = Paint.Join.ROUND
                     color = Color.argb((255 * alpha).toInt(), 0, 0xFF, 0x66)
                 }
-                canvas.drawPath(arChevronPath(halfW, y, depth, 0f), stroke)
+                canvas.drawPath(arChevronPath(halfW, y, depth, halfW * 0.52f * bend), stroke)
             }
             canvas.restore()
         }

@@ -1308,15 +1308,15 @@ object HudRenderPolicy {
         return "${name}까지 ${dist}"
     }
 
-    // ── v3.9: 도보 중앙 3D AR 화살표 ─────────────────────────────────────
+    // ── v3.9: 도보 중앙 3D AR 화살표 (v4.1: 더 낮게) ──────────────────────
     // 도보 안내 중 · 설정 스위치 ON · 주차장/건물 내 아님일 때, 하단 3분할과 겹치지 않는
-    // 정중앙(y 180~330, 640 기준)에 원근감 있게 눕힌 3D 셰브론을 띄운다.
+    // 발앞 보도 위(y 275~405, 640 기준)에 원근감 있게 눕힌 3D 셰브론을 띄운다.
     // 상대 각도(목표 방위 − 진행 방위)로 좌우 회전하고 ±15° 안이면 정면 전진을 강조한다.
 
-    /** 화살표 영역 위쪽 비율(640 기준 y=180) */
-    const val WALK_AR_TOP_FRAC = 180f / 640f
-    /** 화살표 영역 아래쪽 비율(640 기준 y=330) */
-    const val WALK_AR_BOTTOM_FRAC = 330f / 640f
+    /** v4.1: 화살표 영역 위쪽 비율(640 기준 y=275) — 발앞 보도 높이 */
+    const val WALK_AR_TOP_FRAC = 275f / 640f
+    /** v4.1: 화살표 영역 아래쪽 비율(640 기준 y=405) — 하단 3분할(426.7)과 겹침 0 */
+    const val WALK_AR_BOTTOM_FRAC = 405f / 640f
     /** 정면 전진 강조 범위(±도) */
     const val WALK_AR_STRAIGHT_DEG = 15f
     /** 좌우 회전 최대 각도(도) — 이보다 벌어지면 옆을 가리키지 않게 제한한다. */
@@ -1353,27 +1353,48 @@ object HudRenderPolicy {
     }
 
     // ── v4.0: 스무스 AR · 차량 중앙 AR 안내 · 코너 카메라 보조 ──────────────
-    // 도보·차량 모두 같은 정중앙 밴드(y 180~330, 640 기준)를 쓰고 하단 3분할과 겹치지 않는다.
+    // v4.1: 도보 AR 은 발앞 보도 높이(y 275~405), 차량 AR 은 실제 주행 노면/차선 높이
+    //       (y 285~415, 640 기준)로 낮추고 하단 3분할(426.7)과 겹치지 않게 한다.
+    //       차량 AR 폭은 실제 차선폭에 맞춰 좁게 그리고, 교차로 통과 후 카메라가 추정한
+    //       차선폭 비율(laneWidthScale)·차로 중심 오프셋(laneCenterOffset)을 반영한다.
 
-    /** v4.0: AR 셰브론 개수 — 앞으로 흐르는 3중 셰브론 */
-    const val AR_CHEVRON_COUNT = 3
-    /** v4.0: 도보 AR 셰브론 흐름 주기(ms) — 1.5초로 여유 있게(시뮬레이션보다 약 40% 느리게) */
-    const val AR_WALK_PULSE_PERIOD_MS = 1500L
-    /** v4.0: 차량 AR 셰브론 흐름 주기(ms) — 1.4초 */
-    const val AR_DRIVE_PULSE_PERIOD_MS = 1400L
-    /** v4.0: AR 보간 시간 상수(ms) — 60fps 프레임당 약 0.06, 반감기 약 0.18초 */
-    const val AR_SMOOTH_TAU_MS = 260f
-    /** v4.0: 차선변경 가로 미끄러짐의 시간 상수(ms) — 조금 더 느긋하게(반감기 약 0.21초) */
-    const val AR_SLIDE_TAU_MS = 300f
+    /** v4.1: AR 셰브론 개수 — 앞으로 흐르는 5중 셰브론 */
+    const val AR_CHEVRON_COUNT = 5
+    /** v4.1: 도보 AR 셰브론 흐름 주기(ms) — 2.0초로 더 느긋하게 */
+    const val AR_WALK_PULSE_PERIOD_MS = 2000L
+    /** v4.1: 차량 AR 셰브론 흐름 주기(ms) — 1.9초 */
+    const val AR_DRIVE_PULSE_PERIOD_MS = 1900L
+    /** v4.1: AR 보간 시간 상수(ms) — 60fps 프레임당 약 0.046, 반감기 약 0.24초 */
+    const val AR_SMOOTH_TAU_MS = 340f
+    /** v4.1: 차선변경 가로 미끄러짐의 시간 상수(ms) — 더 느긋하게(반감기 약 0.26초) */
+    const val AR_SLIDE_TAU_MS = 380f
     /** v4.0: 차선변경 유도 화살표의 가로 미끄러짐 비율(영역 폭 대비) */
     const val DRIVE_AR_SLIDE_FRAC = 0.30f
     /** v4.0: 차선변경 유도 화살표의 기울기(도) */
     const val DRIVE_AR_TILT_DEG = 18f
     /** v4.0: 코너 카메라 보조 보정의 최대 각도(도) */
     const val AR_CAMERA_MAX_CORRECTION_DEG = 12f
+    /** v4.1: 차량 AR 영역 위쪽 비율(640 기준 y=285) — 실제 주행 노면 높이 */
+    const val DRIVE_AR_TOP_FRAC = 285f / 640f
+    /** v4.1: 차량 AR 영역 아래쪽 비율(640 기준 y=415) — 하단 3분할(426.7)과 겹침 0 */
+    const val DRIVE_AR_BOTTOM_FRAC = 415f / 640f
+    /** v4.1: 차량 AR 영역 가로 폭 비율 — 실제 차선폭에 맞춘 좁은 폭 */
+    const val DRIVE_AR_WIDTH_FRAC = 0.40f
+    /** v4.1: 차량 AR 영역 최소·최대 폭(px) */
+    const val DRIVE_AR_MIN_WIDTH = 130f
+    const val DRIVE_AR_MAX_WIDTH = 220f
+    /** v4.1: 카메라가 추정한 차선폭 비율의 허용 범위 — 밖이거나 이상한 값은 1.0 폴백 */
+    const val LANE_WIDTH_SCALE_MIN = 0.75f
+    const val LANE_WIDTH_SCALE_MAX = 1.25f
+    /** v4.1: 차로 중심 오프셋(-1..1)이 AR 수평 위치를 옮기는 비율(영역 폭 대비) */
+    const val DRIVE_AR_OFFSET_FRAC = 0.35f
+    /** v4.1: 교차로 회전 AR 셰브론이 휘어지는 기본 각도(도) — 상대 각도가 없을 때 */
+    const val DRIVE_AR_TURN_YAW_DEG = 38f
+    /** v4.1: 교차로 회전 AR 최대 휘어짐 각도(도) */
+    const val DRIVE_AR_MAX_YAW_DEG = 60f
 
-    /** v4.0: 차량 중앙 AR 모드. */
-    enum class DriveArMode { OFF, STRAIGHT, LANE_LEFT, LANE_RIGHT }
+    /** v4.0: 차량 중앙 AR 모드 (v4.1: 교차로 직진=STRAIGHT·좌회전 TURN_LEFT·우회전 TURN_RIGHT 추가). */
+    enum class DriveArMode { OFF, STRAIGHT, LANE_LEFT, LANE_RIGHT, TURN_LEFT, TURN_RIGHT }
 
     /**
      * v4.0: 차량 중앙 AR 안내를 그릴 조건 — 차량 안내 중 · 스위치 ON · 주차장/건물 내 아님 · 활성 · 도착 아님.
@@ -1387,10 +1408,10 @@ object HudRenderPolicy {
         arrived: Boolean = false
     ): Boolean = driving && switchOn && !indoorParking && active && !arrived
 
-    /** v4.0: 차량 중앙 AR 영역(left, top, right, bottom) — y 180~330(640 기준), 하단 3분할과 겹침 0. */
+    /** v4.1: 차량 중앙 AR 영역(left, top, right, bottom) — y 285~415(640 기준), 하단 3분할과 겹침 0, 좁은 차선폭. */
     fun driveArRect(w: Float, h: Float): FloatArray {
-        val bw = (w * 0.50f).coerceIn(160f, 260f)
-        return floatArrayOf((w - bw) / 2f, h * WALK_AR_TOP_FRAC, (w + bw) / 2f, h * WALK_AR_BOTTOM_FRAC)
+        val bw = (w * DRIVE_AR_WIDTH_FRAC).coerceIn(DRIVE_AR_MIN_WIDTH, DRIVE_AR_MAX_WIDTH)
+        return floatArrayOf((w - bw) / 2f, h * DRIVE_AR_TOP_FRAC, (w + bw) / 2f, h * DRIVE_AR_BOTTOM_FRAC)
     }
 
     /** v4.0: 차량 AR 영역이 하단 3분할 띠와 겹치지 않는가. */
@@ -1401,13 +1422,16 @@ object HudRenderPolicy {
 
     /**
      * v4.0: 서버(폰)가 보낸 모드 문자열·차선변경 방향을 차량 AR 모드로 정규화한다.
-     * `lane_left`/`lane_right` 는 laneDir 로도 보정하고, 모르는 값이면 `straight`.
+     * v4.1: `turn_left`/`turn_right`(교차로 회전 곡선 셰브론)를 추가하고,
+     *       `lane_left`/`lane_right`(차선변경 유도 슬라이드)는 그대로 둔다.
      */
     fun normalizeDriveArMode(mode: String?, laneDir: Int = 0): DriveArMode {
         val m = mode?.trim()?.lowercase().orEmpty()
         return when {
-            m == "lane_left" || m == "left" || m == "uturn" -> DriveArMode.LANE_LEFT
-            m == "lane_right" || m == "right" -> DriveArMode.LANE_RIGHT
+            m == "lane_left" -> DriveArMode.LANE_LEFT
+            m == "lane_right" -> DriveArMode.LANE_RIGHT
+            m == "turn_left" || m == "intersection_left" || m == "left" || m == "uturn" -> DriveArMode.TURN_LEFT
+            m == "turn_right" || m == "intersection_right" || m == "right" -> DriveArMode.TURN_RIGHT
             m == "off" -> DriveArMode.OFF
             m == "lane_change" -> if (laneDir < 0) DriveArMode.LANE_LEFT else if (laneDir > 0) DriveArMode.LANE_RIGHT else DriveArMode.STRAIGHT
             m == "straight" || m.isEmpty() -> if (m.isEmpty() && laneDir < 0) DriveArMode.LANE_LEFT
@@ -1418,10 +1442,10 @@ object HudRenderPolicy {
         }
     }
 
-    /** v4.0: 모드의 차선변경 방향(-1 왼쪽 · 0 없음 · +1 오른쪽). */
+    /** v4.0: 모드의 차선변경·회전 방향(-1 왼쪽 · 0 없음 · +1 오른쪽). */
     fun driveArLaneDir(mode: DriveArMode): Int = when (mode) {
-        DriveArMode.LANE_LEFT -> -1
-        DriveArMode.LANE_RIGHT -> 1
+        DriveArMode.LANE_LEFT, DriveArMode.TURN_LEFT -> -1
+        DriveArMode.LANE_RIGHT, DriveArMode.TURN_RIGHT -> 1
         else -> 0
     }
 
@@ -1442,6 +1466,43 @@ object HudRenderPolicy {
     /** v4.0: 차선변경 유도 모드인가(직진 셰브론이 아니다). */
     fun driveArIsLaneChange(mode: DriveArMode): Boolean =
         mode == DriveArMode.LANE_LEFT || mode == DriveArMode.LANE_RIGHT
+
+    /** v4.1: 교차로 회전 모드인가 — 셰브론이 회전 곡선으로 휘어지는 turn_left/turn_right. */
+    fun driveArIsTurn(mode: DriveArMode): Boolean =
+        mode == DriveArMode.TURN_LEFT || mode == DriveArMode.TURN_RIGHT
+
+    /**
+     * v4.1: 교차로 회전 AR 셰브론의 목표 휘어짐 각도(도, +오른쪽).
+     * 상대 각도가 8° 이상이면 그 크기를 15~60°로 쓰고, 없으면 기본 ±38°로 휜다.
+     */
+    fun driveArTurnYawDeg(mode: DriveArMode, relativeBearingDeg: Float): Float {
+        val sign = when (mode) {
+            DriveArMode.TURN_LEFT -> -1f
+            DriveArMode.TURN_RIGHT -> 1f
+            else -> 0f
+        }
+        if (sign == 0f) return 0f
+        val mag = if (relativeBearingDeg.isFinite() && abs(relativeBearingDeg) >= 8f)
+            abs(relativeBearingDeg).coerceIn(15f, DRIVE_AR_MAX_YAW_DEG) else DRIVE_AR_TURN_YAW_DEG
+        return sign * mag
+    }
+
+    /** v4.1: 카메라가 추정한 차선폭 비율을 0.75~1.25로 제한한다(0 이하·이상한 값은 1.0 폴백). */
+    fun sanitizeLaneWidthScale(scale: Float?): Float =
+        if (scale == null || !scale.isFinite() || scale <= 0f) 1f
+        else scale.coerceIn(LANE_WIDTH_SCALE_MIN, LANE_WIDTH_SCALE_MAX)
+
+    /** v4.1: 차로 중심 오프셋을 -1..1로 제한한다(이상한 값은 0 폴백). */
+    fun sanitizeLaneCenterOffset(offset: Float?): Float =
+        if (offset == null || !offset.isFinite()) 0f else offset.coerceIn(-1f, 1f)
+
+    /** v4.1: 차선폭 보정을 적용한 셰브론 반폭. */
+    fun driveArHalfWidth(halfWidth: Float, flowT: Float, laneWidthScale: Float = 1f): Float =
+        arChevronHalfWidth(halfWidth, flowT) * sanitizeLaneWidthScale(laneWidthScale)
+
+    /** v4.1: 차로 중심 오프셋을 반영한 AR 수평 이동량(px) — 양수 = 오른쪽. */
+    fun driveArCenterShiftX(rectWidth: Float, laneCenterOffset: Float): Float =
+        rectWidth * DRIVE_AR_OFFSET_FRAC * sanitizeLaneCenterOffset(laneCenterOffset)
 
     /** v4.0: 코너 카메라 보조 보정값을 ±12° 로 제한한다(이상한 값은 0). */
     fun arCameraCorrectionDeg(offsetDeg: Float, maxDeg: Float = AR_CAMERA_MAX_CORRECTION_DEG): Float =

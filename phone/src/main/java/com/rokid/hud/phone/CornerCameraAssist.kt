@@ -55,6 +55,12 @@ object CornerCameraAssistPolicy {
     const val RELEASE_HOLD_MS = 8000L
     /** 카메라 열기·캡처 실패 뒤 재시도까지 기다리는 시간(ms) */
     const val RETRY_AFTER_FAILURE_MS = 30000L
+    /** v4.1: 교차로(직진·좌회전·우회전) 통과 직후 차선폭·중심 재보정 창(ms) — 통과 후 10초 이내 */
+    const val POST_CORNER_WINDOW_MS = 10_000L
+    /** v4.1: 교차로 통과 후 보정에 쓰는 카메라 스냅샷 최대 횟수 — 1~2회 */
+    const val POST_CORNER_MAX_SNAPSHOTS = 2
+    /** v4.1: 교차로 통과 후 스냅샷 간격(ms) */
+    const val POST_CORNER_SNAPSHOT_INTERVAL_MS = 2500L
 
     /** 카메라 보조가 필요한가 — 스위치 ON · 안내 중 · 실내 아님 · 위치 있음 · 권한 있음 · 코너 50m 안. */
     fun shouldAssist(
@@ -68,6 +74,39 @@ object CornerCameraAssistPolicy {
         if (!switchOn || !navigating || indoorParking || !hasFix || !hasCameraPermission) return false
         if (!cornerDistanceM.isFinite()) return false
         return cornerDistanceM in 0.0..ASSIST_RANGE_M
+    }
+
+    /**
+     * v4.1: 교차로 통과 직후 차선폭·중심 보정(재보정 창 10초)이 필요한가 —
+     * 스위치 ON · 안내 중 · 실내 아님 · 위치 있음 · 카메라 권한 있음 · 통과 후 0~10초.
+     */
+    fun shouldRecalibrateAfterCorner(
+        switchOn: Boolean,
+        navigating: Boolean,
+        indoorParking: Boolean,
+        hasFix: Boolean,
+        hasCameraPermission: Boolean,
+        msSinceCornerPass: Long
+    ): Boolean {
+        if (!switchOn || !navigating || indoorParking || !hasFix || !hasCameraPermission) return false
+        if (msSinceCornerPass < 0L) return false
+        return msSinceCornerPass <= POST_CORNER_WINDOW_MS
+    }
+
+    /**
+     * v4.1: 교차로 통과 후 이번에 스냅샷을 찍을 차례인가 —
+     * 최대 [POST_CORNER_MAX_SNAPSHOTS]회 안에서 첫 요청은 즉시, 이후 간격마다.
+     */
+    fun dueForPostCornerSnapshot(
+        takenCount: Int,
+        lastSnapshotMs: Long,
+        nowMs: Long,
+        intervalMs: Long = POST_CORNER_SNAPSHOT_INTERVAL_MS
+    ): Boolean {
+        if (takenCount >= POST_CORNER_MAX_SNAPSHOTS) return false
+        if (takenCount <= 0 || lastSnapshotMs <= 0L) return true
+        if (nowMs < lastSnapshotMs) return true
+        return nowMs - lastSnapshotMs >= intervalMs
     }
 
     /** 스냅샷을 찍을 때가 됐는가 — 첫 요청(0 이하)이거나 간격이 지났을 때. */
@@ -149,6 +188,12 @@ class CornerCameraAssist(private val context: Context) {
     @Volatile private var lastEstimate: RoadVanishing? = null
     private var lastFailureAtMs = 0L
     private var failed = false
+    /** v4.1: 교차로 통과 후 차선폭·중심 보정 — 마지막 추정과 시각·스냅샷 횟수 */
+    @Volatile private var lastLane: LaneGeometry? = null
+    private var lastLaneAtMs = 0L
+    private var postCornerSnapshots = 0
+    private var lastPostCornerSnapshotMs = 0L
+    private var postCornerWindowActive = false
 
     /** 카메라 권한이 있는가. */
     fun hasPermission(): Boolean = try {
@@ -159,6 +204,60 @@ class CornerCameraAssist(private val context: Context) {
 
     /** 마지막으로 계산한 소실점 추정(테스트·진단용). */
     fun lastEstimate(): RoadVanishing? = lastEstimate
+
+    /** v4.1: 마지막으로 계산한 차선폭·중심 추정(테스트·진단용). */
+    fun lastLaneGeometry(): LaneGeometry? = lastLane
+
+    /**
+     * v4.1: 교차로(직진·좌회전·우회전) 통과 직후의 저주기 차선폭·중심 보정.
+     * 통과 후 [CornerCameraAssistPolicy.POST_CORNER_WINDOW_MS] 10초 안에 스냅샷을 최대 2회까지 읽어
+     * [RoadVanishingEstimator.estimateLane] 으로 차선폭 비율(0.75~1.25)·차로 중심 오프셋(-1..1)을 구한다.
+     * 스위치 OFF·권한 없음·실패·신뢰도 낮음·창 밖이면 [LaneGeometry.IDENTITY](1.0/0.0) 폴백.
+     */
+    fun updatePostCorner(nowMs: Long, shouldCalibrate: Boolean): LaneGeometry {
+        synchronized(lock) {
+            if (!shouldCalibrate) {
+                postCornerWindowActive = false
+                postCornerSnapshots = 0
+                lastPostCornerSnapshotMs = 0L
+                if (CornerCameraAssistPolicy.shouldRelease(lastAssistAtMs, nowMs)) {
+                    closeCameraLocked()
+                    lastAssistAtMs = 0L
+                }
+                return LaneGeometry.IDENTITY
+            }
+            lastAssistAtMs = nowMs
+            if (!postCornerWindowActive) {
+                postCornerWindowActive = true
+                postCornerSnapshots = 0
+                lastPostCornerSnapshotMs = 0L
+                lastLane = null
+                lastLaneAtMs = 0L
+            }
+            if (!hasPermission()) return LaneGeometry.IDENTITY
+            if (failed && nowMs - lastFailureAtMs < CornerCameraAssistPolicy.RETRY_AFTER_FAILURE_MS) {
+                return currentLaneLocked(nowMs)
+            }
+            if (failed) failed = false
+            ensureOpenLocked()
+            if (CornerCameraAssistPolicy.dueForPostCornerSnapshot(postCornerSnapshots, lastPostCornerSnapshotMs, nowMs)) {
+                postCornerSnapshots += 1
+                lastPostCornerSnapshotMs = nowMs
+                lastCaptureRequestMs = nowMs
+                requestCaptureLocked()
+            }
+            return currentLaneLocked(nowMs)
+        }
+    }
+
+    private fun currentLaneLocked(nowMs: Long): LaneGeometry {
+        if (lastLaneAtMs <= 0L) return LaneGeometry.IDENTITY
+        if (CornerCameraAssistPolicy.isOffsetStale(lastLaneAtMs, nowMs, CornerCameraAssistPolicy.POST_CORNER_WINDOW_MS)) {
+            return LaneGeometry.IDENTITY
+        }
+        val g = lastLane ?: return LaneGeometry.IDENTITY
+        return RoadVanishingEstimator.sanitizeLane(g)
+    }
 
     /**
      * 서비스의 위치 갱신마다 호출한다.
@@ -313,9 +412,13 @@ class CornerCameraAssist(private val context: Context) {
             val sh = RoadVanishingEstimator.SAMPLE_H
             val small = RoadVanishingEstimator.downsample(lum, w, h, sw, sh)
             val est = RoadVanishingEstimator.estimate(small, sw, sh)
+            // v4.1: 같은 프레임에서 차선폭 비율·차로 중심 오프셋도 추정한다
+            val lane = RoadVanishingEstimator.estimateLane(small, sw, sh)
             synchronized(lock) {
                 lastEstimate = est
                 lastEstimateAtMs = System.currentTimeMillis()
+                lastLane = lane
+                lastLaneAtMs = System.currentTimeMillis()
             }
         } catch (e: Exception) {
             Log.w(TAG, "카메라 프레임 분석 실패: ${e.message}")
@@ -350,5 +453,7 @@ class CornerCameraAssist(private val context: Context) {
         reader = null
         lastEstimate = null
         lastEstimateAtMs = 0L
+        lastLane = null
+        lastLaneAtMs = 0L
     }
 }

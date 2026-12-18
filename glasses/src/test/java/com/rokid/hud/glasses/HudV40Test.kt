@@ -49,12 +49,12 @@ class HudV40Test {
     }
 
     @Test
-    fun `차량 중앙 AR 은 정중앙 y 180에서 330 이고 하단 3분할과 겹치지 않는다`() {
+    fun `v4_1 차량 중앙 AR 은 노면 높이 y 285에서 415 이고 하단 3분할과 겹치지 않는다`() {
         val w = 480f
         val h = 640f
         val r = HudRenderPolicy.driveArRect(w, h)
-        assertEquals(180f, r[1], 0.01f)
-        assertEquals(330f, r[3], 0.01f)
+        assertEquals(285f, r[1], 0.01f)
+        assertEquals(415f, r[3], 0.01f)
         assertEquals(w / 2f, (r[0] + r[2]) / 2f, 0.01f)
         assertTrue(HudRenderPolicy.driveArClearOfTriple(w, h))
         assertTrue(r[3] < HudRenderPolicy.tripleBandTop(h))
@@ -65,10 +65,10 @@ class HudV40Test {
             assertTrue("${sw}x$sh 겹침 0", HudRenderPolicy.driveArClearOfTriple(sw, sh))
             assertTrue(HudRenderPolicy.driveArRect(sw, sh)[3] < HudRenderPolicy.tripleBandTop(sh))
         }
-        // 도보 AR 영역과 같은 y 밴드를 쓴다
+        // v4.1: 도보 AR 은 더 낮은 발앞 보도 밴드(y 275~405)를 쓴다
         val w2 = HudRenderPolicy.walkArRect(w, h)
-        assertEquals(w2[1], r[1], 0.01f)
-        assertEquals(w2[3], r[3], 0.01f)
+        assertEquals(275f, w2[1], 0.01f)
+        assertEquals(405f, w2[3], 0.01f)
     }
 
     @Test
@@ -132,17 +132,17 @@ class HudV40Test {
     }
 
     @Test
-    fun `스무스 AR 속도 상수 - 펄스 1_35~1_5초, 보간 반감기 0_18~0_25초`() {
-        assertTrue(HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS in 1350L..1500L)
-        assertTrue(HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS in 1350L..1500L)
-        assertEquals(260f, HudRenderPolicy.AR_SMOOTH_TAU_MS, 0.01f)
-        assertEquals(300f, HudRenderPolicy.AR_SLIDE_TAU_MS, 0.01f)
+    fun `v4_1 스무스 AR 속도 상수 - 펄스 1_9~2_0초, 보간 반감기 약 0_24초`() {
+        assertTrue(HudRenderPolicy.AR_WALK_PULSE_PERIOD_MS in 1900L..2000L)
+        assertTrue(HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS in 1900L..2000L)
+        assertEquals(340f, HudRenderPolicy.AR_SMOOTH_TAU_MS, 0.01f)
+        assertEquals(380f, HudRenderPolicy.AR_SLIDE_TAU_MS, 0.01f)
         val a = ArMotionSmoother.alpha(16f, HudRenderPolicy.AR_SMOOTH_TAU_MS)
-        assertTrue("60fps 계수 $a", a in 0.05f..0.08f)
+        assertTrue("60fps 계수 $a", a in 0.04f..0.055f)
         val half = HudRenderPolicy.AR_SMOOTH_TAU_MS * kotlin.math.ln(2.0)
-        assertTrue("반감기 ${half}ms", half in 180.0..250.0)
+        assertTrue("반감기 ${half}ms", half in 220.0..260.0)
         val slideHalf = HudRenderPolicy.AR_SLIDE_TAU_MS * kotlin.math.ln(2.0)
-        assertTrue("슬라이드 반감기 ${slideHalf}ms", slideHalf in 180.0..260.0)
+        assertTrue("슬라이드 반감기 ${slideHalf}ms", slideHalf in 250.0..290.0)
     }
 
     @Test

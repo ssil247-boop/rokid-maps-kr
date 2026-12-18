@@ -3524,7 +3524,7 @@ class MainActivity : AppCompatActivity() {
                 cameraAssistPending = false
                 if (results.isNotEmpty() && results.all { it == PackageManager.PERMISSION_GRANTED }) {
                     try { CameraAssistSetting.save(this, true) } catch (_: Exception) {}
-                    Toast.makeText(this, "카메라 보조 AR을 켰습니다 — 코너 50m 전방에서만 동작합니다", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "카메라 보조 AR을 켰습니다 — 코너 50m 전방·교차로 통과 후 10초 보정", Toast.LENGTH_SHORT).show()
                 } else {
                     suppressCameraAssistListener = true
                     switchCameraArAssist.isChecked = false

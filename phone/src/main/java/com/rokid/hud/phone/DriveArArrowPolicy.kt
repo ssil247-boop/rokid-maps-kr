@@ -10,16 +10,21 @@ import kotlin.math.abs
  * 차선 변경·회전 진입 시 목표 차로 방향으로 스르륵 미끄러지며 기울어지는 AR 차선변경 유도 화살표"*.
  *
  * - 차량 안내 중 · 설정 스위치 ON · 주차장/건물 내 아님 · 도착 아님일 때만 활성.
- * - 직진 유지: 모드 `straight` (앞으로 흐르는 얇은 원근 3중 셰브론).
- * - 회전·차선 변경 진입: [TURN_ENTRY_RANGE_M] 150m 안에서 방향에 따라 `lane_left` / `lane_right`,
- *   차선변경 방향 `laneDir`(-1 왼쪽 · +1 오른쪽)과 회전 지점까지의 상대 각도(±180, +오른쪽)를 함께 보낸다.
- * - 안경은 이 값으로 목표 차로 쪽으로 미끄러지며 기울어진 유도 화살표를 그린다.
+ * - 직진 유지·교차로 직진: 모드 `straight` (앞으로 흐르는 얇은 원근 5중 셰브론).
+ * - 교차로 좌회전·우회전 진입(v4.1): [TURN_ENTRY_RANGE_M] 150m 안에서 모드 `turn_left` / `turn_right`,
+ *   방향 `laneDir`(-1 왼쪽 · +1 오른쪽)과 회전 지점까지의 상대 각도(±180, +오른쪽)를 함께 보낸다.
+ *   안경은 이 값으로 회전 곡선/각도에 맞춰 스르륵 휘어지는 셰브론을 그린다.
+ * - 차선 변경(완만한 꺾임 `slight`·차선 유지 `keep`·합류 `merge`, 또는 `laneChangeDir`):
+ *   모드 `lane_left` / `lane_right` — 목표 차로 쪽으로 미끄러지며 기울어지는 유도 화살표.
  */
 object DriveArArrowPolicy {
 
     const val MODE_STRAIGHT = "straight"
     const val MODE_LANE_LEFT = "lane_left"
     const val MODE_LANE_RIGHT = "lane_right"
+    /** v4.1: 교차로 좌회전·우회전 AR 셰브론(회전 곡선으로 휘어짐) */
+    const val MODE_TURN_LEFT = "turn_left"
+    const val MODE_TURN_RIGHT = "turn_right"
 
     /** 회전·차선 변경 진입으로 보고 유도 화살표를 띄우는 거리(m) */
     const val TURN_ENTRY_RANGE_M = 150.0
@@ -67,22 +72,41 @@ object DriveArArrowPolicy {
         }
     }
 
+    /** v4.1: 차선 변경 계열 방향 표기인가 — 완만한 꺾임(slight)·차선 유지(keep)·합류(merge)·차선(lane). */
+    fun isLaneChangeManeuver(maneuver: String): Boolean {
+        val m = maneuver.trim().lowercase().replace('_', ' ').replace('-', ' ')
+        if (m.isEmpty()) return false
+        if (m.contains("arrive") || m.contains("depart") || m.contains("start") || m.contains("straight")) return false
+        return m.contains("slight") || m.contains("keep") || m.contains("merge") || m.contains("lane")
+    }
+
     /**
      * 방향 표기와 회전 지점까지 남은 거리(m)로 모드를 정한다.
-     * - 회전/차선 변경 방향이 있고 거리가 0..[TURN_ENTRY_RANGE_M] 이면 `lane_left`/`lane_right`.
-     * - 그 밖(직진 유지, 회전이 멀거나 이미 지남, 도착)은 `straight`.
+     * v4.1:
+     * - `laneChangeDir`(-1/+1)이 있으면 차선 변경 유도(`lane_left`/`lane_right`).
+     * - 완만한 꺾임·차선 유지·합류가 150m 안이면 `lane_left`/`lane_right`.
+     * - 교점로 좌회전·우회전·유턴이 150m 안이면 `turn_left`/`turn_right` (회전 곡선 셰브론).
+     * - 그 밖(직진 유지·교차로 직진, 회전이 멀거나 이미 지남, 도착)은 `straight`.
      */
-    fun modeFor(maneuver: String, distToTurnM: Double): String {
+    fun modeFor(maneuver: String, distToTurnM: Double, laneChangeDir: Int = 0): String {
+        if (laneChangeDir < 0) return MODE_LANE_LEFT
+        if (laneChangeDir > 0) return MODE_LANE_RIGHT
         val dir = laneDirForManeuver(maneuver)
         if (dir == 0) return MODE_STRAIGHT
         if (!distToTurnM.isFinite() || distToTurnM < 0.0 || distToTurnM > TURN_ENTRY_RANGE_M) return MODE_STRAIGHT
-        return if (dir < 0) MODE_LANE_LEFT else MODE_LANE_RIGHT
+        val lane = isLaneChangeManeuver(maneuver)
+        return when {
+            lane && dir < 0 -> MODE_LANE_LEFT
+            lane && dir > 0 -> MODE_LANE_RIGHT
+            dir < 0 -> MODE_TURN_LEFT
+            else -> MODE_TURN_RIGHT
+        }
     }
 
-    /** 모드 문자열 → 차선변경 방향(-1/+1/0). */
+    /** 모드 문자열 → 차선변경·회전 방향(-1/+1/0). */
     fun laneDirForMode(mode: String, fallbackLaneDir: Int = 0): Int = when (mode) {
-        MODE_LANE_LEFT -> -1
-        MODE_LANE_RIGHT -> 1
+        MODE_LANE_LEFT, MODE_TURN_LEFT -> -1
+        MODE_LANE_RIGHT, MODE_TURN_RIGHT -> 1
         else -> fallbackLaneDir.coerceIn(-1, 1)
     }
 
@@ -109,18 +133,24 @@ object DriveArArrowPolicy {
         distToTurnM: Double,
         targetBearingDeg: Float,
         headingDeg: Float,
-        speedKmh: Float = Float.MAX_VALUE
+        speedKmh: Float = Float.MAX_VALUE,
+        /** v4.1: 차선 변경 방향(-1 왼쪽 · 0 없음 · +1 오른쪽) — 있으면 차선변경 유도 모드 */
+        laneChangeDir: Int = 0
     ): Result {
         if (!active(driving, navigating, switchOn, indoorParking, arrived, hasFix)) return Result.INACTIVE
         if (speedKmh.isFinite() && speedKmh < MIN_SPEED_KMH) return Result.INACTIVE
-        val mode = modeFor(maneuver, distToTurnM)
+        val mode = modeFor(maneuver, distToTurnM, laneChangeDir)
         val laneDir = laneDirForMode(mode)
         val rel = if (mode == MODE_STRAIGHT) 0f else relativeBearingDeg(targetBearingDeg, headingDeg)
         return Result(active = true, mode = mode, laneDir = laneDir, relativeBearingDeg = rel)
     }
 
-    /** 회전 지점이 아직 먼 직진 유지 — 차선변경 유도 없이 직진 셰브론만. */
-    fun isStraight(mode: String): Boolean = mode != MODE_LANE_LEFT && mode != MODE_LANE_RIGHT
+    /** 회전 지점이 아직 먼 직진 유지 — 차선변경·회전 유도 없이 직진 셰브론만. */
+    fun isStraight(mode: String): Boolean =
+        mode != MODE_LANE_LEFT && mode != MODE_LANE_RIGHT && mode != MODE_TURN_LEFT && mode != MODE_TURN_RIGHT
+
+    /** v4.1: 교차로 좌회전·우회전 셰브론 모드인가. */
+    fun isTurn(mode: String): Boolean = mode == MODE_TURN_LEFT || mode == MODE_TURN_RIGHT
 
     /** 좌우 판정(±15° 안이면 0). */
     fun side(relativeBearingDeg: Float, toleranceDeg: Float = 15f): Int = when {

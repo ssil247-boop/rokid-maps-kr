@@ -202,6 +202,13 @@ class HudStreamingService : Service() {
     private var cornerCameraAssist: CornerCameraAssist? = null
     private fun cameraAssist(): CornerCameraAssist =
         cornerCameraAssist ?: CornerCameraAssist(applicationContext).also { cornerCameraAssist = it }
+    // ── v4.1: 교차로 통과 후 카메라 차선폭·중심 보정 ───────────────────────
+    /** 마지막으로 안경에 보낸 스텝의 방향 표기 — 스텝이 넘어갈 때 직전(통과한) 교차로 방향 판정에 쓴다. */
+    @Volatile private var lastSentStepManeuver: String = ""
+    /** 교차로(직진·좌회전·우회전)를 통과한 시각(ms) — 0이면 통과 직후 아님. */
+    @Volatile private var cornerPassedAtMs: Long = 0L
+    /** 통과한 교차로의 방향 표기 */
+    @Volatile private var cornerPassedManeuver: String = ""
     /** 지금 위치 요청이 도보용(600ms·FINE·WaitForAccurateLocation)인지 — 모드가 바뀔 때만 다시 등록한다. */
     private var locationTunedForWalking = false
 
@@ -595,6 +602,8 @@ class HudStreamingService : Service() {
                 refreshLocationTuningIfNeeded()
             }
             override fun onStepChanged(step: NavigationStep) {
+                // v4.1: 스텝이 넘어갔다 = 직전 교차로를 통과했다 — 교차로(직진·좌회전·우회전)면 10초 재보정 창 시작
+                noteCornerPassed(lastSentStepManeuver)
                 sendStep(step)
                 sendStepsList()
                 broadcastStateNow()
@@ -840,6 +849,10 @@ class HudStreamingService : Service() {
         arrivalPolicy.onNavigationStopped()
         navigationManager?.stopNavigation(announce)
         modeArbiter.onRealStopped()
+        // v4.1: 교차로 통과 후 차선 보정 창 초기화
+        cornerPassedAtMs = 0L
+        cornerPassedManeuver = ""
+        lastSentStepManeuver = ""
         sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))
         sendRoute(emptyList(), 0.0, 0.0, "driving")
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(emptyList(), 0)))
@@ -1079,6 +1092,9 @@ class HudStreamingService : Service() {
         demoStartedAtMs = 0L
         demoHandler.removeCallbacks(demoTicker)
         modeArbiter.onDemoStopped()
+        cornerPassedAtMs = 0L
+        cornerPassedManeuver = ""
+        lastSentStepManeuver = ""
         // 안경·폰의 안내 상태를 실제 중지와 똑같이 정리한다(경로를 비우면 안경이 "경로 안내를 종료했습니다").
         sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))
         sendRoute(emptyList(), 0.0, 0.0, "driving")
@@ -1655,6 +1671,8 @@ class HudStreamingService : Service() {
     }
 
     fun sendStep(step: NavigationStep) {
+        // v4.1: 직전 스텝 방향을 기억한다(다음 스텝으로 넘어갈 때 통과한 교차로 판정에 쓴다)
+        lastSentStepManeuver = step.maneuver
         // v2.21: 도보 화면·음성 안내가 쓸 **다음 회전** 정보를 함께 보낸다.
         val next = navigationManager?.nextStep
         broadcast(ProtocolCodec.encodeStep(StepMessage(
@@ -2414,6 +2432,8 @@ class HudStreamingService : Service() {
         // v4.0: 차량 중앙 AR 안내(운전 모드에서만) · 코너 카메라 보조 보정(±12°)
         val driveAr = if (hasFix) driveArStateFor(lat, lng, bearing, lastSpeed * 3.6f) else DriveArArrowPolicy.Result.INACTIVE
         val camAssist = if (hasFix) cameraAssistCorrection(lat, lng, driving = driving, walkingAr = walkAr.first) else 0f
+        // v4.1: 교차로 통과 후 카메라가 추정한 차선폭 비율·차로 중심 오프셋 (폴백 1.0/0.0)
+        val laneGeo = if (hasFix) postCornerLaneGeometry(lat, lng, driving) else LaneGeometry.IDENTITY
         return StateMessage(
             lat, lng, bearing, lastSpeed, lastAccuracy,
             speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
@@ -2460,7 +2480,10 @@ class HudStreamingService : Service() {
             driveArMode = driveAr.mode,
             driveArLaneDir = driveAr.laneDir,
             driveArRelativeBearing = RoadVanishingEstimator.applyOffsetDeg(driveAr.relativeBearingDeg, camAssist),
-            cameraAssistOffsetDeg = camAssist
+            cameraAssistOffsetDeg = camAssist,
+            // v4.1: 교차로 통과 후 카메라 차선폭·중심 보정
+            laneWidthScale = laneGeo.widthScale,
+            laneCenterOffset = laneGeo.centerOffset
         )
     }
 
@@ -2566,6 +2589,52 @@ class HudStreamingService : Service() {
         return assist.update(System.currentTimeMillis(), should)
     }
 
+    /**
+     * v4.1: 스텝이 넘어간 직후(통과한 교차로) — 직진·좌회전·우회전이면 차선 보정 창을 연다.
+     * 차량 운전 중일 때만이며, 스위치 OFF·권한 없음·신뢰도 낮음은 [LaneGeometry.IDENTITY] 폴백이다.
+     */
+    private fun noteCornerPassed(passedManeuver: String) {
+        val m = passedManeuver.trim().lowercase()
+        if (m.isEmpty()) return
+        if (m.contains("arrive") || m.contains("depart") || m.contains("start")) return
+        val isCorner = m.contains("straight") || m.contains("left") || m.contains("right") || m.contains("uturn")
+        if (!isCorner) return
+        val nav = navigationManager ?: return
+        if (!nav.isNavigating) return
+        if (!ArScopePolicy.isDriveArScope(nav.activeModeKey, nav.activeIconMode, nav.isWalkingGuidance)) return
+        cornerPassedAtMs = System.currentTimeMillis()
+        cornerPassedManeuver = passedManeuver
+    }
+
+    /**
+     * v4.1: 교차로 통과 직후 10초 안에 저주기 카메라 스냅샷 1~2회로 차선폭 비율·차로 중심 오프셋을 추정한다.
+     * 차량 운전 중이 아니거나 창 밖이면 [LaneGeometry.IDENTITY](1.0/0.0) 폴백.
+     */
+    private fun postCornerLaneGeometry(lat: Double, lng: Double, driving: Boolean): LaneGeometry {
+        val nav = navigationManager ?: return LaneGeometry.IDENTITY
+        val passedAt = cornerPassedAtMs
+        if (passedAt <= 0L || !driving) return LaneGeometry.IDENTITY
+        val m = cornerPassedManeuver.trim().lowercase()
+        val isCorner = m.contains("straight") || m.contains("left") || m.contains("right") || m.contains("uturn")
+        if (!isCorner) return LaneGeometry.IDENTITY
+        val msSince = System.currentTimeMillis() - passedAt
+        val assist = cameraAssist()
+        val active = CornerCameraAssistPolicy.shouldRecalibrateAfterCorner(
+            switchOn = cameraAssistOn(),
+            navigating = nav.isNavigating,
+            indoorParking = indoorParkingActive,
+            hasFix = lat != 0.0 || lng != 0.0,
+            hasCameraPermission = assist.hasPermission(),
+            msSinceCornerPass = msSince
+        )
+        val g = assist.updatePostCorner(System.currentTimeMillis(), active)
+        if (msSince > CornerCameraAssistPolicy.POST_CORNER_WINDOW_MS) {
+            cornerPassedAtMs = 0L
+            cornerPassedManeuver = ""
+        }
+        return g
+    }
+
     /** v3.9: 목적지까지 남은 거리(m) — 목적지 이름을 아는 경우에만(모르면 -1). */
     private fun remainingDestinationDistM(lat: Double, lng: Double): Int {
         if (destinationName.isBlank()) return -1
@@ -2656,6 +2725,8 @@ class HudStreamingService : Service() {
         // v4.0: 차량 중앙 AR 안내(운전 모드에서만) · 코너 카메라 보조 보정(±12°)
         val driveAr = driveArStateFor(outLat, outLng, displayBearing, speedKmh)
         val camAssist = cameraAssistCorrection(outLat, outLng, driving = driving, walkingAr = walkAr.first)
+        // v4.1: 교차로 통과 후 카메라가 추정한 차선폭 비율·차로 중심 오프셋 (폴백 1.0/0.0)
+        val laneGeo = postCornerLaneGeometry(outLat, outLng, driving)
         // v2.28: 주변 지하차도·고속도로 램프(OSM)를 백그라운드로 갱신해 둔다 — 다음 상태부터 반영된다.
         if (driving) RoadFeatureClient.refresh(outLat, outLng)
         // v2.22: 주행 중이면 주변 주유소 가격을 가끔 다시 조회해 안경 지도에 보낸다.
@@ -2705,7 +2776,9 @@ class HudStreamingService : Service() {
                 driveArMode = driveAr.mode,
                 driveArLaneDir = driveAr.laneDir,
                 driveArRelativeBearing = RoadVanishingEstimator.applyOffsetDeg(driveAr.relativeBearingDeg, camAssist),
-                cameraAssistOffsetDeg = camAssist)
+                cameraAssistOffsetDeg = camAssist,
+                laneWidthScale = laneGeo.widthScale,
+                laneCenterOffset = laneGeo.centerOffset)
         )).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }

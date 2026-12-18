@@ -7,24 +7,26 @@ import kotlin.math.sin
 
 /**
  * v4.0: **스무스 AR 애니메이션 엔진** — 안경 HUD 의 AR 화살표(도보·차량 중앙)를 60fps 로 부드럽게 움직인다.
+ * v4.1: 속도를 한층 더 느긋하게(τ 260→340ms, 슬라이드 300→380ms), 셰브론을 5중으로 늘렸다.
  *
  * 사용자 요청(2026-12-18): *"기존 AR 화살표 각도가 단계별로 뚝뚝 끊가지 않도록 지수 감쇠/lerp, 60fps 루프와
  * 앞으로 흐르는 3중 셰브론 펄스 애니메이션, 회전·차선 변경 시 화살표가 스르륵 휘어지고 이동하는 시각 효과"*.
+ * v4.1 사용자 요청: *"스르륵 속도 더 천천히 — 펄스 1.9~2.0초, 보간 τ 340ms(차선 슬라이드 380ms), AR 셰브론 5개"*.
  *
  * - 값(각도·가로 이동)은 시간 기반 **지수 감쇠**(`value += (target - value) * (1 - e^(-dt/τ))`)로 따라간다.
  *   프레임 간격이 달라도(60fps·30fps·드랍) 같은 속도로 수렴한다.
  * - 각도는 -180..180 의 **짧은 쪽 호**로 보간한다(359° → 1° 는 +2° 로 이동).
- * - [pulsePhase]·[chevronFlowT]·[chevronAlpha] 로 3중 셰브론이 앞으로 흐르는 펄스를 만든다.
+ * - [pulsePhase]·[chevronFlowT]·[chevronAlpha] 로 5중 셰브론이 앞으로 흐르는 펄스를 만든다.
  *
  * 안드로이드 API 에 의존하지 않는 순수 계산이라 JVM 단위 테스트로 검증한다.
  */
 class ArMotionSmoother(
     /**
-     * 시간 상수 τ(ms) — 작을수록 빠르게 따라간다. v4.0 최종값은 **260ms** —
-     * 16ms(60fps) 프레임당 계수 약 0.06, 반감기 약 0.18초로 스르륵 미끄러지듯 느긋하게 따라간다.
-     * (사용자 지시: "스르륵 속도를 시뮬레이션보다 조금 느리게").
+     * 시간 상수 τ(ms) — 작을수록 빠르게 따라간다. v4.1 값은 **340ms** —
+     * 16ms(60fps) 프레임당 계수 약 0.046, 반감기 약 0.24초로 한층 부드럽게 스르륵 따라간다.
+     * (v4.1 사용자 지시: "스르륵 속도 더 천천히").
      */
-    val tauMs: Float = 260f,
+    val tauMs: Float = 340f,
     /** 한 프레임에 반영하는 최대 dt(ms) — 앱이 멈췄다 돌아올 때 한 번에 튀지 않게. */
     private val maxStepMs: Long = 200L
 ) {
@@ -72,8 +74,8 @@ class ArMotionSmoother(
     }
 
     companion object {
-        /** v4.0 최종 시간 상수 기본값(ms) — 60fps 프레임당 계수 약 0.06, 반감기 약 0.18초 */
-        const val DEFAULT_TAU_MS = 260f
+        /** v4.1 시간 상수 기본값(ms) — 60fps 프레임당 계수 약 0.046, 반감기 약 0.24초 */
+        const val DEFAULT_TAU_MS = 340f
 
         /** 시간 기반 지수 감쇠 계수 — dt 가 클수록 1에 가까워진다. τ≤0 이면 즉시 1. */
         fun alpha(dtMs: Float, tauMs: Float): Float {
@@ -113,7 +115,7 @@ class ArMotionSmoother(
         }
 
         /** 셰브론 [index] 의 흐름 위치 — 0(가까움·아래) → 1(멈·위). 셰브론마다 1/count 만큼 어긋나 연속으로 흐른다. */
-        fun chevronFlowT(phase: Float, index: Int, count: Int = 3): Float {
+        fun chevronFlowT(phase: Float, index: Int, count: Int = 5): Float {
             if (count <= 0) return 0f
             val p = phase + index.toFloat() / count.toFloat()
             val wrapped = ((p % 1f) + 1f) % 1f
@@ -121,7 +123,7 @@ class ArMotionSmoother(
         }
 
         /** 셰브론 [index] 의 밝기(0..1) — 흐름의 양 끝에서 0, 가운데에서 1(부드럽게 나타났다 사라진다). */
-        fun chevronAlpha(phase: Float, index: Int, count: Int = 3): Float {
+        fun chevronAlpha(phase: Float, index: Int, count: Int = 5): Float {
             val t = chevronFlowT(phase, index, count)
             val s = sin(t * PI.toFloat())
             return if (s < 0f) 0f else s

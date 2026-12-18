@@ -54,26 +54,32 @@ class DriveArArrowPolicyV40Test {
     }
 
     @Test
-    fun `회전 150m 안에서 좌우 차선변경 유도 모드와 방향이 정해진다`() {
+    fun `v4_1 회전 150m 안에서는 교차로 turn_left turn_right 로 방향이 정해진다`() {
         assertEquals(150.0, DriveArArrowPolicy.TURN_ENTRY_RANGE_M, 1e-9)
-        // 우회전 80m 전 → lane_right, laneDir +1
+        // 우회전 80m 전 → turn_right, laneDir +1 (v4.1: 교차로 회전은 turn_* 모드)
         val right = compute(maneuver = "right", dist = 80.0, target = 100f, heading = 90f)
         assertTrue(right.active)
-        assertEquals(DriveArArrowPolicy.MODE_LANE_RIGHT, right.mode)
+        assertEquals(DriveArArrowPolicy.MODE_TURN_RIGHT, right.mode)
         assertEquals(1, right.laneDir)
         assertEquals(10f, right.relativeBearingDeg, 0.001f)
         assertFalse(DriveArArrowPolicy.isStraight(right.mode))
-        // 좌회전 150m 경계 → lane_left, laneDir -1
+        assertTrue(DriveArArrowPolicy.isTurn(right.mode))
+        // 좌회전 150m 경계 → turn_left, laneDir -1
         val left = compute(maneuver = "left", dist = 150.0, target = 70f, heading = 90f)
-        assertEquals(DriveArArrowPolicy.MODE_LANE_LEFT, left.mode)
+        assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, left.mode)
         assertEquals(-1, left.laneDir)
         assertEquals(-20f, left.relativeBearingDeg, 0.001f)
-        // 유턴은 좌측 차로 → lane_left
-        assertEquals(DriveArArrowPolicy.MODE_LANE_LEFT, compute(maneuver = "uturn", dist = 30.0).mode)
+        // 유턴은 좌측 차로 → turn_left
+        assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, compute(maneuver = "uturn", dist = 30.0).mode)
         assertEquals(-1, DriveArArrowPolicy.laneDirForManeuver("uturn"))
-        // 완만한 꺾임(slight right)·차선 유지(keep left)도 방향대로
+        // 완만한 꺾임(slight right)·차선 유지(keep left)는 차선변경 lane_* 유지
         assertEquals(DriveArArrowPolicy.MODE_LANE_RIGHT, compute(maneuver = "slight right", dist = 60.0).mode)
         assertEquals(DriveArArrowPolicy.MODE_LANE_LEFT, compute(maneuver = "keep left", dist = 60.0).mode)
+        // 차선변경 방향을 직접 받으면 교차로 회전과 무관하게 lane_* 모드
+        assertEquals(DriveArArrowPolicy.MODE_LANE_RIGHT, compute(maneuver = "straight", dist = -1.0).let {
+            DriveArArrowPolicy.modeFor("straight", -1.0, laneChangeDir = 1)
+        })
+        assertEquals(DriveArArrowPolicy.MODE_LANE_LEFT, DriveArArrowPolicy.modeFor("left", 80.0, laneChangeDir = -1))
     }
 
     @Test
