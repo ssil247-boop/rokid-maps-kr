@@ -15,6 +15,10 @@
         android:minSdkVersion="33" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- v4.0: 코너 카메라 보조 AR (실험 스위치, 기본 OFF·권한 허용 시에만 사용) -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
@@ -61,7 +65,7 @@
         <service
             android:name=".HudStreamingService"
             android:exported="false"
-            android:foregroundServiceType="location|connectedDevice|microphone" />
+            android:foregroundServiceType="location|connectedDevice|microphone|camera" />
 
         <!-- v2.21: 내려받은 업데이트 APK 를 패키지 설치 화면에 넘긴다 -->
         <provider

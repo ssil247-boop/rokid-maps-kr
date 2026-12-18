@@ -93,6 +93,17 @@ object ProtocolCodec {
             put(ProtocolConstants.FIELD_WALK_AR_ACTIVE, true)
             put(ProtocolConstants.FIELD_WALK_AR_REL, msg.walkArRelativeBearing.toDouble())
         }
+        // v4.0: 차량 중앙 AR 안내 — 표시 여부·모드·차선변경 방향·회전 상대 각도
+        if (msg.driveArActive) {
+            put(ProtocolConstants.FIELD_DRIVE_AR_ACTIVE, true)
+            if (msg.driveArMode.isNotEmpty()) put(ProtocolConstants.FIELD_DRIVE_AR_MODE, msg.driveArMode)
+            if (msg.driveArLaneDir != 0) put(ProtocolConstants.FIELD_DRIVE_AR_LANE_DIR, msg.driveArLaneDir)
+            put(ProtocolConstants.FIELD_DRIVE_AR_REL, msg.driveArRelativeBearing.toDouble())
+        }
+        // v4.0: 코너 카메라 보조 AR 보정 각도 — 0이 아니면 싣는다
+        if (msg.cameraAssistOffsetDeg != 0f) {
+            put(ProtocolConstants.FIELD_CAMERA_ASSIST_OFFSET, msg.cameraAssistOffsetDeg.toDouble())
+        }
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -218,6 +229,8 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_HUD_OFFSET_X, msg.hudOffsetX)
         // v3.9: 도보 중앙 AR 화살표 스위치
         put(ProtocolConstants.FIELD_WALK_AR_ARROW, msg.walkArArrow)
+        // v4.0: 차량 중앙 AR 안내 스위치
+        put(ProtocolConstants.FIELD_DRIVE_AR_ARROW, msg.driveArArrow)
     }.toString()
 
     fun encodeWifiCreds(msg: WifiCredsMessage): String = JSONObject().apply {
@@ -439,7 +452,14 @@ object ProtocolCodec {
                         destName = json.optString(ProtocolConstants.FIELD_DEST_NAME, ""),
                         remainingDestDistM = json.optInt(ProtocolConstants.FIELD_DEST_REM, -1),
                         walkArActive = json.optBoolean(ProtocolConstants.FIELD_WALK_AR_ACTIVE, false),
-                        walkArRelativeBearing = json.optDouble(ProtocolConstants.FIELD_WALK_AR_REL, 0.0).toFloat()
+                        walkArRelativeBearing = json.optDouble(ProtocolConstants.FIELD_WALK_AR_REL, 0.0).toFloat(),
+                        // v4.0: 차량 중앙 AR 안내 — 모드·차선변경 방향·회전 상대 각도
+                        driveArActive = json.optBoolean(ProtocolConstants.FIELD_DRIVE_AR_ACTIVE, false),
+                        driveArMode = json.optString(ProtocolConstants.FIELD_DRIVE_AR_MODE, ""),
+                        driveArLaneDir = json.optInt(ProtocolConstants.FIELD_DRIVE_AR_LANE_DIR, 0),
+                        driveArRelativeBearing = json.optDouble(ProtocolConstants.FIELD_DRIVE_AR_REL, 0.0).toFloat(),
+                        // v4.0: 코너 카메라 보조 AR 보정 각도
+                        cameraAssistOffsetDeg = json.optDouble(ProtocolConstants.FIELD_CAMERA_ASSIST_OFFSET, 0.0).toFloat()
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {
@@ -509,7 +529,8 @@ object ProtocolCodec {
                         mapStyle = json.optString(ProtocolConstants.FIELD_MAP_STYLE, "road"),
                         overspeedToleranceKmh = json.optInt(ProtocolConstants.FIELD_OVERSPEED_TOLERANCE, 3),
                         hudOffsetX = json.optInt(ProtocolConstants.FIELD_HUD_OFFSET_X, 0),
-                        walkArArrow = json.optBoolean(ProtocolConstants.FIELD_WALK_AR_ARROW, true)
+                        walkArArrow = json.optBoolean(ProtocolConstants.FIELD_WALK_AR_ARROW, true),
+                        driveArArrow = json.optBoolean(ProtocolConstants.FIELD_DRIVE_AR_ARROW, true)
                     )
                 )
                 ProtocolConstants.MessageType.WIFI_CREDS -> ParsedMessage.WifiCreds(

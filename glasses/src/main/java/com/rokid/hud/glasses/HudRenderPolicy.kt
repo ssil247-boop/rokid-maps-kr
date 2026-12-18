@@ -1352,6 +1352,107 @@ object HudRenderPolicy {
         return r[1] >= 0f && r[3] <= tripleBandTop(h) - 0.5f && r[0] >= 0f && r[2] <= w
     }
 
+    // ── v4.0: 스무스 AR · 차량 중앙 AR 안내 · 코너 카메라 보조 ──────────────
+    // 도보·차량 모두 같은 정중앙 밴드(y 180~330, 640 기준)를 쓰고 하단 3분할과 겹치지 않는다.
+
+    /** v4.0: AR 셰브론 개수 — 앞으로 흐르는 3중 셰브론 */
+    const val AR_CHEVRON_COUNT = 3
+    /** v4.0: 도보 AR 셰브론 흐름 주기(ms) — 1.5초로 여유 있게(시뮬레이션보다 약 40% 느리게) */
+    const val AR_WALK_PULSE_PERIOD_MS = 1500L
+    /** v4.0: 차량 AR 셰브론 흐름 주기(ms) — 1.4초 */
+    const val AR_DRIVE_PULSE_PERIOD_MS = 1400L
+    /** v4.0: AR 보간 시간 상수(ms) — 60fps 프레임당 약 0.06, 반감기 약 0.18초 */
+    const val AR_SMOOTH_TAU_MS = 260f
+    /** v4.0: 차선변경 가로 미끄러짐의 시간 상수(ms) — 조금 더 느긋하게(반감기 약 0.21초) */
+    const val AR_SLIDE_TAU_MS = 300f
+    /** v4.0: 차선변경 유도 화살표의 가로 미끄러짐 비율(영역 폭 대비) */
+    const val DRIVE_AR_SLIDE_FRAC = 0.30f
+    /** v4.0: 차선변경 유도 화살표의 기울기(도) */
+    const val DRIVE_AR_TILT_DEG = 18f
+    /** v4.0: 코너 카메라 보조 보정의 최대 각도(도) */
+    const val AR_CAMERA_MAX_CORRECTION_DEG = 12f
+
+    /** v4.0: 차량 중앙 AR 모드. */
+    enum class DriveArMode { OFF, STRAIGHT, LANE_LEFT, LANE_RIGHT }
+
+    /**
+     * v4.0: 차량 중앙 AR 안내를 그릴 조건 — 차량 안내 중 · 스위치 ON · 주차장/건물 내 아님 · 활성 · 도착 아님.
+     * 도보·대중교통 승차 중에는 그리지 않는다(도보는 walkAr, 버스·지하철은 기존 하단 3분할만).
+     */
+    fun driveArVisible(
+        driving: Boolean,
+        switchOn: Boolean,
+        indoorParking: Boolean,
+        active: Boolean,
+        arrived: Boolean = false
+    ): Boolean = driving && switchOn && !indoorParking && active && !arrived
+
+    /** v4.0: 차량 중앙 AR 영역(left, top, right, bottom) — y 180~330(640 기준), 하단 3분할과 겹침 0. */
+    fun driveArRect(w: Float, h: Float): FloatArray {
+        val bw = (w * 0.50f).coerceIn(160f, 260f)
+        return floatArrayOf((w - bw) / 2f, h * WALK_AR_TOP_FRAC, (w + bw) / 2f, h * WALK_AR_BOTTOM_FRAC)
+    }
+
+    /** v4.0: 차량 AR 영역이 하단 3분할 띠와 겹치지 않는가. */
+    fun driveArClearOfTriple(w: Float, h: Float): Boolean {
+        val r = driveArRect(w, h)
+        return r[1] >= 0f && r[3] <= tripleBandTop(h) - 0.5f && r[0] >= 0f && r[2] <= w
+    }
+
+    /**
+     * v4.0: 서버(폰)가 보낸 모드 문자열·차선변경 방향을 차량 AR 모드로 정규화한다.
+     * `lane_left`/`lane_right` 는 laneDir 로도 보정하고, 모르는 값이면 `straight`.
+     */
+    fun normalizeDriveArMode(mode: String?, laneDir: Int = 0): DriveArMode {
+        val m = mode?.trim()?.lowercase().orEmpty()
+        return when {
+            m == "lane_left" || m == "left" || m == "uturn" -> DriveArMode.LANE_LEFT
+            m == "lane_right" || m == "right" -> DriveArMode.LANE_RIGHT
+            m == "off" -> DriveArMode.OFF
+            m == "lane_change" -> if (laneDir < 0) DriveArMode.LANE_LEFT else if (laneDir > 0) DriveArMode.LANE_RIGHT else DriveArMode.STRAIGHT
+            m == "straight" || m.isEmpty() -> if (m.isEmpty() && laneDir < 0) DriveArMode.LANE_LEFT
+                else if (m.isEmpty() && laneDir > 0) DriveArMode.LANE_RIGHT else DriveArMode.STRAIGHT
+            laneDir < 0 -> DriveArMode.LANE_LEFT
+            laneDir > 0 -> DriveArMode.LANE_RIGHT
+            else -> DriveArMode.STRAIGHT
+        }
+    }
+
+    /** v4.0: 모드의 차선변경 방향(-1 왼쪽 · 0 없음 · +1 오른쪽). */
+    fun driveArLaneDir(mode: DriveArMode): Int = when (mode) {
+        DriveArMode.LANE_LEFT -> -1
+        DriveArMode.LANE_RIGHT -> 1
+        else -> 0
+    }
+
+    /** v4.0: 차선변경 유도 화살표의 가로 미끄러짐(영역 폭 대비 비율) — 왼쪽은 -, 오른쪽은 +. */
+    fun driveArSlideFrac(mode: DriveArMode): Float = when (mode) {
+        DriveArMode.LANE_LEFT -> -DRIVE_AR_SLIDE_FRAC
+        DriveArMode.LANE_RIGHT -> DRIVE_AR_SLIDE_FRAC
+        else -> 0f
+    }
+
+    /** v4.0: 차선변경 유도 화살표의 기울기(도) — 왼쪽은 -, 오른쪽은 +. */
+    fun driveArTiltDeg(mode: DriveArMode): Float = when (mode) {
+        DriveArMode.LANE_LEFT -> -DRIVE_AR_TILT_DEG
+        DriveArMode.LANE_RIGHT -> DRIVE_AR_TILT_DEG
+        else -> 0f
+    }
+
+    /** v4.0: 차선변경 유도 모드인가(직진 셰브론이 아니다). */
+    fun driveArIsLaneChange(mode: DriveArMode): Boolean =
+        mode == DriveArMode.LANE_LEFT || mode == DriveArMode.LANE_RIGHT
+
+    /** v4.0: 코너 카메라 보조 보정값을 ±12° 로 제한한다(이상한 값은 0). */
+    fun arCameraCorrectionDeg(offsetDeg: Float, maxDeg: Float = AR_CAMERA_MAX_CORRECTION_DEG): Float =
+        if (!offsetDeg.isFinite()) 0f else offsetDeg.coerceIn(-maxDeg, maxDeg)
+
+    /** v4.0: 흐름 위치 t(0=가까움·아래, 1=멈·위)의 셰브론 y 오프셋(중심 기준)과 반폭 — 원근감 계산. */
+    fun arChevronY(halfHeight: Float, flowT: Float): Float = halfHeight * (0.30f - flowT.coerceIn(0f, 1f) * 0.56f)
+
+    /** v4.0: 셰브론 반폭(px) — 멀수록 작아진다. */
+    fun arChevronHalfWidth(halfWidth: Float, flowT: Float): Float = halfWidth * (0.44f - flowT.coerceIn(0f, 1f) * 0.16f)
+
     /** v3.9: 도보 회전 임박 거리(m) — 이 안이면 거리 대신 `우회전`처럼 방향 이름을 크게 보여 준다. */
     const val TRIPLE_WALK_TURN_NEAR_M = 50.0
 

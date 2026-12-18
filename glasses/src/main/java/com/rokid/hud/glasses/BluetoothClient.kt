@@ -228,6 +228,12 @@ class BluetoothClient(
                     remainingDestDistM = parsed.msg.remainingDestDistM,
                     walkArActive = parsed.msg.walkArActive,
                     walkArRelativeBearing = parsed.msg.walkArRelativeBearing,
+                    // v4.0: 차량 중앙 AR 안내 — 모드·차선변경 방향·상대 각도·카메라 보조 보정
+                    driveArActive = parsed.msg.driveArActive,
+                    driveArMode = parsed.msg.driveArMode,
+                    driveArLaneDir = parsed.msg.driveArLaneDir,
+                    driveArRelativeBearing = parsed.msg.driveArRelativeBearing,
+                    cameraAssistOffsetDeg = parsed.msg.cameraAssistOffsetDeg,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }
@@ -349,7 +355,8 @@ class BluetoothClient(
                     mapStyle = HudRenderPolicy.normalizeMapStyle(parsed.msg.mapStyle),
                     overspeedToleranceKmh = parsed.msg.overspeedToleranceKmh,
                     hudOffsetX = parsed.msg.hudOffsetX,
-                    walkArArrow = parsed.msg.walkArArrow
+                    walkArArrow = parsed.msg.walkArArrow,
+                    driveArArrow = parsed.msg.driveArArrow
                 )
             }
             is ParsedMessage.StepsList -> {

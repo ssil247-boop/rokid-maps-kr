@@ -109,7 +109,21 @@ data class StateMessage(
      * 목표 방향까지의 상대 각도(`targetBearing - heading`, -180~180도, 양수=오른쪽).
      */
     val walkArActive: Boolean = false,
-    val walkArRelativeBearing: Float = 0f
+    val walkArRelativeBearing: Float = 0f,
+    /**
+     * v4.0: 차량 중앙 AR 안내 — 지금 표시할지(차량 안내 중 · 설정 ON · 주차장/건물 내 아님),
+     * 모드(`straight` 직진 유지 | `lane_left` | `lane_right` 좌·우 차선변경·회전 진입 유도),
+     * 차선변경 방향(-1 왼쪽 · 0 없음 · +1 오른쪽), 회전 지점까지 상대 각도(도, +오른쪽).
+     */
+    val driveArActive: Boolean = false,
+    val driveArMode: String = "",
+    val driveArLaneDir: Int = 0,
+    val driveArRelativeBearing: Float = 0f,
+    /**
+     * v4.0: 코너 카메라 보조 AR 보정 각도(도, ±12 범위) — 실험 스위치 ON · 회전/코너 50m 안 ·
+     * 카메라 권한 있음일 때만 계산되며, 그 밖에는 0(나침반+GPS만 사용).
+     */
+    val cameraAssistOffsetDeg: Float = 0f
 )
 
 data class Waypoint(
@@ -197,7 +211,9 @@ data class SettingsMessage(
     /** v2.22: 안경 HUD 좌우 위치 조정(px, -120~120) — 운전자 눈 위치에 맞춤 */
     val hudOffsetX: Int = 0,
     /** v3.9: 도보 중앙 AR 화살표 표시 스위치(폰 설정, 기본 ON) */
-    val walkArArrow: Boolean = true
+    val walkArArrow: Boolean = true,
+    /** v4.0: 차량 중앙 AR 안내 스위치(폰 설정, 기본 ON) */
+    val driveArArrow: Boolean = true
 )
 
 data class WifiCredsMessage(

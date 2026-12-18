@@ -51,6 +51,8 @@ class MainActivity : AppCompatActivity() {
         private const val TAG = "MainActivity"
         private const val RC_PERMISSIONS = 100
         private const val RC_WIFI_PERM = 101
+        /** v4.0: 코너 카메라 보조 AR 스위치를 켜려고 요청하는 카메라 권한 */
+        private const val RC_CAMERA_ASSIST = 102
         private const val RC_PICK_APK = 102
         private const val PREF_TTS = "tts_enabled"
         private const val PREF_IMPERIAL = "use_imperial"
@@ -266,6 +268,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnOverlayVoiceReport: Button
     /** v3.9: 도보 중앙 3D AR 화살표 스위치 */
     private lateinit var switchWalkArArrow: android.widget.Switch
+    /** v4.0: 차량 중앙 AR 안내 스위치(기본 ON) */
+    private lateinit var switchDriveArArrow: android.widget.Switch
+    /** v4.0: 카메라 보조 AR (코너 보정·실험) 스위치(기본 OFF) */
+    private lateinit var switchCameraArAssist: android.widget.Switch
+    /** v4.0: 카메라 권한 요청 결과를 기다리는 중인지(스위치 리스너 재귀 방지) */
+    private var cameraAssistPending = false
+    private var suppressCameraAssistListener = false
 
     // Managers
     private lateinit var wifiShareManager: WifiShareManager
@@ -1238,6 +1247,27 @@ class MainActivity : AppCompatActivity() {
         switchWalkArArrow.setOnCheckedChangeListener { _, checked ->
             try { WalkArArrowSetting.save(this, checked) } catch (_: Exception) {}
             sendCurrentSettings()
+        }
+        // v4.0: 차량 중앙 AR 안내 스위치(EncryptedSharedPreferences, 기본 ON)
+        switchDriveArArrow = findViewById(R.id.switchDriveArArrow)
+        val driveArOn = try { DriveArArrowSetting.load(this) } catch (_: Exception) { DriveArArrowSetting.DEFAULT_ON }
+        switchDriveArArrow.isChecked = driveArOn
+        switchDriveArArrow.setOnCheckedChangeListener { _, checked ->
+            try { DriveArArrowSetting.save(this, checked) } catch (_: Exception) {}
+            sendCurrentSettings()
+        }
+        // v4.0: 카메라 보조 AR (코너 보정·실험) 스위치(EncryptedSharedPreferences, 기본 OFF)
+        //       켤 때 카메라 권한이 없으면 요청하고, 거부되면 스위치를 다시 끈다(안전 폴백).
+        switchCameraArAssist = findViewById(R.id.switchCameraArAssist)
+        switchCameraArAssist.isChecked = try { CameraAssistSetting.load(this) } catch (_: Exception) { CameraAssistSetting.DEFAULT_ON }
+        switchCameraArAssist.setOnCheckedChangeListener { _, checked ->
+            if (suppressCameraAssistListener) return@setOnCheckedChangeListener
+            if (checked && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                cameraAssistPending = true
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), RC_CAMERA_ASSIST)
+                return@setOnCheckedChangeListener
+            }
+            try { CameraAssistSetting.save(this, checked) } catch (_: Exception) {}
         }
         switchMiniMap.isChecked = miniPrefs.getBoolean(PREF_MINI_MAP, true)
         val savedStyle = miniPrefs.getString(PREF_MINI_MAP_STYLE, MINI_MAP_STYLE_DEFAULT) ?: MINI_MAP_STYLE_DEFAULT
@@ -3490,6 +3520,19 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "Wi-Fi 권한이 필요합니다", Toast.LENGTH_SHORT).show()
                 }
             }
+            RC_CAMERA_ASSIST -> {
+                cameraAssistPending = false
+                if (results.isNotEmpty() && results.all { it == PackageManager.PERMISSION_GRANTED }) {
+                    try { CameraAssistSetting.save(this, true) } catch (_: Exception) {}
+                    Toast.makeText(this, "카메라 보조 AR을 켰습니다 — 코너 50m 전방에서만 동작합니다", Toast.LENGTH_SHORT).show()
+                } else {
+                    suppressCameraAssistListener = true
+                    switchCameraArAssist.isChecked = false
+                    suppressCameraAssistListener = false
+                    try { CameraAssistSetting.save(this, false) } catch (_: Exception) {}
+                    Toast.makeText(this, "카메라 권한이 없어 카메라 보조 AR을 사용할 수 없습니다", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
@@ -3657,7 +3700,8 @@ class MainActivity : AppCompatActivity() {
             mapStyle = hudPrefs.getString(PREF_MAP_STYLE, "road") ?: "road",
             overspeedToleranceKmh = hudPrefs.getInt(HudStreamingService.PREF_OVERSPEED_TOLERANCE, 3),
             hudOffsetX = hudPrefs.getInt(HudStreamingService.PREF_HUD_OFFSET_X, 0),
-            walkArArrow = try { WalkArArrowSetting.load(this) } catch (_: Exception) { true }
+            walkArArrow = try { WalkArArrowSetting.load(this) } catch (_: Exception) { true },
+            driveArArrow = try { DriveArArrowSetting.load(this) } catch (_: Exception) { true }
         )
     }
 

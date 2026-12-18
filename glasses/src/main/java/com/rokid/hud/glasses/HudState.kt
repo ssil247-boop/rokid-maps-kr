@@ -189,6 +189,17 @@ data class HudState(
     /** v3.9: 도보 중앙 AR 화살표 표시 여부·목표 상대 각도(도, +오른쪽) */
     val walkArActive: Boolean = false,
     val walkArRelativeBearing: Float = 0f,
+    /** v4.0: 차량 중앙 AR 안내 스위치(폰 설정, 기본 ON) */
+    val driveArArrow: Boolean = true,
+    /** v4.0: 차량 중앙 AR 표시 여부·모드(`straight` | `lane_left` | `lane_right`) */
+    val driveArActive: Boolean = false,
+    val driveArMode: String = "",
+    /** v4.0: 차선변경 방향(-1 왼쪽 · 0 없음 · +1 오른쪽) */
+    val driveArLaneDir: Int = 0,
+    /** v4.0: 차량 AR 회전 지점까지 상대 각도(도, +오른쪽) */
+    val driveArRelativeBearing: Float = 0f,
+    /** v4.0: 코너 카메라 보조 AR 보정 각도(도, ±12) — 참고·진단용 */
+    val cameraAssistOffsetDeg: Float = 0f,
     /** v2.24: 안내가 끝난 시각(ms) — 도착·중지로 경로가 지워질 때 채워 "경로 안내를 종료했습니다"를 잠깐 띄운다. */
     val guidanceEndedAtMs: Long = 0L,
     /** 마지막으로 위치 상태를 받은 시각 — 오래되면 GPS 수신불량으로 본다. */

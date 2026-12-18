@@ -1,0 +1,203 @@
+package com.rokid.hud.phone
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.w3c.dom.Element
+import org.xml.sax.InputSource
+import java.io.File
+import java.io.StringReader
+import javax.xml.parsers.DocumentBuilderFactory
+
+/**
+ * v4.0 **차량 중앙 AR 안내** — 모드·차선변경 방향·스위치·적용 범위(도보/대중교통 도보 vs 버스·지하철 탑승) 테스트.
+ */
+class DriveArArrowPolicyV40Test {
+
+    private class MemoryStore : KeyValueStore {
+        val map = HashMap<String, String>()
+        override fun getString(key: String, defaultValue: String?): String? = map[key] ?: defaultValue
+        override fun contains(key: String): Boolean = map.containsKey(key)
+        override fun putString(key: String, value: String) { map[key] = value }
+        override fun remove(key: String) { map.remove(key) }
+        override fun keys(): Set<String> = map.toMap().keys
+    }
+
+    private fun compute(
+        maneuver: String = "straight",
+        dist: Double = 500.0,
+        target: Float = 90f,
+        heading: Float = 90f,
+        driving: Boolean = true,
+        switchOn: Boolean = true,
+        indoor: Boolean = false,
+        arrived: Boolean = false,
+        hasFix: Boolean = true,
+        speedKmh: Float = 40f
+    ) = DriveArArrowPolicy.compute(
+        driving = driving, navigating = true, switchOn = switchOn, indoorParking = indoor,
+        arrived = arrived, hasFix = hasFix, maneuver = maneuver, distToTurnM = dist,
+        targetBearingDeg = target, headingDeg = heading, speedKmh = speedKmh
+    )
+
+    @Test
+    fun `직진 유지면 straight 모드이고 차선변경 방향은 0이다`() {
+        val r = compute(maneuver = "straight", dist = 400.0)
+        assertTrue(r.active)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, r.mode)
+        assertEquals(0, r.laneDir)
+        assertEquals(0f, r.relativeBearingDeg, 1e-4f)
+        assertTrue(DriveArArrowPolicy.isStraight(r.mode))
+        // 안내 방향이 비어도 직진 셰브론
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "", dist = -1.0).mode)
+    }
+
+    @Test
+    fun `회전 150m 안에서 좌우 차선변경 유도 모드와 방향이 정해진다`() {
+        assertEquals(150.0, DriveArArrowPolicy.TURN_ENTRY_RANGE_M, 1e-9)
+        // 우회전 80m 전 → lane_right, laneDir +1
+        val right = compute(maneuver = "right", dist = 80.0, target = 100f, heading = 90f)
+        assertTrue(right.active)
+        assertEquals(DriveArArrowPolicy.MODE_LANE_RIGHT, right.mode)
+        assertEquals(1, right.laneDir)
+        assertEquals(10f, right.relativeBearingDeg, 0.001f)
+        assertFalse(DriveArArrowPolicy.isStraight(right.mode))
+        // 좌회전 150m 경계 → lane_left, laneDir -1
+        val left = compute(maneuver = "left", dist = 150.0, target = 70f, heading = 90f)
+        assertEquals(DriveArArrowPolicy.MODE_LANE_LEFT, left.mode)
+        assertEquals(-1, left.laneDir)
+        assertEquals(-20f, left.relativeBearingDeg, 0.001f)
+        // 유턴은 좌측 차로 → lane_left
+        assertEquals(DriveArArrowPolicy.MODE_LANE_LEFT, compute(maneuver = "uturn", dist = 30.0).mode)
+        assertEquals(-1, DriveArArrowPolicy.laneDirForManeuver("uturn"))
+        // 완만한 꺾임(slight right)·차선 유지(keep left)도 방향대로
+        assertEquals(DriveArArrowPolicy.MODE_LANE_RIGHT, compute(maneuver = "slight right", dist = 60.0).mode)
+        assertEquals(DriveArArrowPolicy.MODE_LANE_LEFT, compute(maneuver = "keep left", dist = 60.0).mode)
+    }
+
+    @Test
+    fun `회전이 멀거나 이미 지났으면 다시 직진 셰브론이다`() {
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = 150.1).mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = 400.0).mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = -1.0).mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = -5.0).mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "arrive", dist = 10.0).mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = Double.NaN).mode)
+    }
+
+    @Test
+    fun `스위치 OFF · 주차장 건물 내 · 도착 · 차량 아님 · 위치 없음이면 비활성이다`() {
+        assertFalse(compute(switchOn = false).active)
+        assertFalse(compute(indoor = true).active)
+        assertFalse(compute(arrived = true).active)
+        assertFalse(compute(driving = false).active)
+        assertFalse(compute(hasFix = false).active)
+        assertTrue(compute().active)
+        // 정차(3km/h 미만)는 직진 셰브론을 띄우지 않는다
+        assertFalse(compute(speedKmh = 1.0f).active)
+        assertTrue(compute(speedKmh = 3.0f).active)
+        val off = compute(switchOn = false)
+        assertEquals("", off.mode)
+        assertEquals(0, off.laneDir)
+        assertEquals(0f, off.relativeBearingDeg, 1e-5f)
+    }
+
+    @Test
+    fun `차량 중앙 AR 안내 스위치는 기본 ON 이고 EncryptedSharedPreferences 저장소에 저장된다`() {
+        val kv = MemoryStore()
+        assertTrue(DriveArArrowSetting.load(kv))
+        assertTrue(DriveArArrowSetting.DEFAULT_ON)
+        DriveArArrowSetting.save(kv, false)
+        assertFalse(DriveArArrowSetting.load(kv))
+        assertTrue(kv.keys().contains(DriveArArrowSetting.KEY_DRIVE_AR_ARROW))
+        DriveArArrowSetting.save(kv, true)
+        assertTrue(DriveArArrowSetting.load(kv))
+        kv.putString(DriveArArrowSetting.KEY_DRIVE_AR_ARROW, "garbage")
+        assertTrue(DriveArArrowSetting.load(kv))
+    }
+
+    @Test
+    fun `도보 모드와 대중교통 도보 구간은 도보 AR ON - 버스 지하철 탑승은 중앙 AR OFF`() {
+        // ① 도보 모드
+        assertTrue(ArScopePolicy.isWalkArScope("walking", "walking"))
+        assertTrue(ArScopePolicy.isWalkArScope("walking", "walk"))
+        // ② 대중교통의 도보 이동·환승 도보 구간 — 아이콘 walking/walk 또는 도보 안내
+        assertTrue(ArScopePolicy.isWalkArScope("walking", "walking", walkingGuidance = true))
+        assertTrue(ArScopePolicy.isWalkArScope("transit", "walking"))
+        assertTrue(ArScopePolicy.isWalkArScope("transit", "walk"))
+        assertTrue(ArScopePolicy.isWalkArScope("transit", "", walkingGuidance = true))
+        // ③ 대중교통 버스·지하철 탑승/대기 — 중앙 AR OFF
+        for (icon in listOf("bus", "subway", "train", "rail", "metro")) {
+            val ride = ArScopePolicy.isTransitRide(icon)
+            assertFalse("$icon: 도보 AR OFF", ArScopePolicy.isWalkArScope("transit", icon))
+            assertFalse("$icon: 차량 AR OFF", ArScopePolicy.isDriveArScope("transit", icon))
+            assertTrue(ride)
+        }
+        // ④ 차량 운전 모드 — 차량 AR ON, 도보 AR OFF
+        assertTrue(ArScopePolicy.isDriveArScope("driving", "driving"))
+        assertFalse(ArScopePolicy.isWalkArScope("driving", "driving"))
+        assertFalse("도보 안내가 섞이면 차량 AR OFF", ArScopePolicy.isDriveArScope("driving", "walking", walkingGuidance = true))
+        assertFalse(ArScopePolicy.isDriveArScope("walking", "walking"))
+        assertFalse(ArScopePolicy.isDriveArScope("transit", "walking"))
+        assertFalse(ArScopePolicy.isDriveArScope("", ""))
+    }
+
+    @Test
+    fun `폰 설정 화면에 v4_0 AR 스위치 2개가 추가되고 서비스가 스위치대로 상태를 보낸다`() {
+        val xml = repoFile("phone/src/main/res/layout/activity_main.xml").readText()
+        val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = false }
+        val root = factory.newDocumentBuilder().parse(InputSource(StringReader(xml))).documentElement
+        val list = root.getElementsByTagName("Switch")
+        val ids = HashSet<String>()
+        for (i in 0 until list.length) {
+            val el = list.item(i) as Element
+            ids.add(el.getAttribute("android:id"))
+        }
+        assertTrue("차량 중앙 AR 스위치", ids.contains("@+id/switchDriveArArrow"))
+        assertTrue("카메라 보조 AR 스위치", ids.contains("@+id/switchCameraArAssist"))
+        assertTrue("도보 중앙 AR 스위치 유지", ids.contains("@+id/switchWalkArArrow"))
+        assertTrue(xml.contains("차량 중앙 AR 안내"))
+        assertTrue(xml.contains("카메라 보조 AR (코너 보정·실험)"))
+
+        val main = repoFile("phone/src/main/java/com/rokid/hud/phone/MainActivity.kt").readText()
+        assertTrue(main.contains("findViewById(R.id.switchDriveArArrow)"))
+        assertTrue(main.contains("DriveArArrowSetting.load(this)"))
+        assertTrue(main.contains("DriveArArrowSetting.save(this, checked)"))
+        assertTrue(main.contains("findViewById(R.id.switchCameraArAssist)"))
+        assertTrue(main.contains("CameraAssistSetting.load(this)"))
+        assertTrue(main.contains("CameraAssistSetting.save(this, checked)"))
+        assertTrue(main.contains("Manifest.permission.CAMERA"))
+        assertTrue(main.contains("RC_CAMERA_ASSIST"))
+        assertTrue(main.contains("driveArArrow = try { DriveArArrowSetting.load(this)"))
+
+        val svc = repoFile("phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt").readText()
+        assertTrue(svc.contains("driveArArrow: Boolean = true"))
+        assertTrue(svc.contains("private fun driveArStateFor("))
+        assertTrue(svc.contains("private fun cameraAssistCorrection("))
+        assertTrue(svc.contains("ArScopePolicy.isTransitRide("))
+        assertTrue(svc.contains("ArScopePolicy.isWalkArScope("))
+        assertTrue(svc.contains("ArScopePolicy.isDriveArScope("))
+        assertTrue(svc.contains("driveArActive = driveAr.active"))
+        assertTrue(svc.contains("driveArMode = driveAr.mode"))
+        assertTrue(svc.contains("driveArLaneDir = driveAr.laneDir"))
+        assertTrue(svc.contains("cameraAssistOffsetDeg = camAssist"))
+        assertTrue(svc.contains("CornerCameraAssistPolicy.shouldAssist("))
+        assertTrue(svc.contains("RoadVanishingEstimator.applyOffsetDeg("))
+
+        val manifest = repoFile("phone/src/main/AndroidManifest.xml").readText()
+        assertTrue(manifest.contains("android.permission.CAMERA"))
+        assertTrue(manifest.contains("android.permission.FOREGROUND_SERVICE_CAMERA"))
+        assertTrue(manifest.contains("camera"))
+    }
+
+    private fun repoFile(relative: String): File {
+        var dir: File? = File("").absoluteFile
+        while (dir != null) {
+            val candidate = File(dir, relative)
+            if (candidate.exists()) return candidate
+            dir = dir.parentFile
+        }
+        throw AssertionError("파일을 찾지 못했습니다: $relative (cwd=${File("").absolutePath})")
+    }
+}

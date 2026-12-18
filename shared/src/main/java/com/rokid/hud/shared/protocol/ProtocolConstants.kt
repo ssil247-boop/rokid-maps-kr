@@ -117,6 +117,15 @@ object ProtocolConstants {
     const val FIELD_WALK_AR_REL = "wkArB"
     /** v3.9: 도보 중앙 AR 화살표 스위치(설정) */
     const val FIELD_WALK_AR_ARROW = "walkAr"
+    /** v4.0: 차량 중앙 AR 안내 — 표시 여부·모드·차선변경 방향·회전 상대 각도 */
+    const val FIELD_DRIVE_AR_ACTIVE = "drArA"
+    const val FIELD_DRIVE_AR_MODE = "drArM"
+    const val FIELD_DRIVE_AR_LANE_DIR = "drArL"
+    const val FIELD_DRIVE_AR_REL = "drArB"
+    /** v4.0: 코너 카메라 보조 AR 보정 각도(도, ±12) */
+    const val FIELD_CAMERA_ASSIST_OFFSET = "camArC"
+    /** v4.0: 차량 중앙 AR 안내 스위치(설정) */
+    const val FIELD_DRIVE_AR_ARROW = "driveAr"
     /**
      * v3.8: 경로선 도보 구간 표시 — 웨이포인트 세그먼트 인덱스 범위 `"0-14,32-40"`.
      * 안경 미니맵이 도보 구간을 점선으로 그리는 데 쓴다. 도보 구간이 없으면 생략한다.

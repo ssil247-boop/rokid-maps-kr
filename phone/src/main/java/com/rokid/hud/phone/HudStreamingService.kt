@@ -197,6 +197,11 @@ class HudStreamingService : Service() {
     private var rotationSensorListener: android.hardware.SensorEventListener? = null
     /** 걷는 동안 경로 접선·GPS 방위를 부드럽게 따라가는 방위 평활기 */
     private val walkHeadingFilter = WalkHeadingFilter()
+    // ── v4.0: 코너 카메라 보조 AR (실험 스위치, 기본 OFF) ─────────────────────
+    /** 전방 카메라 저주기 스냅샷 → 소실점 보정(±12°) — 처음 필요할 때 만든다. */
+    private var cornerCameraAssist: CornerCameraAssist? = null
+    private fun cameraAssist(): CornerCameraAssist =
+        cornerCameraAssist ?: CornerCameraAssist(applicationContext).also { cornerCameraAssist = it }
     /** 지금 위치 요청이 도보용(600ms·FINE·WaitForAccurateLocation)인지 — 모드가 바뀔 때만 다시 등록한다. */
     private var locationTunedForWalking = false
 
@@ -471,6 +476,9 @@ class HudStreamingService : Service() {
         wakeLock = null
         voiceNavigator?.release()
         voiceNavigator = null
+        // v4.0: 코너 카메라 보조 AR 카메라 정리
+        try { cornerCameraAssist?.release() } catch (_: Exception) {}
+        cornerCameraAssist = null
         try { voiceFieldReporter?.release() } catch (_: Exception) {}
         voiceFieldReporter = null
         // v2.23: 서비스가 내려가는 중에는 종료 안내를 읽지 않는다(사용자가 안내를 끝낸 것이 아님).
@@ -1149,6 +1157,21 @@ class HudStreamingService : Service() {
             WalkArArrowPolicy.relativeBearingDeg(tb, demoHeading)
         } else 0f
         val demoArActive = demoWalk && turn != null
+        // v4.0: 가상 주행에서도 차량 중앙 AR — 직진/차선변경 모드·상대 각도
+        val demoDriving = frame.mode.key == TravelMode.DRIVING.key
+        val demoDriveAr = DriveArArrowPolicy.compute(
+            driving = demoDriving,
+            navigating = true,
+            switchOn = driveArArrowOn(),
+            indoorParking = false,
+            arrived = frame.arrived,
+            hasFix = true,
+            maneuver = frame.maneuver,
+            distToTurnM = frame.distToNextStep,
+            targetBearingDeg = if (turn != null) bearingDeg(pos.latitude, pos.longitude, turn.latitude, turn.longitude).toFloat() else 0f,
+            headingDeg = demoHeading,
+            speedKmh = frame.speedKmh
+        )
         return StateMessage(
             latitude = pos.latitude,
             longitude = pos.longitude,
@@ -1177,7 +1200,12 @@ class HudStreamingService : Service() {
             transitArrivalText = frame.transitArrivalText,
             // v3.9: 도보 중앙 AR 화살표
             walkArActive = demoArActive,
-            walkArRelativeBearing = demoRel
+            walkArRelativeBearing = demoRel,
+            // v4.0: 차량 중앙 AR 안내
+            driveArActive = demoDriveAr.active,
+            driveArMode = demoDriveAr.mode,
+            driveArLaneDir = demoDriveAr.laneDir,
+            driveArRelativeBearing = demoDriveAr.relativeBearingDeg
         )
     }
 
@@ -1332,13 +1360,15 @@ class HudStreamingService : Service() {
         overspeedChimeOnly: Boolean = true, mapStyle: String = "road",
         overspeedToleranceKmh: Int = 3, hudOffsetX: Int = 0,
         /** v3.9: 도보 중앙 AR 화살표 스위치 */
-        walkArArrow: Boolean = true
+        walkArArrow: Boolean = true,
+        /** v4.0: 차량 중앙 AR 안내 스위치 */
+        driveArArrow: Boolean = true
     ) {
         val msg = SettingsMessage(
             ttsEnabled, useImperial, useMiniMap, miniMapStyle, streamNotifications,
             showUpcomingSteps, showTurnAlert, tileCacheSizeMb, showSpeed, showSpeedLimit,
             travelMode, overspeedAlert, overspeedChimeOnly, mapStyle,
-            overspeedToleranceKmh, hudOffsetX, walkArArrow
+            overspeedToleranceKmh, hudOffsetX, walkArArrow, driveArArrow
         )
         cachedSettings = msg
         // v2.21: 도보 음성 안내도 피트·마일 설정을 따른다.
@@ -2381,6 +2411,9 @@ class HudStreamingService : Service() {
         val nextTurn = if (driving && hasFix) nav?.nextTurnPreview(lat, lng) else null
         // v3.9: 도보 중앙 AR 화살표 상태(도보 안내 중 · 설정 ON · 주차장/건물 내 아님)
         val walkAr = if (hasFix) walkArStateFor(lat, lng, bearing) else (false to 0f)
+        // v4.0: 차량 중앙 AR 안내(운전 모드에서만) · 코너 카메라 보조 보정(±12°)
+        val driveAr = if (hasFix) driveArStateFor(lat, lng, bearing, lastSpeed * 3.6f) else DriveArArrowPolicy.Result.INACTIVE
+        val camAssist = if (hasFix) cameraAssistCorrection(lat, lng, driving = driving, walkingAr = walkAr.first) else 0f
         return StateMessage(
             lat, lng, bearing, lastSpeed, lastAccuracy,
             speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
@@ -2421,7 +2454,13 @@ class HudStreamingService : Service() {
             remainingDestDistM = remainingDestinationDistM(lat, lng),
             // v3.9: 도보 중앙 3D AR 화살표 — 도보 안내 중·설정 ON·실내 아님일 때 상대 각도
             walkArActive = walkAr.first,
-            walkArRelativeBearing = walkAr.second
+            walkArRelativeBearing = RoadVanishingEstimator.applyOffsetDeg(walkAr.second, camAssist),
+            // v4.0: 차량 중앙 AR 안내 — 직진/차선변경 모드·차선변경 방향·상대 각도(카메라 보정 포함)
+            driveArActive = driveAr.active,
+            driveArMode = driveAr.mode,
+            driveArLaneDir = driveAr.laneDir,
+            driveArRelativeBearing = RoadVanishingEstimator.applyOffsetDeg(driveAr.relativeBearingDeg, camAssist),
+            cameraAssistOffsetDeg = camAssist
         )
     }
 
@@ -2433,8 +2472,13 @@ class HudStreamingService : Service() {
     private fun walkArStateFor(lat: Double, lng: Double, headingDeg: Float): Pair<Boolean, Float> {
         val nav = navigationManager ?: return false to 0f
         if (!nav.isNavigating || indoorParkingActive) return false to 0f
-        val walking = nav.activeModeKey == TravelMode.WALKING.key || nav.activeIconMode == "walking"
-        if (!walking) return false to 0f
+        // v4.0: 대중교통 버스·지하철 탑승/대기 중에는 중앙 AR 을 끄고 기존 하단 3분할 안내만 쓴다.
+        //       대중교통의 도보 이동·환승 도보 구간은 아래 walking 조건에 걸려 AR 이 켜진다.
+        val icon = nav.activeIconMode
+        if (ArScopePolicy.isTransitRide(icon)) return false to 0f
+        val walking = nav.activeModeKey == TravelMode.WALKING.key || nav.activeIconMode == "walking" ||
+            icon == "walk" || nav.isWalkingGuidance
+        if (!walking || !ArScopePolicy.isWalkArScope(nav.activeModeKey, icon, nav.isWalkingGuidance)) return false to 0f
         val on = try { WalkArArrowSetting.load(applicationContext) } catch (_: Exception) { WalkArArrowSetting.DEFAULT_ON }
         if (!on) return false to 0f
         if (lat == 0.0 && lng == 0.0) return false to 0f
@@ -2445,6 +2489,81 @@ class HudStreamingService : Service() {
         val targetBearing = bearingDeg(lat, lng, target.locationLat, target.locationLng).toFloat()
         val rel = WalkArArrowPolicy.relativeBearingDeg(targetBearing, headingDeg)
         return true to rel
+    }
+
+    /** v4.0: 차량 중앙 AR 안내 스위치 (EncryptedSharedPreferences, 기본 ON). */
+    private fun driveArArrowOn(): Boolean = try {
+        DriveArArrowSetting.load(applicationContext)
+    } catch (_: Exception) {
+        DriveArArrowSetting.DEFAULT_ON
+    }
+
+    /** v4.0: 코너 카메라 보조 AR 스위치 (EncryptedSharedPreferences, 기본 OFF). */
+    private fun cameraAssistOn(): Boolean = try {
+        CameraAssistSetting.load(applicationContext)
+    } catch (_: Exception) {
+        CameraAssistSetting.DEFAULT_ON
+    }
+
+    /**
+     * v4.0: 차량 중앙 AR 상태 — 운전 안내 중 · 스위치 ON · 주차장/건물 내 아님일 때만 활성.
+     * 다음 회전(교차로) 150m 안이면 좌/우 차선변경 유도(`lane_left`/`lane_right`), 그 밖에는 `straight`.
+     */
+    private fun driveArStateFor(lat: Double, lng: Double, headingDeg: Float, speedKmh: Float): DriveArArrowPolicy.Result {
+        val nav = navigationManager ?: return DriveArArrowPolicy.Result.INACTIVE
+        val driving = nav.isNavigating && ArScopePolicy.isDriveArScope(nav.activeModeKey, nav.activeIconMode, nav.isWalkingGuidance)
+        if (!driving) return DriveArArrowPolicy.Result.INACTIVE
+        val turn = nav.currentGuidanceTurn(lat, lng)
+        val maneuver = turn?.step?.maneuver ?: nav.currentManeuver
+        val dist = turn?.distanceM ?: -1.0
+        val targetBearing = if (turn != null && (turn.step.locationLat != 0.0 || turn.step.locationLng != 0.0)) {
+            bearingDeg(lat, lng, turn.step.locationLat, turn.step.locationLng).toFloat()
+        } else 0f
+        val arrived = nav.currentManeuver.contains("arrive", true) && nav.currentStepDistance <= 0.0
+        return DriveArArrowPolicy.compute(
+            driving = driving,
+            navigating = nav.isNavigating,
+            switchOn = driveArArrowOn(),
+            indoorParking = indoorParkingActive,
+            arrived = arrived,
+            hasFix = lat != 0.0 || lng != 0.0,
+            maneuver = maneuver,
+            distToTurnM = dist,
+            targetBearingDeg = targetBearing,
+            headingDeg = headingDeg,
+            speedKmh = speedKmh
+        )
+    }
+
+    /** v4.0: 회전/코너까지 남은 거리(m) — 카메라 보조 AR 범위(50m) 판정용. 없으면 -1. */
+    private fun arCornerDistanceM(lat: Double, lng: Double, driving: Boolean, walkingAr: Boolean): Double {
+        val nav = navigationManager ?: return -1.0
+        if (!nav.isNavigating) return -1.0
+        val turn = nav.currentGuidanceTurn(lat, lng)
+        if (driving) return turn?.distanceM ?: -1.0
+        if (!walkingAr) return -1.0
+        val target = turn?.step?.takeIf { it.locationLat != 0.0 || it.locationLng != 0.0 } ?: nav.nextStep
+        if (target == null || (target.locationLat == 0.0 && target.locationLng == 0.0)) return -1.0
+        return haversineM(lat, lng, target.locationLat, target.locationLng)
+    }
+
+    /**
+     * v4.0: 코너 카메라 보조 AR 보정 각도(도, ±12) — 스위치 ON · 회전/코너 50m 안 · 권한 있음 ·
+     * 실내 아님일 때만 2~3초 간격 스냅샷을 찍는다. 그 밖에는 0(나침반+GPS만 사용).
+     */
+    private fun cameraAssistCorrection(lat: Double, lng: Double, driving: Boolean, walkingAr: Boolean): Float {
+        val nav = navigationManager ?: return 0f
+        val cornerDist = arCornerDistanceM(lat, lng, driving, walkingAr)
+        val assist = cameraAssist()
+        val should = CornerCameraAssistPolicy.shouldAssist(
+            switchOn = cameraAssistOn(),
+            navigating = nav.isNavigating,
+            indoorParking = indoorParkingActive,
+            hasFix = lat != 0.0 || lng != 0.0,
+            hasCameraPermission = assist.hasPermission(),
+            cornerDistanceM = cornerDist
+        )
+        return assist.update(System.currentTimeMillis(), should)
     }
 
     /** v3.9: 목적지까지 남은 거리(m) — 목적지 이름을 아는 경우에만(모르면 -1). */
@@ -2534,6 +2653,9 @@ class HudStreamingService : Service() {
         val nextTurn = if (driving) navigationManager?.nextTurnPreview(outLat, outLng) else null
         // v3.9: 도보 중앙 AR 화살표 — 표시 중 walking 이면 지금 방위(회전벡터 반영)로 상대 각도를 계산한다.
         val walkAr = walkArStateFor(outLat, outLng, displayBearing)
+        // v4.0: 차량 중앙 AR 안내(운전 모드에서만) · 코너 카메라 보조 보정(±12°)
+        val driveAr = driveArStateFor(outLat, outLng, displayBearing, speedKmh)
+        val camAssist = cameraAssistCorrection(outLat, outLng, driving = driving, walkingAr = walkAr.first)
         // v2.28: 주변 지하차도·고속도로 램프(OSM)를 백그라운드로 갱신해 둔다 — 다음 상태부터 반영된다.
         if (driving) RoadFeatureClient.refresh(outLat, outLng)
         // v2.22: 주행 중이면 주변 주유소 가격을 가끔 다시 조회해 안경 지도에 보낸다.
@@ -2577,7 +2699,13 @@ class HudStreamingService : Service() {
                 destName = destinationName,
                 remainingDestDistM = remainingDestinationDistM(outLat, outLng),
                 walkArActive = walkAr.first,
-                walkArRelativeBearing = walkAr.second)
+                walkArRelativeBearing = RoadVanishingEstimator.applyOffsetDeg(walkAr.second, camAssist),
+                // v4.0: 차량 중앙 AR 안내 — 직진/차선변경 모드·차선변경 방향·상대 각도(카메라 보정 포함)
+                driveArActive = driveAr.active,
+                driveArMode = driveAr.mode,
+                driveArLaneDir = driveAr.laneDir,
+                driveArRelativeBearing = RoadVanishingEstimator.applyOffsetDeg(driveAr.relativeBearingDeg, camAssist),
+                cameraAssistOffsetDeg = camAssist)
         )).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }
