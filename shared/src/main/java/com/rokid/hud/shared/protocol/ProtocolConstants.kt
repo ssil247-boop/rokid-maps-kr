@@ -99,6 +99,11 @@ object ProtocolConstants {
     const val FIELD_TRANSIT_ARRIVAL = "trArv"
     /** v3.6: 전방 카메라가 사용자 제보 이동식 단속 카메라인지 */
     const val FIELD_CAMERA_MOBILE = "camMob"
+    /**
+     * v3.8: 경로선 도보 구간 표시 — 웨이포인트 세그먼트 인덱스 범위 `"0-14,32-40"`.
+     * 안경 미니맵이 도보 구간을 점선으로 그리는 데 쓴다. 도보 구간이 없으면 생략한다.
+     */
+    const val FIELD_WALK_RANGES = "wkRg"
     /** v2.22: 안경 터치 메뉴·결과 넘기기 동작 (안경 → 폰) */
     const val FIELD_HUD_ACTION = "ha"
     const val FIELD_HUD_ACTION_VALUE = "hv"

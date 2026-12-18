@@ -1303,8 +1303,46 @@ object HudRenderPolicy {
     const val TRIPLE_MAP_ZOOM = 16
     /** 초미니 지도 축소 배율 — 도로선이 아주 얇게, 더 넓은 교차로가 한눈에 들어온다. */
     const val TRIPLE_MAP_SCALE = 0.7f
+    /**
+     * v3.8: 도보 구간 초미니 지도 — 타일 17단계 + 배율 0.5.
+     * 차량(16단계·0.7배, 반경 약 174m)보다 **1.43배 가까운 보행자 근접 반경(약 122m, 120~150m 급)** 으로
+     * 자동 확대되어 골목 코너·진입 경로가 훨씬 크게 보인다. 타일 단계를 한 단계 올려 선명함도 챙긴다.
+     */
+    const val TRIPLE_WALK_MAP_ZOOM = 17
+    const val TRIPLE_WALK_MAP_SCALE = 0.5f
+    /** 도보 미니맵 반경 목표 범위(m) — 단위 테스트·문서 기준 */
+    const val TRIPLE_WALK_RADIUS_MIN_M = 120.0
+    const val TRIPLE_WALK_RADIUS_MAX_M = 150.0
     /** 초미니 지도 경로선 굵기(px) — 굵고 선명한 녹색 */
     const val TRIPLE_MAP_ROUTE_STROKE = 5.5f
+    /** v3.8: 초미니 지도 도보 점선(•••) 굵기(px) */
+    const val TRIPLE_MAP_WALK_STROKE = 4.4f
+    /** v3.8: 초미니 지도 도보 점선 간격(px) — 점 길이 0.1 + 간격 */
+    const val TRIPLE_MAP_WALK_DOT_GAP = 9.5f
+
+    /** v3.8: 초미니 지도가 도보용 근접 축척을 쓰는가 — 도보 이동 중이거나 구간 아이콘이 도보일 때. */
+    fun tripleMapWalking(travelMode: String?, iconMode: String?): Boolean =
+        tripleIconMode(iconMode, travelMode) == TripleIconMode.WALK
+
+    /** v3.8: 초미니 지도 타일 단계 — 도보는 17, 차량·대중교통은 16. */
+    fun tripleMapZoom(walking: Boolean): Int = if (walking) TRIPLE_WALK_MAP_ZOOM else TRIPLE_MAP_ZOOM
+
+    /** v3.8: 초미니 지도 화면 배율 — 도보는 0.5, 차량·대중교통은 0.7. */
+    fun tripleMapScale(walking: Boolean): Float = if (walking) TRIPLE_WALK_MAP_SCALE else TRIPLE_MAP_SCALE
+
+    /**
+     * v3.8: 초미니 지도가 덮는 실제 반경(m) — 지도 사각형 짧은 변의 절반이 나타내는 거리(위도 보정).
+     * 480×640(서울 위도 37.5°)에서 차량 약 174m, 도보 약 122m.
+     */
+    fun tripleMapRadiusM(w: Float, h: Float, latDeg: Double, walking: Boolean): Double {
+        val r = tripleMapRect(w, h)
+        val halfPx = minOf(r[2] - r[0], r[3] - r[1]) / 2.0
+        val zoom = tripleMapZoom(walking)
+        val scale = tripleMapScale(walking).toDouble()
+        if (scale <= 0.0) return 0.0
+        val mpp = metersPerPixel(zoom, latDeg)
+        return halfPx * mpp / scale
+    }
     /** 초미니 지도 자차 화살표 크기(px) */
     const val TRIPLE_MAP_CAR_SIZE = 15f
     /** 초미니 지도에 카메라 점을 찍는 거리 범위(m) — 상태의 cameraDistM 과 같은 500m */

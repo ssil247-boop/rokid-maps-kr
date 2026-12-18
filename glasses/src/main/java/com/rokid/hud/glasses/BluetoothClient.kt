@@ -227,6 +227,8 @@ class BluetoothClient(
                 val ended = parsed.msg.waypoints.isEmpty() && currentState.waypoints.isNotEmpty()
                 currentState = currentState.copy(
                     waypoints = parsed.msg.waypoints,
+                    // v3.8: 도보 구간 범위 — 도보 구간을 점선으로 그리는 데 쓴다
+                    walkRanges = parsed.msg.walkRanges,
                     totalDistance = parsed.msg.totalDistance,
                     totalDuration = parsed.msg.totalDuration,
                     travelMode = parsed.msg.mode,

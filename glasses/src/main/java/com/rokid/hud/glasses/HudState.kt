@@ -39,6 +39,8 @@ data class HudState(
     val speed: Float = 0f,
     val accuracy: Float = 0f,
     val waypoints: List<Waypoint> = emptyList(),
+    /** v3.8: 도보 구간 세그먼트 범위(`"0-14,32-40"`) — 도보 구간을 점선으로 그리는 데 쓴다 */
+    val walkRanges: String = "",
     val totalDistance: Double = 0.0,
     val totalDuration: Double = 0.0,
     val instruction: String = "",

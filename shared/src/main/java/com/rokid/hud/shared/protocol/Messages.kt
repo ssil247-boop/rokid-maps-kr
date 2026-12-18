@@ -102,7 +102,12 @@ data class RouteMessage(
     val waypoints: List<Waypoint>,
     val totalDistance: Double,
     val totalDuration: Double,
-    val mode: String = "driving"
+    val mode: String = "driving",
+    /**
+     * v3.8: 도보 구간 세그먼트 범위 — `"0-14,32-40"` (웨이포인트 i→i+1 세그먼트, 양 끝 포함).
+     * 안경 미니맵이 도보 구간을 점선으로 그리는 데 쓴다. 도보 구간이 없으면 빈 문자열.
+     */
+    val walkRanges: String = ""
 )
 
 data class StepMessage(

@@ -6,6 +6,7 @@ import android.util.AttributeSet
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
+import com.rokid.hud.shared.guide.RouteStylePolicy
 import com.rokid.hud.shared.protocol.LaneInfo
 import com.rokid.hud.shared.protocol.Waypoint
 import kotlin.math.*
@@ -107,6 +108,29 @@ class HudView @JvmOverloads constructor(
     private val routeHudGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(0x66, 0, 0xFF, 0); style = Paint.Style.STROKE; strokeWidth = 22f
         strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+    }
+    // v3.8: 도보 구간은 점선(•••) — 굵은 실선(승차·차량) 경로선과 구분한다.
+    private val routeWalkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 7f
+        strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+        pathEffect = DashPathEffect(floatArrayOf(0.1f, 12f), 0f)
+    }
+    private val routeHudWalkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 10f
+        strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+        pathEffect = DashPathEffect(floatArrayOf(0.1f, 16f), 0f)
+    }
+    // v3.8: 초미니 지도 경로선 — 실선(승차·차량) / 점선(도보)
+    private val tripleRoutePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = hudBrightGreen; style = Paint.Style.STROKE
+        strokeWidth = HudRenderPolicy.TRIPLE_MAP_ROUTE_STROKE
+        strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+    }
+    private val tripleWalkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = hudBrightGreen; style = Paint.Style.STROKE
+        strokeWidth = HudRenderPolicy.TRIPLE_MAP_WALK_STROKE
+        strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+        pathEffect = DashPathEffect(floatArrayOf(0.1f, HudRenderPolicy.TRIPLE_MAP_WALK_DOT_GAP), 0f)
     }
     private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = hudBrightGreen; style = Paint.Style.FILL
@@ -1659,30 +1683,71 @@ class HudView @JvmOverloads constructor(
         scale: Float = 1f,
         clipRadiusM: Double = 0.0
     ) {
-        val path = Path()
-        var first = true
-        for (wp in state.waypoints) {
+        val wps = state.waypoints
+        if (wps.size < 2) return
+        // v3.8: 도보 구간(점선)과 승차·차량 구간(굵은 실선)을 나눠 그린다.
+        val walkMask = RouteStylePolicy.walkingSegmentsFor(state.walkRanges, wps.size, state.travelMode)
+        val hasWalk = walkMask.any { it }
+        val xs = FloatArray(wps.size)
+        val ys = FloatArray(wps.size)
+        val inside = BooleanArray(wps.size) { true }
+        for (i in wps.indices) {
+            val wp = wps[i]
             if (clipRadiusM > 0.0) {
                 val d = HudRenderPolicy.distanceM(state.turnLat, state.turnLng, wp.latitude, wp.longitude)
                 if (d > clipRadiusM) {
                     // 반경 밖 — 선을 끊고 다음 안쪽 구간을 새로 시작한다(먼 경로선이 화면을 가로지르지 않게).
-                    first = true
+                    inside[i] = false
                     continue
                 }
             }
             val wpFracX = (wp.longitude + 180.0) / 360.0 * n
             val wpLatRad = Math.toRadians(wp.latitude)
             val wpFracY = (1.0 - ln(tan(wpLatRad) + 1.0 / cos(wpLatRad)) / Math.PI) / 2.0 * n
-            val sx = ((wpFracX * TILE_SIZE - gpxX) * scale + cx).toFloat()
-            val sy = ((wpFracY * TILE_SIZE - gpxY) * scale + cy).toFloat()
-            if (first) { path.moveTo(sx, sy); first = false } else { path.lineTo(sx, sy) }
+            xs[i] = ((wpFracX * TILE_SIZE - gpxX) * scale + cx).toFloat()
+            ys[i] = ((wpFracY * TILE_SIZE - gpxY) * scale + cy).toFloat()
+        }
+        if (!hasWalk) {
+            val path = Path()
+            var first = true
+            for (i in wps.indices) {
+                if (!inside[i]) { first = true; continue }
+                if (first) { path.moveTo(xs[i], ys[i]); first = false } else { path.lineTo(xs[i], ys[i]) }
+            }
+            if (routeHud) {
+                canvas.drawPath(path, routeHudGlowPaint)
+                canvas.drawPath(path, routeHudPaint)
+            } else {
+                canvas.drawPath(path, routeGlowPaint)
+                canvas.drawPath(path, routePaint)
+            }
+            return
+        }
+        val solid = Path()
+        val walk = Path()
+        var solidFirst = true
+        var walkFirst = true
+        for (i in 0 until wps.size - 1) {
+            if (!inside[i] || !inside[i + 1]) { solidFirst = true; walkFirst = true; continue }
+            val walking = walkMask.getOrElse(i) { false }
+            if (walking) {
+                solidFirst = true
+                if (walkFirst) { walk.moveTo(xs[i], ys[i]); walkFirst = false }
+                walk.lineTo(xs[i + 1], ys[i + 1])
+            } else {
+                walkFirst = true
+                if (solidFirst) { solid.moveTo(xs[i], ys[i]); solidFirst = false }
+                solid.lineTo(xs[i + 1], ys[i + 1])
+            }
         }
         if (routeHud) {
-            canvas.drawPath(path, routeHudGlowPaint)
-            canvas.drawPath(path, routeHudPaint)
+            canvas.drawPath(solid, routeHudGlowPaint)
+            canvas.drawPath(solid, routeHudPaint)
+            canvas.drawPath(walk, routeHudWalkPaint)
         } else {
-            canvas.drawPath(path, routeGlowPaint)
-            canvas.drawPath(path, routePaint)
+            canvas.drawPath(solid, routeGlowPaint)
+            canvas.drawPath(solid, routePaint)
+            canvas.drawPath(walk, routeWalkPaint)
         }
     }
 
@@ -1999,6 +2064,10 @@ class HudView @JvmOverloads constructor(
     }
 
     private fun isWalking(): Boolean = state.travelMode.equals("walking", true)
+
+    /** v3.8: 지금 화면이 도보 구간인가 — travelMode 가 walking 이거나 구간 아이콘(icM)이 도보일 때. */
+    private fun isWalkingHud(): Boolean =
+        isWalking() || HudRenderPolicy.tripleMapWalking(state.travelMode, state.iconMode)
 
     // v2.25: 카메라·구간단속 문구는 [HudRenderPolicy.warningBanner] 한 곳에서 만든다(하단 경고 밴드).
 
@@ -2922,8 +2991,10 @@ class HudView @JvmOverloads constructor(
         }
         val cx = left + mw / 2f
         val cy = top + mh / 2f
-        val zoom = HudRenderPolicy.TRIPLE_MAP_ZOOM
-        val scale = HudRenderPolicy.TRIPLE_MAP_SCALE
+        // v3.8: 도보 구간이면 초미니 지도도 보행자 근접 반경(17단계·배율 0.5, 약 122m)으로 자동 확대
+        val walking = isWalkingHud()
+        val zoom = HudRenderPolicy.tripleMapZoom(walking)
+        val scale = HudRenderPolicy.tripleMapScale(walking)
         val n = (1 shl zoom).toDouble()
         val fracX = (state.longitude + 180.0) / 360.0 * n
         val latRad = Math.toRadians(state.latitude)
@@ -2933,32 +3004,47 @@ class HudView @JvmOverloads constructor(
 
         canvas.save()
         canvas.rotate(-displayBearingDeg, cx, cy)
-        // 건물 없이 도로 1px 단선만 — 차량용 majorOnly 타일을 0.7 배율로 그려 더 넓은 교차로를 얇게 보여 준다.
-        drawTiles(canvas, cx, cy, gpxX, gpxY, mw, mh, n, zoom, majorOnly = true, scale = scale)
+        // v3.8: 도보는 건물 윤곽까지(majorOnly=false), 차량·대중교통은 도로 단선만(majorOnly=true)
+        drawTiles(canvas, cx, cy, gpxX, gpxY, mw, mh, n, zoom, majorOnly = !walking, scale = scale)
         if (state.waypoints.size >= 2) {
-            val path = Path()
-            var first = true
-            for (wp in state.waypoints) {
+            val wps = state.waypoints
+            // v3.8: 도보 구간은 점선(•••), 승차·차량 구간은 굵은 실선으로 그린다
+            val mask = RouteStylePolicy.walkingSegmentsFor(state.walkRanges, wps.size, state.travelMode)
+            val hasWalk = mask.any { it }
+            val xs = FloatArray(wps.size)
+            val ys = FloatArray(wps.size)
+            for (i in wps.indices) {
+                val wp = wps[i]
                 val wfX = (wp.longitude + 180.0) / 360.0 * n
                 val wLat = Math.toRadians(wp.latitude)
                 val wfY = (1.0 - ln(tan(wLat) + 1.0 / cos(wLat)) / Math.PI) / 2.0 * n
-                val sx = ((wfX * TILE_SIZE - gpxX) * scale + cx).toFloat()
-                val sy = ((wfY * TILE_SIZE - gpxY) * scale + cy).toFloat()
-                if (first) {
-                    path.moveTo(sx, sy)
-                    first = false
-                } else {
-                    path.lineTo(sx, sy)
+                xs[i] = ((wfX * TILE_SIZE - gpxX) * scale + cx).toFloat()
+                ys[i] = ((wfY * TILE_SIZE - gpxY) * scale + cy).toFloat()
+            }
+            if (!hasWalk) {
+                val path = Path()
+                path.moveTo(xs[0], ys[0])
+                for (i in 1 until wps.size) path.lineTo(xs[i], ys[i])
+                canvas.drawPath(path, tripleRoutePaint)
+            } else {
+                val solid = Path()
+                val dots = Path()
+                var solidFirst = true
+                var dotsFirst = true
+                for (i in 0 until wps.size - 1) {
+                    if (mask.getOrElse(i) { false }) {
+                        solidFirst = true
+                        if (dotsFirst) { dots.moveTo(xs[i], ys[i]); dotsFirst = false }
+                        dots.lineTo(xs[i + 1], ys[i + 1])
+                    } else {
+                        dotsFirst = true
+                        if (solidFirst) { solid.moveTo(xs[i], ys[i]); solidFirst = false }
+                        solid.lineTo(xs[i + 1], ys[i + 1])
+                    }
                 }
+                canvas.drawPath(solid, tripleRoutePaint)
+                canvas.drawPath(dots, tripleWalkPaint)
             }
-            val routeLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = hudBrightGreen
-                style = Paint.Style.STROKE
-                strokeWidth = HudRenderPolicy.TRIPLE_MAP_ROUTE_STROKE
-                strokeJoin = Paint.Join.ROUND
-                strokeCap = Paint.Cap.ROUND
-            }
-            canvas.drawPath(path, routeLine)
         }
         canvas.restore()
 

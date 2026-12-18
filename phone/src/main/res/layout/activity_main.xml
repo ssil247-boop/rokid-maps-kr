@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- v3.8: 루트를 FrameLayout 으로 감싸 내비 중에는 지도가 화면 대부분을 차지하는
+     전면 지도(navOverlay)를 위에 덮는다 — 상단 1~2줄 안내 바 + 하단 콤팩트 진행 바만 남긴다. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#121212">
+
+<ScrollView
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#121212"
@@ -719,31 +726,8 @@
                 android:layout_marginBottom="8dp"
                 android:visibility="gone" />
 
-            <org.osmdroid.views.MapView
-                android:id="@+id/navMapView"
-                android:layout_width="match_parent"
-                android:layout_height="180dp"
-                android:layout_marginTop="8dp"
-                android:layout_marginBottom="8dp" />
-
-            <!-- Current step (always visible) -->
-            <TextView
-                android:id="@+id/navInstructionText"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="#FFFFFF"
-                android:textSize="22sp"
-                android:textStyle="bold"
-                android:lineSpacingExtra="2dp"
-                android:layout_marginBottom="4dp" />
-
-            <TextView
-                android:id="@+id/navDistanceText"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:textColor="#A5D6A7"
-                android:textSize="18sp"
-                android:layout_marginBottom="4dp" />
+            <!-- v3.8: 지도(navMapView)와 안내 문장(navInstructionText·navDistanceText)은
+                 아래 전면 지도 오버레이(navOverlay)의 상단 바에서 크게 보여 준다. -->
 
             <!-- v2.27: 고속도로 배지 — 고속도로·자동차전용도로 구간에서만 보인다 -->
             <TextView
@@ -2109,3 +2093,115 @@
 
     </LinearLayout>
 </ScrollView>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <!-- v3.8 전면 지도 내비 모드 — 지도가 화면 대부분을 차지한다.          -->
+    <!-- 위: 핵심 1~2줄 안내 바 + 종료 / 아래: 콤팩트 진행 바(대중교통·도보) -->
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <FrameLayout
+        android:id="@+id/navOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#121212"
+        android:visibility="gone">
+
+        <org.osmdroid.views.MapView
+            android:id="@+id/navMapView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <!-- 상단 1~2줄 안내 바 -->
+        <LinearLayout
+            android:id="@+id/navTopBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_margin="10dp"
+            android:orientation="vertical"
+            android:background="@drawable/bg_nav_bar"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="10dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical">
+
+                <TextView
+                    android:id="@+id/navInstructionText"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:maxLines="2"
+                    android:ellipsize="end"
+                    android:textColor="#FFFFFF"
+                    android:textSize="18sp"
+                    android:textStyle="bold"
+                    android:lineSpacingExtra="2dp" />
+
+                <Button
+                    android:id="@+id/btnNavOverlayStop"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:minWidth="0dp"
+                    android:layout_marginStart="8dp"
+                    android:text="종료"
+                    android:backgroundTint="#C62828"
+                    android:textColor="#FFFFFF"
+                    android:textStyle="bold"
+                    android:textSize="12sp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:paddingHorizontal="12dp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/navDistanceText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:textColor="#A5D6A7"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <!-- 하단 콤팩트 진행 바 (대중교통·도보 안내 중에만 보인다) -->
+        <LinearLayout
+            android:id="@+id/navBottomBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_margin="10dp"
+            android:orientation="vertical"
+            android:background="@drawable/bg_nav_bar"
+            android:paddingHorizontal="14dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="6dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/navProgressLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textColor="#7DA9FF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/navProgressDetail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:layout_marginTop="1dp"
+                android:textColor="#C7D2DA"
+                android:textSize="12sp" />
+
+            <com.rokid.hud.phone.NavProgressBarView
+                android:id="@+id/navProgressBarView"
+                android:layout_width="match_parent"
+                android:layout_height="42dp" />
+        </LinearLayout>
+    </FrameLayout>
+</FrameLayout>

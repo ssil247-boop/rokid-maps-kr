@@ -544,7 +544,8 @@ class HudStreamingService : Service() {
     private fun initNavigation() {
         navigationManager = NavigationManager(this, object : NavigationCallback {
             override fun onRouteCalculated(result: RouteResult) {
-                sendRoute(result.waypoints, result.totalDistance, result.totalDuration, result.mode)
+                // v3.8: 도보 구간(점선) 범위를 함께 보낸다
+                sendRoute(result.waypoints, result.totalDistance, result.totalDuration, result.mode, PhoneNavMapPolicy.walkRangesOf(result))
                 sendStepsList()
                 sendSummary(result)
                 uiCallback?.onRouteCalculated(result)
@@ -625,7 +626,7 @@ class HudStreamingService : Service() {
                 uiCallback?.onWaypointsChanged(count, addedLabel)
             }
             override fun onRouteRefined(result: RouteResult) {
-                sendRoute(result.waypoints, result.totalDistance, result.totalDuration, result.mode)
+                sendRoute(result.waypoints, result.totalDistance, result.totalDuration, result.mode, PhoneNavMapPolicy.walkRangesOf(result))
                 sendStepsList()
                 // 경로 메시지는 mode를 transit으로 되돌리므로, 도보 구간이면 현재 안내 모드 상태를 바로 다시 알려 준다.
                 broadcastStateNow()
@@ -903,7 +904,7 @@ class HudStreamingService : Service() {
         voiceNavigator?.cancelSilent()
         // 안경에 가상 경로·요약을 먼저 보내 지도에 경로선이 그려지게 한다.
         val route = player.routeResult()
-        sendRoute(route.waypoints, route.totalDistance, route.totalDuration, route.mode)
+        sendRoute(route.waypoints, route.totalDistance, route.totalDuration, route.mode, PhoneNavMapPolicy.walkRangesOf(route))
         sendDemoStepsList(player)
         sendSummary(route)
         Log.i(TAG, "가상 체험 시작: ${mode.key} (${player.finishMs}ms, 실제경로=${player.isRouteBased})")
@@ -1122,6 +1123,16 @@ class HudStreamingService : Service() {
     /** 가상 체험 경로선(폰 지도용) — 체험 중이 아니면 빈 목록. */
     fun demoRouteWaypoints(): List<com.rokid.hud.shared.protocol.Waypoint> =
         demoPlayer?.routeResult()?.waypoints.orEmpty()
+
+    /** v3.8: 가상 체험 경로 결과(모드·스텝 포함) — 폰 지도 점선/실선 구분에 쓴다. */
+    fun demoRouteResult(): RouteResult? = demoPlayer?.routeResult()
+
+    /** v3.8: 가상 체험 중 지금 구간 아이콘 모드(걷는 구간이면 `walking`) — 폰 지도 줌 판단용. */
+    fun demoIconModeNow(): String {
+        val player = demoPlayer ?: return ""
+        val elapsed = (System.currentTimeMillis() - demoStartedAtMs).toInt()
+        return player.frameAt(elapsed).iconMode
+    }
 
     /** 위치를 아직 한 번도 받지 못했는지(폰 화면 "위치 대기 중" 표시용). */
     val hasLocationFix: Boolean
@@ -1547,8 +1558,14 @@ class HudStreamingService : Service() {
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(stepInfos, nav.currentStepIndex)))
     }
 
-    fun sendRoute(waypoints: List<Waypoint>, totalDistance: Double, totalDuration: Double, mode: String = "driving") {
-        broadcast(ProtocolCodec.encodeRoute(RouteMessage(waypoints, totalDistance, totalDuration, mode)))
+    fun sendRoute(
+        waypoints: List<Waypoint>,
+        totalDistance: Double,
+        totalDuration: Double,
+        mode: String = "driving",
+        walkRanges: String = ""
+    ) {
+        broadcast(ProtocolCodec.encodeRoute(RouteMessage(waypoints, totalDistance, totalDuration, mode, walkRanges)))
     }
 
     fun sendSummary(result: RouteResult) {

@@ -9,7 +9,12 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.PowerManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -25,6 +30,7 @@ import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.rokid.hud.shared.guide.RouteStylePolicy
 import com.rokid.hud.shared.protocol.LaneInfo
 import com.rokid.hud.shared.protocol.Waypoint
 import com.google.android.gms.location.LocationServices
@@ -33,6 +39,9 @@ import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Overlay
+import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
 import kotlin.math.roundToInt
 
@@ -178,6 +187,22 @@ class MainActivity : AppCompatActivity() {
     private lateinit var navSummaryPanel: LinearLayout
     private lateinit var navSummaryText: TextView
 
+    // v3.8: 전면 지도 내비 모드 — 지도·상단 안내 바·하단 콤팩트 진행 바
+    private lateinit var navOverlay: FrameLayout
+    private lateinit var navBottomBar: LinearLayout
+    private lateinit var navProgressLabel: TextView
+    private lateinit var navProgressDetail: TextView
+    private lateinit var navProgressBarView: NavProgressBarView
+    private lateinit var btnNavOverlayStop: Button
+    /** 지도에 그린 경로선(점선·실선·방향 화살표) 오버레이 — 다시 그릴 때 이것만 걷어낸다 */
+    private var routeOverlays: List<Overlay> = emptyList()
+    /** 내 위치(방향 화살표/콘) 마커 — 지도 회전·중심 이동과 별도로 유지한다 */
+    private var userMarker: Marker? = null
+    /** 지금 지도에 적용된 줌 레벨(부드러운 전환용) */
+    private var navMapZoom: Double = PhoneNavMapPolicy.DRIVE_ZOOM
+    /** 대중교통 승차 중 정류장·하차 정보 한 줄(진행 바 상세 줄에 보여 준다) */
+    private var lastTransitProgressInfo: String = ""
+
     // Settings
     private lateinit var switchUnits: Switch
     private lateinit var switchTts: Switch
@@ -276,17 +301,28 @@ class MainActivity : AppCompatActivity() {
     private var navMapOrientationDeg: Double = 0.0
     private val navMapUpdateRunnable = object : Runnable {
         override fun run() {
-            if (!::navMapView.isInitialized || navStatus.visibility != View.VISIBLE) return
+            if (!::navMapView.isInitialized || !::navOverlay.isInitialized || navOverlay.visibility != View.VISIBLE) return
             val (lat, lng) = service?.getLastLocation() ?: return
+            // v3.8: 도보 안내(대중교통 도보 구간 포함)는 근접 줌 18.8, 승차·주행은 16.5로 부드럽게 전환
+            val walking = isWalkingGuidanceNow()
+            navMapZoom = PhoneNavMapPolicy.stepZoom(navMapZoom, PhoneNavMapPolicy.targetZoom(walking))
+            navMapView.controller.setZoom(navMapZoom)
             navMapView.controller.setCenter(GeoPoint(lat, lng))
-            navMapView.controller.setZoom(17.0)
-            navMapHandler.postDelayed(this, 2000L)
+            // v3.8: 내 위치를 화면 가운데보다 32% 아래에 둔다 — 앞쪽 진행 경로가 넓게 보인다.
+            val h = if (navMapView.height > 0) navMapView.height else 1200
+            try { navMapView.setMapCenterOffset(0, PhoneNavMapPolicy.userOffsetPx(h)) } catch (_: Exception) {}
+            userMarker?.let { m ->
+                m.position = GeoPoint(lat, lng)
+                m.rotation = 0f
+            }
+            navMapView.invalidate()
+            navMapHandler.postDelayed(this, 200L)
         }
     }
     /** v3.6: 100ms 마다 지도 회전각을 진행 방위(Heading-Up) 쪽으로 부드럽게 옮긴다. */
     private val mapHeadingRunnable = object : Runnable {
         override fun run() {
-            if (!::navMapView.isInitialized || navStatus.visibility != View.VISIBLE) return
+            if (!::navMapView.isInitialized || !::navOverlay.isInitialized || navOverlay.visibility != View.VISIBLE) return
             val targetBearing = service?.mapBearingDeg() ?: 0f
             navMapOrientationDeg =
                 com.rokid.hud.shared.guide.HeadingUpPolicy.stepMapRotationDeg(
@@ -295,6 +331,16 @@ class MainActivity : AppCompatActivity() {
             try { navMapView.setMapOrientation(navMapOrientationDeg.toFloat()) } catch (_: Exception) {}
             navMapHandler.postDelayed(this, 100L)
         }
+    }
+
+    /** v3.8: 지금 도보 안내 중인가 — 도보 경로 또는 대중교통 도보 구간(가상 테스트 포함). */
+    private fun isWalkingGuidanceNow(): Boolean {
+        val svc = service
+        if (svc != null) {
+            if (svc.isDemoRunning()) return svc.demoIconModeNow() == "walking"
+            return svc.isWalkingGuidance
+        }
+        return travelMode == TravelMode.WALKING
     }
 
     /**
@@ -311,6 +357,8 @@ class MainActivity : AppCompatActivity() {
             }
             // v2.27: 안경 HUD와 같은 `고속도로` 배지를 폰 화면에도 1초마다 맞춘다.
             updateRoadClassBadge()
+            // v3.8: 하단 콤팩트 진행 바도 1초마다 진행률을 맞춘다.
+            updateNavProgressBar()
             // v3.6: 현재 제한속도 상태 한 줄(제보 반영 즉시 보임)
             if (::navSpeedLimitText.isInitialized) {
                 navSpeedLimitText.text = service?.speedLimitStatusLabel() ?: "제한속도 확인 중"
@@ -715,6 +763,8 @@ class MainActivity : AppCompatActivity() {
                 speakRouteSummary(result)
                 navTransitText.visibility = View.GONE
                 transitOptionsContainer.visibility = View.GONE
+                lastTransitProgressInfo = ""
+                updateNavProgressBar()
                 startWalkDistanceTicker()
             }
         }
@@ -725,7 +775,9 @@ class MainActivity : AppCompatActivity() {
                 if (!isRideStep(step)) {
                     navTransitText.text = ""
                     navTransitText.visibility = View.GONE
+                    lastTransitProgressInfo = ""
                 }
+                updateNavProgressBar()
                 // v2.24: 차량 안내는 스텝이 바뀔 때가 아니라 **남은 거리 구간**마다 읽는다
                 // (StepVoiceTracker 가 >800m·500·300·100·임박 다섯 번). 여기서 읽으면 거꾸로 된
                 // "우회전, 1.2킬로미터 후" 와 중복되므로 스텝 전환 읽기를 없앴다(화면 문구만 갱신).
@@ -747,6 +799,7 @@ class MainActivity : AppCompatActivity() {
                 updateNavMap()
                 updateFullStepsList()
                 updateTransitChain(result)
+                updateNavProgressBar()
             }
         }
         override fun onNavigationError(message: String) {
@@ -754,7 +807,7 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
                 btnNavigate.isEnabled = true
                 routeInfoText.text = message
-                navStatus.visibility = View.GONE
+                hideNavUi()
             }
         }
         /** v3.6: 도착 안내 문구 — 집/회사는 `집에/회사에 도착하였습니다.` */
@@ -776,6 +829,7 @@ class MainActivity : AppCompatActivity() {
                 pendingArrivalSpeech = GuidanceVoice.ARRIVAL_TEXT
                 navInstructionText.text = arrivalText
                 navDistanceText.text = ""
+                updateNavProgressBar()
                 navTransitText.text = ""
                 navTransitText.visibility = View.GONE
                 navOverspeedText.visibility = View.GONE
@@ -848,8 +902,10 @@ class MainActivity : AppCompatActivity() {
                 navDistanceText.text = ""
                 // 폰 지도에 가상 경로선을 그린다(체험 위치는 서비스가 재생기 좌표로 돌려준다).
                 currentRouteWaypoints = service?.demoRouteWaypoints().orEmpty()
+                currentRouteResult = service?.demoRouteResult()
                 showNavStatus()
                 updateNavMap()
+                updateNavProgressBar()
                 Toast.makeText(
                     this@MainActivity,
                     "🧪 ${mode.labelKo} 가상 체험을 시작합니다 (약 20~30초)",
@@ -897,6 +953,7 @@ class MainActivity : AppCompatActivity() {
         /** 대중교통 승차 중 현재 정류장/역 · 하차까지 남은 정거장 (음성 안내는 정류장당 1회) */
         override fun onTransitProgress(info: String, announcement: String?) {
             runOnUiThread {
+                lastTransitProgressInfo = if (info.isBlank()) "" else info
                 if (info.isBlank()) {
                     navTransitText.text = ""
                     navTransitText.visibility = View.GONE
@@ -904,6 +961,7 @@ class MainActivity : AppCompatActivity() {
                     navTransitText.text = "\uD83D\uDE8F $info"
                     navTransitText.visibility = View.VISIBLE
                 }
+                updateNavProgressBar()
                 if (!announcement.isNullOrBlank() &&
                     getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)
                 ) {
@@ -1103,6 +1161,14 @@ class MainActivity : AppCompatActivity() {
         navOverspeedText = findViewById(R.id.navOverspeedText)
         navSummaryPanel = findViewById(R.id.navSummaryPanel)
         navSummaryText = findViewById(R.id.navSummaryText)
+        // v3.8: 전면 지도 내비 오버레이 — 상단 안내 바 · 하단 콤팩트 진행 바
+        navOverlay = findViewById(R.id.navOverlay)
+        navBottomBar = findViewById(R.id.navBottomBar)
+        navProgressLabel = findViewById(R.id.navProgressLabel)
+        navProgressDetail = findViewById(R.id.navProgressDetail)
+        navProgressBarView = findViewById(R.id.navProgressBarView)
+        btnNavOverlayStop = findViewById(R.id.btnNavOverlayStop)
+        btnNavOverlayStop.setOnClickListener { stopNavigation() }
         travelModeGroup = findViewById(R.id.travelModeGroup)
         radioModeDriving = findViewById(R.id.radioModeDriving)
         radioModeWalking = findViewById(R.id.radioModeWalking)
@@ -2345,7 +2411,7 @@ class MainActivity : AppCompatActivity() {
         clearTransitChain()
         resetTransitOptionsUi()
         routeCard.visibility = View.VISIBLE
-        navStatus.visibility = View.GONE
+        hideNavUi()
         btnNavigate.isEnabled = true
         btnSavePlace.text = "저장"
         btnSavePlace.isEnabled = true
@@ -2671,7 +2737,7 @@ class MainActivity : AppCompatActivity() {
         clearTransitChain()
         resetTransitOptionsUi()
         routeCard.visibility = View.VISIBLE
-        navStatus.visibility = View.GONE
+        hideNavUi()
         btnNavigate.isEnabled = true
         btnSavePlace.text = "저장"
         btnSavePlace.isEnabled = true
@@ -2905,6 +2971,13 @@ class MainActivity : AppCompatActivity() {
         btnDemoTest.setTextColor(if (demoRunning) 0xFFFF5252.toInt() else 0xFF69F0AE.toInt())
     }
 
+    /** v3.8: 내비 화면(기존 카드 + 전면 지도 오버레이)을 함께 숨긴다. */
+    private fun hideNavUi() {
+        navStatus.visibility = View.GONE
+        if (::navOverlay.isInitialized) navOverlay.visibility = View.GONE
+        if (::navBottomBar.isInitialized) navBottomBar.visibility = View.GONE
+    }
+
     private fun showNavStatus() {
         navStatus.visibility = View.VISIBLE
         btnNavigate.isEnabled = true
@@ -2912,7 +2985,16 @@ class MainActivity : AppCompatActivity() {
         switchShowFullRouteSteps.isChecked = showFullSteps
         navFullStepsPanel.visibility = if (showFullSteps) View.VISIBLE else View.GONE
         if (showFullSteps) updateFullStepsList()
-        navMapHandler.postDelayed(navMapUpdateRunnable, 500L)
+        // v3.8: 지도가 화면 대부분을 차지하는 전면 지도 모드 — 지금 이동 수단에 맞는 줌으로 바로 시작
+        if (::navOverlay.isInitialized) {
+            navOverlay.visibility = View.VISIBLE
+            navMapZoom = PhoneNavMapPolicy.targetZoom(isWalkingGuidanceNow())
+            navMapView.controller.setZoom(navMapZoom)
+            val h = if (navMapView.height > 0) navMapView.height else 1200
+            try { navMapView.setMapCenterOffset(0, PhoneNavMapPolicy.userOffsetPx(h)) } catch (_: Exception) {}
+        }
+        navMapHandler.removeCallbacks(navMapUpdateRunnable)
+        navMapHandler.postDelayed(navMapUpdateRunnable, 150L)
         // v3.6: Heading-Up 지도 회전 틱 시작(좌·우회전 때 지도가 진행 방향을 위로 향한다).
         navMapHandler.removeCallbacks(mapHeadingRunnable)
         navMapHandler.post(mapHeadingRunnable)
@@ -2939,6 +3021,11 @@ class MainActivity : AppCompatActivity() {
         stopWalkDistanceTicker()
         overspeedClearHandler.removeCallbacks(clearOverspeedRunnable)
         navStatus.visibility = View.GONE
+        // v3.8: 전면 지도 오버레이·경로선 오버레이 정리
+        if (::navOverlay.isInitialized) navOverlay.visibility = View.GONE
+        if (::navBottomBar.isInitialized) navBottomBar.visibility = View.GONE
+        clearRouteOverlays()
+        lastTransitProgressInfo = ""
         navInstructionText.text = ""
         navDistanceText.text = ""
         // v2.27: 안내가 끝나면 고속도로 배지도 감춘다.
@@ -3071,28 +3158,139 @@ class MainActivity : AppCompatActivity() {
         navMapView.setTileSource(TileSourceFactory.MAPNIK)
         navMapView.zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
         navMapView.setMultiTouchControls(true)
-        navMapView.controller.setZoom(15.0)
+        navMapView.controller.setZoom(PhoneNavMapPolicy.DRIVE_ZOOM)
+        // v3.8: 내 위치(방향 화살표/콘) 마커 — 지도 회전과 별도로 유지한다
+        val marker = Marker(navMapView).apply {
+            icon = buildUserMarkerIcon()
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            setOnMarkerClickListener(null)
+            isDraggable = false
+        }
+        userMarker = marker
+        navMapView.overlays.add(marker)
     }
 
+    /** v3.8: 내 위치 마커 아이콘 — 흰 테두리 파란 원 + 위를 향한 흰 화살표(콘). */
+    private fun buildUserMarkerIcon(): BitmapDrawable {
+        val size = (34 * resources.displayMetrics.density).toInt().coerceAtLeast(48)
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cx = size / 2f
+        val cy = size / 2f
+        p.style = Paint.Style.FILL
+        p.color = Color.WHITE
+        c.drawCircle(cx, cy, size * 0.46f, p)
+        p.color = Color.parseColor("#2979FF")
+        c.drawCircle(cx, cy, size * 0.39f, p)
+        val cone = android.graphics.Path().apply {
+            moveTo(cx, cy - size * 0.30f)
+            lineTo(cx + size * 0.20f, cy + size * 0.20f)
+            lineTo(cx, cy + size * 0.08f)
+            lineTo(cx - size * 0.20f, cy + size * 0.20f)
+            close()
+        }
+        p.color = Color.WHITE
+        c.drawPath(cone, p)
+        return BitmapDrawable(resources, bmp)
+    }
+
+    /** v3.8: 그려 둔 경로선 오버레이(점선·실선·화살표)만 걷어낸다 — 내 위치 마커는 남긴다. */
+    private fun clearRouteOverlays() {
+        if (!::navMapView.isInitialized) { routeOverlays = emptyList(); return }
+        if (routeOverlays.isNotEmpty()) {
+            navMapView.overlays.removeAll(routeOverlays)
+            routeOverlays = emptyList()
+        }
+    }
+
+    /**
+     * v3.8: 경로선을 도보(파란 원형 도트 점선 •••)와 차량·대중교통(굵은 파란 실선 + 방향 화살표 ▲)으로
+     * 나눠 그린다. 구간 분류는 공용 [RouteStylePolicy] — 안경 미니맵과 같은 기준이다.
+     */
     private fun updateNavMap() {
         if (currentRouteWaypoints.isEmpty()) return
-        navMapView.overlays.removeIf { it is Polyline }
-        val line = Polyline().apply {
-            outlinePaint.color = Color.parseColor("#00E676")
-            outlinePaint.strokeWidth = 12f
-            outlinePaint.isAntiAlias = true
-            setPoints(currentRouteWaypoints.map { GeoPoint(it.latitude, it.longitude) })
+        clearRouteOverlays()
+        val waypoints = currentRouteWaypoints
+        val result = currentRouteResult
+        val mask: BooleanArray = when {
+            result != null && result.waypoints.size == waypoints.size -> PhoneNavMapPolicy.walkingSegments(result)
+            travelMode == TravelMode.WALKING -> BooleanArray((waypoints.size - 1).coerceAtLeast(0)) { true }
+            else -> BooleanArray((waypoints.size - 1).coerceAtLeast(0))
         }
-        navMapView.overlays.add(line)
-        val (lat, lng) = service?.getLastLocation() ?: run {
-            val first = currentRouteWaypoints.first()
-            Pair(first.latitude, first.longitude)
+        val added = ArrayList<Overlay>()
+        for (span in RouteStylePolicy.spans(mask)) {
+            val pts = waypoints.subList(span.startSeg, span.endSeg + 2).map { GeoPoint(it.latitude, it.longitude) }
+            if (pts.size < 2) continue
+            val line = Polyline().apply {
+                setPoints(pts)
+                outlinePaint.isAntiAlias = true
+                if (span.walking) {
+                    // 도보 — 파란 원형 도트 점선(•••)
+                    outlinePaint.color = Color.parseColor("#2B7BFF")
+                    outlinePaint.strokeWidth = 14f
+                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.pathEffect = DashPathEffect(floatArrayOf(0.1f, 26f), 0f)
+                } else {
+                    // 버스·지하철·차량 — 굵은 파란 실선
+                    outlinePaint.color = Color.parseColor("#1565C0")
+                    outlinePaint.strokeWidth = 20f
+                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeJoin = Paint.Join.ROUND
+                }
+            }
+            added.add(line)
         }
-        navMapView.controller.setCenter(GeoPoint(lat, lng))
-        navMapView.controller.setZoom(17.0)
-        val box = BoundingBox.fromGeoPoints(currentRouteWaypoints.map { GeoPoint(it.latitude, it.longitude) })
-        navMapView.zoomToBoundingBox(box, false)
+        // 실선 구간 위 방향 화살표(▲)
+        for (span in RouteStylePolicy.spans(mask)) {
+            if (span.walking) continue
+            val pts = waypoints.subList(span.startSeg, span.endSeg + 2)
+            for (arrow in PhoneNavMapPolicy.arrowsAlong(pts)) {
+                val tri = Polygon().apply {
+                    setPoints(PhoneNavMapPolicy.arrowTriangle(arrow).map { GeoPoint(it.latitude, it.longitude) })
+                    fillPaint.color = Color.WHITE
+                    outlinePaint.color = Color.WHITE
+                    outlinePaint.style = Paint.Style.FILL
+                }
+                added.add(tri)
+            }
+        }
+        navMapView.overlays.addAll(added)
+        routeOverlays = added
         navMapView.invalidate()
+    }
+
+    /**
+     * v3.8: 하단 콤팩트 진행 바(대중교통·도보) 상태를 갱신한다.
+     * 도보·대중교통이 아니거나 스텝이 없으면 숨긴다.
+     */
+    private fun updateNavProgressBar() {
+        if (!::navBottomBar.isInitialized || !::navOverlay.isInitialized) return
+        if (navOverlay.visibility != View.VISIBLE) return
+        val nav = service?.navigationManager
+        val navigating = nav?.isNavigating == true
+        val steps = if (navigating) nav!!.steps else fullRouteSteps
+        val idx = if (navigating) nav!!.currentStepIndex else 0
+        val modeKey = currentRouteResult?.mode ?: travelMode.key
+        val mode = TravelMode.fromKey(modeKey)
+        val destName = selectedDest?.displayName?.substringBefore(",")?.trim().orEmpty()
+        val remaining = service?.distanceToNextStep() ?: -1.0
+        val st = NavProgressBarPolicy.compute(
+            mode = mode,
+            steps = steps,
+            currentIndex = idx,
+            remainingToNextStepM = remaining,
+            destinationName = destName,
+            transitInfo = lastTransitProgressInfo
+        )
+        if (!st.visible) {
+            navBottomBar.visibility = View.GONE
+            return
+        }
+        navBottomBar.visibility = View.VISIBLE
+        navProgressLabel.text = st.label
+        navProgressDetail.text = st.detail
+        navProgressBarView.state = st
     }
 
     // ── Wi-Fi sharing ──────────────────────────────────────────────────────
