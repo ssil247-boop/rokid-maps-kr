@@ -4,6 +4,7 @@
      설정(API·세부 설정·펌업·후원)은 우측 상단 ⚙️ → 둥근 흰색 드롭다운(4줄) → 설정 패널.
      길안내 중에는 navOverlay(상단 안내 바 + 하단 진행 바)가 지도 위에 뜬다. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#121212">

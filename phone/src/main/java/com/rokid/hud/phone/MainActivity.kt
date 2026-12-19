@@ -33,6 +33,9 @@ import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.rokid.hud.shared.guide.RouteStylePolicy
 import com.rokid.hud.shared.protocol.LaneInfo
 import com.rokid.hud.shared.protocol.Waypoint
@@ -119,6 +122,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var crashSummaryText: TextView
     /** v4.4: 메인 지도를 현재 위치로 한 번 맞췄는지 */
     private var idleMapCenteredOnce = false
+    /** v5.1: 마지막 유효 위치 저장 키 — 지도 기본 중심용(기기 SharedPreferences `rokid_hud_prefs`) */
+    private val KEY_LAST_KNOWN_LAT = "last_known_lat"
+    private val KEY_LAST_KNOWN_LNG = "last_known_lng"
+    private var lastSavedLat = Double.NaN
+    private var lastSavedLng = Double.NaN
 
     // Header & status
     /** v4.5: 메인 헤더의 스트리밍 칩 버튼(⚙️ 왼쪽) — 설정 창 밖에서 언제든 ON/OFF */
@@ -378,22 +386,31 @@ class MainActivity : AppCompatActivity() {
     private val navMapUpdateRunnable = object : Runnable {
         override fun run() {
             if (!::navMapView.isInitialized || !::navOverlay.isInitialized || navOverlay.visibility != View.VISIBLE) return
-            val (lat, lng) = service?.getLastLocation() ?: return
-            // v3.8: 도보 안내(대중교통 도보 구간 포함)는 근접 줌 18.8, 승차·주행은 16.5로 부드럽게 전환
-            // v5.0: 교차로·지하차도·IC/JC 300m 안에서는 다이내믹 줌 — 자동 확대·복귀
-            val walking = isWalkingGuidanceNow()
-            val zoomTarget = DynamicZoomPolicy.phoneTargetZoom(walking, service?.dynamicZoomBoost() ?: 0f)
-            navMapZoom = PhoneNavMapPolicy.stepZoom(navMapZoom, zoomTarget)
-            navMapView.controller.setZoom(navMapZoom)
-            navMapView.controller.setCenter(GeoPoint(lat, lng))
-            // v3.8: 내 위치를 화면 가운데보다 32% 아래에 둔다 — 앞쪽 진행 경로가 넓게 보인다.
-            val h = if (navMapView.height > 0) navMapView.height else 1200
-            try { navMapView.setMapCenterOffset(0, PhoneNavMapPolicy.userOffsetPx(h)) } catch (_: Exception) {}
-            userMarker?.let { m ->
-                m.position = GeoPoint(lat, lng)
-                m.rotation = 0f
+            try {
+                val (lat, lng) = service?.getLastLocation() ?: return
+                // v5.1: 아직 위치가 없으면(0,0) 지도를 바다로 옮기지 않는다 — 기본 중심을 유지.
+                if (!MapDefaultCenterPolicy.isValid(lat, lng)) return
+                rememberLastKnownLocation(lat, lng)
+                // v3.8: 도보 안내(대중교통 도보 구간 포함)는 근접 줌 18.8, 승차·주행은 16.5로 부드럽게 전환
+                // v5.0: 교차로·지하차도·IC/JC 300m 안에서는 다이내믹 줌 — 자동 확대·복귀
+                val walking = isWalkingGuidanceNow()
+                val zoomTarget = DynamicZoomPolicy.phoneTargetZoom(walking, service?.dynamicZoomBoost() ?: 0f)
+                navMapZoom = PhoneNavMapPolicy.stepZoom(navMapZoom, zoomTarget)
+                navMapView.controller.setZoom(navMapZoom)
+                navMapView.controller.setCenter(GeoPoint(lat, lng))
+                // v3.8: 내 위치를 화면 가운데보다 32% 아래에 둔다 — 앞쪽 진행 경로가 넓게 보인다.
+                val h = if (navMapView.height > 0) navMapView.height else 1200
+                try { navMapView.setMapCenterOffset(0, PhoneNavMapPolicy.userOffsetPx(h)) } catch (_: Exception) {}
+                userMarker?.let { m ->
+                    m.position = GeoPoint(lat, lng)
+                    m.rotation = 0f
+                    m.setVisible(true)
+                }
+                navMapView.invalidate()
+            } catch (e: Exception) {
+                // v5.1: 200ms 틱에서 예외가 나도 앱을 죽이지 않고 기록만 남긴다.
+                recordNonFatal("navMapUpdate", e)
             }
-            navMapView.invalidate()
             navMapHandler.postDelayed(this, 200L)
         }
     }
@@ -429,22 +446,32 @@ class MainActivity : AppCompatActivity() {
     private val walkDistanceRunnable = object : Runnable {
         override fun run() {
             if (!::navStatus.isInitialized || navStatus.visibility != View.VISIBLE) return
-            if (isWalkingRoute()) {
-                val dist = service?.distanceToNextStep() ?: -1.0
-                if (dist >= 0.0) navDistanceText.text = formatPreciseDist(dist)
-            }
-            // v2.27: 안경 HUD와 같은 `고속도로` 배지를 폰 화면에도 1초마다 맞춘다.
-            updateRoadClassBadge()
-            // v3.8: 하단 콤팩트 진행 바도 1초마다 진행률을 맞춘다.
-            updateNavProgressBar()
-            // v3.9: 상단 배너(구간단속 남은 거리·톨게이트 요금·도로표지판·주차장/건물 내)도 1초마다 맞춘다.
-            updateNavGuidanceBanner()
-            // v3.6: 현재 제한속도 상태 한 줄(제보 반영 즉시 보임)
-            if (::navSpeedLimitText.isInitialized) {
-                navSpeedLimitText.text = service?.speedLimitStatusLabel() ?: "제한속도 확인 중"
+            try {
+                if (isWalkingRoute()) {
+                    val dist = service?.distanceToNextStep() ?: -1.0
+                    if (dist >= 0.0) navDistanceText.text = formatPreciseDist(dist)
+                }
+                // v2.27: 안경 HUD와 같은 `고속도로` 배지를 폰 화면에도 1초마다 맞춘다.
+                updateRoadClassBadge()
+                // v3.8: 하단 콤팩트 진행 바도 1초마다 진행률을 맞춘다.
+                updateNavProgressBar()
+                // v3.9: 상단 배너(구간단속 남은 거리·톨게이트 요금·도로표지판·주차장/건물 내)도 1초마다 맞춘다.
+                updateNavGuidanceBanner()
+                // v3.6: 현재 제한속도 상태 한 줄(제보 반영 즉시 보임)
+                if (::navSpeedLimitText.isInitialized) {
+                    navSpeedLimitText.text = service?.speedLimitStatusLabel() ?: "제한속도 확인 중"
+                }
+            } catch (e: Exception) {
+                recordNonFatal("walkDistanceTick", e)
             }
             walkDistanceHandler.postDelayed(this, 1000L)
         }
+    }
+
+    /** v5.1: 틱·콜백 처리 중 예외를 기록만 하고 앱은 계속 살려 둔다(원인은 CrashRecorder 에 남는다). */
+    private fun recordNonFatal(label: String, e: Throwable) {
+        Log.e(TAG, "$label 실패: ${e.javaClass.simpleName}: ${e.message}", e)
+        try { CrashRecorder.append(applicationContext, "MainActivity.$label", e) } catch (_: Throwable) {}
     }
 
     /** v2.27: 고속도로 구간이면 폰 화면에 `고속도로` 배지를 띄운다(일반도로에서는 숨김). */
@@ -515,7 +542,9 @@ class MainActivity : AppCompatActivity() {
     /** v4.4: 메인 화면의 전면 지도 — 현재 위치로 확대·중심을 맞추고 내 위치 마커를 옮긴다. */
     private fun centerIdleMap() {
         val (lat, lng) = service?.getLastLocation() ?: return
-        if (lat == 0.0 && lng == 0.0) return
+        // v5.1: (0,0) 은 위치가 아니다 — 지도를 바다로 옮기지 않는다.
+        if (!MapDefaultCenterPolicy.isValid(lat, lng)) return
+        rememberLastKnownLocation(lat, lng)
         val target = GeoPoint(lat, lng)
         if (!idleMapCenteredOnce) {
             navMapZoom = PhoneNavMapPolicy.targetZoom(false)
@@ -528,8 +557,79 @@ class MainActivity : AppCompatActivity() {
         userMarker?.let { m ->
             m.position = target
             m.rotation = 0f
+            m.setVisible(true)
         }
         navMapView.invalidate()
+    }
+
+    /**
+     * v5.1: **edge-to-edge 인셋 적용** — Android 15/16(`targetSdk 36`)은 앱 화면을 시스템 바 뒤까지
+     * 그리게 강제한다. 상태바·내비게이션 바·컷아웃·키보드 인셋만큼 콘텐츠 패딩을 줘서
+     * 헤더(`Balni 내비`·`📡 스트리밍`·`⚙️`)와 설정 뒤로가기·하단 시트·길안내 바가 가리지 않게 한다.
+     */
+    private fun applyEdgeToEdge() {
+        try {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            val root = findViewById<View>(R.id.rootLayout)
+            WindowCompat.getInsetsController(window, root).apply {
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = false
+            }
+            ViewCompat.setOnApplyWindowInsetsListener(root) { _, windowInsets ->
+                val bars = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+                )
+                val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+                val p = EdgeToEdgePolicy.padding(
+                    statusBarsTop = bars.top,
+                    navigationBarsBottom = bars.bottom,
+                    left = bars.left,
+                    right = bars.right,
+                    imeBottom = ime.bottom
+                )
+                // 지도(navMapView)는 시스템 바 뒤까지 꽉 차게 두고, 콘텐츠 오버레이만 안쪽으로 들인다.
+                mainRoot.setPadding(p.left, p.top, p.right, p.bottom)
+                settingsOverlay.setPadding(p.left, p.top, p.right, p.bottom)
+                navOverlay.setPadding(p.left, p.top, p.right, p.bottom)
+                windowInsets
+            }
+            ViewCompat.requestApplyInsets(root)
+        } catch (e: Exception) {
+            Log.w(TAG, "edge-to-edge 인셋 적용 실패: ${e.message}")
+        }
+    }
+
+    /**
+     * v5.1: 위치를 아직 받지 못했을 때 지도 중심 — 마지막 유효 위치 → 저장된 집 → 저장된 회사 →
+     * 인천광역시청(공개 좌표). 개인 주소는 코드에 하드코딩하지 않는다.
+     */
+    private fun defaultMapCenter(): Pair<Double, Double> {
+        val prefs = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+        val savedLat = prefs.getString(KEY_LAST_KNOWN_LAT, null)?.toDoubleOrNull()
+        val savedLng = prefs.getString(KEY_LAST_KNOWN_LNG, null)?.toDoubleOrNull()
+        val home = try { HomeWorkPlaces.load(this, HomeWorkSlot.HOME) } catch (_: Exception) { null }
+        val work = try { HomeWorkPlaces.load(this, HomeWorkSlot.WORK) } catch (_: Exception) { null }
+        return MapDefaultCenterPolicy.pick(
+            if (savedLat != null && savedLng != null) savedLat to savedLng else null,
+            home?.let { it.lat to it.lng },
+            work?.let { it.lat to it.lng }
+        )
+    }
+
+    /** v5.1: 마지막 유효 위치를 기기에 저장(약 20m 움직일 때만) — 다음 실행 때 지도가 바다가 아닌 곳에서 시작한다. */
+    private fun rememberLastKnownLocation(lat: Double, lng: Double) {
+        if (!MapDefaultCenterPolicy.isValid(lat, lng)) return
+        if (lastSavedLat.isFinite() &&
+            kotlin.math.abs(lat - lastSavedLat) < 0.0002 && kotlin.math.abs(lng - lastSavedLng) < 0.0002
+        ) return
+        lastSavedLat = lat
+        lastSavedLng = lng
+        try {
+            getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit()
+                .putString(KEY_LAST_KNOWN_LAT, lat.toString())
+                .putString(KEY_LAST_KNOWN_LNG, lng.toString())
+                .apply()
+        } catch (_: Exception) {}
     }
 
     private fun startLocationStatusTicker() {
@@ -890,23 +990,29 @@ class MainActivity : AppCompatActivity() {
     private val navCallback: NavigationCallback = object : NavigationCallback {
         override fun onRouteCalculated(result: RouteResult) {
             runOnUiThread {
-                currentRouteResult = result
-                currentRouteWaypoints = result.waypoints
-                fullRouteSteps = result.steps
-                val mode = TravelMode.fromKey(result.mode)
-                val farePart = if (result.fareWon > 0) " · 총 요금 ${formatWon(result.fareWon)}" else ""
-                routeInfoText.text = "${mode.labelKo} · ${formatDist(result.totalDistance)} · ${formatTime(result.totalDuration)}$farePart"
-                showNavStatus()
-                updateNavMap()
-                updateFullStepsList()
-                updateSummaryUi(result)
-                updateTransitChain(result)
-                speakRouteSummary(result)
-                navTransitText.visibility = View.GONE
-                transitOptionsContainer.visibility = View.GONE
-                lastTransitProgressInfo = ""
-                updateNavProgressBar()
-                startWalkDistanceTicker()
+                try {
+                    currentRouteResult = result
+                    currentRouteWaypoints = result.waypoints
+                    fullRouteSteps = result.steps
+                    val mode = TravelMode.fromKey(result.mode)
+                    val farePart = if (result.fareWon > 0) " · 총 요금 ${formatWon(result.fareWon)}" else ""
+                    routeInfoText.text = "${mode.labelKo} · ${formatDist(result.totalDistance)} · ${formatTime(result.totalDuration)}$farePart"
+                    showNavStatus()
+                    updateNavMap()
+                    updateFullStepsList()
+                    updateSummaryUi(result)
+                    updateTransitChain(result)
+                    speakRouteSummary(result)
+                    navTransitText.visibility = View.GONE
+                    transitOptionsContainer.visibility = View.GONE
+                    lastTransitProgressInfo = ""
+                    updateNavProgressBar()
+                    startWalkDistanceTicker()
+                } catch (e: Exception) {
+                    // v5.1: 경로 결과 화면 갱신 중 예외로 앱이 죽지 않게 기록만 남기고 넘어간다.
+                    Log.e(TAG, "onRouteCalculated 화면 갱신 실패", e)
+                    try { CrashRecorder.append(applicationContext, "MainActivity.onRouteCalculated", e) } catch (_: Throwable) {}
+                }
             }
         }
         override fun onStepChanged(step: NavigationStep) {
@@ -1268,6 +1374,7 @@ class MainActivity : AppCompatActivity() {
         btAudioRouter.init()
 
         bindViews()
+        applyEdgeToEdge()
         setupWifiManager()
         setupListeners()
         updateGlassesStatus()
@@ -3357,6 +3464,13 @@ class MainActivity : AppCompatActivity() {
         }
         dest ?: return
         svc ?: return
+        // v5.1: 아직 GPS fix 가 없으면(0,0) 경로를 계산하지 않는다 — 0,0 출발은 경로 조회가 실패하고
+        //      지도·경로선도 바다에서 시작했다. 잠시 후 다시 누르면 정상 출발한다.
+        val here = svc.getLastLocation()
+        if (!MapDefaultCenterPolicy.isValid(here.first, here.second)) {
+            Toast.makeText(this, "현재 위치를 확인 중입니다 — GPS 수신 후 잠시 뒤 다시 눌러 주세요", Toast.LENGTH_LONG).show()
+            return
+        }
         // v3.6: 가상 테스트 음성이 남아 있으면 멈추고 실제 길안내만 시작한다(상호 배제).
         btAudioRouter.stopSpeech()
         val frequentMode = routePreference == ROUTE_PREF_FREQUENT && travelMode == TravelMode.DRIVING
@@ -3774,12 +3888,19 @@ class MainActivity : AppCompatActivity() {
         navMapView.zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
         navMapView.setMultiTouchControls(true)
         navMapView.controller.setZoom(PhoneNavMapPolicy.DRIVE_ZOOM)
+        // v5.1: 위치를 아직 못 받았을 때 osmdroid 기본 중심 (0,0)(바다)에 놓이던 문제 수정 —
+        //      마지막 유효 위치 → 저장된 집/회사 → 인천시청(공개 좌표)으로 바로 지도를 띄운다.
+        navMapZoom = PhoneNavMapPolicy.DRIVE_ZOOM
+        val startCenter = defaultMapCenter()
+        navMapView.controller.setCenter(GeoPoint(startCenter.first, startCenter.second))
         // v3.8: 내 위치(방향 화살표/콘) 마커 — 지도 회전과 별도로 유지한다
         val marker = Marker(navMapView).apply {
             icon = buildUserMarkerIcon()
             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
             setOnMarkerClickListener(null)
             isDraggable = false
+            // v5.1: 실제 위치를 받기 전에는 (0,0) 바다 위에 화살표를 띄우지 않는다.
+            setVisible(false)
         }
         userMarker = marker
         navMapView.overlays.add(marker)

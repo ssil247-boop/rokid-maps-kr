@@ -19,6 +19,12 @@ class HudApplication : Application() {
         // v4.4: 자체 크래시 기록기 — 예외로 죽기 전에 원인을 filesDir/crash_log.txt 에 남긴다
         CrashRecorder.install(this)
         Configuration.getInstance().load(this, getSharedPreferences("osmdroid", MODE_PRIVATE))
+        // v5.1: OSM 타일 서버 정책상 앱을 식별하는 User-Agent 가 필요하다(기본값 osmdroid 는 차단될 수 있다).
+        if (Configuration.getInstance().userAgentValue.isNullOrBlank() ||
+            Configuration.getInstance().userAgentValue == "osmdroid"
+        ) {
+            Configuration.getInstance().userAgentValue = packageName
+        }
         createNotificationChannel()
         initRokidCxrSdk()
     }

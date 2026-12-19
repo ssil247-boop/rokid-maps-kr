@@ -2516,11 +2516,11 @@ class HudStreamingService : Service() {
 
     // ── v5.0: 신호등 정보 · 자동 확대 · 주의 구간 · 2.5D 분기 ───────────────────
 
-    /** v5.0: 신호등 정보 표시 스위치(기본 ON). */
-    fun signalDisplayOn(): Boolean = try { SignalDisplaySetting.load(applicationContext) } catch (_: Exception) { SignalDisplaySetting.DEFAULT_ON }
+    /** v5.0: 신호등 정보 표시 스위치(기본 ON). v5.1: 틱마다 EncryptedSharedPreferences 를 읽지 않게 캐시 조회. */
+    fun signalDisplayOn(): Boolean = try { SignalDisplaySetting.loadCached(applicationContext) } catch (_: Exception) { SignalDisplaySetting.DEFAULT_ON }
 
-    /** v5.0: 확장 안내(2.5D 분기·자동 확대·터널 아치) 스위치(기본 ON). */
-    fun v5ExtrasOn(): Boolean = try { V5ExtrasSetting.load(applicationContext) } catch (_: Exception) { V5ExtrasSetting.DEFAULT_ON }
+    /** v5.0: 확장 안내(2.5D 분기·자동 확대·터널 아치) 스위치(기본 ON). v5.1: 캐시 조회. */
+    fun v5ExtrasOn(): Boolean = try { V5ExtrasSetting.loadCached(applicationContext) } catch (_: Exception) { V5ExtrasSetting.DEFAULT_ON }
 
     /** v5.0: 자동 확대 강도(0..1) — 폰 지도가 목표 줌을 정할 때 읽는다. */
     fun dynamicZoomBoost(): Float = if (v5ExtrasOn()) dynamicZoomTracker.boost else 0f
@@ -2935,7 +2935,20 @@ class HudStreamingService : Service() {
         return haversineM(lat, lng, destinationLat, destinationLng).roundToInt().coerceAtLeast(0)
     }
 
+    /**
+     * v5.1: 위치 콜백 진입점 — 내부 처리에서 예상하지 못한 예외가 나도 앱 전체가 죽지 않게 감싸고,
+     *       원인은 `CrashRecorder` 에 남긴다(예전에는 main 스레드로 그대로 올라가 앱이 종료됐다).
+     */
     private fun onLocationUpdate(loc: Location) {
+        try {
+            onLocationUpdateInternal(loc)
+        } catch (e: Exception) {
+            Log.e(TAG, "onLocationUpdate 처리 실패: ${e.javaClass.simpleName}: ${e.message}", e)
+            try { CrashRecorder.append(applicationContext, "HudStreamingService.onLocationUpdate", e) } catch (_: Throwable) {}
+        }
+    }
+
+    private fun onLocationUpdateInternal(loc: Location) {
         // v2.25: 가상 체험 중에는 실제 GPS 를 쓰지 않는다 — 체험 위치·속도가 실제 값으로 덮이지 않게.
         if (isDemoRunning()) return
         lastLat = loc.latitude

@@ -440,19 +440,25 @@ object TrafficSignalClient {
     /**
      * 현재 위치·진행 방위·회전 방향에 맞는 신호를 백그라운드로 갱신한다.
      * 키가 없거나 서울 교차로 ID(itstId)가 비어 있으면 **아무 것도 하지 않는다**(조용히 숨김).
+     *
+     * v5.1: 호출은 위치·상태 틱마다 **메인 스레드**에서 일어난다. 예전에는 여기서 `RouteApiSettings.load`
+     *      (EncryptedSharedPreferences 복호화 10여 회)를 메인 스레드에서 했는데, 이제는 값싼 거리·간격
+     *      확인만 메인에서 하고 키 읽기·네트워크는 백그라운드 실행기에서 한다.
      */
     fun refresh(context: Context, lat: Double, lng: Double, headingDeg: Float, maneuver: String?) {
         if (lat == 0.0 && lng == 0.0) return
-        val keys = try { RouteApiSettings.load(context) } catch (_: Exception) { return }
-        if (!keys.hasSeoulTData) return
-        val itstId = keys.seoulSignalItstId.trim()
-        if (itstId.isBlank() || !isSeoulArea(lat, lng)) return
+        if (!isSeoulArea(lat, lng)) return
         val now = System.currentTimeMillis()
         if (now - lastRequestAtMs < MIN_INTERVAL_MS) return
         if (!inFlight.compareAndSet(false, true)) return
         lastRequestAtMs = now
+        val appContext = context.applicationContext ?: context
         executor.execute {
             try {
+                val keys = RouteApiSettings.load(appContext)
+                if (!keys.hasSeoulTData) return@execute
+                val itstId = keys.seoulSignalItstId.trim()
+                if (itstId.isBlank()) return@execute
                 val url = SeoulSignalApi.buildUrl(keys.seoulTDataKey, itstId)
                 val body = httpGet(url)
                 if (body != null) {

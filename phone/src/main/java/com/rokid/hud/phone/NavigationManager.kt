@@ -188,7 +188,7 @@ class NavigationManager(
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    var isNavigating = false; private set
+    @Volatile var isNavigating = false; private set
 
     /**
      * v2.23: "길안내를 시작합니다." · "길안내를 마칩니다."를 정확히 한 번씩만 내보내는 상태 기계.
@@ -211,11 +211,12 @@ class NavigationManager(
     val waypoints: List<Waypoint> get() = viaWaypoints
     var travelMode: TravelMode = TravelMode.DRIVING
         private set
-    var steps: List<NavigationStep> = emptyList()
+    /** v5.1: 경로 계산 백그라운드 스레드가 통째로 바꾸므로 가시성 보장(@Volatile) */
+    @Volatile var steps: List<NavigationStep> = emptyList()
         private set
     private var routeWaypoints: List<Waypoint> = emptyList()
     private var lastRouteResult: RouteResult? = null
-    var currentStepIndex = 0
+    @Volatile var currentStepIndex = 0
         private set
     private var lastRerouteTime = 0L
 
@@ -440,11 +441,14 @@ class NavigationManager(
      */
     fun laneTurnsAt(lat: Double, lng: Double): String {
         if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return ""
-        // v3.6: 화면에 표시 중인 **현재 스텝**의 안내 방향으로 차선을 정한다.
-        //   예전에는 아직 150m 전에 넘어가지 않은 다음 회전(우회전)을 미리 가리켜,
-        //   `직진` 안내 중에 우회전 끝차선만 진하게 강조되는 문제가 있었다.
-        val idx = currentStepIndex.coerceIn(0, steps.size - 1)
-        val step = steps.getOrNull(idx) ?: return ""
+        // v5.1 (크래시 수정): 길안내 시작 직후 경로를 계산하는 동안은 isNavigating=true 인데 steps 가 아직 비어 있다.
+        //   v3.6 부터 이 함수가 currentStepIndex 를 steps.size - 1 범위로 가두는 coerceIn 을 먼저 불러
+        //   최댓값 -1 인 빈 범위가 되어 IllegalArgumentException 으로
+        //   길안내 시작 버튼을 누르자마자 첫 GPS fix 에서 앱이 즉사했다.
+        //   (v3.0~v3.5 는 currentGuidanceTurn 이 steps.isEmpty 를 걸러 안전했다.)
+        val stepList = steps
+        val idx = StepIndexGuard.indexOrNull(currentStepIndex, stepList.size) ?: return ""
+        val step = stepList.getOrNull(idx) ?: return ""
         val lanes = step.lanes.ifEmpty { turnPoints[idx]?.lanes.orEmpty() }
         val baseCells = LaneGuidePolicy.laneCells(step.maneuver, lanes)
         // v3.9: 안경테 1회 터치 음성 보정("4차선 마지막 차선 직좌 표시로 변경")이 있으면 그 교차로에서 우선 적용한다.
@@ -800,7 +804,8 @@ class NavigationManager(
             // v3.4: 출발 직후 정지 상태에서는 스텝을 넘기지 않는다 — 정류장/역 도착 판정이 필요한 대중교통은 제외.
             val canAdvance = moving || travelMode == TravelMode.TRANSIT
             if (!rideWithPoorGps && canAdvance) {
-                val next = steps[currentStepIndex + 1]
+                // v5.1: 백그라운드 경로 반영과 겹쳐도 인덱스 예외가 나지 않게 getOrNull 로 읽는다.
+                val next = steps.getOrNull(currentStepIndex + 1) ?: return
                 val distToNext = haversineM(posLat, posLng, next.locationLat, next.locationLng)
                 if (distToNext < stepAdvanceRadius(cur)) {
                     advanceStep()
@@ -1318,8 +1323,10 @@ class NavigationManager(
         if (travelMode == TravelMode.DRIVING) {
             currentGuidanceTurn(lat, lng)?.let { return it.distanceM }
         }
-        val idx = if (currentStepIndex < steps.size - 1) currentStepIndex + 1 else currentStepIndex
-        val step = steps[idx]
+        // v5.1: steps 가 백그라운드에서 통째로 바뀌는 순간에도 IndexOutOfBounds 가 나지 않게 스냅샷·getOrNull 사용.
+        val stepList = steps
+        val idx = StepIndexGuard.nextIndexOrNull(currentStepIndex, stepList.size) ?: return -1.0
+        val step = stepList.getOrNull(idx) ?: return -1.0
         return haversineM(lat, lng, step.locationLat, step.locationLng)
     }
 
@@ -1338,11 +1345,12 @@ class NavigationManager(
      */
     fun remainingEtaMinutes(): Int {
         if (!isNavigating || steps.isEmpty()) return -1
-        val idx = currentStepIndex.coerceIn(0, steps.size - 1)
-        val toNext = if (idx + 1 < steps.size) {
-            haversineM(lastLat, lastLng, steps[idx + 1].locationLat, steps[idx + 1].locationLng)
+        val stepList = steps
+        val idx = StepIndexGuard.indexOrNull(currentStepIndex, stepList.size) ?: return -1
+        val toNext = if (idx + 1 < stepList.size) {
+            haversineM(lastLat, lastLng, stepList[idx + 1].locationLat, stepList[idx + 1].locationLng)
         } else 0.0
-        val spans = steps.map { EtaEstimator.StepSpan(it.distance, it.duration) }
+        val spans = stepList.map { EtaEstimator.StepSpan(it.distance, it.duration) }
         val avgSpeed = when {
             isWalkingGuidance -> 1.3
             travelMode == TravelMode.TRANSIT -> 8.3

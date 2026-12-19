@@ -12,13 +12,14 @@
 `ssil247-boop/rokid-maps-kr` — [chartmann1590/Rokid-Maps](https://github.com/chartmann1590/Rokid-Maps)(업스트림 v1.0)를 기반으로 개조한 로키드 AI 글래스용 내비게이션 앱의 개발·버전별 이력입니다. 각 버전에서 발견·수정한 오류도 함께 기록합니다.
 
 - 저장소: <https://github.com/ssil247-boop/rokid-maps-kr>
-- 최신 테스트 빌드: v5.0 (`versionCode 48`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) · v2.28 이전 안정판은 [`v2.28`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/v2.28) 로 보존 · v3.8 복구판은 [`v3.8`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/v3.8)
+- 최신 테스트 빌드: v5.1 (`versionCode 49`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) · v2.28 이전 안정판은 [`v2.28`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/v2.28) 로 보존 · v3.8 복구판은 [`v3.8`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/v3.8)
 - **이 저장소와 APK는 개인 개발·테스트용이며 일반 사용자는 다운로드·설치하지 마세요.**
 
 ## 버전 요약
 
 | 버전 | versionCode | 날짜 | 핵심 변경 | 주요 오류·수정 |
 | --- | --- | --- | --- | --- |
+| v5.1 | 49 | 2026-12-19 | **🚑 길안내 시작 즉시 종료(크래시) 수정 · edge-to-edge 시스템 바 인셋 · 지도 파란 바다(0,0) 수정** — ① **진짜 크래시 원인**: v3.6 에서 `NavigationManager.laneTurnsAt()` 이 `currentStepIndex.coerceIn(0, steps.size - 1)` 을 먼저 부르게 바뀌었는데, **길안내 시작 직후 경로 계산 중**에는 `isNavigating=true` 인데 `steps` 가 아직 비어 있어 `coerceIn(0, -1)` → `IllegalArgumentException: Cannot coerce value to an empty range` 로 **길안내 시작 버튼을 누르자마자 첫 GPS fix 에서 폰 앱이 즉사**했다(v3.0~v3.5 는 `currentGuidanceTurn()` 이 `steps.isEmpty` 를 걸러 안전). → `StepIndexGuard.indexOrNull/nextIndexOrNull` 로 스텝 수를 먼저 확인 후 가두기, `getDistanceToNextStep`·`remainingEtaMinutes`·`onLocationUpdate` 다음 스텝 조회도 `getOrNull` 스냅샷, `steps`/`isNavigating`/`currentStepIndex` `@Volatile`. ② **안전망**: `HudStreamingService.onLocationUpdate`·`MainActivity.onRouteCalculated`·지도 200ms/배너 1초 틱은 예외를 `CrashRecorder` 에 기록하고 앱은 계속 실행. ③ **메인 스레드 ANR 예방**: 위치·상태 틱마다 `EncryptedSharedPreferences` 를 반복 복호화하던 `SignalDisplaySetting`·`V5ExtrasSetting` 를 1.5초 캐시(`loadCached`), `TrafficSignalClient.refresh` 의 `RouteApiSettings.load` 를 백그라운드 실행기로 이동. ④ **edge-to-edge(Android 15/16, targetSdk 36)**: `WindowCompat.setDecorFitsSystemWindows(false)` + `ViewCompat.setOnApplyWindowInsetsListener` 로 상태바·내비게이션 바·컷아웃·IME 인셋 패딩을 `mainRoot`·`settingsOverlay`·`navOverlay` 에 적용(헤더 `Balni 내비`·`📡 스트리밍`·`⚙️`·뒤로가기 잘림 수정). ⑤ **지도 파란 바다(0,0) 수정**: 위치 수신 전 osmdroid 기본 중심 (0,0) 대신 `MapDefaultCenterPolicy` 로 마지막 유효 위치 → 저장된 집 → 회사 → 인천광역시청(공개 좌표 37.4563, 126.7052), 마커는 실제 위치 전까지 숨김, `(0,0)` fix 는 무시, GPS fix 전 `길안내 시작` 은 안내 토스트, OSM User-Agent 를 패키지명으로 설정. `versionCode 49 / versionName "5.1"`, 단위 테스트 **901개 전수 통과**(shared 89 · glasses 229 · phone 583, 신규 `V51CrashFixTest` 11) | **v3.6 회귀**: 길안내 시작 직후 빈 `steps` 에서 `coerceIn(0,-1)` IllegalArgumentException 으로 앱 즉사(길안내 시작 버튼 누르자마자 꺼짐), 헤더·설정 상단이 상태바에 반쯤 가림, 위치 수신 전 지도가 (0,0) 바다에 놓여 화살표만 보임 — 버전 테스트 49/"5.1" 갱신 |
 | v5.0 | 48 | 2026-12-19 | **신호등 정보(서울 T Data·경찰청 신호 개방) · `모의주행` 명칭 통일 · 2.5D 차선 분기 다이어그램 · 다이내믹 줌 + 급커브/사고다발 주의 · 터널 아치 포털 · 펌업 다운로드 비밀번호 보호 · v5.0 확장 안내 스위치** — ① 서울 T Data `v2xSignalPhaseTimingFusionCurrentInfo` 클라이언트/파서(`SeoulSignalApi`, 프로토콜 `sgS/sgR/sgL`) + 인천 경찰청 신호 개방 데이터 TOD 어댑터/모델(`IncheonSignalAdapter`, 계획표 추정 `estimated`·오차 주의) · API 입력 패널 신호 키 3칸(EncryptedSharedPreferences, 하드코딩 키 없음) · 세부 설정 `신호등 정보 표시` 스위치(기본 ON, "참고용 · 실제 신호등 확인 필수") · 안경 HUD 배지 `[▲ 진행 12s]` / `[■ 정지 25s]` / `[● 황색]`(가운데 구역 맨 아래, 모의주행에서도 시험 가능). ② 사용자에게 보이는 `가상 테스트/가상 체험` 문구를 `모의주행` 으로 통일(버튼·토스트·요약·알림). ③ `LaneBranchPolicy` + `LaneBranchDiagramView`: IC/JC·주요 교차로·진출입로 400m 안에서 폰 `navOverlay` 에 경량 Canvas 2.5D 원근 차선 분기 다이어그램(진행 차로 강조 + 분기 곡선·화살표 + 방면 라벨·거리). ④ `DynamicZoomPolicy`: 교차로·지하차도·IC/JC 300m 안에서 안경 오른쪽 미니맵(배율 최대 1.45×)·폰 전면 지도(줌 +0.85)가 0.6초 부드럽게 확대되고 통과 후 복귀(프로토콜 `dz`) · `CautionZonePolicy`: 경로 곡률·OSM `sharp_curve` 기반 급커브 + 공공데이터 사고다발지역 JSON 어댑터, 600m/300m/직전(80m) 단계별 중복 없는 음성 예고 + 주의 배지(`czK/czT/czD`). ⑤ 터널 진입 시 `∩` 아치 외곽 + 내부 원근 선 + 진행 화살표(▲) 아치형 터널 입구 포털 그래픽 — 안경 `HudView.drawTripleTunnelPortal`(단색 녹색 #00FF66) · 폰 `TunnelPortalView`. ⑥ **펌업 다운로드 비밀번호 보호 적용**(비밀번호는 사용자 별도 보관) — `UpdatePasswordPolicy`(솔트 + SHA-256 해시만 보관, 원문 없음)·`UpdatePasswordGate` 다이얼로그(매번 공란·`numberPassword`·자동 채우기/저장 없음, 틀리면 "비밀번호가 맞지 않습니다."), 폰·안경 수동 펌업 다운로드 전에 요구, 자동 펌업은 이미 내려받은 APK 만 전송. ⑦ `V5ExtrasSetting` 세부 설정 통합 스위치 `v5.0 확장 안내 (2.5D 분기 · 자동 확대 · 터널 아치)`(기본 ON, OFF 면 즉시 v4.6 화면, 프로토콜 `v5x`). **v4.6 기능·v4.4 AR·기존 `v2.28`/`v3.8` 백업 태그 그대로.** 단위 테스트 **890개 전수 통과**(shared 89 · glasses 229 · phone 572, 신규 60) | 신호 배지·주의 배지·터널 포털을 기존 가운데 구역 줄 안에 배치(3분할 겹침 0건 유지·상단 2/3 비움), 급커브 음성은 250m 도로표지판 안내와 중복되지 않게 분리, 사고다발·인천 TOD 는 지어낸 데이터 없이 어댑터·파일 경로만 제공, 버전 테스트 48/"5.0" 갱신 |
 | v4.6 | 47 | 2026-12-19 | **TMAP 벤치마킹 — 600m 단속구간 사전 예고 · 자체 합성 `띵동~` 과속 경고음 · 지하차도/고가/터널/진출/합류 예고 · 안경 오른쪽 미니맵 TMAP 스타일 강화** — ① `SpeedCameraVoicePolicy`·`SpeedCameraAdvanceTracker`: 전방 단속카메라가 **640m 안**에 들어오면 카메라당 1회 TMAP식 사전 예고 — `약 600미터 앞에 시속 50킬로미터 신호과속 단속 구간입니다.` / 일반 `과속 단속 구간입니다.` / 구간단속 / 이동식 제보, 제한속도를 모르면 시속 생략. 기존 500m 알림은 **300m 2차 짧은 알림**으로 정리, 카메라 탐색 640m. '과속 시 경고음만' 설정과 무관하게 길안내 음성 ON이면 읽는다. ② `SpeedAlertChimeSynth` + `SpeedAlertChime` + `SpeedAlertPolicy`: 순수 PCM 2음 차임 **`띵동~`(E5 659Hz → C5 523Hz, 코사인 어택 10ms·여운 90ms·종소리 감쇠·2/3배음)** 을 직접 합성해 AudioTrack 으로 재생, 제한속도+허용 마진 초과(또는 단속구간 제한 초과) 시 즉시 1회 → **5초 간격** → 허용 범위로 내려오면 리셋. AudioTrack 은 재생 종료 250ms 뒤·안내 종료(`stopNavigation`)·`onDestroy`·`disconnectAndStop` 에서 반드시 해제, **음성 안내 OFF 면 무음**. ③ `StructureAdvancePolicy`·`StructureAdvanceTracker`: `고가`·`고가도로`·`터널`·`진출`·`합류` 안내문구/도로명을 감지해 300m 안에서 1회 자연스러운 사전 안내(예: `약 300미터 앞에 원이시루 터널 진입입니다.`), 방향전환 안내·지하차도(기존 `UnderpassClassifier`)와 겹치지 않게 그 스텝에서 `StepVoiceTracker` 가 아무 말도 하지 않았을 때만. 프로토콜 `StateMessage.structureKind`(`stK`)·`structureName`(`stN`) 추가 → 안경 미니맵 강조 연동. ④ **안경 오른쪽 미니맵 TMAP 스타일**(중앙 AR·상단 2/3·3분할 배치 그대로, 단색 녹색 **#00FF66** · 알파·굵기·패턴만): 경로 **이중 리본**(낮은 알파 케이싱 9.5px + 밝은 코어 3.6px) · 경로 **방향 화살표 ▲**(70m부터 45m 간격 최대 3개, 회전 앞 30m 비움) · 지하차도·터널 **점선 양옆 벽 가이드** · 고가·분기·진출·합류·고속도로 진입 **강조 꺾쇠 `>>`** · 단속카메라 **링+제한속도 숫자**(`50`, 모르면 점) · 다음 회전 강조 원+점 · 자차 15→**17px**+헤일로+앞쪽 V(Heading-Up). ⑤ 폰 지도 경로선도 이중 리본(짙은 남색 30px + 밝은 파랑 17px), 상단 배너에 구조물 진입 안내(`원이시루 터널 진입 280m`). **v4.5 기능·v4.4 AR 정렬·기존 `v2.28`/`v3.8` 백업 태그 그대로.** 단위 테스트 **830개 전수 통과**(shared 81 · glasses 220 · phone 529, 신규 34) | 600m 예고와 500m 알림이 100m 간격으로 겹치던 것을 300m 2차 알림으로 정리, 카메라 반복음(2초)을 5초 `띵동~` 게이트로 통일, 경로선·마커 위에 놓인 화살표·숫자가 같은 밝기 녹색에 묻히지 않게 어두운 노치, 꺾쇠가 경로선 위에서 보이도록 노치 추가, 버전 테스트 47/"4.6" 갱신 |
 | v4.5 | 46 | 2026-12-19 | **스트리밍 버튼 메인 헤더 이동 · 자동 해제 수정 · `길안내 시작` 버튼 잠김 수정** — ① v4.4에서 설정 펌업 탭으로 들어간 스트리밍 버튼(`btnStart`)을 메인 헤더 `⚙️` 왼쪽 **컴팩트 칩**(`📡 스트리밍 OFF` → `📡 연결 중…` → `📡 스트리밍 ON`)으로 꺼냄. 설정 펌업 탭에는 읽기 전용 `streamingStatusText`만(버튼 중복 제거). ② `StreamingControlPolicy` 상태 기계 + `HudStreamingService.isServiceRunning()` 생존 플래그 + `onStreamingServiceStopped` 콜백: `onResume`·`closeSettings()`에서 서비스에 자동 재바인드·ON 복원, 5초 연결 타임아웃. ③ `NavStartPolicy`: 실제 출발 접수 때만 `btnNavigate` 잠금, 스트림 꺼짐·연결 준비 전에는 버튼 살려 두고 안내 토스트만, 12초 경로응답 타임아웃, `hideNavUi`/`showNavStatus`/`resetNavUi`/오류/연결해제 전부에서 `clearNavStartPending()` 버튼 복구. 단위 테스트 796개 통과 | 설정 창 안 버튼으로 인한 상태 안 보임·자동 해제(화면 재생성/서비스 종료 미동기화), `btnNavigate`가 서비스·내비 매니저 준비 전 비활성화되어 응답 없으면 영영 잠기던 문제, 버전 테스트 46/"4.5" 갱신 |
@@ -623,6 +624,59 @@
 - dex 문자열 확인: 폰 `route_hud`·`mapStyle`, 안경 `HudRenderPolicy`·`AUTO_ZOOM`·`route_hud`·`mapStyle`; 폰 APK 리소스에 `지도 표시 방식`·`순수 경로선 HUD`·`도로 단선 지도` 문구 포함.
 - sha256 — phone `861da7ade40e5674b7a9307dfcb43f23e2d05e4b35a86396496677e5d91fdc2d`, glasses `593845c84c52961e24a6cb652ae4b224331c5b24fdf52c1df6faf980781d4e79`.
 - **실기기 확인 필요**: ① 폰 설정 `지도 표시 방식`을 `순수 경로선 HUD`로 바꿨을 때 안경에 타일 없이 경로선·화살표·주요 지점·상단 안내만 뜨는지 ② 교차로 250m 안에서 지도·경로선이 한 단계 확대되고 지나면 원래 줌으로 돌아오는지 ③ 정중앙 40% 구간에 안내 글자·회전 화살표가 없는지 ④ 상단 띠에서 안내 문구가 잘리지 않는지. 작업 환경에는 폰·안경 실기기가 없어 실제 화면 동작은 직접 확인하지 못했습니다.
+
+## v5.1 — 🚑 길안내 시작 즉시 종료(크래시) 수정 · edge-to-edge 인셋 · 지도 파란 바다 수정 (versionCode 49, 2026-12-19)
+
+> 사용자 신고: **"왜 폰앱 길안내시 다운되지?"** → **"바로 꺼져. 맵이 안뜨는거아냐?"** / **"오류보고에는 아무기록도 없어"**
+> 실기기 스크린샷: 헤더 `Balni 내비`·`📡 스트리밍 OFF`·`⚙️` 윗부분이 상태바에 반쯤 잘림 + 전면 지도가 온통 하늘색 바다(중앙에 파란 화살표 하나).
+
+### ① 진짜 크래시 원인 — `NavigationManager.laneTurnsAt()` 의 v3.6 회귀 (빈 `steps` 에서 `coerceIn(0, -1)`)
+- v5.0 폰 앱에서 **`길안내 시작` 버튼을 누르자마자 즉시 앱이 종료**됐다. 흐름은 `onClick → startNavigation() → NavigationManager.startNavigation()` 이
+  `isNavigating = true` 로 두고 `calculateRoute()` 를 백그라운드 스레드에서 시작하는 것. **경로 결과가 오기 전까지 `steps` 는 비어 있다.**
+- 그 사이 첫 GPS fix 가 들어오면 `HudStreamingService.onLocationUpdate()` 가 `navigationManager.laneTurnsAt(outLat, outLng)` 를 부른다.
+  v3.6(68071a7)에서 `laneTurnsAt()` 이 `val idx = currentStepIndex.coerceIn(0, steps.size - 1)` 로 바뀌면서,
+  **`steps.size == 0` 이면 `coerceIn(0, -1)` → Kotlin 이 `IllegalArgumentException: Cannot coerce value to an empty range: maximum -1 is less than minimum 0` 을 던진다.**
+  (v3.0~v3.5 는 `currentGuidanceTurn()` 이 `steps.isEmpty()` 를 걸러 `return ""` 으로 안전했다 — v3.6 회귀.)
+  이 때문에 실제 주행 안내(v3.6 이후 처음 실기기 시도)에서 시작 버튼 → 0.5~2초 안에 앱이 즉사했다.
+- **수정 (`StepIndexGuard.kt` 신규 · `NavigationManager.kt`)**
+  - `StepIndexGuard.indexOrNull(currentIndex, stepCount)` / `nextIndexOrNull(...)`: 스텝 수가 0 이하면 **`null`**(예외 없음), 아니면 `0..size-1` 로 가둔 인덱스.
+  - `laneTurnsAt()` — `steps` 스냅샷을 잡고 `StepIndexGuard.indexOrNull(...) ?: return ""` 로 먼저 확인.
+  - `getDistanceToNextStep()` — 다음 스텝 인덱스를 `StepIndexGuard.nextIndexOrNull(...)` + `getOrNull` 로, `remainingEtaMinutes()` 도 같은 가드.
+  - `onLocationUpdate` 의 `steps[currentStepIndex + 1]` → `steps.getOrNull(...) ?: return`.
+  - `steps` · `isNavigating` · `currentStepIndex` 에 `@Volatile` — 경로 계산 백그라운드 스레드가 `steps` 를 통째로 바꿔도 메인 스레드가 안전하게 본다.
+- **안전망** — 이제 위치 콜백·경로 결과 화면 갱신·지도 200ms 틱·배너 1초 틱에서 예상치 못한 예외가 나도 앱을 죽이지 않고
+  `CrashRecorder.append(...)` 로 `crash_log.txt` 에 남긴다("오류보고에 아무 기록도 없음" 재발 방지).
+  - `HudStreamingService.onLocationUpdate(loc)` → `try { onLocationUpdateInternal(loc) } catch (e: Exception) { CrashRecorder.append(...) }`
+  - `MainActivity.onRouteCalculated` · `navMapUpdateRunnable` · `walkDistanceRunnable` → `recordNonFatal(...)`
+- **메인 스레드 ANR/발열 예방 (v5.0 에서 틱마다 EncryptedSharedPreferences 를 읽던 것)**
+  - `SignalDisplaySetting.loadCached()` · `V5ExtrasSetting.loadCached()` — `SettingCachePolicy` 로 1.5초 캐시(저장 시 즉시 갱신, 시계 역행·캐시 없음은 다시 읽기).
+    지도 자동 확대 틱(200ms)이 `v5ExtrasOn()` 을, 1초 배너 틱이 `signalDisplayOn()`·`v5ExtrasOn()` 을 부르던 것을 캐시로 대체.
+  - `TrafficSignalClient.refresh()` — 메인 스레드에서 `RouteApiSettings.load()`(EncryptedSharedPreferences 10여 키 복호화)를 하던 것을
+    **백그라운드 실행기 안**으로 옮기고, 메인에서는 거리·간격·`inFlight` 확인만 한다.
+
+### ② edge-to-edge 시스템 바 겹침 (Android 15/16, targetSdk 36)
+- `EdgeToEdgePolicy`(순수) — 상태바·디스플레이 컷아웃·내비게이션 바·IME 인셋(px) 중 큰 값을 위/아래 패딩으로 계산(음수 0).
+- `MainActivity.applyEdgeToEdge()` — `WindowCompat.setDecorFitsSystemWindows(window, false)` + 루트(`rootLayout`)에
+  `ViewCompat.setOnApplyWindowInsetsListener` 로 `mainRoot`·`settingsOverlay`·`navOverlay` 에 패딩 적용,
+  상태바·내비게이션 바 아이콘은 밝은 색(`isAppearanceLight… = false`). 지도(`navMapView`)는 시스템 바 뒤까지 꽉 차게 유지.
+- 결과: 헤더 `Balni 내비`·`📡 스트리밍`·`⚙️`·설정 뒤로가기·하단 시트·길안내 상단 바·하단 진행 바가 시스템 바에 가리지 않는다.
+
+### ③ 지도가 온통 하늘색 바다 (위치 수신 전 (0,0))
+- `MapDefaultCenterPolicy`(순수) — 유효 좌표 확인(`(0,0)`·범위 밖·NaN 제외)과 우선순위 선택:
+  **마지막 유효 위치(기기에 저장) → 저장된 🏠 집 → 🏢 회사 → 인천광역시청(공개 좌표 37.4563, 126.7052)**.
+  개인 주소는 코드·테스트에 넣지 않는다.
+- `MainActivity.initNavMap()` — 시작 중심을 `defaultMapCenter()` 로 잡고, 내 위치 마커는 실제 위치를 받기 전까지 `setVisible(false)`.
+- `centerIdleMap()` · `navMapUpdateRunnable` — `(0,0)` fix 는 무시하고 기본 중심을 유지, 유효 fix 가 오면 마커 표시·최근 위치 저장(약 20m 이동 시).
+- `startNavigation()` — GPS fix 가 아직 없으면 `(0,0)` 출발 경로를 계산하지 않고 `현재 위치를 확인 중입니다 — GPS 수신 후 잠시 뒤 다시 눌러 주세요` 토스트.
+- `HudApplication` — osmdroid `Configuration.userAgentValue = packageName` (OSM 타일 서버 정책 대응).
+
+### 검증
+- 단위 테스트 **901개 전수 통과** (shared 89 · glasses 229 · phone 583, 실패 0) — 신규 `V51CrashFixTest` 11개:
+  옛 `coerceIn(0, -1)` IllegalArgumentException 재현, `StepIndexGuard` 빈 스텝 안전, `laneTurnsAt` 소스 가드 확인,
+  `onLocationUpdate` CrashRecorder 안전망, 설정 캐시 TTL, `TrafficSignalClient` 백그라운드 키 읽기,
+  `EdgeToEdgePolicy` 인셋 계산, `MapDefaultCenterPolicy` 유효성·우선순위, User-Agent 설정.
+- `phone`/`glasses` `versionCode 49 / versionName "5.1"`, 서명 `e1044484…` 동일 키, zipalign OK, 원격 `sha256sum -c` 검증.
+- **실기기 확인 필요**: 실제 길안내 시작 후 크래시 없이 주행 안내가 뜨는지, 헤더가 상태바 아래에 온전히 보이는지, 위치 수신 전 지도가 인천/최근 위치 지도로 뜨는지.
 
 ## v4.6 — TMAP 벤치마킹: 600m 단속 예고 · `띵동~` 과속 경고음 · 지하차도/고가 예고 · 오른쪽 미니맵 강화 (versionCode 47, 2026-12-19)
 
