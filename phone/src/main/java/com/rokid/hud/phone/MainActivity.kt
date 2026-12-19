@@ -211,6 +211,50 @@ class MainActivity : AppCompatActivity() {
     private lateinit var radioModeDriving: RadioButton
     private lateinit var radioModeWalking: RadioButton
     private lateinit var radioModeTransit: RadioButton
+    /** v5.3 (#8): 자전거 이동수단 칩 */
+    private lateinit var radioModeBicycle: RadioButton
+
+    // ── v5.3 (#1~#11) 네이버 내비 UX 벤치마킹 UI·상태 ─────────────────────────
+    /** v5.3: 출발지 안내 줄 — 기본은 현재 위치, `출발`로 고른 장소가 있으면 그 이름 */
+    private lateinit var originText: TextView
+    /** v5.3 (#9·#11): 차량 경로 옵션 카드 가로 스크롤(`실시간 추천`·`무료우선`·`큰길`) */
+    private lateinit var routeOptionScroll: HorizontalScrollView
+    private lateinit var routeOptionList: LinearLayout
+    /** v5.3 (#2): 대중교통 필터 칩(`전체`·`최단시간`·`최소환승`·`버스만`·`지하철만`) */
+    private lateinit var transitFilterScroll: HorizontalScrollView
+    private lateinit var transitFilterRow: LinearLayout
+    /** v5.3 (#3·#10): 장소 선택 바텀시트(이름·유형·거리·`출발`/`도착`/`공유`) */
+    private lateinit var v53PlaceSheet: LinearLayout
+    private lateinit var placeSheetTitle: TextView
+    private lateinit var placeSheetSubtitle: TextView
+    private lateinit var placeSheetAddress: TextView
+    private lateinit var btnPlaceOrigin: Button
+    private lateinit var btnPlaceDestination: Button
+    private lateinit var btnPlaceShare: Button
+    private lateinit var btnPlaceClose: Button
+    /** v5.3: 장소 시트에서 아직 `도착`을 누르지 않은 장소 */
+    private var pendingPlace: SearchResult? = null
+    private var pendingPlaceQuery: String = ""
+    private var pendingPlaceRecordRecent: Boolean = false
+    /** v5.3: `출발`로 고른 출발지(경로 검색·미리보기 기준) — null 이면 현재 위치 */
+    private var customOrigin: SearchResult? = null
+    /** v5.3 (#2): 대중교통 목록 필터 */
+    private var transitFilter: TransitFilter = TransitFilter.ALL
+    /** v5.3 (#9·#11): 차량 경로 옵션 후보·카드·선택 */
+    private var drivingOptions: List<DrivingRouteCandidate> = emptyList()
+    private var drivingOptionCards: List<RouteOptionCard> = emptyList()
+    private var selectedDrivingOptionIndex: Int = 0
+    private var drivingOptionsForDest: SearchResult? = null
+    private var drivingOptionsRequestId: Int = 0
+    /** v5.3: 이동수단 칩에 표시할 예상 소요시간(초) — 목적지 확정 후 백그라운드로 계산 */
+    private val modeEstimateSec = HashMap<TravelMode, Double>()
+    private var modeEstimateRequestId: Int = 0
+    private var modeEstimateForDest: SearchResult? = null
+    private var placePinMarker: Marker? = null
+    /** v5.3: 메인 지도 위에 띄우는 선택 경로선(안내 전 미리보기) */
+    private var idleRouteOverlays: List<Overlay> = emptyList()
+    /** v5.3 (#6): 이 세션에서 카카오 로컬 검색이 꺼져 있음(`OPEN_MAP_AND_LOCAL` 미설정 403)을 확인한 경우 */
+    private var kakaoLocalDisabled = false
 
     // Live directions + map (shown only when navigating)
     private lateinit var navStatus: LinearLayout
@@ -302,6 +346,8 @@ class MainActivity : AppCompatActivity() {
     // Route API settings
     private lateinit var spinnerRoutingProvider: Spinner
     private lateinit var etTmapKey: EditText
+    /** v5.3 (#6): 카카오디벨로퍼스 REST API 키(카카오모빌리티 길찾기·카카오 로컬 장소 검색) */
+    private lateinit var etKakaoKey: EditText
     private lateinit var etOdsayKey: EditText
     private lateinit var etGoogleKey: EditText
     private lateinit var etNaverId: EditText
@@ -714,21 +760,66 @@ class MainActivity : AppCompatActivity() {
         transitArrivalViews.clear()
         if (::transitOptionsContainer.isInitialized) {
             transitOptionsList.removeAllViews()
+            if (::transitFilterRow.isInitialized) transitFilterRow.removeAllViews()
             transitOptionsContainer.visibility = View.GONE
         }
     }
 
     /**
-     * 현재 위치 → 선택한 목적지의 대중교통 경로 후보(최대 5개, 최단시간 순)를 백그라운드로 불러와
-     * routeCard 안의 "대중교통 경로 선택" 목록으로 보여 준다.
-     * 목록이 뜨면 `⚡ 최단시간` 후보를 기본 선택하고, 후보별 첫 승차 정류장/역 실시간 도착 시간을 비동기로 채운다.
+     * v5.3 (#2): 대중교통 필터 칩(`전체` · `최단시간` · `최소환승` · `버스만` · `지하철만`) — 개수 포함.
+     * 칩을 누르면 [transitFilter] 를 바꾸고 같은 목록을 다시 그린다.
+     */
+    private fun renderTransitFilterChips(density: Float) {
+        transitFilterRow.removeAllViews()
+        for (f in TransitFilter.entries) {
+            val active = f == transitFilter
+            val count = V53TransitOptionPolicy.countFor(transitOptions, f)
+            val chip = TextView(this).apply {
+                text = "${f.labelKo} $count"
+                textSize = 12.5f
+                setTypeface(typeface, if (active) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFCFD8DC.toInt())
+                val bg = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = 18 * density
+                    setColor(if (active) 0xFF1565C0.toInt() else 0xFF263238.toInt())
+                }
+                background = bg
+                setPadding((12 * density).toInt(), (6 * density).toInt(), (12 * density).toInt(), (6 * density).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = (6 * density).toInt() }
+                isClickable = true
+                isFocusable = true
+            }
+            chip.setOnClickListener {
+                if (transitFilter != f) {
+                    transitFilter = f
+                    // 필터가 바뀌면 그 필터의 첫 후보를 선택한다.
+                    val first = V53TransitOptionPolicy.apply(transitOptions, f).firstOrNull()
+                    if (first != null) {
+                        val idx = transitOptions.indexOfFirst { it === first }
+                        if (idx >= 0) selectedTransitIndex = idx
+                    }
+                    renderTransitOptions()
+                    applySelectedTransitOption()
+                }
+            }
+            transitFilterRow.addView(chip)
+        }
+    }
+
+    /**
+     * v5.3 (#2·#9): 대중교통 경로 후보를 네이버지도식 카드로 보여 준다 —
+     * **맨 위에 총 소요시간을 가장 크게**, 그 아래 `출발-도착 시각 · 요금` + 구간별 배지·시간·요금.
      */
     private fun loadTransitOptions() {
         val dest = selectedDest ?: return
         if (navStatus.visibility == View.VISIBLE) return
-        val loc = service?.getLastLocation()
-        val lat = loc?.first ?: 0.0
-        val lng = loc?.second ?: 0.0
+        // v5.3: `출발`로 고른 출발지가 있으면 그 좌표를 기준으로 검색한다(없으면 현재 위치).
+        val origin = currentOriginPoint()
+        val lat = origin?.first ?: 0.0
+        val lng = origin?.second ?: 0.0
         transitOptionsRequestId++
         val reqId = transitOptionsRequestId
         transitOptions = emptyList()
@@ -745,7 +836,7 @@ class MainActivity : AppCompatActivity() {
             // 아직 위치가 없으면 안내 시작 시 서비스가 현재 위치로 최단 경로를 계산한다.
             transitOptionsWaitingForLocation = true
             transitOptionsContainer.visibility = View.GONE
-            routeInfoText.text = "대중교통 · 현재 위치 확인 중... 내비 시작을 누르면 최단 경로로 안내합니다"
+            routeInfoText.text = "대중교통 · 현재 위치 확인 중... 안내 시작을 누르면 최단 경로로 안내합니다"
             return
         }
         transitOptionsWaitingForLocation = false
@@ -780,46 +871,82 @@ class MainActivity : AppCompatActivity() {
             return
         }
         transitOptionsContainer.visibility = View.VISIBLE
-        transitOptionsTitle.text = "대중교통 경로 선택 (${transitOptions.size}개 · 탭해서 선택)"
         val density = resources.displayMetrics.density
-        transitOptions.forEachIndexed { idx, opt ->
-            val selected = idx == selectedTransitIndex
+        renderTransitFilterChips(density)
+        val cards = V53TransitOptionPolicy.cards(transitOptions, transitFilter)
+        transitOptionsTitle.text = if (cards.isEmpty()) "대중교통 경로" else "대중교통 경로 ${cards.size}개 · 총 소요시간 순"
+        if (cards.isEmpty()) {
+            val empty = TextView(this).apply {
+                text = V53TransitOptionPolicy.emptyMessage(transitFilter)
+                setTextColor(0xFF9E9E9E.toInt())
+                textSize = 13f
+                setPadding(0, (10 * density).toInt(), 0, (12 * density).toInt())
+            }
+            transitOptionsList.addView(empty)
+            return
+        }
+        for (card in cards) {
+            val optIdx = transitOptions.indexOfFirst { it === card.option }.let { if (it < 0) transitOptions.indexOf(card.option) else it }
+            val selected = optIdx == selectedTransitIndex
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding((10 * density).toInt(), (8 * density).toInt(), (10 * density).toInt(), (8 * density).toInt())
+                setPadding((12 * density).toInt(), (10 * density).toInt(), (12 * density).toInt(), (10 * density).toInt())
                 setBackgroundResource(if (selected) R.drawable.bg_card_accent else R.drawable.bg_card)
                 layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = (6 * density).toInt() }
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (8 * density).toInt() }
                 isClickable = true
                 isFocusable = true
             }
-            val title = TextView(this).apply {
-                text = (if (selected) "\u2713 " else "") + opt.titleLine()
-                setTextColor(if (selected) 0xFF00E676.toInt() else 0xFFFFFFFF.toInt())
-                textSize = 14f
+            // 1) 뱃지 줄 — `최단시간 · 최소환승` (선택 시 ✓)
+            val badge = TextView(this).apply {
+                text = (if (selected) "✓ " else "") + card.badgeLine
+                setTextColor(0xFF64B5F6.toInt())
+                textSize = 12.5f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
             }
-            val chain = TextView(this).apply {
-                text = opt.chainLine()
-                setTextColor(0xFFBDBDBD.toInt())
-                textSize = 12f
+            // 2) 맨 위 큰 총 소요시간 — `2시간 52분`
+            val headline = TextView(this).apply {
+                text = card.headline
+                setTextColor(0xFFFFFFFF.toInt())
+                textSize = 30f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setPadding(0, (2 * density).toInt(), 0, 0)
             }
-            // 첫 승차 정류장/역 실시간 도착 시간 — 조회 결과가 오는 대로 갱신된다.
-            val arrivalText = transitArrivalTexts.getOrNull(idx).orEmpty()
-            val arrival = TextView(this).apply {
-                text = arrivalText.ifBlank { "\u23F1 승차 정류장 도착 정보 조회 중..." }
-                setTextColor(0xFF81C784.toInt())
-                textSize = 12.5f
-                setPadding(0, (3 * density).toInt(), 0, 0)
+            row.addView(badge)
+            row.addView(headline)
+            // 3) 출발-도착 시각 · 요금
+            if (card.scheduleLine.isNotBlank()) {
+                row.addView(TextView(this).apply {
+                    text = card.scheduleLine
+                    setTextColor(0xFFB0BEC5.toInt())
+                    textSize = 13f
+                    setPadding(0, (1 * density).toInt(), 0, (4 * density).toInt())
+                })
             }
-            transitArrivalViews[idx] = arrival
-            row.addView(title)
-            row.addView(chain)
-            row.addView(arrival)
-            row.setOnClickListener { onTransitOptionTapped(idx) }
+            // 4) 구간별 — 노선 배지 · 승차→하차 · 시간 · 요금
+            for (seg in card.segments) {
+                val line = TextView(this).apply {
+                    text = seg.line()
+                    setTextColor(if (seg.kind == "ride") 0xFFE0E0E0.toInt() else 0xFF9E9E9E.toInt())
+                    textSize = 12.5f
+                    setPadding(0, (1 * density).toInt(), 0, (1 * density).toInt())
+                }
+                row.addView(line)
+            }
+            // 5) 첫 승차 정류장/역 실시간 도착 시간 — 조회 결과가 오는 대로 갱신된다.
+            if (optIdx >= 0) {
+                val arrivalText = transitArrivalTexts.getOrNull(optIdx).orEmpty()
+                val arrival = TextView(this).apply {
+                    text = arrivalText.ifBlank { "\u23F1 승차 정류장 도착 정보 조회 중..." }
+                    setTextColor(0xFF81C784.toInt())
+                    textSize = 12.5f
+                    setPadding(0, (4 * density).toInt(), 0, 0)
+                }
+                transitArrivalViews[optIdx] = arrival
+                row.addView(arrival)
+            }
+            row.setOnClickListener { onTransitOptionTapped(optIdx) }
             transitOptionsList.addView(row)
         }
     }
@@ -837,9 +964,214 @@ class MainActivity : AppCompatActivity() {
         val opt = transitOptions.getOrNull(selectedTransitIndex) ?: return
         // v2.12: 폰에서 경로를 고르면 진행 중인 음성 목적지 듣기/재시도 루프를 바로 멈춘다.
         service?.cancelVoicePrompt()
-        // titleLine()에 총 요금(예: "총 요금 1,500원")이 요금을 알 때만 포함된다.
-        routeInfoText.text = "선택한 경로: ${opt.titleLine()}"
+        // v5.3 (#2·#9): 카드 맨 위 큰 총 소요시간을 경로 줄에도 먼저 보여 준다.
+        val card = V53TransitOptionPolicy.card(opt)
+        routeInfoText.text = "선택한 경로: ${card.badgeLine} · ${card.headline}" +
+            (if (card.scheduleLine.isNotBlank()) " · ${card.scheduleLine}" else "")
         updateTransitChain(opt.result)
+    }
+
+    // ── v5.3 (#9·#11): 차량 경로 옵션 비교 카드 — 실시간 추천 · 무료우선 · 큰길 ───────
+
+    /** 차량 경로 옵션 카드와 지도 경로 미리보기를 지운다. */
+    private fun clearDrivingOptions() {
+        drivingOptionsRequestId++
+        drivingOptions = emptyList()
+        drivingOptionCards = emptyList()
+        selectedDrivingOptionIndex = 0
+        drivingOptionsForDest = null
+        if (::routeOptionList.isInitialized) {
+            routeOptionList.removeAllViews()
+            routeOptionScroll.visibility = View.GONE
+        }
+        clearIdleRouteOverlay()
+    }
+
+    /** v5.3 (#11): 차량 경로 후보를 받아 비교 카드로 그린다. */
+    private fun loadDrivingOptions(dest: SearchResult) {
+        if (navStatus.visibility == View.VISIBLE) return
+        val origin = currentOriginPoint()
+        if (origin == null) {
+            routeInfoText.text = "차량 경로 · 현재 위치 확인 중... 안내 시작을 누르면 경로를 계산합니다"
+            return
+        }
+        drivingOptionsRequestId++
+        val reqId = drivingOptionsRequestId
+        drivingOptionsForDest = dest
+        drivingOptions = emptyList()
+        drivingOptionCards = emptyList()
+        routeOptionList.removeAllViews()
+        routeOptionScroll.visibility = View.GONE
+        routeInfoText.text = "차량 경로 옵션을 찾는 중..."
+        val via = if (customOrigin == null) selectedWaypoints.map { Waypoint(it.lat, it.lng) } else emptyList()
+        val (oLat, oLng) = origin
+        Thread {
+            try {
+                val list = RoutingEngine.getDrivingOptions(applicationContext, oLat, oLng, dest.lat, dest.lng, via)
+                runOnUiThread {
+                    if (reqId != drivingOptionsRequestId) return@runOnUiThread
+                    if (selectedDest != dest || travelMode != TravelMode.DRIVING || navStatus.visibility == View.VISIBLE) return@runOnUiThread
+                    drivingOptions = list
+                    drivingOptionCards = V53RouteOptionsPolicy.buildCards(list, System.currentTimeMillis())
+                    selectedDrivingOptionIndex = 0
+                    renderDrivingOptions()
+                    applySelectedDrivingOption()
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (reqId != drivingOptionsRequestId) return@runOnUiThread
+                    routeOptionScroll.visibility = View.GONE
+                    routeInfoText.text = e.message ?: "차량 경로를 찾지 못했습니다"
+                }
+            }
+        }.start()
+    }
+
+    /** v5.3 (#9·#11): 가로 스크롤 카드 — 맨 위 제목/배지 · 큰 소요시간 · 거리·통행료 · 비교 줄. */
+    private fun renderDrivingOptions() {
+        routeOptionList.removeAllViews()
+        if (drivingOptionCards.isEmpty()) {
+            routeOptionScroll.visibility = View.GONE
+            return
+        }
+        routeOptionScroll.visibility = View.VISIBLE
+        val density = resources.displayMetrics.density
+        val base = drivingOptionCards.firstOrNull()
+        drivingOptionCards.forEachIndexed { idx, card ->
+            val selected = idx == selectedDrivingOptionIndex
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding((12 * density).toInt(), (10 * density).toInt(), (12 * density).toInt(), (10 * density).toInt())
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = 12 * density
+                    setColor(if (selected) 0xFF16263A.toInt() else 0xFF1E1E1E.toInt())
+                    setStroke((if (selected) 2 else 1) * density.toInt(), if (selected) 0xFF2F80ED.toInt() else 0xFF333333.toInt())
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    (150 * density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = (8 * density).toInt() }
+                isClickable = true
+                isFocusable = true
+            }
+            val titleRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+            }
+            titleRow.addView(TextView(this).apply {
+                text = card.title
+                setTextColor(if (selected) 0xFF64B5F6.toInt() else 0xFFB0BEC5.toInt())
+                textSize = 12.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            if (card.badge.isNotBlank()) {
+                titleRow.addView(TextView(this).apply {
+                    text = card.badge
+                    setTextColor(0xFF0D47A1.toInt())
+                    textSize = 10.5f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = 6 * density; setColor(0xFFBBDEFB.toInt())
+                    }
+                    setPadding((5 * density).toInt(), (1 * density).toInt(), (5 * density).toInt(), (1 * density).toInt())
+                })
+            }
+            box.addView(titleRow)
+            // 큰 소요시간 — 가장 먼저, 가장 크게
+            box.addView(TextView(this).apply {
+                text = card.headline
+                setTextColor(0xFFFFFFFF.toInt())
+                textSize = 24f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding(0, (4 * density).toInt(), 0, 0)
+            })
+            box.addView(TextView(this).apply {
+                text = card.detailLine
+                setTextColor(0xFFCFD8DC.toInt())
+                textSize = 12f
+                setPadding(0, (2 * density).toInt(), 0, 0)
+            })
+            // 도착 예정 시각(알면)
+            val arrival = V53RouteOptionsPolicy.arrivalText(System.currentTimeMillis(), card.durationSec)
+            if (arrival.isNotBlank()) {
+                box.addView(TextView(this).apply {
+                    text = arrival
+                    setTextColor(0xFF90A4AE.toInt())
+                    textSize = 11.5f
+                    setPadding(0, (1 * density).toInt(), 0, 0)
+                })
+            }
+            // 비교 줄 — 기준(실시간 추천) 대비 `비교 +1시간 3분 · +18km`
+            if (card.compareLine.isNotBlank()) {
+                box.addView(TextView(this).apply {
+                    text = card.compareLine
+                    setTextColor(0xFFB0BEC5.toInt())
+                    textSize = 11.5f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = 6 * density; setColor(0xFF263238.toInt())
+                    }
+                    setPadding((6 * density).toInt(), (2 * density).toInt(), (6 * density).toInt(), (2 * density).toInt())
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = (5 * density).toInt() }
+                })
+            }
+            box.setOnClickListener {
+                if (idx in drivingOptionCards.indices) {
+                    selectedDrivingOptionIndex = idx
+                    renderDrivingOptions()
+                    applySelectedDrivingOption()
+                }
+            }
+            routeOptionList.addView(box)
+        }
+        // 기준 카드가 아닌 카드에 `기준` 힌트는 넣지 않는다(비교 줄이 이미 기준 대비를 말한다).
+        if (base != null && base.compareLine.isBlank()) {
+            // 기준 카드임을 테두리 색으로만 알린다.
+        }
+    }
+
+    /** 선택한 카드의 요약을 경로 줄에 보여 주고, 지도에 그 경로를 하이라이트한다. */
+    private fun applySelectedDrivingOption() {
+        val card = drivingOptionCards.getOrNull(selectedDrivingOptionIndex) ?: return
+        service?.cancelVoicePrompt()
+        routeInfoText.text = "선택한 경로: ${card.title} · ${card.headline} · ${card.detailLine}" +
+            (if (card.compareLine.isNotBlank()) " · ${card.compareLine}" else "")
+        drawIdleRouteOnMap(card.result)
+    }
+
+    /** v5.3 (#11): 안내 전 메인 지도에 선택한 차량 경로선을 그린다(강조). */
+    private fun drawIdleRouteOnMap(result: RouteResult) {
+        try {
+            if (!::navMapView.isInitialized) return
+            clearIdleRouteOverlay()
+            val pts = result.waypoints.map { GeoPoint(it.latitude, it.longitude) }
+            if (pts.size < 2) return
+            val line = Polyline(navMapView).apply {
+                setPoints(pts)
+                outlinePaint.color = 0xFF2F80ED.toInt()
+                outlinePaint.strokeWidth = 12f
+                outlinePaint.isAntiAlias = true
+            }
+            navMapView.overlays.add(line)
+            idleRouteOverlays = listOf(line)
+            navMapView.invalidate()
+        } catch (e: Exception) {
+            recordNonFatal("drawIdleRouteOnMap", e)
+        }
+    }
+
+    private fun clearIdleRouteOverlay() {
+        try {
+            if (::navMapView.isInitialized && idleRouteOverlays.isNotEmpty()) {
+                navMapView.overlays.removeAll(idleRouteOverlays)
+                navMapView.invalidate()
+            }
+        } catch (_: Exception) {
+        }
+        idleRouteOverlays = emptyList()
     }
 
     /**
@@ -1504,6 +1836,21 @@ class MainActivity : AppCompatActivity() {
         radioModeDriving = findViewById(R.id.radioModeDriving)
         radioModeWalking = findViewById(R.id.radioModeWalking)
         radioModeTransit = findViewById(R.id.radioModeTransit)
+        radioModeBicycle = findViewById(R.id.radioModeBicycle)
+        // v5.3: 네이버 내비 UX 벤치마킹 UI 요소들
+        originText = findViewById(R.id.originText)
+        routeOptionScroll = findViewById(R.id.routeOptionScroll)
+        routeOptionList = findViewById(R.id.routeOptionList)
+        transitFilterScroll = findViewById(R.id.transitFilterScroll)
+        transitFilterRow = findViewById(R.id.transitFilterRow)
+        v53PlaceSheet = findViewById(R.id.v53PlaceSheet)
+        placeSheetTitle = findViewById(R.id.placeSheetTitle)
+        placeSheetSubtitle = findViewById(R.id.placeSheetSubtitle)
+        placeSheetAddress = findViewById(R.id.placeSheetAddress)
+        btnPlaceOrigin = findViewById(R.id.btnPlaceOrigin)
+        btnPlaceDestination = findViewById(R.id.btnPlaceDestination)
+        btnPlaceShare = findViewById(R.id.btnPlaceShare)
+        btnPlaceClose = findViewById(R.id.btnPlaceClose)
         initNavMap()
 
         // v5.2 (#5): 마일·피트 스위치는 레이아웃에서 삭제됨(항상 km/m)
@@ -1641,6 +1988,7 @@ class MainActivity : AppCompatActivity() {
 
         spinnerRoutingProvider = findViewById(R.id.spinnerRoutingProvider)
         etTmapKey = findViewById(R.id.etTmapKey)
+        etKakaoKey = findViewById(R.id.etKakaoKey)
         etOdsayKey = findViewById(R.id.etOdsayKey)
         etGoogleKey = findViewById(R.id.etGoogleKey)
         etNaverId = findViewById(R.id.etNaverId)
@@ -1659,6 +2007,8 @@ class MainActivity : AppCompatActivity() {
             TravelMode.DRIVING -> radioModeDriving.isChecked = true
             TravelMode.WALKING -> radioModeWalking.isChecked = true
             TravelMode.TRANSIT -> radioModeTransit.isChecked = true
+            // v5.3 (#8): 자전거
+            TravelMode.BICYCLE -> radioModeBicycle.isChecked = true
         }
 
         spinnerCacheSize = findViewById(R.id.spinnerCacheSize)
@@ -2263,20 +2613,22 @@ class MainActivity : AppCompatActivity() {
             travelMode = when (checkedId) {
                 R.id.radioModeWalking -> TravelMode.WALKING
                 R.id.radioModeTransit -> TravelMode.TRANSIT
+                R.id.radioModeBicycle -> TravelMode.BICYCLE
                 else -> TravelMode.DRIVING
             }
             getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit().putString(PREF_TRAVEL_MODE, travelMode.key).apply()
             if (selectedDest != null && navStatus.visibility != View.VISIBLE) {
-                if (travelMode == TravelMode.TRANSIT) {
-                    loadTransitOptions()
-                } else {
-                    resetTransitOptionsUi()
-                    clearTransitChain()
-                    routeInfoText.text = "이동 수단: ${travelMode.labelKo} — 내비 시작을 눌러 경로를 계산하세요"
-                }
+                // v5.3: 이동수단을 바꾸면 그 수단의 경로 옵션을 다시 보여 준다.
+                refreshModeContent()
             }
             sendCurrentSettings()
         }
+
+        // v5.3 (#3·#10): 장소 바텀시트 — 출발 / 도착 / 공유 / 닫기
+        btnPlaceDestination.setOnClickListener { confirmPendingPlaceAsDestination() }
+        btnPlaceOrigin.setOnClickListener { setPendingPlaceAsOrigin() }
+        btnPlaceShare.setOnClickListener { sharePendingPlace() }
+        btnPlaceClose.setOnClickListener { dismissPlaceSheet() }
 
         switchWifiShare.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked) checkWifiPermissionsAndStart() else wifiShareManager.stopSharing()
@@ -2829,6 +3181,7 @@ class MainActivity : AppCompatActivity() {
                 var tmapAdded = 0
                 var naverAdded = 0
                 var osmAdded = 0
+                var kakaoAdded = 0
 
                 fun addAll(list: List<SearchResult>): Int {
                     var added = 0
@@ -2839,6 +3192,20 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                     return added
+                }
+
+                // v5.3 (#6): 카카오 로컬(공식 키워드 검색) — REST 키가 있고 카카오맵(지도/로컬) 사용 설정이 켜져 있을 때만 동작한다.
+                //   설정이 꺼진 앱이면 403(OPEN_MAP_AND_LOCAL) → 이 세션에서는 건넌다(다른 검색원은 그대로 동작).
+                if (keys.hasKakao && !kakaoLocalDisabled) {
+                    try {
+                        val kakao = KakaoLocalClient.search(query, keys.kakaoRestKey, centerLat, centerLng)
+                        kakaoAdded = addAll(kakao)
+                    } catch (e: KakaoLocalUnavailableException) {
+                        kakaoLocalDisabled = true
+                        errors.add("카카오 ${e.message?.take(60)}")
+                    } catch (e: Exception) {
+                        errors.add("카카오 ${e.message?.take(60)}")
+                    }
                 }
 
                 // 1) TMAP POI 통합검색 우선 — 상호·식당·역명 같은 한국 장소 이름
@@ -2882,6 +3249,7 @@ class MainActivity : AppCompatActivity() {
                         searchResults.visibility = View.VISIBLE
                         adjustListHeight()
                         val sources = ArrayList<String>()
+                        if (kakaoAdded > 0) sources.add("카카오")
                         if (tmapAdded > 0) sources.add("TMAP")
                         if (naverAdded > 0) sources.add("네이버")
                         if (osmAdded > 0) sources.add("OSM")
@@ -3434,29 +3802,131 @@ class MainActivity : AppCompatActivity() {
         }
         // v2.19: 일반 검색 결과를 고른 경우만 최근 검색에 쌓는다(저장된 장소·최근 검색 재선택·우리집/회사 저장은 제외).
         val recordRecent = !showingSaved && !showingRecent
-        if (showingSaved) {
+        val picked: SearchResult = if (showingSaved) {
             if (position >= savedPlacesList.size) return
             val place = savedPlacesList[position]
-            selectedDest = SearchResult(place.name, place.lat, place.lng)
+            SearchResult(place.name, place.lat, place.lng)
         } else if (showingRecent) {
             val recent = recentSearchesList.getOrNull(position) ?: return
-            selectedDest = SearchResult(recent.name, recent.lat, recent.lng)
+            SearchResult(recent.name, recent.lat, recent.lng)
         } else {
             if (position >= searchResultsList.size) return
-            selectedDest = searchResultsList[position]
+            searchResultsList[position]
         }
-        searchResults.visibility = View.GONE
+        // v5.3 (#3·#7·#10): 검색 결과를 누르면 바로 대중교통/경로로 넘어가지 않고 **장소 바텀시트**(출발/도착/공유)를 먼저 띄운다.
+        //   `도착`을 누른 그때서야 목적지 확정 → 이동수단(대중교통·차량·도보·자전거) 선택 + 경로 옵션으로 넘어간다.
+        pendingPlaceQuery = searchInput.text.toString().trim()
+        pendingPlaceRecordRecent = recordRecent
         showingRecent = false
         refreshRecentButton()
+        searchResults.visibility = View.GONE
+        showPlaceSheet(picked)
+    }
 
-        val dest = selectedDest!!
+    // ── v5.3 (#3·#7·#10): 장소 선택 바텀시트 → `도착` → 이동수단 선택 ──────────
+
+    /** 지금 위치(또는 `출발`로 고른 출발지) 좌표 — 없으면 null. */
+    private fun currentOriginPoint(): Pair<Double, Double>? {
+        customOrigin?.let { return Pair(it.lat, it.lng) }
+        val loc = service?.getLastLocation()
+        if (loc != null && MapDefaultCenterPolicy.isValid(loc.first, loc.second)) return loc
+        val p = lastKnownFromLocationManager()
+        if (p != null && MapDefaultCenterPolicy.isValid(p.first, p.second)) return p
+        return null
+    }
+
+    /** v5.3 (#3·#10): 장소 바텀시트를 띄운다 — 이름 · 유형 · 거리 · `출발`/`도착`/`공유`. */
+    private fun showPlaceSheet(place: SearchResult) {
+        pendingPlace = place
+        val origin = currentOriginPoint()
+        val dist = if (origin != null) V53PlaceFlowPolicy.distanceMeters(origin.first, origin.second, place.lat, place.lng) else null
+        val ui = V53PlaceSheetPolicy.sheet(place.copy(category = place.category), dist)
+        placeSheetTitle.text = ui.title
+        placeSheetSubtitle.text = V53PlaceFlowPolicy.subtitle(ui)
+        val addr = V53PlaceFlowPolicy.addressOf(place.displayName)
+        placeSheetAddress.text = addr
+        placeSheetAddress.visibility = if (addr.isBlank()) View.GONE else View.VISIBLE
+        v53PlaceSheet.visibility = View.VISIBLE
+        v53PlaceSheet.bringToFront()
+        // 장소 핀 + 지도 중심 이동
+        try {
+            placePinMarker?.let { navMapView.overlays.remove(it) }
+            val m = Marker(navMapView)
+            m.position = GeoPoint(place.lat, place.lng)
+            m.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            m.title = ui.title
+            navMapView.overlays.add(m)
+            placePinMarker = m
+            navMapView.controller.animateTo(GeoPoint(place.lat, place.lng))
+            navMapView.invalidate()
+        } catch (e: Exception) {
+            recordNonFatal("showPlaceSheet", e)
+        }
+    }
+
+    /** 시트를 닫으면 검색 목록(있으면)이 다시 보인다. */
+    private fun dismissPlaceSheet() {
+        pendingPlace = null
+        v53PlaceSheet.visibility = View.GONE
+        if (searchResultsList.isNotEmpty()) {
+            searchResults.visibility = View.VISIBLE
+            adjustListHeight()
+        }
+    }
+
+    /** `도착` — 장소를 목적지로 확정하고 이동수단 선택·경로 옵션으로 넘어간다. */
+    private fun confirmPendingPlaceAsDestination() {
+        val p = pendingPlace ?: return
+        val q = pendingPlaceQuery
+        val rec = pendingPlaceRecordRecent
+        pendingPlace = null
+        v53PlaceSheet.visibility = View.GONE
+        searchResults.visibility = View.GONE
+        confirmPlaceAsDestination(p, q, rec)
+    }
+
+    /** `출발` — 이 장소를 출발지로 삼는다(경로 검색·미리보기 기준). 길안내 시작은 현재 GPS 위치에서 출발한다. */
+    private fun setPendingPlaceAsOrigin() {
+        val p = pendingPlace ?: return
+        customOrigin = V53PlaceFlowPolicy.asOrigin(p)
+        pendingPlace = null
+        v53PlaceSheet.visibility = View.GONE
+        originText.text = "\uD83D\uDD35 출발: ${p.displayName.substringBefore(",").trim()} (현재 위치 대신)"
+        originText.visibility = View.VISIBLE
+        Toast.makeText(this, "출발지로 설정했습니다 — 경로 검색에 반영됩니다", Toast.LENGTH_SHORT).show()
+        // 이미 목적지가 있으면 새 출발지 기준으로 미리보기를 다시 불러온다.
+        if (selectedDest != null && navStatus.visibility != View.VISIBLE) {
+            resetTransitOptionsUi()
+            clearDrivingOptions()
+            refreshModeContent()
+        }
+    }
+
+    /** `공유` — 장소 이름+주소+공개 카카오맵 링크를 공유 시트로 내보낸다. */
+    private fun sharePendingPlace() {
+        val p = pendingPlace ?: return
+        val text = V53PlaceFlowPolicy.shareText(p)
+        try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            startActivity(Intent.createChooser(send, "장소 공유"))
+        } catch (e: Exception) {
+            Toast.makeText(this, "공유를 열지 못했습니다: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** v5.3: 목적지 확정 — 기존 v5.2 동작 전부 유지 + 이동수단 선택·경로 옵션 로딩. */
+    private fun confirmPlaceAsDestination(dest: SearchResult, query: String, recordRecent: Boolean) {
+        selectedDest = dest
         // v3.6: 자주 검색·도착하는 곳 이력 — 집/회사 저장 제안에 쓴다.
         try { PlaceFrequencyPrefs.get(this).recordSearch(dest.displayName, dest.lat, dest.lng) } catch (_: Exception) {}
         refreshHomeWorkShortcuts()
         if (recordRecent) {
             recentSearchesManager.add(
                 RecentSearch(
-                    query = searchInput.text.toString().trim(),
+                    query = query,
                     name = dest.displayName,
                     lat = dest.lat,
                     lng = dest.lng
@@ -3467,8 +3937,6 @@ class MainActivity : AppCompatActivity() {
         // v2.12: 폰에서 목적지를 고르면(내비 시작 전이라도) 진행 중인 음성 목적지 듣기를 바로 멈춘다.
         service?.cancelVoicePrompt()
         // v3.4: 예전 목적지로 돌고 있던 길안내·가상 테스트는 조용히 끝낸다.
-        //       (v3.3까지는 숨은 채로 계속 돌아서 가상 테스트 버튼이 '길안내 중'으로 막혔고,
-        //        길안내를 다시 시작해 경로 취소를 눌러야만 풀렸다.)
         val svcNow = service
         if (svcNow?.isDemoRunning() == true) {
             svcNow.stopNavigationDemo(announce = false)
@@ -3479,9 +3947,11 @@ class MainActivity : AppCompatActivity() {
             svcNow.stopNavigation(announce = false)
         }
         routeDestText.text = dest.displayName
-        routeInfoText.text = "이동 수단을 고르고 '내비 시작'을 누르세요"
+        routeInfoText.text = "이동 수단을 고르고 '안내 시작'을 누르세요"
         clearTransitChain()
         resetTransitOptionsUi()
+        clearDrivingOptions()
+        transitFilter = TransitFilter.ALL
         routeCard.visibility = View.VISIBLE
         hideNavUi()
         refreshNavStartButtonEnabled()
@@ -3489,9 +3959,95 @@ class MainActivity : AppCompatActivity() {
         btnSavePlace.isEnabled = true
         // v2.26: 목적지를 고를 때마다 가상 테스트도 그 목적지 기준으로 바뀐다.
         updateDemoButton()
-        if (travelMode == TravelMode.TRANSIT) {
-            loadTransitOptions()
+        // v5.3 (#7): `도착`을 누른 뒤 이동수단 선택 + 그 수단의 경로 옵션
+        onDestinationConfirmed(dest)
+    }
+
+    /** v5.3 (#7): `도착` 직후 — 이동수단 칩에 예상 시간을 채우고, 지금 고른 수단의 경로 옵션을 불러온다. */
+    private fun onDestinationConfirmed(dest: SearchResult) {
+        applyModeChipLabels()
+        loadModeEstimates(dest)
+        refreshModeContent()
+    }
+
+    /** 지금 이동수단에 맞는 경로 옵션을 불러온다(대중교통 목록 / 차량 비교 카드 / 도보·자전거 안내). */
+    private fun refreshModeContent() {
+        val dest = selectedDest ?: return
+        if (navStatus.visibility == View.VISIBLE) return
+        when (travelMode) {
+            TravelMode.TRANSIT -> {
+                clearDrivingOptions()
+                loadTransitOptions()
+            }
+            TravelMode.DRIVING -> {
+                resetTransitOptionsUi()
+                loadDrivingOptions(dest)
+            }
+            TravelMode.WALKING, TravelMode.BICYCLE -> {
+                resetTransitOptionsUi()
+                clearDrivingOptions()
+                clearTransitChain()
+                val est = modeEstimateSec[travelMode]
+                val eta = if (est != null && est > 0.0) " · 약 ${V53TransitOptionPolicy.headline(est)}" else ""
+                routeInfoText.text = "${travelMode.labelKo} 경로$eta — 안내 시작을 누르면 경로를 계산합니다"
+            }
         }
+    }
+
+    /** 이동수단 칩 문구 — 예상 시간이 있으면 `대중교통 2시간 52분` 처럼 시간을 붙인다. */
+    private fun applyModeChipLabels() {
+        fun label(icon: String, mode: TravelMode): String {
+            val sec = modeEstimateSec[mode]
+            return if (sec != null && sec > 0.0) "$icon ${mode.labelKo}\n${V53TransitOptionPolicy.headline(sec)}" else "$icon ${mode.labelKo}"
+        }
+        radioModeTransit.text = label("🚌", TravelMode.TRANSIT)
+        radioModeDriving.text = label("🚗", TravelMode.DRIVING)
+        radioModeWalking.text = label("🚶", TravelMode.WALKING)
+        radioModeBicycle.text = label("🚲", TravelMode.BICYCLE)
+    }
+
+    /**
+     * v5.3 (#7): 4개 이동수단 칩의 예상 소요시간을 백그라운드로 계산해 채운다.
+     * 실패한 수단은 시간 없이 이름만 남는다(지어내지 않는다).
+     */
+    private fun loadModeEstimates(dest: SearchResult) {
+        val origin = currentOriginPoint() ?: return
+        modeEstimateRequestId++
+        val reqId = modeEstimateRequestId
+        modeEstimateForDest = dest
+        modeEstimateSec.clear()
+        applyModeChipLabels()
+        val (oLat, oLng) = origin
+        Thread {
+            val out = HashMap<TravelMode, Double>()
+            try {
+                val t = RoutingEngine.getTransitRoutes(applicationContext, oLat, oLng, dest.lat, dest.lng)
+                t.firstOrNull()?.let { out[TravelMode.TRANSIT] = it.durationSec }
+            } catch (_: Exception) {}
+            try {
+                val d = RoutingEngine.getDrivingOptions(applicationContext, oLat, oLng, dest.lat, dest.lng)
+                d.firstOrNull()?.let { out[TravelMode.DRIVING] = it.result.totalDuration }
+            } catch (_: Exception) {}
+            for (m in listOf(TravelMode.WALKING, TravelMode.BICYCLE)) {
+                try {
+                    val r = RoutingEngine.getRoute(applicationContext, oLat, oLng, dest.lat, dest.lng, m)
+                    if (r.totalDuration > 0.0) out[m] = r.totalDuration
+                } catch (_: Exception) {}
+            }
+            runOnUiThread {
+                if (reqId != modeEstimateRequestId || selectedDest != dest) return@runOnUiThread
+                modeEstimateSec.clear()
+                modeEstimateSec.putAll(out)
+                applyModeChipLabels()
+                // 지금 보고 있는 수단(도보·자전거) 안내 문구에도 시간을 반영한다.
+                if (travelMode == TravelMode.WALKING || travelMode == TravelMode.BICYCLE) {
+                    val sec = out[travelMode]
+                    if (sec != null) {
+                        routeInfoText.text = "${travelMode.labelKo} 경로 · 약 ${V53TransitOptionPolicy.headline(sec)} — 안내 시작을 누르면 경로를 계산합니다"
+                    }
+                }
+            }
+        }.start()
     }
 
     private fun setResultsList(items: List<String>, isSaved: Boolean, isRecent: Boolean = false) {
@@ -3575,17 +4131,33 @@ class MainActivity : AppCompatActivity() {
         navSummaryPanel.visibility = View.GONE
         navOverspeedText.visibility = View.GONE
         // 대중교통 경로 선택 목록에서 고른 후보가 있으면 그 경로로 바로 안내를 시작한다.
+        // v5.3 (#11): 차량도 비교 카드에서 고른 경로(실시간 추천·무료우선·큰길)가 있으면 그 경로로 안내한다.
         // 목록을 아직 못 불러왔거나(로딩 중) 다른 수단이면 서비스가 최단(가장 빠른) 경로로 계산한다.
         val chosen = if (travelMode == TravelMode.TRANSIT && transitOptionsForDest == dest) {
             transitOptions.getOrNull(selectedTransitIndex)
         } else null
+        val chosenDrivingCard = if (travelMode == TravelMode.DRIVING && !frequentMode && drivingOptionsForDest == dest) {
+            drivingOptionCards.getOrNull(selectedDrivingOptionIndex)
+        } else null
+        // v5.3: `출발`로 고른 출발지가 현재 위치와 멀면 — 실제 안내는 GPS 위치 기준임을 알린다.
+        if (V53PlaceFlowPolicy.shouldWarnCustomOrigin(customOrigin, here.first, here.second)) {
+            val name = customOrigin?.displayName?.substringBefore(",")?.trim().orEmpty()
+            Toast.makeText(this, "안내는 현재 위치에서 출발합니다 (미리보기 출발지: $name)", Toast.LENGTH_LONG).show()
+        }
         transitOptionsRequestId++ // 늦게 도착하는 목록/도착정보 콜백 무시
         transitOptionsContainer.visibility = View.GONE
+        routeOptionScroll.visibility = View.GONE
         try {
             if (chosen != null) {
                 routeInfoText.text = "선택한 대중교통 경로로 안내를 시작합니다..."
                 svc.startNavigationWithRoute(
                     dest.lat, dest.lng, travelMode, chosen.result,
+                    destName = dest.displayName.substringBefore(",").trim()
+                )
+            } else if (chosenDrivingCard != null) {
+                routeInfoText.text = "선택한 경로(${chosenDrivingCard.title})로 안내를 시작합니다..."
+                svc.startNavigationWithRoute(
+                    dest.lat, dest.lng, travelMode, chosenDrivingCard.result,
                     destName = dest.displayName.substringBefore(",").trim()
                 )
             } else {
@@ -3724,10 +4296,11 @@ class MainActivity : AppCompatActivity() {
             suppressNextTransitReload = true
             svc?.stopNavigation(announce = false)
         }
-        // 라디오 버튼으로 고른 이동 수단을 그대로 쓴다(차량·대중교통·도보 모두 가상 실행).
+        // 라디오 버튼으로 고른 이동 수단을 그대로 쓴다(차량·대중교통·도보·자전거 모두 가상 실행).
         travelMode = when {
             radioModeWalking.isChecked -> TravelMode.WALKING
             radioModeTransit.isChecked -> TravelMode.TRANSIT
+            radioModeBicycle.isChecked -> TravelMode.BICYCLE
             else -> TravelMode.DRIVING
         }
         getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit()
@@ -3935,6 +4508,7 @@ class MainActivity : AppCompatActivity() {
         val keys = RouteApiSettings.load(this)
         spinnerRoutingProvider.setSelection(keys.provider.ordinal.coerceIn(0, providers.size - 1))
         etTmapKey.setText(keys.tmapKey)
+        etKakaoKey.setText(keys.kakaoRestKey)
         etOdsayKey.setText(keys.odsayKey)
         etGoogleKey.setText(keys.googleKey)
         etNaverId.setText(keys.naverClientId)
@@ -3952,6 +4526,7 @@ class MainActivity : AppCompatActivity() {
                 RouteApiKeys(
                     provider = provider,
                     tmapKey = etTmapKey.text.toString(),
+                    kakaoRestKey = etKakaoKey.text.toString(),
                     odsayKey = etOdsayKey.text.toString(),
                     googleKey = etGoogleKey.text.toString(),
                     naverClientId = etNaverId.text.toString(),
@@ -3981,6 +4556,7 @@ class MainActivity : AppCompatActivity() {
     private fun wireApiKeyRevealAndCopy() {
         val fields = listOf(
             etTmapKey to "etTmapKey",
+            etKakaoKey to "etKakaoKey",
             etOdsayKey to "etOdsayKey",
             etGoogleKey to "etGoogleKey",
             etNaverId to "etNaverId",
@@ -4211,7 +4787,11 @@ class MainActivity : AppCompatActivity() {
                 ?: svc.tollBannerText()?.let { "🎫 $it" }
                 ?: svc.roadSignBannerText()?.let { "⚠ $it" }
                 ?: svc.cautionBannerText()?.let { "⚠ $it" }
+                // v5.3 (#4): 고속도로·IC/JC 진입·진출 상세 안내를 구조물 배너보다 먼저
+                ?: svc.highwayGuideBannerText()?.let { "🛣 $it" }
                 ?: svc.structureBannerText()?.let { "🛣 $it" }
+                // v5.3 (#1): 대중교통 승차 안내(`🚏 시청앞 정류장 · 72번 버스 탑승`)
+                ?: svc.transitBoardBannerText()
                 ?: svc.signalBannerText()?.let { "🚦 $it" }
         }
         if (text.isNullOrBlank()) {
@@ -4250,7 +4830,8 @@ class MainActivity : AppCompatActivity() {
             currentIndex = idx,
             remainingToNextStepM = remaining,
             destinationName = destName,
-            transitInfo = lastTransitProgressInfo
+            // v5.3 (#1): 승차 중 정류장 정보가 없으면 승차 배너(정류장까지 거리·노선 탑승)를 보여 준다
+            transitInfo = lastTransitProgressInfo.ifBlank { service?.transitBoardBannerText().orEmpty() }
         )
         if (!st.visible) {
             navBottomBar.visibility = View.GONE

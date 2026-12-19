@@ -103,7 +103,7 @@ class VoiceNavigator(
         private const val TAG = "VoiceNavigator"
         private const val LISTEN_TIMEOUT_HINT_MS = 12_000L
         private const val MAX_ERROR_RETRIES = 2
-        private val MODES = listOf(TravelMode.DRIVING, TravelMode.TRANSIT, TravelMode.WALKING)
+        private val MODES = listOf(TravelMode.DRIVING, TravelMode.TRANSIT, TravelMode.WALKING, TravelMode.BICYCLE)
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -863,6 +863,7 @@ class VoiceNavigator(
         TravelMode.DRIVING -> "차량"
         TravelMode.TRANSIT -> "대중교통"
         TravelMode.WALKING -> "도보"
+        TravelMode.BICYCLE -> "자전거"
     }
 
     private fun spokenName(dest: SearchResult): String {

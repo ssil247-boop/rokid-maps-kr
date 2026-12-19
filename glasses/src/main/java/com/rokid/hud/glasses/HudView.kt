@@ -2615,6 +2615,11 @@ class HudView @JvmOverloads constructor(
             if (it.isNotBlank()) badges.add(it)
         }
         HudRenderPolicy.highwayEntryBadgeText(state.highwayEntry).let {
+            // v5.3: 고속도로·IC/JC 안내가 있으면 그 배지가 같은 자리를 쓴다(중복 배지 금지)
+            if (it.isNotBlank() && state.highwayGuide.isBlank()) badges.add(it)
+        }
+        // v5.3: 고속도로·IC/JC 진입·진출 안내 배지(`경인고속도로 진입` · `신월IC 출구`)
+        HudRenderPolicy.highwayGuideBadge(state.highwayGuide, state.highwayGuideKind).let {
             if (it.isNotBlank()) badges.add(it)
         }
         if (badges.isNotEmpty() && !compact) {
@@ -2802,6 +2807,8 @@ class HudView @JvmOverloads constructor(
     /** 대중교통 안내 아래에 표시할 출발·도착 시각 + 실시간 도착 정보 한 줄. */
     private fun transitStatusLine(includeStopInfo: Boolean = false, extra: String = ""): String {
         val parts = mutableListOf<String>()
+        // v5.3: 대중교통 승차 안내(`🚏 시청앞 정류장 · 72번 버스 탑승`)가 있으면 맨 앞에
+        if (state.transitBoardText.isNotBlank()) parts.add(state.transitBoardText)
         if (includeStopInfo && state.transitStopInfo.isNotBlank()) parts.add(state.transitStopInfo)
         if (includeStopInfo && state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) parts.add("카메라 ${state.cameraDistM}m")
         if (state.departTime.isNotBlank() || state.arriveTime.isNotBlank()) {
@@ -3301,7 +3308,30 @@ class HudView @JvmOverloads constructor(
             HudRenderPolicy.TripleIconMode.WALK -> drawTripleWalkIcon(canvas, cx, cy, size)
             HudRenderPolicy.TripleIconMode.BUS -> drawTripleBusIcon(canvas, cx, cy, size)
             HudRenderPolicy.TripleIconMode.SUBWAY -> drawTripleSubwayIcon(canvas, cx, cy, size)
+            // v5.3: 자전거 아이콘 — 두 바퀴 + 프레임
+            HudRenderPolicy.TripleIconMode.BICYCLE -> drawTripleBikeIcon(canvas, cx, cy, size)
         }
+    }
+
+    /** v5.3: 자전거 아이콘 — 같은 지름의 두 바퀴 + 안장·핸들·프레임(단색 #00FF66). */
+    private fun drawTripleBikeIcon(canvas: Canvas, cx: Float, cy: Float, size: Float) {
+        val u = size / 24f
+        fun gx(g: Float) = cx + (g - 12f) * u
+        fun gy(g: Float) = cy + (g - 12f) * u
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 1.7f * u
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        canvas.drawCircle(gx(5.5f), gy(16f), 4.4f * u, p)
+        canvas.drawCircle(gx(18.5f), gy(16f), 4.4f * u, p)
+        // 프레임: 안장 지점 — 페달(가운데 아래) — 앞바퀴 중심
+        canvas.drawLine(gx(8.5f), gy(9.5f), gx(12.0f), gy(16f), p)
+        canvas.drawLine(gx(8.5f), gy(9.5f), gx(15.5f), gy(10.5f), p)
+        canvas.drawLine(gx(12.0f), gy(16f), gx(15.5f), gy(10.5f), p)
+        canvas.drawLine(gx(15.5f), gy(10.5f), gx(18.5f), gy(16f), p)
+        canvas.drawLine(gx(15.5f), gy(10.5f), gx(15.0f), gy(7.2f), p)
+        canvas.drawLine(gx(13.4f), gy(7.2f), gx(17.0f), gy(7.2f), p)
+        canvas.drawLine(gx(7.0f), gy(9.0f), gx(10.2f), gy(9.0f), p)
     }
 
     /**
@@ -3504,14 +3534,24 @@ class HudView @JvmOverloads constructor(
         val walkingDest = if (isWalkingHud()) {
             HudRenderPolicy.tripleWalkingDestinationLabel(state.destName, state.remainingDestDistM)
         } else ""
-        val roadText = if (walkingDest.isNotBlank()) walkingDest else HudRenderPolicy.tripleRoadLabel(
-            activeInstruction(), state.roadName, state.underpass, state.underpassName, state.highwayEntry
-        )
+        val roadText = when {
+            walkingDest.isNotBlank() -> walkingDest
+            // v5.3 (#1): 탑승 중 현재 정류장 + 남은 정거장 수(`남동구청 · 3정거장 남음`)
+            HudRenderPolicy.tripleTransitStopLabel(state.transitStopInfo, state.travelMode, state.iconMode).isNotBlank() ->
+                HudRenderPolicy.tripleTransitStopLabel(state.transitStopInfo, state.travelMode, state.iconMode)
+            // v5.3: 고속도로·IC/JC 안내(예: `경인고속도로 진입`)가 있으면 도로명 줄에 먼저 띄운다
+            HudRenderPolicy.tripleHighwayGuideLabel(state.highwayGuide).isNotBlank() ->
+                HudRenderPolicy.tripleHighwayGuideLabel(state.highwayGuide)
+            else -> HudRenderPolicy.tripleRoadLabel(
+                activeInstruction(), state.roadName, state.underpass, state.underpassName, state.highwayEntry
+            )
+        }
         val roadRect = HudRenderPolicy.tripleRoadRect(w, h)
+        val transitStopLabelShown = HudRenderPolicy.tripleTransitStopLabel(state.transitStopInfo, state.travelMode, state.iconMode).isNotBlank()
         val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textSize = HudRenderPolicy.TRIPLE_ROAD_TEXT_SIZE
+            textSize = if (transitStopLabelShown) HudRenderPolicy.TRIPLE_TRANSIT_STOP_TEXT_SIZE else HudRenderPolicy.TRIPLE_ROAD_TEXT_SIZE
             textAlign = Paint.Align.CENTER
         }
         if (roadText.isNotBlank()) {
@@ -3575,14 +3615,16 @@ class HudView @JvmOverloads constructor(
      * 가운데 구역 맨 아래(다다음 회전 예고 아래·상태줄 위)에 밝은 초록 굵게 그린다.
      */
     private fun drawTripleTransitArrival(canvas: Canvas, w: Float, h: Float) {
-        val text = state.transitArrivalText.trim()
+        // v5.3: 승차 안내(`🚏 … 72번 버스 탑승`)가 있으면 그것을 먼저, 없으면 실시간 도착 한 줄
+        val text = HudRenderPolicy.tripleTransitBannerText(state.transitBoardText, state.transitArrivalText)
         if (!HudRenderPolicy.tripleShowsTransitArrival(text)) return
         val r = HudRenderPolicy.tripleTransitArrivalRect(w, h)
         val scale = HudRenderPolicy.tripleCenterScale(h)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textSize = HudRenderPolicy.TRIPLE_TRANSIT_ARRIVAL_TEXT_SIZE * scale
+            // v5.3: 승차 배너처럼 긴 글은 줄 안에 들어오게 크기를 줄인다
+            textSize = HudRenderPolicy.tripleTransitBannerTextSize(text) * scale
             textAlign = Paint.Align.CENTER
         }
         val fitted = truncateText(text, p, r[2] - r[0])

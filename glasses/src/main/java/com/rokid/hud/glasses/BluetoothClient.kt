@@ -261,6 +261,10 @@ class BluetoothClient(
                     roadAlertDistM = parsed.msg.roadAlertDistM,
                     signalEstimated = parsed.msg.signalEstimated,
                     signalSource = parsed.msg.signalSource,
+                    // v5.3: 대중교통 승차 안내 · 고속도로·IC/JC 안내 한 줄
+                    transitBoardText = parsed.msg.transitBoardText,
+                    highwayGuide = parsed.msg.highwayGuide,
+                    highwayGuideKind = parsed.msg.highwayGuideKind,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }

@@ -266,6 +266,14 @@ class NavigationManager(
         private set
 
     /**
+     * v5.3 (#1): 대중교통 승차 안내 배너 한 줄 — `🚏 시청앞 정류장 · 72번 버스 탑승` /
+     * 도보 중 `🚶 시청앞 정류장까지 240m · 72번 버스 탑승`. 승차 전·대기 중에만 채우고 그 밖에는 빈 문자열.
+     */
+    @Volatile
+    var transitBoardText: String = ""
+        private set
+
+    /**
      * v3.5: 하단 3분할 HUD 왼쪽 아이콘 모드 — `driving` | `walking` | `bus` | `subway`.
      * 도보 안내(대중교통 도보 구간 포함)는 `walking`, 대중교통 승차 스텝은 수단에 따라 `bus`/`subway`.
      */
@@ -413,6 +421,51 @@ class NavigationManager(
         )
     }
 
+    /**
+     * v5.3 (#4·#5): 지금 안내할 고속도로·IC/JC 진입·진출 상세 안내. 없으면 null.
+     * 다음 회전(또는 고속도로 안내 스텝)이 [V53HighwayGuidancePolicy.BANNER_RANGE_M] 안 일 때만 돌려준다.
+     * 직전 스텝(방면 상속)·다음 스텝(고속도로명 추정)을 함께 본다.
+     */
+    fun highwayGuideAt(lat: Double, lng: Double): HighwayGuide? {
+        if (!isNavigating || travelMode != TravelMode.DRIVING || isWalkingGuidance || steps.isEmpty()) return null
+        val turn = currentGuidanceTurn(lat, lng) ?: return null
+        if (turn.distanceM > V53HighwayGuidancePolicy.BANNER_RANGE_M) return null
+        val step = turn.step
+        val prev = steps.getOrNull(turn.index - 1)
+        val next = steps.getOrNull(turn.index + 1)
+        // 고속도로 진입 주의(경로는 일반도로·옆에 램프) 스텝은 기존 주의 안내가 맡는다.
+        if (HighwayEntryPolicy.classifyStep(step, currentRoadClass, next) == HighwayEntryState.CAUTION) return null
+        return V53HighwayGuidancePolicy.guideFor(step, next, prev)
+    }
+
+    /**
+     * v5.3 (#1): 지금 위치에서 띄울 대중교통 승차 배너 한 줄 — 승차와 무관하면 빈 문자열.
+     *  - 도보 스텝이고 다음 스텝이 승차: 승차 정류장/역까지 남은 거리로 배너
+     *  - 승차 스텝에 들어와 첫 정류장을 지나기 전(대기): 정류장 도착 배너
+     */
+    private fun updateTransitBoardText(lat: Double, lng: Double) {
+        if (travelMode != TravelMode.TRANSIT || !isNavigating) {
+            if (transitBoardText.isNotEmpty()) transitBoardText = ""
+            return
+        }
+        val idx = currentStepIndex
+        val cur = steps.getOrNull(idx)
+        val next = steps.getOrNull(idx + 1)
+        val ride: NavigationStep?
+        val waiting: Boolean
+        when {
+            cur != null && isWalkStep(cur) && next != null && isRideStep(next) -> { ride = next; waiting = false }
+            cur != null && isRideStep(cur) && transitCursor <= 0 -> { ride = cur; waiting = true }
+            else -> { ride = null; waiting = false }
+        }
+        val point = ride?.let { rideBoardPoint(it) }
+        val text = if (ride != null && point != null) {
+            val d = haversineM(lat, lng, point.first, point.second)
+            V53TransitBannerPolicy.bannerFor(ride, d, waiting)
+        } else ""
+        transitBoardText = text
+    }
+
     /** v2.28: 고속도로 진입 주의 음성을 스텝당 한 번만 읽기 위한 기록. */
     private val highwayCautionAnnounced = HashSet<Int>()
 
@@ -517,6 +570,8 @@ class NavigationManager(
     private val stepVoice = StepVoiceTracker()
     /** v4.6: 고가·터널·진출·합류 구조물 사전 안내 — 스텝마다 1회(지하차도는 [StepVoiceTracker] 가 맡는다) */
     private val structureVoice = StructureAdvanceTracker()
+    /** v5.3: 고속도로 진입·진출·IC/JC·요금소 방면 안내(카카오내비식) — 스텝마다 사전 1회·잠시 후 1회 */
+    private val highwayVoice = HighwayGuideVoiceTracker()
 
     /** v2.24: 지금 안내 중인 회전 지점(교차로) — 번호·스텝·남은 거리. */
     data class GuidanceTurn(val index: Int, val step: NavigationStep, val distanceM: Double)
@@ -567,6 +622,8 @@ class NavigationManager(
         turnTracker.reset()
         highwayCautionAnnounced.clear()
         structureVoice.reset()
+        // v5.3: 고속도로 전용 안내(진입·진출·IC/JC·요금소) 발화 이력도 함께 초기화
+        highwayVoice.reset()
     }
 
     fun startNavigation(
@@ -838,6 +895,8 @@ class NavigationManager(
                     maybeFetchTransitArrival(posLat, posLng)
                 }
             }
+            // v5.3 (#1): 도보 중·승차 대기 중 승차 배너(`🚏 시청앞 정류장 · 72번 버스 탑승`)
+            updateTransitBoardText(posLat, posLng)
             return
         }
 
@@ -1555,7 +1614,7 @@ class NavigationManager(
         val curLabel = TransitStopVoiceRules.label(unit, curName)
         val alightLabel = TransitStopVoiceRules.label(unit, alightName)
         val mins = ((remainingSec + 59.0) / 60.0).toInt().coerceAtLeast(1)
-        return "시간추정 · 현재 $curLabel · 하차할 ${alightLabel}까지 ${stopsLeft}정류장 남음(약 ${mins}분)"
+        return "시간추정 · 현재 $curLabel · 하차할 ${alightLabel}까지 ${stopsLeft}정거장 남음(약 ${mins}분)"
     }
 
     // ── 대중교통 정류장 추적 ──────────────────────────────────────────────
@@ -1603,6 +1662,8 @@ class NavigationManager(
             transitStopInfo = ""
             mainHandler.post { callback.onTransitProgress("", null) }
         }
+        // v5.3: 승차 배너도 초기화
+        transitBoardText = ""
     }
 
     /**
@@ -1858,9 +1919,10 @@ class NavigationManager(
             if (atStop && next != null) {
                 return "$head · 다음 $alightLabel 하차 · ${alightGuide(next, includeAlightPrefix = false)}"
             }
-            return "$head · 1정류장 남음 · 다음 ${alightLabel}에서 내리세요"
+            return "$head · 1정거장 남음 · 다음 ${alightLabel}에서 내리세요"
         }
-        return "$head · 하차할 ${alightLabel}까지 ${stopsLeft}정류장 남음"
+        // v5.3 (#1): 정거장/역을 지날 때마다 현재 정류장명 + 남은 정거장 수(`3정거장 남음`)
+        return "$head · 하차할 ${alightLabel}까지 ${stopsLeft}정거장 남음"
     }
 
 
@@ -2039,6 +2101,26 @@ class NavigationManager(
         val landmark = target.landmark.ifBlank {
             try { TurnLandmarkClient.cached(target.locationLat, target.locationLng)?.landmark.orEmpty() }
             catch (_: Exception) { "" }
+        }
+        // v5.3 (#4·#5): 고속도로 진입·진출·IC/JC·요금소는 카카오내비식 방면 안내가 이 스텝을 맡는다.
+        //  - 지하차도 안내(entry.underpass)가 있으면 그쪽이 우선
+        //  - 경로가 일반도로인 `진입 주의`(CAUTION) 스텝은 기존 주의 음성(V53 아래)이 맡는다
+        if (!entry.underpass.isActive) {
+            val guide = V53HighwayGuidancePolicy.guideFor(
+                target, steps.getOrNull(index + 1), steps.getOrNull(index - 1)
+            )
+            if (guide != null && entry.highway != HighwayEntryState.CAUTION) {
+                val advanceRange = V53HighwayGuidancePolicy.advanceRangeM(guide, roadClass)
+                if (dist <= advanceRange) {
+                    // 이 스텝은 고속도로 전용 안내가 맡으므로 일반 회전 안내(StepVoiceTracker)가 또 읽지 않게 표시한다.
+                    stepVoice.markSpoken(index, StepVoiceRules.STAGE_ADVANCE, StepVoiceRules.STAGE_AT_TURN)
+                    val line = highwayVoice.announce(index, guide, dist, roadClass)
+                    if (line != null) {
+                        mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(line.text) }
+                        return
+                    }
+                }
+            }
         }
         val text = stepVoice.announce(
             index = index,

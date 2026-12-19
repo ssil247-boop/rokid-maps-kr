@@ -292,6 +292,18 @@ class StepVoiceTracker {
     /** 현재 기억하는 스텝 번호(테스트·디버그용). */
     fun currentStepIndex(): Int = stepIndex
 
+    /**
+     * v5.3: 다른 안내(고속도로 전용 안내 [HighwayGuideVoiceTracker])가 이 스텝의 단계를 대신 읽었을 때,
+     * 같은 단계를 일반 회전 안내로 또 읽지 않게 발화 이력에 표시한다.
+     */
+    fun markSpoken(index: Int, vararg keys: String) {
+        if (index != stepIndex) {
+            stepIndex = index
+            spoken.clear()
+        }
+        for (k in keys) spoken.add(k)
+    }
+
     /** 경로가 새로 계산되거나 안내가 끝날 때 초기화한다. */
     fun reset() {
         stepIndex = -1

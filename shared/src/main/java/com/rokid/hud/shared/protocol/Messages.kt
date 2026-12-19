@@ -197,7 +197,20 @@ data class StateMessage(
     /** v5.2: 신호 정보가 계획표(TOD) 추정값인지 — true 면 HUD·폰 배지에 `추정`을 함께 표시한다. */
     val signalEstimated: Boolean = false,
     /** v5.2: 신호 정보 출처 — `seoul`(서울 T Data 실시간) | `incheon_tod`(인천 경찰청 TOD 추정) */
-    val signalSource: String = ""
+    val signalSource: String = "",
+    /**
+     * v5.3: 대중교통 승차 안내 한 줄 — 도보 후 버스/지하철 정류장(역)에 닿았을 때
+     * `🚏 시청앞 정류장 · 72번 버스 탑승` / `🚇 인천역 · 1호선 인천 방면 탑승`.
+     * 승차 전 도보 중에는 `🚶 시청앞 정류장까지 240m · 72번 버스 탑승`. 없으면 빈 문자열.
+     */
+    val transitBoardText: String = "",
+    /**
+     * v5.3: 고속도로·IC/JC 진입·진출 안내 한 줄(안경 3분할 도로명 줄·전체 배지용) —
+     * 예: `서인천IC · 경인고속도로 진입 · 서울 방면`. 없으면 빈 문자열.
+     */
+    val highwayGuide: String = "",
+    /** v5.3: 고속도로 안내 종류 — `enter`|`exit`|`jc`|`ic`|`toll`|`direction`. 없으면 빈 문자열. */
+    val highwayGuideKind: String = ""
 )
 
 data class Waypoint(

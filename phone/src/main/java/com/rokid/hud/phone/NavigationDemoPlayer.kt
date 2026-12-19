@@ -287,7 +287,7 @@ class NavigationDemoPlayer(
     private val routeLegs: List<RouteLeg> = if (realRoute != null) buildRouteLegs(realRoute) else emptyList()
     val segments: List<DemoSegment> = when {
         realRoute != null -> routeSegments(routeLegs)
-        mode == TravelMode.DRIVING -> drivingSegments()
+        mode == TravelMode.DRIVING || mode == TravelMode.BICYCLE -> drivingSegments()
         mode == TravelMode.TRANSIT -> transitSegments()
         else -> walkingSegments()
     }
@@ -366,6 +366,7 @@ class NavigationDemoPlayer(
     private fun defaultIconMode(): String = when (mode) {
         TravelMode.WALKING -> "walking"
         TravelMode.DRIVING -> "driving"
+        TravelMode.BICYCLE -> "bicycle"
         TravelMode.TRANSIT -> "walking"
     }
 
@@ -393,7 +394,7 @@ class NavigationDemoPlayer(
     /** 대중교통 하차까지 남은 정거장(모르면 0). */
     fun transitStopCountAt(elapsedMs: Int): Int {
         val info = segmentAt(elapsedMs).transitStopInfo
-        val m = Regex("(\\d+)정류장 남").find(info) ?: return 0
+        val m = Regex("(\\d+)정거장 남").find(info) ?: return 0
         return m.groupValues[1].toIntOrNull() ?: 0
     }
 
@@ -428,7 +429,7 @@ class NavigationDemoPlayer(
 
     /** 기본 샘플 시나리오의 안내 교차로 좌표. */
     private fun sampleTurnPoint(): Waypoint = when (mode) {
-        TravelMode.DRIVING -> offset(baseLat, baseLng, northM = TURN_DISTANCE_M, eastM = 0.0)
+        TravelMode.DRIVING, TravelMode.BICYCLE -> offset(baseLat, baseLng, northM = TURN_DISTANCE_M, eastM = 0.0)
         TravelMode.TRANSIT -> offset(baseLat, baseLng, northM = 120.0, eastM = 0.0)
         TravelMode.WALKING -> offset(baseLat, baseLng, northM = 240.0, eastM = 0.0)
     }
@@ -441,7 +442,7 @@ class NavigationDemoPlayer(
 
     /** 기본 샘플 시나리오의 경로(목적지 없이 테스트를 눌렀을 때). */
     private fun sampleRouteResult(): RouteResult = when (mode) {
-        TravelMode.DRIVING -> RouteResult(
+        TravelMode.DRIVING, TravelMode.BICYCLE -> RouteResult(
             waypoints = listOf(
                 Waypoint(baseLat, baseLng),
                 offset(baseLat, baseLng, 150.0, 0.0),
@@ -454,7 +455,7 @@ class NavigationDemoPlayer(
             steps = listOf(stepFor(0)),
             totalDistance = 760.0,
             totalDuration = 110.0,
-            mode = TravelMode.DRIVING.key,
+            mode = mode.key,
             summaryPoints = listOf(
                 SummaryPoint("depart", "출발지", "모의주행 테스트", 0.0),
                 SummaryPoint("turn", "만수사거리", "우회전 · 어린이보호구역", TURN_DISTANCE_M),
@@ -644,11 +645,11 @@ class NavigationDemoPlayer(
                     val remainingBefore = alightIndex - j + 1
                     val remainingAfter = alightIndex - j
                     voices.add(TransitStopVoiceRules.beforeText(unit, stops[j].name, remainingBefore, stops.last().name))
-                    infos.add("$label 이동 중 · 현재 ${TransitStopVoiceRules.label(unit, stops[j - 1].name)} · 하차할 ${alightName}까지 ${remainingBefore}정류장 남음")
+                    infos.add("$label 이동 중 · 현재 ${TransitStopVoiceRules.label(unit, stops[j - 1].name)} · 하차할 ${alightName}까지 ${remainingBefore}정거장 남음")
                     voices.add(TransitStopVoiceRules.afterText(unit, stops[j].name, remainingAfter, stops.last().name))
                     infos.add("$label 이동 중 · 현재 ${TransitStopVoiceRules.label(unit, stops[j].name)} · " +
-                        if (remainingAfter <= 1) "1정류장 남음 · 다음 ${alightName}에서 내리세요"
-                        else "하차할 ${alightName}까지 ${remainingAfter}정류장 남음")
+                        if (remainingAfter <= 1) "1정거장 남음 · 다음 ${alightName}에서 내리세요"
+                        else "하차할 ${alightName}까지 ${remainingAfter}정거장 남음")
                 } else {
                     voices.add(TransitStopVoiceRules.alightText(unit, stops[j].name))
                     infos.add("이번 $unit: ${TransitStopVoiceRules.cleanName(stops[j].name)} · 여기서 하차")
@@ -748,6 +749,7 @@ class NavigationDemoPlayer(
             val rideStepForIcon = leg.ride ?: leg.next
             val segIconMode = when {
                 mode == TravelMode.DRIVING -> "driving"
+                mode == TravelMode.BICYCLE -> "bicycle"
                 mode == TravelMode.WALKING -> "walking"
                 riding -> if (TransitBoardingRules.isSubway(rideStepForIcon)) "subway" else "bus"
                 else -> "walking"
@@ -852,6 +854,7 @@ class NavigationDemoPlayer(
         }
         var speed = when {
             mode == TravelMode.WALKING -> 4.5f
+            mode == TravelMode.BICYCLE -> 20f
             mode == TravelMode.TRANSIT -> if (riding) 24f else 4.5f
             else -> 45f
         }
@@ -941,22 +944,22 @@ class NavigationDemoPlayer(
             if (board.isNotBlank()) append(" · 현재 ").append(TransitStopVoiceRules.label(unit, board))
             if (alight.isNotBlank() && remainingStops > 0) {
                 append(" · 하차할 ").append(TransitStopVoiceRules.label(unit, alight)).append("까지 ")
-                append(remainingStops).append("정류장 남음")
+                append(remainingStops).append("정거장 남음")
             }
         }
     }
 
     /**
      * v3.7: 가상 대중교통 표시줄 — 현재 정류장/역과 하차할 정류장/역까지 남은 정류장 수.
-     * 예: `72번 버스 이동 중 · 현재 남동구청 정류장 · 하차할 구월사거리 정류장까지 2정류장 남음`
+     * 예: `72번 버스 이동 중 · 현재 남동구청 정류장 · 하차할 구월사거리 정류장까지 2정거장 남음`
      */
     private fun demoTransitInfo(head: String, unit: String, currentStop: String, alightStop: String, remaining: Int): String {
         val cur = TransitStopVoiceRules.label(unit, currentStop)
         val alight = TransitStopVoiceRules.label(unit, alightStop)
         return when {
             remaining <= 0 -> "$head · 현재 $cur · 여기서 하차"
-            remaining == 1 -> "$head · 현재 $cur · 1정류장 남음 · 다음 ${alight}에서 내리세요"
-            else -> "$head · 현재 $cur · 하차할 ${alight}까지 ${remaining}정류장 남음"
+            remaining == 1 -> "$head · 현재 $cur · 1정거장 남음 · 다음 ${alight}에서 내리세요"
+            else -> "$head · 현재 $cur · 하차할 ${alight}까지 ${remaining}정거장 남음"
         }
     }
 

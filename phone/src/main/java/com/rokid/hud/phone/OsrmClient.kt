@@ -69,7 +69,17 @@ data class NavigationStep(
      * v3.4: 승차 방면(지하철) — `1호선 인천 방면` 의 `인천`.
      * ODsay `way`(없으면 wayCode 1=상행·2=하행), Google `headsign`, TMAP `way` 에서 채운다. 모르면 "".
      */
-    val transitDirection: String = ""
+    val transitDirection: String = "",
+    /**
+     * v5.3: 이 승차 구간의 요금(원) — API 가 구간별 요금을 줄 때만 채운다. 모르면 0(표시 생략).
+     */
+    val fareWon: Int = 0,
+    /**
+     * v5.3: 카카오모빌리티 길찾기 `guides[].name`(예: `서인천IC`, `인천TG`, `가좌IC고가교`)·
+     * `guides[].guidance`(예: `경인고속도로 서울 방면으로 왼쪽 방향`, `고속도로 입구`). 없으면 "".
+     */
+    val guideName: String = "",
+    val guideText: String = ""
 )
 
 data class RouteResult(
@@ -101,6 +111,11 @@ object OsrmClient {
             "https://routing.openstreetmap.de/routed-foot/route/v1/foot",
             "https://routing.openstreetmap.de/routed-foot/route/v1/driving",
             "https://router.project-osrm.org/route/v1/driving"
+        )
+        // v5.3: 자전거 — FOSSGIS 공개 OSRM `routed-bike` 프로필(OpenStreetMap 자전거 도로·경사 반영, 키 불필요)
+        TravelMode.BICYCLE -> listOf(
+            "https://routing.openstreetmap.de/routed-bike/route/v1/bike",
+            "https://routing.openstreetmap.de/routed-bike/route/v1/driving"
         )
         TravelMode.TRANSIT -> emptyList()
     }

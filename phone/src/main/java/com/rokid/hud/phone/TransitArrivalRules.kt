@@ -175,6 +175,8 @@ object TransitArrivalRules {
     fun iconModeFor(travelModeKey: String, walkingGuidance: Boolean, stepTransitType: String): String {
         if (walkingGuidance) return "walking"
         if (travelModeKey.equals(TravelMode.WALKING.key, true)) return "walking"
+        // v5.3: 자전거 — 안경 3분할 왼쪽 아이콘 모드 `bicycle`
+        if (travelModeKey.equals(TravelMode.BICYCLE.key, true)) return "bicycle"
         if (travelModeKey.equals(TravelMode.TRANSIT.key, true)) {
             val t = stepTransitType.trim().uppercase()
             return when {

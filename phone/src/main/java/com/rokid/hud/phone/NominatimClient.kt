@@ -9,7 +9,9 @@ import java.net.URLEncoder
 data class SearchResult(
     val displayName: String,
     val lat: Double,
-    val lng: Double
+    val lng: Double,
+    /** v5.3: 장소 분류(예: `아파트`, `지하철역`) — 카카오 로컬 등 분류를 주는 검색원에서만 채운다. 모르면 빈 문자열 */
+    val category: String = ""
 )
 
 object NominatimClient {

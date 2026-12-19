@@ -344,6 +344,8 @@ class HudStreamingService : Service() {
     /** v5.0: 마지막으로 보낸 구조물 종류·이름(터널 아치 포털 표시용) */
     @Volatile private var lastStructureKind: String = ""
     @Volatile private var lastStructureName: String = ""
+    /** v5.3 (#4): 폰 상단 배너용 — 마지막으로 계산한 고속도로·IC/JC 안내 한 줄(거리 포함) */
+    @Volatile private var lastHighwayGuideText: String = ""
     @Volatile private var indoorParkingActive: Boolean = false
     /** v3.9: 톨게이트 요금 추정에 쓰는 현재 경로 결과(고속도로 거리·TMAP totalFare) */
     @Volatile private var currentRouteResultForToll: RouteResult? = null
@@ -2724,8 +2726,10 @@ class HudStreamingService : Service() {
         val entry = if (driving && hasFix) nav?.entryGuidance(lat, lng) else null
         // v4.6: 고가·터널·진출·합류 구조물 예고 — 안경 미니맵 강조용
         val structure = if (driving && hasFix) nav?.structureAt(lat, lng) else null
+        // v5.3 (#4·#5): 고속도로·IC/JC 진입·진출 안내 한 줄
+        val highwayGuide = if (driving && hasFix) nav?.highwayGuideAt(lat, lng) else null
+        lastHighwayGuideText = if (highwayGuide != null) V53HighwayGuidancePolicy.displayText(highwayGuide, turn?.distanceM ?: -1.0) else ""
         val laneTurns = if (driving && hasFix) nav?.laneTurnsAt(lat, lng).orEmpty() else ""
-        // v5.2 (#14): 교차로 안내 방향 — 3분할 중앙·AR 화살표·차선폭 보정 통일 기준(AR 과 같은 turn 사용)
         val stateManeuver = if (driving) (turn?.step?.maneuver ?: nav?.currentManeuver.orEmpty()) else ""
         // v5.2 (#13): 음성으로 등록한 도로 알림(공사중 그림 아이콘 등) — 가까운 것 하나
         val roadAlert = if (driving && hasFix) roadAlertStore.ahead(lat, lng) else null
@@ -2751,6 +2755,10 @@ class HudStreamingService : Service() {
             lat, lng, bearing, lastSpeed, lastAccuracy,
             speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
             transitStopInfo = nav?.transitStopInfo ?: "",
+            // v5.3 (#1): 대중교통 승차 안내 배너 · 고속도로·IC/JC 안내 한 줄
+            transitBoardText = nav?.transitBoardText.orEmpty(),
+            highwayGuide = if (highwayGuide != null) V53HighwayGuidancePolicy.hudText(highwayGuide) else "",
+            highwayGuideKind = highwayGuide?.kind?.key.orEmpty(),
             travelMode = nav?.activeModeKey ?: "",
             gpsQuality = gpsQualityKey(),
             cameraDistM = camDist,
@@ -3099,6 +3107,9 @@ class HudStreamingService : Service() {
         val entry = if (driving) navigationManager?.entryGuidance(outLat, outLng) else null
         // v4.6: 고가도로·터널·진출·합류 구조물 예고(안경 미니맵 강조 연동)
         val structure = if (driving) navigationManager?.structureAt(outLat, outLng) else null
+        // v5.3 (#4·#5): 고속도로·IC/JC 진입·진출 안내 한 줄
+        val highwayGuide = if (driving) navigationManager?.highwayGuideAt(outLat, outLng) else null
+        lastHighwayGuideText = if (highwayGuide != null) V53HighwayGuidancePolicy.displayText(highwayGuide, turn?.distanceM ?: -1.0) else ""
         val laneTurns = if (driving) navigationManager?.laneTurnsAt(outLat, outLng).orEmpty() else ""
         // v5.2 (#14): 교차로 안내 방향 — 3분할 중앙·AR 화살표·차선폭 보정 통일 기준
         val stateManeuver = if (driving) (turn?.step?.maneuver ?: navigationManager?.currentManeuver.orEmpty()) else ""
@@ -3130,6 +3141,10 @@ class HudStreamingService : Service() {
             StateMessage(outLat, outLng, displayBearing, loc.speed, loc.accuracy,
                 speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
                 transitStopInfo = navigationManager?.transitStopInfo ?: "",
+                // v5.3 (#1): 대중교통 승차 안내 배너 · 고속도로·IC/JC 안내 한 줄
+                transitBoardText = navigationManager?.transitBoardText.orEmpty(),
+                highwayGuide = if (highwayGuide != null) V53HighwayGuidancePolicy.hudText(highwayGuide) else "",
+                highwayGuideKind = highwayGuide?.kind?.key.orEmpty(),
                 travelMode = navigationManager?.activeModeKey ?: "",
                 gpsQuality = gpsQualityKey(),
                 cameraDistM = if (driving) cameraDistM else -1,
@@ -3419,6 +3434,19 @@ class HudStreamingService : Service() {
         if (kind == StructureKind.NONE) return null
         val dist = nav.getDisplayDistanceToNextStep(lastLat, lastLng)
         return PhoneNavMapPolicy.structureBanner(kind, name, dist)
+    }
+
+    /** v5.3 (#4): 폰 상단 배너 — 고속도로·IC/JC 진입·진출 안내(`서인천IC · 경인고속도로 진입 · 서울 방면 · 400m`). 없으면 null. */
+    fun highwayGuideBannerText(): String? {
+        if (!isDrivingGuidance()) return null
+        val t = lastHighwayGuideText.trim()
+        return t.ifBlank { null }
+    }
+
+    /** v5.3 (#1): 폰 상단 배너 — 대중교통 승차 안내(`🚏 시청앞 정류장 · 72번 버스 탑승`). 없으면 null. */
+    fun transitBoardBannerText(): String? {
+        val t = navigationManager?.transitBoardText.orEmpty().trim()
+        return t.ifBlank { null }
     }
 
     /** v3.9: 폰 상단 배너 — 구간단속 남은 거리(`구간단속 1.2km 남음 · 제한 80km/h`). 없으면 null. */

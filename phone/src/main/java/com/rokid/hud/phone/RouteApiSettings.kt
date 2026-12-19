@@ -10,7 +10,8 @@ import java.util.Locale
 enum class RoutingProvider(val key: String, val labelKo: String) {
     AUTO("auto", "자동 (입력한 키 우선)"),
     NAVER("naver", "네이버 지도 (한국 차량·주소·지도 타일)"),
-    OSRM("osrm", "무료 OSRM (차량·도보)"),
+    KAKAO("kakao", "카카오모빌리티 (한국 차량 경로·통행료)"),
+    OSRM("osrm", "무료 OSRM (차량·도보·자전거)"),
     TMAP("tmap", "TMAP (한국 차량·도보·대중교통)"),
     ODSAY("odsay", "ODsay (한국 대중교통)"),
     GOOGLE("google", "Google Directions (전체 모드)");
@@ -38,7 +39,9 @@ data class RouteApiKeys(
     /** v5.0: 경찰청 신호 개방 데이터(공공데이터포털) 인증키 — 인천 교차로 TOD 계획 */
     val policeSignalKey: String = "",
     /** v5.0: 서울 T Data 신호 조회용 교차로 ID(itstId, 5자리, 선택 — 사용자가 아는 경우만) */
-    val seoulSignalItstId: String = ""
+    val seoulSignalItstId: String = "",
+    /** v5.3: 카카오디벨로퍼스 REST API 키 — 카카오모빌리티 길찾기(차량) · 카카오 로컬 장소 검색(카카오맵 설정 시) */
+    val kakaoRestKey: String = ""
 ) {
     val hasTmap: Boolean get() = tmapKey.isNotBlank()
     val hasOdsay: Boolean get() = odsayKey.isNotBlank()
@@ -50,6 +53,8 @@ data class RouteApiKeys(
     val hasSeoulTData: Boolean get() = seoulTDataKey.isNotBlank()
     /** v5.0: 경찰청 신호 개방 데이터 키 사용 가능 여부 */
     val hasPoliceSignal: Boolean get() = policeSignalKey.isNotBlank()
+    /** v5.3: 카카오 REST API 키 사용 가능 여부(카카오모빌리티 길찾기·카카오 로컬 검색) */
+    val hasKakao: Boolean get() = kakaoRestKey.isNotBlank()
 
     /** True when at least one source can give real-time transit arrivals. */
     val hasTransitRealtime: Boolean get() = hasDataGoKr || hasSeoulSubway
@@ -175,15 +180,17 @@ object RouteApiSettingsStore {
     const val KEY_DATA_GO_KR = "data_go_kr_key"
     const val KEY_SEOUL_SUBWAY = "seoul_subway_key"
     const val KEY_SPONSOR_URL = "sponsor_url"
-    /** v5.0: 신호등 API 키 — 서울 T Data / 경찰청 신호 개방 데이터 / 서울 교차로 ID */
+    /** v5.0: 서울 T Data / 경찰청 신호 개방 데이터 / 서울 교차로 ID */
     const val KEY_SEOUL_TDATA = "seoul_tdata_key"
     const val KEY_POLICE_SIGNAL = "police_signal_key"
     const val KEY_SEOUL_ITST = "seoul_signal_itst_id"
+    /** v5.3: 카카오디벨로퍼스 REST API 키(카카오모빌리티 길찾기 · 카카오 로컬) */
+    const val KEY_KAKAO_REST = "kakao_rest_api_key"
 
     /** v3.2 이하 평문 저장소에 있던 API 키·비밀값 키 목록. */
     val SECRET_KEYS = listOf(
         KEY_TMAP, KEY_ODSAY, KEY_GOOGLE, KEY_NAVER_ID, KEY_NAVER_SECRET,
-        KEY_DATA_GO_KR, KEY_SEOUL_SUBWAY, KEY_SEOUL_TDATA, KEY_POLICE_SIGNAL
+        KEY_DATA_GO_KR, KEY_SEOUL_SUBWAY, KEY_SEOUL_TDATA, KEY_POLICE_SIGNAL, KEY_KAKAO_REST
     )
 
     /** 기본 후원 링크 — 성실님 카카오페이 송금 QR 링크 */
@@ -200,6 +207,7 @@ object RouteApiSettingsStore {
         val seoulTData = store.getString(KEY_SEOUL_TDATA, "") ?: ""
         val policeSignal = store.getString(KEY_POLICE_SIGNAL, "") ?: ""
         val seoulItst = store.getString(KEY_SEOUL_ITST, "") ?: ""
+        val kakaoRest = store.getString(KEY_KAKAO_REST, "") ?: ""
         val savedProvider = store.getString(KEY_PROVIDER, null)
         val storedProvider = if (savedProvider.isNullOrBlank()) RoutingProvider.AUTO else RoutingProvider.fromKey(savedProvider)
         val hasTmap = tmap.isNotBlank()
@@ -221,7 +229,8 @@ object RouteApiSettingsStore {
             seoulSubwayKey = seoulSubway,
             seoulTDataKey = seoulTData,
             policeSignalKey = policeSignal,
-            seoulSignalItstId = seoulItst
+            seoulSignalItstId = seoulItst,
+            kakaoRestKey = kakaoRest
         )
     }
 
@@ -237,6 +246,7 @@ object RouteApiSettingsStore {
         store.putString(KEY_SEOUL_TDATA, keys.seoulTDataKey.trim())
         store.putString(KEY_POLICE_SIGNAL, keys.policeSignalKey.trim())
         store.putString(KEY_SEOUL_ITST, keys.seoulSignalItstId.trim())
+        store.putString(KEY_KAKAO_REST, keys.kakaoRestKey.trim())
     }
 
     /** 후원 버튼(`커피 한 잔 후원하기`)에 연결할 링크 — 기본값은 카카오페이 송금 링크. */

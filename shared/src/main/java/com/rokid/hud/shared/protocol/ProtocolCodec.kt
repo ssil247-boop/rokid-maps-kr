@@ -143,6 +143,10 @@ object ProtocolCodec {
         // v5.2: 신호 정보 추정 여부·출처
         if (msg.signalEstimated) put(ProtocolConstants.FIELD_SIGNAL_ESTIMATED, true)
         if (msg.signalSource.isNotEmpty()) put(ProtocolConstants.FIELD_SIGNAL_SOURCE, msg.signalSource)
+        // v5.3: 대중교통 승차 안내 · 고속도로·IC/JC 안내 한 줄
+        if (msg.transitBoardText.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_BOARD, msg.transitBoardText)
+        if (msg.highwayGuide.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_GUIDE, msg.highwayGuide)
+        if (msg.highwayGuideKind.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_GUIDE_KIND, msg.highwayGuideKind)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -528,7 +532,11 @@ object ProtocolCodec {
                         roadAlertText = json.optString(ProtocolConstants.FIELD_ROAD_ALERT_TEXT, ""),
                         roadAlertDistM = json.optInt(ProtocolConstants.FIELD_ROAD_ALERT_DIST, -1),
                         signalEstimated = json.optBoolean(ProtocolConstants.FIELD_SIGNAL_ESTIMATED, false),
-                        signalSource = json.optString(ProtocolConstants.FIELD_SIGNAL_SOURCE, "")
+                        signalSource = json.optString(ProtocolConstants.FIELD_SIGNAL_SOURCE, ""),
+                        // v5.3: 대중교통 승차 안내 · 고속도로·IC/JC 안내 한 줄 — 없으면 빈 문자열
+                        transitBoardText = json.optString(ProtocolConstants.FIELD_TRANSIT_BOARD, ""),
+                        highwayGuide = json.optString(ProtocolConstants.FIELD_HIGHWAY_GUIDE, ""),
+                        highwayGuideKind = json.optString(ProtocolConstants.FIELD_HIGHWAY_GUIDE_KIND, "")
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {

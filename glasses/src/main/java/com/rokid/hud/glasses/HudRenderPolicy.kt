@@ -1069,7 +1069,7 @@ object HudRenderPolicy {
     //  지하철은 지하철 아이콘으로 바꾸고, 정류장/역 실시간 도착을 안경 HUD 글자로도 보여 줘."
 
     /** 하단 3분할 왼쪽 아이콘 종류 — 승용차 · 사람(도보) · 버스 · 지하철 */
-    enum class TripleIconMode { CAR, WALK, BUS, SUBWAY }
+    enum class TripleIconMode { CAR, WALK, BUS, SUBWAY, BICYCLE }
 
     /**
      * v3.5: 지금 구간에 맞는 아이콘 모드.
@@ -1082,10 +1082,13 @@ object HudRenderPolicy {
             "walking", "walk" -> return TripleIconMode.WALK
             "bus" -> return TripleIconMode.BUS
             "subway", "train", "rail", "metro" -> return TripleIconMode.SUBWAY
+            // v5.3: 자전거 이동수단
+            "bicycle", "bike", "cycle" -> return TripleIconMode.BICYCLE
         }
         return when (travelMode?.trim()?.lowercase()) {
             "walking", "walk" -> TripleIconMode.WALK
             "transit" -> TripleIconMode.BUS
+            "bicycle" -> TripleIconMode.BICYCLE
             else -> TripleIconMode.CAR
         }
     }
@@ -1107,6 +1110,61 @@ object HudRenderPolicy {
 
     /** v3.5: 대중교통 실시간 도착 한 줄을 띄우는가 — 받은 글자가 비어 있지 않을 때. */
     fun tripleShowsTransitArrival(text: String?): Boolean = !text.isNullOrBlank()
+
+    // ── v5.3: 대중교통 승차 안내 · 고속도로·IC/JC 안내 ───────────────────────
+
+    /**
+     * v5.3: 3분할 가운데 맨 아래 한 줄에 무엇을 띄울지 — 승차 안내(정류장 도착 시 `🚏 … 72번 버스 탑승`)가
+     * 있으면 그것을 먼저, 없으면 기존 실시간 도착(`72번 · 3분 후 도착`)을 보여 준다.
+     */
+    fun tripleTransitBannerText(transitBoardText: String?, transitArrivalText: String?): String {
+        val board = transitBoardText?.trim().orEmpty()
+        if (board.isNotEmpty()) return board
+        return transitArrivalText?.trim().orEmpty()
+    }
+
+    /** v5.3: 3분할 도로명 줄에 띄울 고속도로·IC/JC 안내 — 없으면 빈 문자열이어야 기존 도로명 줄을 쓴다. */
+    fun tripleHighwayGuideLabel(highwayGuide: String?): String = highwayGuide?.trim().orEmpty()
+
+    /**
+     * v5.3 (#1): 3분할 도로명 줄에 띄울 대중교통 정류장 줄 — `남동구청 · 3정거장 남음`.
+     * [transitStopInfo] 예: `현재 남동구청 정류장 · 하차할 구월사거리 정류장까지 3정거장 남음`
+     * 대중교통 안내가 아니면 빈 문자열.
+     */
+    fun tripleTransitStopLabel(transitStopInfo: String?, travelMode: String?, iconMode: String?): String {
+        val info = transitStopInfo?.trim().orEmpty()
+        if (info.isEmpty()) return ""
+        val mode = travelMode?.trim()?.lowercase().orEmpty()
+        val icon = iconMode?.trim()?.lowercase().orEmpty()
+        val transit = mode == "transit" || icon == "bus" || icon == "subway" || icon == "bicycle"
+        if (!transit) return ""
+        val head = info.split("·").firstOrNull()?.trim().orEmpty().removePrefix("현재").trim()
+        val m = Regex("(\\d+)정거장\\s*남음").find(info)
+        val base = head.removeSuffix("정류장").trim().ifBlank { head }
+        return if (m != null) {
+            if (base.isNotBlank()) "$base · ${m.groupValues[1]}정거장 남음" else "${m.groupValues[1]}정거장 남음"
+        } else info
+    }
+
+    /** v5.3: 3분할 도로명 줄의 대중교통 정류장 줄 글자 크기 — 좁은 가운데 줄에 맞게 조금 작게. */
+    const val TRIPLE_TRANSIT_STOP_TEXT_SIZE = 15f
+
+    /** v5.3: 3분할 맨 아래 배너 줄 글자 크기 — 글자가 길면(승차 배너) 줄 안에 들어오게 줄인다. */
+    fun tripleTransitBannerTextSize(text: String): Float = when {
+        text.length <= 13 -> TRIPLE_TRANSIT_ARRIVAL_TEXT_SIZE
+        text.length <= 17 -> 11.5f
+        else -> 10f
+    }
+
+    /** v5.3: 고속도로 안내 종류가 실제로 있는지(배지 표시 판단용). */
+    fun hasHighwayGuide(highwayGuide: String?, kind: String?): Boolean =
+        !highwayGuide.isNullOrBlank() && !kind.isNullOrBlank()
+
+    /** v5.3: 전체화면·미니 배지 줄에 넣을 고속도로 안내 문구 `[🛣 …]` 대신 단일 색 — 글자만. */
+    fun highwayGuideBadge(highwayGuide: String?, kind: String?): String {
+        if (!hasHighwayGuide(highwayGuide, kind)) return ""
+        return highwayGuide!!.trim()
+    }
 
     // ── v5.0: 신호등 배지 · 급커브/사고다발 주의 배지 · 터널 아치 포털 ─────────────
 

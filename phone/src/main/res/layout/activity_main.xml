@@ -279,7 +279,30 @@
         android:textColor="#E0E0E0"
         android:textSize="13sp"
         android:buttonTint="#00E676" />
+
+    <!-- v5.3 (#8): 자전거 이동수단 추가 — 대중교통 · 차량 · 도보 · 자전거 4종 -->
+    <RadioButton
+        android:id="@+id/radioModeBicycle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:text="🚲 자전거"
+        android:textColor="#E0E0E0"
+        android:textSize="13sp"
+        android:buttonTint="#00E676" />
 </RadioGroup>
+
+<!-- v5.3 (#2): 출발지 안내 — 기본은 현재 위치, `출발` 버튼으로 고른 장소가 있으면 여기에 보인다 -->
+<TextView
+    android:id="@+id/originText"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:textColor="#90A4AE"
+    android:textSize="11sp"
+    android:paddingStart="4dp"
+    android:paddingEnd="4dp"
+    android:paddingBottom="2dp"
+    android:visibility="gone" />
 
 <!-- Search status: 검색 중... / 검색 결과 N개 / 검색 결과가 없습니다 -->
 <TextView
@@ -376,6 +399,23 @@
     android:textSize="13sp"
     android:layout_marginTop="4dp" />
 
+<!-- v5.3 (#9·#11): 차량 경로 옵션 비교 카드 — 실시간 추천 · 무료우선 · 큰길 (가로 스크롤) -->
+<HorizontalScrollView
+    android:id="@+id/routeOptionScroll"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="8dp"
+    android:scrollbars="none"
+    android:visibility="gone">
+
+    <LinearLayout
+        android:id="@+id/routeOptionList"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingBottom="4dp" />
+</HorizontalScrollView>
+
 <!-- 대중교통 여정 한 줄 요약: "도보 240m → 72번 버스(5정거장) → …" -->
 <TextView
     android:id="@+id/routeChainText"
@@ -436,6 +476,21 @@
         android:textColor="#A5D6A7"
         android:textSize="12sp"
         android:textStyle="bold" />
+
+    <!-- v5.3 (#2): 대중교통 필터 칩 — 전체 · 최단시간 · 최소환승 · 버스만 · 지하철만 -->
+    <HorizontalScrollView
+        android:id="@+id/transitFilterScroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:id="@+id/transitFilterRow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
 
     <LinearLayout
         android:id="@+id/transitOptionsList"
@@ -1137,4 +1192,127 @@
         android:layout_height="42dp" />
 </LinearLayout>
     </FrameLayout>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <!-- v5.3 (#3·#10): 장소 선택 바텀시트 — 이름 · 유형 · 거리 · 출발/도착/공유 -->
+    <!-- (검색 결과를 누르면 먼저 뜨고, `도착`을 눌러야 이동수단 선택으로 넘어간다) -->
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <LinearLayout
+        android:id="@+id/v53PlaceSheet"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:orientation="vertical"
+        android:background="@drawable/bg_sheet"
+        android:elevation="12dp"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="14dp"
+        android:paddingBottom="16dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/placeSheetTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:textColor="#FFFFFF"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                android:maxLines="2"
+                android:ellipsize="end" />
+
+            <Button
+                android:id="@+id/btnPlaceClose"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:padding="0dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="✕"
+                android:textColor="#B0BEC5"
+                android:textSize="16sp"
+                android:backgroundTint="#252525" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/placeSheetSubtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="#B0BEC5"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/placeSheetAddress"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:textColor="#78909C"
+            android:textSize="12sp"
+            android:maxLines="2"
+            android:ellipsize="end" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="12dp">
+
+            <Button
+                android:id="@+id/btnPlaceOrigin"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:layout_marginEnd="6dp"
+                android:text="출발"
+                android:textColor="#1565C0"
+                android:textStyle="bold"
+                android:textSize="15sp"
+                android:backgroundTint="#E3F2FD" />
+
+            <Button
+                android:id="@+id/btnPlaceDestination"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:layout_marginEnd="6dp"
+                android:text="도착"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold"
+                android:textSize="15sp"
+                android:backgroundTint="#1565C0" />
+
+            <Button
+                android:id="@+id/btnPlaceShare"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="공유"
+                android:textColor="#37474F"
+                android:textStyle="bold"
+                android:textSize="15sp"
+                android:backgroundTint="#ECEFF1" />
+        </LinearLayout>
+    </LinearLayout>
 </FrameLayout>

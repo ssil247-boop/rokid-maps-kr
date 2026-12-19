@@ -123,6 +123,8 @@ object TmapClient {
                 // 단일 경로 API 호환: 다중 후보 중 가장 빠른(첫) 경로를 돌려준다.
                 getTransitRoutes(fromLat, fromLng, toLat, toLng, key).first()
             }
+            // v5.3: TMAP 오픈 API 는 자전거 경로를 제공하지 않는다 — 무료 OSRM `routed-bike` 로 돌린다(지어내지 않음)
+            TravelMode.BICYCLE -> throw RuntimeException("TMAP 은 자전거 경로를 지원하지 않습니다")
         }
     }
 

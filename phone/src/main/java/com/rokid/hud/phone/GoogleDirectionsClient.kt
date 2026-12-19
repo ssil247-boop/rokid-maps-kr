@@ -26,6 +26,17 @@ object GoogleDirectionsClient {
         via: List<Waypoint> = emptyList()
     ): RouteResult = getRoutes(fromLat, fromLng, toLat, toLng, mode, apiKey, alternatives = false, via = via).first()
 
+    /** v5.3: Google Directions 대안 경로(차량 옵션 비교 카드용) — `alternatives=true` 로 받은 모든 경로. */
+    fun getAlternativeRoutes(
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double,
+        mode: TravelMode,
+        apiKey: String,
+        via: List<Waypoint> = emptyList()
+    ): List<RouteResult> = getRoutes(fromLat, fromLng, toLat, toLng, mode, apiKey, alternatives = true, via = via)
+
     /**
      * Google Directions 대중교통 다중 경로 — `alternatives=true` 로 요청해 응답 `routes[]` 의
      * 여러 대중교통 경로를 모두 파싱한다(Google 은 보통 최대 3개).
@@ -57,6 +68,8 @@ object GoogleDirectionsClient {
             TravelMode.DRIVING -> "driving"
             TravelMode.WALKING -> "walking"
             TravelMode.TRANSIT -> "transit"
+            // v5.3: 자전거 — Google Directions `mode=bicycling`
+            TravelMode.BICYCLE -> "bicycling"
         }
         val params = buildString {
             append("origin=").append(fromLat).append(",").append(fromLng)

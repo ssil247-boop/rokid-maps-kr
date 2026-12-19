@@ -216,7 +216,7 @@ class NavigationDemoTest {
         assertEquals("72번 · 3분 후 도착", busWait.transitArrivalText)
         assertTrue(busWait.instruction.contains("승차"))
         assertTrue(busWait.transitStopInfo.contains("현재 시청앞 정류장"))
-        assertTrue(busWait.transitStopInfo.contains("3정류장 남음"))
+        assertTrue(busWait.transitStopInfo.contains("3정거장 남음"))
         assertEquals(3, demo.transitStopCountAt(6_000))
         // 하차까지 3 → 1 정류장 카운트다운(전·후 구간마다 한 칸씩)
         assertEquals(3, demo.transitStopCountAt(7_500))
@@ -229,7 +229,7 @@ class NavigationDemoTest {
         assertEquals("subway", subwayWait.iconMode)
         assertEquals("1호선 인천행 · 2분 후", subwayWait.transitArrivalText)
         assertTrue(subwayWait.transitStopInfo.contains("현재 부평역"))
-        assertTrue(subwayWait.transitStopInfo.contains("2정류장 남음"))
+        assertTrue(subwayWait.transitStopInfo.contains("2정거장 남음"))
         assertEquals(2, demo.transitStopCountAt(16_500))
         assertEquals(2, demo.transitStopCountAt(18_000))
         assertEquals(2, demo.transitStopCountAt(19_200))
@@ -644,7 +644,7 @@ class NavigationDemoTest {
         // 표시줄·정거장 수도 실제 노선을 따른다
         val infos = demo.segments.map { it.transitStopInfo }.filter { it.isNotBlank() }
         assertTrue("노선 표기 $infos", infos.any { it.contains("72번 버스") })
-        assertTrue("남은 정류장 $infos", infos.any { it.contains("하차할 구월사거리 정류장까지 5정류장 남음") })
+        assertTrue("남은 정류장 $infos", infos.any { it.contains("하차할 구월사거리 정류장까지 5정거장 남음") })
         assertTrue("정류장 이름 $infos", infos.any { it.contains("남동구청") })
         // 같은 문장이 두 번 나가지 않는다
         assertEquals("중복 발화 없음", voices.size, voices.toSet().size)

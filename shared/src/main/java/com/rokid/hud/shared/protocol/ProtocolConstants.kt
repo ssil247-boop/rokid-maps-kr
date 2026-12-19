@@ -159,6 +159,12 @@ object ProtocolConstants {
     /** v5.2: 신호 정보가 계획표(TOD) 추정값인지(추정=참고용으로 구분 표시) 와 출처(`seoul`|`incheon_tod`) */
     const val FIELD_SIGNAL_ESTIMATED = "sgE"
     const val FIELD_SIGNAL_SOURCE = "sgSrc"
+    /** v5.3: 대중교통 승차 안내 한 줄 — `🚏 시청앞 정류장 · 72번 버스 탑승` / `🚇 인천역 · 1호선 인천 방면 탑승`. 없으면 생략 */
+    const val FIELD_TRANSIT_BOARD = "trBrd"
+    /** v5.3: 고속도로·IC/JC 진입·진출 안내 한 줄 — 예: `서인천IC → 경인고속도로 진입 · 서울 방면` */
+    const val FIELD_HIGHWAY_GUIDE = "hwG"
+    /** v5.3: 고속도로 안내 종류 — `enter`|`exit`|`jc`|`ic`|`toll`|`direction`. 없으면 생략 */
+    const val FIELD_HIGHWAY_GUIDE_KIND = "hwK"
     /** v4.0: 차량 중앙 AR 안내 스위치(설정) */
     const val FIELD_DRIVE_AR_ARROW = "driveAr"
     /**

@@ -175,6 +175,12 @@ data class HudState(
     val iconMode: String = "",
     /** v3.5: 대중교통 실시간 도착 HUD 한 줄 (예: "72번 · 3분 후 도착", "1호선 인천행 · 2분 후") */
     val transitArrivalText: String = "",
+    /** v5.3: 대중교통 승차 안내 한 줄 — `🚏 시청앞 정류장 · 72번 버스 탑승` / `🚇 인천역 · 1호선 인천 방면 탑승` */
+    val transitBoardText: String = "",
+    /** v5.3: 고속도로·IC/JC 진입·진출 안내 한 줄 — 예: `서인천IC · 경인고속도로 진입 · 서울 방면` */
+    val highwayGuide: String = "",
+    /** v5.3: 고속도로 안내 종류 — `enter`|`exit`|`jc`|`ic`|`toll`|`direction` */
+    val highwayGuideKind: String = "",
     /** v3.9: 전방 톨게이트 — 이름(`인천톨게이트`), 차종별 예상 통행료(원), 남은 거리(m) */
     val tollName: String = "",
     val tollFareWon: Int = -1,

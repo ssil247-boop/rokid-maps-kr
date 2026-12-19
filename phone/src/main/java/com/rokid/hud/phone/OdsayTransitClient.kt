@@ -187,7 +187,9 @@ object OdsayTransitClient {
                         alightStop = alight,
                         stopCount = stopCount,
                         transitStops = transitStops,
-                        transitDirection = direction
+                        transitDirection = direction,
+                        // v5.3: 구간별 요금(ODsay subPath `fare`, 있으면 표시)
+                        fareWon = sp.optInt("fare", 0)
                     )
                 )
                 prevAlight = alight

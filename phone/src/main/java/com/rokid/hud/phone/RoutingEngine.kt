@@ -120,6 +120,105 @@ object RoutingEngine {
     }
 
     /**
+     * v5.3: **차량 경로 옵션 후보 여러 개** — `실시간 추천`·`무료우선`·`큰길` 비교 카드용.
+     *
+     * 한 엔진의 응답 안에서 서로 다른 경로만 모은다(같은 엔진 = 같은 기준으로 비교).
+     *  - 카카오모빌리티 키가 있으면: `RECOMMEND`(+대안) → `DISTANCE` → `TIME` 응답을 합쳐 거리·시간·통행료가 다른후보를 모은다.
+     *  - TMAP 키만 있으면: `searchOption` 0(추천)·1(최적)·2(최단).
+     *  - 그 밖에는 네이버/Google 대안 → 무료 OSRM 대안
+     * 호출이 실패하면 다음 엔진으로 넘어가고, 모두 실패하면 예외를 올린다.
+     */
+    fun getDrivingOptions(
+        context: Context,
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double,
+        via: List<Waypoint> = emptyList()
+    ): List<DrivingRouteCandidate> {
+        val keys = RouteApiSettings.load(context)
+        // 1) 카카오모빌리티 (공식 길찾기 REST) — 거리·시간·통행료를 주고 대안 경로를 함께 돌려준다
+        if (keys.hasKakao) {
+            try {
+                val out = ArrayList<DrivingRouteCandidate>()
+                val rec = KakaoDirectionsClient.getRoutes(
+                    fromLat, fromLng, toLat, toLng, keys.kakaoRestKey, via,
+                    priority = KakaoDirectionsClient.PRIORITY_RECOMMEND, alternatives = true
+                )
+                rec.forEachIndexed { i, r ->
+                    out.add(withSummary(r, mode = TravelMode.DRIVING, priority = if (i == 0) "RECOMMEND" else "RECOMMEND_ALT", toll = r.fareWon, source = "kakao"))
+                }
+                for ((prio, label) in listOf(KakaoDirectionsClient.PRIORITY_DISTANCE to "DISTANCE", KakaoDirectionsClient.PRIORITY_TIME to "TIME")) {
+                    try {
+                        val extra = KakaoDirectionsClient.getRoutes(
+                            fromLat, fromLng, toLat, toLng, keys.kakaoRestKey, via,
+                            priority = prio, alternatives = false
+                        )
+                        extra.forEach { r -> out.add(withSummary(r, mode = TravelMode.DRIVING, priority = label, toll = r.fareWon, source = "kakao")) }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "카카오 $label 대안 실패: ${e.message}")
+                    }
+                }
+                if (out.isNotEmpty()) return out
+            } catch (e: Exception) {
+                Log.w(TAG, "카카오 차량 경로 실패: ${e.message}")
+            }
+        }
+        // 2) TMAP — searchOption 0·1·2
+        if (keys.hasTmap) {
+            try {
+                val out = ArrayList<DrivingRouteCandidate>()
+                for ((opt, label) in listOf("0" to "RECOMMEND", "1" to "OPTIMAL", "2" to "SHORTEST")) {
+                    try {
+                        val r = if (opt == "0") route(keys, TravelMode.DRIVING, fromLat, fromLng, toLat, toLng, via)
+                        else TmapClient.getRoute(fromLat, fromLng, toLat, toLng, TravelMode.DRIVING, keys.tmapKey, via, searchOption = opt)
+                        out.add(withSummary(r, mode = TravelMode.DRIVING, priority = label, toll = r.fareWon, source = "tmap"))
+                    } catch (e: Exception) {
+                        Log.w(TAG, "TMAP $label 실패: ${e.message}")
+                    }
+                }
+                if (out.isNotEmpty()) return out
+            } catch (e: Exception) {
+                Log.w(TAG, "TMAP 차량 옵션 실패: ${e.message}")
+            }
+        }
+        // 3) 네이버 / Google 대안 → 무료 OSRM 대안
+        val out = ArrayList<DrivingRouteCandidate>()
+        if (keys.hasNaver) {
+            try {
+                val r = NaverDirectionsClient.getRoute(fromLat, fromLng, toLat, toLng, keys.naverClientId, keys.naverClientSecret, via)
+                out.add(withSummary(r, TravelMode.DRIVING, "RECOMMEND", 0, "naver"))
+            } catch (e: Exception) { Log.w(TAG, "네이버 차량 경로 실패: ${e.message}") }
+        }
+        if (keys.hasGoogle) {
+            try {
+                GoogleDirectionsClient.getAlternativeRoutes(fromLat, fromLng, toLat, toLng, TravelMode.DRIVING, keys.googleKey, via).forEachIndexed { i, r ->
+                    out.add(withSummary(r, TravelMode.DRIVING, if (i == 0) "RECOMMEND" else "ALT", 0, "google"))
+                }
+            } catch (e: Exception) { Log.w(TAG, "Google 차량 경로 실패: ${e.message}") }
+        }
+        try {
+            OsrmClient.getAlternativeRoutes(fromLat, fromLng, toLat, toLng, TravelMode.DRIVING, via, limit = 3).forEachIndexed { i, r ->
+                out.add(withSummary(r, TravelMode.DRIVING, if (i == 0) "RECOMMEND" else "ALT", 0, "osrm"))
+            }
+        } catch (e: Exception) { Log.w(TAG, "OSRM 대안 실패: ${e.message}") }
+        if (out.isEmpty()) throw RuntimeException("차량 경로를 찾지 못했습니다")
+        return out
+    }
+
+    private fun withSummary(
+        r: RouteResult,
+        mode: TravelMode,
+        priority: String,
+        toll: Int,
+        source: String
+    ): DrivingRouteCandidate {
+        val sum = SummaryBuilder.build(r.steps, mode)
+        val result = r.copy(mode = mode.key, summaryPoints = sum)
+        return DrivingRouteCandidate(result = result, priority = priority, tollWon = toll.coerceAtLeast(0), source = source)
+    }
+
+    /**
      * 대중교통 다중 경로 후보를 돌려준다.
      * - 사용자가 고른 엔진(대중교통 가능한 TMAP·ODsay·Google 중 키가 있는 것)을 먼저 시도하고,
      *   실패하면 자동 우선순위 TMAP → ODsay → Google 순으로 넘어간다.
@@ -244,6 +343,12 @@ object RoutingEngine {
                 NaverDirectionsClient.getRoute(fromLat, fromLng, toLat, toLng, keys.naverClientId, keys.naverClientSecret, via)
             }
         }
+        // v5.3: 카카오모빌리티 공식 길찾기(차량) — 여러 대안 중 첫 경로를 쓴다
+        fun addKakao() {
+            attempts.add {
+                KakaoDirectionsClient.getRoutes(fromLat, fromLng, toLat, toLng, keys.kakaoRestKey, via).first()
+            }
+        }
         fun addTmap() { attempts.add { TmapClient.getRoute(fromLat, fromLng, toLat, toLng, mode, keys.tmapKey, via) } }
         fun addGoogle() { attempts.add { GoogleDirectionsClient.getRoute(fromLat, fromLng, toLat, toLng, mode, keys.googleKey, via) } }
         fun addOdsay() { attempts.add { OdsayTransitClient.getRoute(fromLat, fromLng, toLat, toLng, keys.odsayKey) } }
@@ -252,8 +357,9 @@ object RoutingEngine {
         // 1) User's explicit choice first (only when it can serve the mode and has a key)
         when (keys.effectiveProvider) {
             RoutingProvider.NAVER -> if (mode == TravelMode.DRIVING && keys.hasNaver) addNaver()
+            RoutingProvider.KAKAO -> if (mode == TravelMode.DRIVING && keys.hasKakao) addKakao()
             RoutingProvider.OSRM -> if (mode != TravelMode.TRANSIT) addOsrm()
-            RoutingProvider.TMAP -> if (keys.hasTmap) addTmap()
+            RoutingProvider.TMAP -> if (keys.hasTmap && mode != TravelMode.BICYCLE) addTmap()
             RoutingProvider.ODSAY -> if (mode == TravelMode.TRANSIT && keys.hasOdsay) addOdsay()
             RoutingProvider.GOOGLE -> if (keys.hasGoogle) addGoogle()
             RoutingProvider.AUTO -> {}
@@ -264,11 +370,17 @@ object RoutingEngine {
             TravelMode.DRIVING -> {
                 if (keys.hasNaver) addNaver()
                 if (keys.hasTmap) addTmap()
+                if (keys.hasKakao) addKakao()
                 if (keys.hasGoogle) addGoogle()
                 addOsrm()
             }
             TravelMode.WALKING -> {
                 if (keys.hasTmap) addTmap()
+                if (keys.hasGoogle) addGoogle()
+                addOsrm()
+            }
+            // v5.3: 자전거 — Google Directions(bicycling) 또는 무료 OSRM `routed-bike`(키 불필요)
+            TravelMode.BICYCLE -> {
                 if (keys.hasGoogle) addGoogle()
                 addOsrm()
             }
