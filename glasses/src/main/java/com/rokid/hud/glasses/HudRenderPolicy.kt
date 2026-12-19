@@ -2466,4 +2466,180 @@ object HudRenderPolicy {
     /** v5.2 (#17): 신호 출처 라벨 — `서울 T Data 실시간` / `인천 경찰청 TOD 계획표 추정`. */
     fun signalSourceLabel(source: String?, estimated: Boolean): String =
         com.rokid.hud.shared.guide.SignalDisplayPolicy.sourceLabel(source, estimated)
+
+    // ── v5.4: 순정 내비 알림 연동(mirror) HUD ────────────────────────────────
+    //  순정 내비(네이버지도·티맵·카카오내비·카카오맵)의 진행 중 알림을 폰이 해석해 보낸다.
+    //  안경은 `#00FF66` 단색으로만 그린다:
+    //   · 상단 우측: `84%` + 배터리 글리프  · 상단 중앙: 단속/공사 칩
+    //   · 가운데 60%: 직진 중 완전 비움(시야 확보 100%) — 회전 300m 이내에만 보조 차선 4칸
+    //   · 하단 3분할: 좌 속도·제한속도·`● 순정 연동 ON` / 중 회전·거리·도로명·출처 / 우 도착시각·남은시간·거리·나침반 N
+
+    /** v5.4: 보조 차선 힌트를 띄우는 최대 회전 거리(m). */
+    const val MIRROR_LANE_HINT_RANGE_M = 300
+    /** v5.4: 보조 차선 초단순 4칸 수. */
+    const val MIRROR_LANE_CELLS = 4
+
+    /** v5.4: 연동 HUD 가 유효한 상태인가(세부 스위치는 폰이 이미 반영). */
+    fun mirrorHudActive(mirrorMode: Boolean): Boolean = mirrorMode
+
+    /** v5.4: 연동 출처 라벨 — `네이버내비 알림` / `티맵 알림` / `카카오내비 알림`. */
+    fun mirrorSourceLabel(source: String?): String = when (source?.trim()?.lowercase()) {
+        "naver" -> "네이버내비 알림"
+        "tmap" -> "티맵 알림"
+        "kakao" -> "카카오내비 알림"
+        else -> "순정 내비 알림"
+    }
+
+    /** v5.4: 상단 칩 출처 보조 라벨 — 순정 알림 / 경찰청 DB 보완 / 도로 위험 알림 구분. */
+    fun mirrorChipSourceLabel(kind: String?): String = when (kind?.trim()?.lowercase()) {
+        "camera_noti" -> "순정 내비 알림 1순위"
+        "camera_db" -> "경찰청 단속 DB 보완"
+        "mobile" -> "이동식 단속 제보"
+        "construction" -> "도로 위험 알림"
+        "school" -> "어린이보호구역"
+        "section" -> "구간단속"
+        "caution" -> "도로 위험 알림"
+        else -> ""
+    }
+
+    /** v5.4: 상단 칩이 단속 카메라 아이콘을 그릴 종류인가. */
+    fun mirrorChipShowsCameraIcon(kind: String?): Boolean =
+        kind?.trim()?.lowercase() in setOf("camera_noti", "camera_db", "mobile", "section")
+
+    /** v5.4: 상단 칩이 공사중 그림 아이콘을 그릴 종류인가. */
+    fun mirrorChipShowsConstructionIcon(kind: String?): Boolean =
+        kind?.trim()?.lowercase() == "construction"
+
+    /** v5.4: 보조 차선 힌트를 가운데에 띄울지 — 회전 방향 + 0~300m + 힌트 문구 있음. 직진·300m 밖은 false(가운데 완전 비움). */
+    fun mirrorCenterLaneVisible(mirrorMode: Boolean, maneuver: String?, distM: Int, laneHint: String?): Boolean {
+        if (!mirrorMode) return false
+        if (laneHint.isNullOrBlank()) return false
+        if (distM !in 0..MIRROR_LANE_HINT_RANGE_M) return false
+        val m = maneuver?.trim()?.lowercase().orEmpty()
+        return m.contains("left") || m.contains("right") || m.contains("uturn") || m.contains("u_turn") ||
+            m.contains("좌회전") || m.contains("우회전") || m.contains("유턴")
+    }
+
+    /** v5.4: 연동 HUD 가운데 60% 가 비어 있는가(직진·300m 밖·힌트 OFF). */
+    fun mirrorCenterBlank(mirrorMode: Boolean, maneuver: String?, distM: Int, laneHint: String?): Boolean =
+        mirrorMode && !mirrorCenterLaneVisible(mirrorMode, maneuver, distM, laneHint)
+
+    /** v5.4: 보조 차선 4칸 코드 — 폰이 보낸 코드가 있으면 쓰고, 없으면 힌트 문구·방향으로 추정. */
+    fun mirrorLaneCells(maneuver: String?, laneCodes: String?, laneHint: String?): List<String> {
+        val raw = laneCodes?.split(',')?.map { it.trim().uppercase() }?.filter { it.isNotEmpty() }.orEmpty()
+        if (raw.isNotEmpty()) {
+            return (0 until MIRROR_LANE_CELLS).map { i -> raw.getOrElse(i) { "S" } }
+        }
+        val m = maneuver?.trim()?.lowercase().orEmpty()
+        val hint = laneHint.orEmpty()
+        val simpleHint = hint.contains("→") // 폴백 문구(`우회전 → 우측 차선`)는 한 칸만 강조한다
+        val range = Regex("(\\d)\\s*[·,]\\s*(\\d)\\s*차선").find(hint)?.let {
+            it.groupValues[1].toInt() to it.groupValues[2].toInt()
+        } ?: Regex("(\\d)\\s*차선").find(hint)?.let {
+            val n = it.groupValues[1].toInt(); n to n
+        }
+        val cells = MutableList(MIRROR_LANE_CELLS) { "S" }
+        when {
+            m.contains("uturn") || m.contains("u_turn") || m.contains("유턴") -> cells[0] = "U"
+            m.contains("left") || m.contains("좌회전") -> {
+                val (a, b) = range ?: if (simpleHint) (1 to 1) else (1 to 2)
+                for (lane in a..b) if (lane in 1..MIRROR_LANE_CELLS) cells[lane - 1] = "L"
+            }
+            m.contains("right") || m.contains("우회전") -> {
+                val (a, b) = range ?: if (simpleHint) (4 to 4) else (3 to 4)
+                for (lane in a..b) if (lane in 1..MIRROR_LANE_CELLS) cells[lane - 1] = "R"
+            }
+        }
+        return cells
+    }
+
+    /** v5.4: 연동 HUD 회전 방향 한글 라벨. */
+    fun mirrorManeuverLabel(maneuver: String?): String {
+        val m = maneuver?.trim()?.lowercase().orEmpty()
+        return when {
+            m.isEmpty() -> ""
+            m.contains("uturn") || m.contains("u_turn") || m.contains("유턴") -> "유턴"
+            m.contains("highway") || m.contains("ramp") -> "고속도로 진입"
+            m.contains("ic_exit") || m == "exit" -> "IC 출구"
+            m.contains("left") || m.contains("좌회전") -> "좌회전"
+            m.contains("right") || m.contains("우회전") -> "우회전"
+            m.contains("roundabout") || m.contains("rotary") -> "회전교차로"
+            m.contains("fork") -> "분기"
+            m.contains("straight") || m.contains("continue") -> "직진"
+            else -> maneuver?.trim().orEmpty()
+        }
+    }
+
+    /** v5.4: 연동 HUD 거리 문구 — `300m` / `1.2km` / 없으면 "". */
+    fun mirrorDistanceText(distM: Int): String {
+        if (distM < 0) return ""
+        return if (distM >= 1000) String.format(java.util.Locale.US, "%.1fkm", distM / 1000.0) else "${distM}m"
+    }
+
+    /** v5.4: 연동 HUD 상단 중앙 칩 사각형 — v5.2 도로 알림 칩과 같은 자리(맨 위 가운데). */
+    fun mirrorChipRect(w: Float, h: Float): FloatArray = roadAlertChipRect(w, h)
+
+    /** v5.4: 연동 HUD 상단 우측 배터리 영역 (left, top, right, bottom) — `84%` + 배터리 글리프. */
+    fun mirrorBatteryRect(w: Float, h: Float): FloatArray =
+        floatArrayOf(w - 88f, 10f, w - 8f, 34f)
+
+    /** v5.4: 연동 HUD 보조 차선 힌트 영역 — 가운데 60%(상단 칩 아래 ~ 하단 3분할 위). */
+    fun mirrorLaneHintRect(w: Float, h: Float): FloatArray {
+        val top = 76f
+        val bottom = tripleBandTop(h) - 10f
+        return floatArrayOf(12f, top, w - 12f, bottom)
+    }
+
+    /** v5.4: 보조 차선 4칸 사각형 — 가운데 힌트 영역 한가운데(4칸 고정). */
+    fun mirrorLaneCellRect(w: Float, h: Float, index: Int): FloatArray {
+        val r = mirrorLaneHintRect(w, h)
+        val cw = 74f
+        val ch = 104f
+        val gap = 10f
+        val totalW = MIRROR_LANE_CELLS * cw + (MIRROR_LANE_CELLS - 1) * gap
+        val cx = (r[0] + r[2]) / 2f
+        val cy = (r[1] + r[3]) / 2f - 10f
+        val startX = cx - totalW / 2f
+        val left = startX + index * (cw + gap)
+        return floatArrayOf(left, cy - ch / 2f, left + cw, cy + ch / 2f)
+    }
+
+    /** v5.4: 연동 HUD 하단 왼쪽 속도 숫자 사각형. */
+    fun mirrorSpeedRect(w: Float, h: Float): FloatArray {
+        val z = tripleLeftZone(w, h)
+        return floatArrayOf(z[0] + 6f, z[1] + 14f, z[2] - 44f, z[1] + 74f)
+    }
+
+    /** v5.4: 연동 HUD 왼쪽 원형 제한속도 표지 사각형 — 왼쪽 구역 우측 상단. */
+    fun mirrorLimitRect(w: Float, h: Float): FloatArray = tripleLimitRect(w, h)
+
+    /** v5.4: 연동 HUD 왼쪽 `● 순정 연동 ON` 줄 사각형 — 왼쪽 구역 아래. */
+    fun mirrorOnlineRect(w: Float, h: Float): FloatArray {
+        val z = tripleLeftZone(w, h)
+        return floatArrayOf(z[0] + 4f, z[1] + 118f, z[2] - 2f, tripleBandBottom(h) - 4f)
+    }
+
+    /** v5.4: 연동 HUD 가운데 출처 라벨("네이버내비 알림") 줄 사각형 — 도로명 줄 아래. */
+    fun mirrorSourceRect(w: Float, h: Float): FloatArray {
+        val road = tripleRoadRect(w, h)
+        return floatArrayOf(road[0], road[3], road[2], road[3] + 18f)
+    }
+
+    /** v5.4: 연동 HUD 오른쪽 도착 시각 줄 사각형 — 오른쪽 구역 위. */
+    fun mirrorEtaRect(w: Float, h: Float): FloatArray {
+        val z = tripleRightZone(w, h)
+        return floatArrayOf(z[0] + 4f, z[1] + 22f, z[2] - 4f, z[1] + 52f)
+    }
+
+    /** v5.4: 연동 HUD 오른쪽 남은 시간·거리 줄 사각형. */
+    fun mirrorRemainRect(w: Float, h: Float): FloatArray {
+        val z = tripleRightZone(w, h)
+        return floatArrayOf(z[0] + 4f, z[1] + 56f, z[2] - 4f, z[1] + 82f)
+    }
+
+    /** v5.4: 연동 HUD 오른쪽 나침반 자리 — 오른쪽 구역 아래 가운데. */
+    fun mirrorCompassCenter(w: Float, h: Float): FloatArray {
+        val z = tripleRightZone(w, h)
+        return floatArrayOf((z[0] + z[2]) / 2f, z[1] + 134f, 15f, 0f)
+    }
 }

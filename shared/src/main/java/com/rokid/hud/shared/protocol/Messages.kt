@@ -210,7 +210,27 @@ data class StateMessage(
      */
     val highwayGuide: String = "",
     /** v5.3: 고속도로 안내 종류 — `enter`|`exit`|`jc`|`ic`|`toll`|`direction`. 없으면 빈 문자열. */
-    val highwayGuideKind: String = ""
+    val highwayGuideKind: String = "",
+    /**
+     * v5.4: 순정 내비(네이버지도·티맵·카카오내비·카카오맵) 알림 연동 모드 — true 면 안경이
+     * 연동 전용 HUD(상단 우측 배터리·상단 중앙 단속/공사 칩, 가운데 60% 직진 시 완전 비움,
+     * 회전 300m 이내 보조 차선, 하단 3분할)를 그린다. 기본 false 는 생략(구버전 완전 호환, 프로토콜 `mirrorMode`).
+     */
+    val mirrorMode: Boolean = false,
+    /** v5.4: 연동 출처 — `naver` | `tmap` | `kakao` (프로토콜 `mirrorSource`). 없으면 생략. */
+    val mirrorSource: String = "",
+    /** v5.4: 순정 알림의 도착 예정 문구 (예: `도착 19:12`, 프로토콜 `mirrorEtaText`). 없으면 생략. */
+    val mirrorEtaText: String = "",
+    /** v5.4: 순정 알림의 남은 시간·거리 (예: `남은 38분 · 24.5km`, 프로토콜 `mirrorRemainText`). 없으면 생략. */
+    val mirrorRemainText: String = "",
+    /** v5.4: 회전 300m 이내 보조 차선 힌트 (예: `우회전 3·4차선 (보조 참고)` / `우회전 → 우측 차선`, 프로토콜 `mirrorLaneHint`). 없으면 생략. */
+    val mirrorLaneHint: String = "",
+    /** v5.4: 보조 차선 4칸 코드 (예: `S,S,R,R`, 프로토콜 `mirrorLaneCodes`). 없으면 안경이 힌트 문구로 추정. */
+    val mirrorLaneCodes: String = "",
+    /** v5.4: 상단 중앙 단속/공사 칩 문구 (순정 알림 1순위 → 경찰청 단속카메라 DB·로컬 DB 보완, 프로토콜 `mirrorChipText`). 없으면 생략. */
+    val mirrorChipText: String = "",
+    /** v5.4: 상단 칩 종류 — `camera_noti` | `camera_db` | `mobile` | `construction` | `school` | `section` | `caution` (프로토콜 `mirrorChipKind`). 없으면 생략. */
+    val mirrorChipKind: String = ""
 )
 
 data class Waypoint(

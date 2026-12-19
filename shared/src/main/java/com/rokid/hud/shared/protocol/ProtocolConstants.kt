@@ -165,6 +165,22 @@ object ProtocolConstants {
     const val FIELD_HIGHWAY_GUIDE = "hwG"
     /** v5.3: 고속도로 안내 종류 — `enter`|`exit`|`jc`|`ic`|`toll`|`direction`. 없으면 생략 */
     const val FIELD_HIGHWAY_GUIDE_KIND = "hwK"
+    /** v5.4: 순정 내비 알림 연동 모드 — true 일 때만 싣는다(기본 false 생략, 하위 호환) */
+    const val FIELD_MIRROR_MODE = "mirrorMode"
+    /** v5.4: 순정 내비 알림 출처 — `naver` | `tmap` | `kakao`. 없으면 생략 */
+    const val FIELD_MIRROR_SOURCE = "mirrorSource"
+    /** v5.4: 순정 알림 도착 예정 문구 (예: `도착 19:12`). 없으면 생략 */
+    const val FIELD_MIRROR_ETA_TEXT = "mirrorEtaText"
+    /** v5.4: 순정 알림 남은 시간·거리 (예: `남은 38분 · 24.5km`). 없으면 생략 */
+    const val FIELD_MIRROR_REMAIN_TEXT = "mirrorRemainText"
+    /** v5.4: 회전 300m 이내 보조 차선 힌트 문구. 없으면 생략 */
+    const val FIELD_MIRROR_LANE_HINT = "mirrorLaneHint"
+    /** v5.4: 보조 차선 4칸 코드 (예: `S,S,R,R`). 없으면 생략 */
+    const val FIELD_MIRROR_LANE_CODES = "mirrorLaneCodes"
+    /** v5.4: 상단 중앙 단속/공사 칩 문구 (알림 1순위 → 경찰청 DB·로컬 DB 보완). 없으면 생략 */
+    const val FIELD_MIRROR_CHIP_TEXT = "mirrorChipText"
+    /** v5.4: 상단 칩 종류 (`camera_noti`|`camera_db`|`mobile`|`construction`|`school`|`section`|`caution`). 없으면 생략 */
+    const val FIELD_MIRROR_CHIP_KIND = "mirrorChipKind"
     /** v4.0: 차량 중앙 AR 안내 스위치(설정) */
     const val FIELD_DRIVE_AR_ARROW = "driveAr"
     /**

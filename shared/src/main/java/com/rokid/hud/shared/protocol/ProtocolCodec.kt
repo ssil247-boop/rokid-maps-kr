@@ -147,6 +147,15 @@ object ProtocolCodec {
         if (msg.transitBoardText.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_BOARD, msg.transitBoardText)
         if (msg.highwayGuide.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_GUIDE, msg.highwayGuide)
         if (msg.highwayGuideKind.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_GUIDE_KIND, msg.highwayGuideKind)
+        // v5.4: 순정 내비 알림 연동 모드 — 기본 false 는 생략(구버전 완전 호환), 나머지도 빈 값이면 생략
+        if (msg.mirrorMode) put(ProtocolConstants.FIELD_MIRROR_MODE, true)
+        if (msg.mirrorSource.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_SOURCE, msg.mirrorSource)
+        if (msg.mirrorEtaText.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_ETA_TEXT, msg.mirrorEtaText)
+        if (msg.mirrorRemainText.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_REMAIN_TEXT, msg.mirrorRemainText)
+        if (msg.mirrorLaneHint.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_LANE_HINT, msg.mirrorLaneHint)
+        if (msg.mirrorLaneCodes.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_LANE_CODES, msg.mirrorLaneCodes)
+        if (msg.mirrorChipText.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_CHIP_TEXT, msg.mirrorChipText)
+        if (msg.mirrorChipKind.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_CHIP_KIND, msg.mirrorChipKind)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -536,7 +545,16 @@ object ProtocolCodec {
                         // v5.3: 대중교통 승차 안내 · 고속도로·IC/JC 안내 한 줄 — 없으면 빈 문자열
                         transitBoardText = json.optString(ProtocolConstants.FIELD_TRANSIT_BOARD, ""),
                         highwayGuide = json.optString(ProtocolConstants.FIELD_HIGHWAY_GUIDE, ""),
-                        highwayGuideKind = json.optString(ProtocolConstants.FIELD_HIGHWAY_GUIDE_KIND, "")
+                        highwayGuideKind = json.optString(ProtocolConstants.FIELD_HIGHWAY_GUIDE_KIND, ""),
+                        // v5.4: 순정 내비 알림 연동 — 없으면 기본값(false·빈 문자열)
+                        mirrorMode = json.optBoolean(ProtocolConstants.FIELD_MIRROR_MODE, false),
+                        mirrorSource = json.optString(ProtocolConstants.FIELD_MIRROR_SOURCE, ""),
+                        mirrorEtaText = json.optString(ProtocolConstants.FIELD_MIRROR_ETA_TEXT, ""),
+                        mirrorRemainText = json.optString(ProtocolConstants.FIELD_MIRROR_REMAIN_TEXT, ""),
+                        mirrorLaneHint = json.optString(ProtocolConstants.FIELD_MIRROR_LANE_HINT, ""),
+                        mirrorLaneCodes = json.optString(ProtocolConstants.FIELD_MIRROR_LANE_CODES, ""),
+                        mirrorChipText = json.optString(ProtocolConstants.FIELD_MIRROR_CHIP_TEXT, ""),
+                        mirrorChipKind = json.optString(ProtocolConstants.FIELD_MIRROR_CHIP_KIND, "")
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {

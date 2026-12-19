@@ -388,6 +388,19 @@ class HudStreamingService : Service() {
     @Volatile private var driveStartMs = 0L
     @Volatile private var lastRestReminderMs = 0L
     @Volatile private var lastMovingAtMs = 0L
+
+    // ── v5.4: 순정 내비 알림 연동(네이버지도·티맵·카카오내비·카카오맵) ──
+    /** 알림 리스너가 해석한 마지막 순정 내비 상태 */
+    @Volatile private var mirrorNavState: MirrorNavState? = null
+    /** 마지막 순정 알림 수신 시각(ms) — [MirrorNavPolicy.MIRROR_STALE_MS] 지나면 해제 */
+    @Volatile private var mirrorNavAtMs: Long = 0L
+    /** v5.4: 카카오 보조 차선 조회 전용 단일 스레드 */
+    private val mirrorLaneExecutor = Executors.newSingleThreadExecutor()
+    /** v5.4: 보조 차선 조회 캐시·쿨다운 */
+    private val mirrorLaneGate = MirrorLaneHintGate()
+    @Volatile private var mirrorLaneQuerying = false
+    @Volatile private var mirrorLaneCache: MirrorLaneHintResult? = null
+    @Volatile private var mirrorLaneCacheKey: String = ""
     /** 안경이 알려 준 배터리 잔량(%) — 폰 화면 표시용 */
     @Volatile var glassesBatteryPct: Int = -1
         private set
@@ -584,6 +597,7 @@ class HudStreamingService : Service() {
         fuelExecutor.shutdownNow()
         auxExecutor.shutdownNow()
         landmarkExecutor.shutdownNow()
+        mirrorLaneExecutor.shutdownNow()
         locationCallback?.let { fusedLocationClient?.removeLocationUpdates(it) }
         systemLocationListener?.let { l ->
             try { systemLocationManager?.removeUpdates(l) } catch (_: Exception) {}
@@ -704,6 +718,7 @@ class HudStreamingService : Service() {
             }
             /** v3.6: 도착 안내 문구(집·회사는 전용 문구) */
             override fun onArrivalSpeech(text: String) {
+                if (mirrorVoiceMuted()) return
                 uiCallback?.onArrivalSpeech(text)
             }
             override fun onArrived() {
@@ -726,12 +741,17 @@ class HudStreamingService : Service() {
                 uiCallback?.onRerouting()
             }
             override fun onTransitProgress(info: String, announcement: String?) {
-                uiCallback?.onTransitProgress(info, announcement)
+                // v5.4: 연동 모드 ON 이면 자체 대중교통 음성 안내도 음소거
+                uiCallback?.onTransitProgress(info, if (mirrorVoiceMuted()) null else announcement)
             }
             /** v3.5: 대중교통 실시간 도착 정보 — 안경 HUD 글을 바로 갱신하고 폰·음성으로 넘긴다. */
             override fun onTransitArrival(hudText: String, speech: String?) {
                 broadcastStateNow()
-                uiCallback?.onTransitArrival(hudText, speech)
+                if (mirrorVoiceMuted()) {
+                    uiCallback?.onTransitArrival(hudText, null)
+                } else {
+                    uiCallback?.onTransitArrival(hudText, speech)
+                }
             }
             override fun onStepLandmark(step: NavigationStep) {
                 sendStep(step)
@@ -739,11 +759,13 @@ class HudStreamingService : Service() {
             }
             /** 전방 과속 단속 카메라 접근(TTS 1회) — v5.2 (#16) 정차 중 같은 카메라 반복 차단 */
             override fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int, isMobile: Boolean) {
+                if (mirrorVoiceMuted()) return
                 if (!guardAllows("cam", "limit=${limitKmh} mobile=$isMobile")) return
                 uiCallback?.onSpeedCameraAlert(distanceM, limitKmh, isMobile)
             }
             /** v4.6: 약 600m 단속구간 사전 예고(TMAP 벤치마킹) — v5.2 (#16) 반복 차단 */
             override fun onSpeedCameraAdvance(text: String) {
+                if (mirrorVoiceMuted()) return
                 if (!guardAllows("camAdvance", text)) return
                 // v5.2 (#10): 600m 예고음은 제한속도 초과 경고음(`띵동~`)과 다른 경쾌한 2음(`띠링~`)
                 playSpeedAdvanceChime()
@@ -751,6 +773,7 @@ class HudStreamingService : Service() {
             }
             /** v2.22: 어린이보호구역 진입 전/안내 경고 — v5.2 (#16) 정차 중 반복 차단 */
             override fun onSchoolZoneAlert(distanceM: Int, name: String, inZone: Boolean) {
+                if (mirrorVoiceMuted()) return
                 if (!guardAllows("school", "$name inZone=$inZone")) return
                 uiCallback?.onSchoolZoneAlert(distanceM, name, inZone)
             }
@@ -785,6 +808,8 @@ class HudStreamingService : Service() {
             }
             /** v2.21: 도보 음성 안내 문장 — 폰 앱이 TTS 설정을 확인해 말한다. */
             override fun onWalkAnnouncement(text: String) {
+                // v5.4: 순정 내비 알림 연동 모드 ON 이면 자체 TTS 자동 음소거(순정 앱이 읽는다 — 소리 중복 0건)
+                if (mirrorVoiceMuted()) return
                 uiCallback?.onWalkAnnouncement(text)
             }
             /**
@@ -792,6 +817,7 @@ class HudStreamingService : Service() {
              * v3.9: 주차장·건물 안으로 판정되면 회전·유턴 안내를 막고, 도로로 나오면 즉시 재개한다.
              */
             override fun onStepVoiceAnnouncement(text: String) {
+                if (mirrorVoiceMuted()) return
                 if (indoorParkingGuard.shouldBlockSpeech(text)) return
                 // v5.2 (#16): 차량 정차·신호 대기 중 같은 안내가 다시 오면 차단(실제로 이동하면 1회 허용)
                 if (!guardAllows("step", text)) return
@@ -799,6 +825,7 @@ class HudStreamingService : Service() {
             }
             /** v2.23: 길안내 시작·종료 음성 안내 — "길안내를 시작합니다." / "길안내를 마칩니다." */
             override fun onGuidanceAnnouncement(text: String) {
+                if (mirrorVoiceMuted()) return
                 if (indoorParkingGuard.shouldBlockSpeech(text)) return
                 uiCallback?.onGuidanceAnnouncement(text)
             }
@@ -1215,7 +1242,7 @@ class HudStreamingService : Service() {
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(emptyList(), 0)))
         cachedSummary = null
         broadcast(ProtocolCodec.encodeSummary(SummaryMessage(emptyList(), "driving", 0.0, 0.0)))
-        if (announce) uiCallback?.onGuidanceAnnouncement(GuidanceVoice.END_TEXT)
+        if (announce) announceGuidance(GuidanceVoice.END_TEXT)
         uiCallback?.onNavigationStopped()
         Log.i(TAG, "가상 체험 종료")
         return true
@@ -1265,7 +1292,7 @@ class HudStreamingService : Service() {
             broadcast(ProtocolCodec.encodeState(demoStateMessage(frame)))
             if (frame.finished) {
                 // 도착 4초 뒤 — "안내를 종료합니다." 를 읽고 자동 종료한다.
-                uiCallback?.onGuidanceAnnouncement(GuidanceVoice.ARRIVAL_END_TEXT)
+                announceGuidance(GuidanceVoice.ARRIVAL_END_TEXT)
                 stopNavigationDemo(announce = false)
                 return
             }
@@ -2827,7 +2854,7 @@ class HudStreamingService : Service() {
             roadAlertKind = roadAlert?.first?.kind.orEmpty(),
             roadAlertText = roadAlert?.first?.text.orEmpty(),
             roadAlertDistM = roadAlert?.second ?: -1
-        )
+        ).let { applyMirrorOverlay(it) }
     }
 
     /**
@@ -3082,6 +3109,7 @@ class HudStreamingService : Service() {
         //       폰 '음성 안내' 설정이 OFF 면 무음(게이트도 리셋).
         if (driving && voiceGuidanceEnabled) {
             val overNow = overSpeed || cameraZoneSpeeding
+            // v5.4: playSpeedAlertChime() 내부에서 연동 모드 ON 이면 음소거한다(소리 중복 0건).
             if (speedAlertGate.onTick(overNowMs, overNow)) {
                 playSpeedAlertChime()
             } else if (!overNow) {
@@ -3092,7 +3120,7 @@ class HudStreamingService : Service() {
             speedAlertGate.reset()
             try { speedAlertChime.stopNow() } catch (_: Exception) {}
         }
-        if (overSpeed) {
+        if (overSpeed && !mirrorVoiceMuted()) {
             if (overNowMs - lastOverspeedWarnTime >= OVERSPEED_COOLDOWN_MS) {
                 lastOverspeedWarnTime = overNowMs
                 // v2.14: '경고음만' 설정은 상세 음성(폰 TTS)만 막는다 — 경고음은 위의 띵동~ 게이트가 맡는다.
@@ -3137,7 +3165,7 @@ class HudStreamingService : Service() {
         )
         lastStructureKind = structure?.first?.key.orEmpty()
         lastStructureName = structure?.second.orEmpty()
-        broadcast(ProtocolCodec.encodeState(
+        broadcast(ProtocolCodec.encodeState(applyMirrorOverlay(
             StateMessage(outLat, outLng, displayBearing, loc.speed, loc.accuracy,
                 speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
                 transitStopInfo = navigationManager?.transitStopInfo ?: "",
@@ -3210,9 +3238,11 @@ class HudStreamingService : Service() {
                 roadAlertKind = roadAlert?.first?.kind.orEmpty(),
                 roadAlertText = roadAlert?.first?.text.orEmpty(),
                 roadAlertDistM = roadAlert?.second ?: -1)
-        )).let { sent ->
+        ))).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }
+        // v5.4: 순정 내비 연동 중 — 회전 300m 이내면 보조 차선 조회를 예약한다(캐시·쿨다운 게이트).
+        try { maybeQueryMirrorLaneHint() } catch (_: Exception) {}
     }
 
     /** v2.22: 과속 경고 허용 속도(제한속도 +0/+10/+15/+20) — 폰 설정값. */
@@ -3315,7 +3345,7 @@ class HudStreamingService : Service() {
             lat, lng, heading, features, now,
             skipKinds = setOf(RoadSignKind.SHARP_CURVE)
         )?.let { alert ->
-            uiCallback?.onGuidanceAnnouncement(alert.speech)
+            announceGuidance(alert.speech)
         }
         val nearest = roadSignTracker.nearestAhead(lat, lng, heading, features, RoadSignAlertPolicy.ALERT_RANGE_M)
         if (nearest != null) {
@@ -3334,7 +3364,7 @@ class HudStreamingService : Service() {
         zones.addAll(CautionZonePolicy.fromRoadSignFeatures(features))
         zones.addAll(accidentZonesNear())
         for (alert in cautionTracker.onLocation(lat, lng, heading, zones)) {
-            uiCallback?.onGuidanceAnnouncement(alert.speech)
+            announceGuidance(alert.speech)
         }
         val ahead = CautionZonePolicy.zonesAhead(lat, lng, heading, zones, CautionZonePolicy.ALERT_RANGE_M).firstOrNull()
         if (ahead != null) {
@@ -3399,7 +3429,7 @@ class HudStreamingService : Service() {
         tollDistM = approach.distanceM
         tollFareWon = if (fare > 0) fare else -1
         if (first) {
-            uiCallback?.onGuidanceAnnouncement(TollFarePolicy.speech(approach.gate.name, vehicle, fare))
+            announceGuidance(TollFarePolicy.speech(approach.gate.name, vehicle, fare))
         }
     }
 
@@ -3714,7 +3744,7 @@ class HudStreamingService : Service() {
         val confirmation = executeFieldReport(cmd)
         broadcastVoicePrompt("idle", "")
         if (!confirmation.isNullOrBlank()) {
-            uiCallback?.onGuidanceAnnouncement(confirmation)
+            announceGuidance(confirmation)
             uiCallback?.onRoutePreferenceNotice(confirmation)
         }
     }
@@ -4166,7 +4196,7 @@ class HudStreamingService : Service() {
         sectionAvgKmh = -1f
         // v3.9: 진입 안내 — "지금부터 80킬로 속도 구간단속 1.2킬로미터 구간입니다." + 부드러운 띠링띠링
         sectionAnnouncer.reset()
-        uiCallback?.onGuidanceAnnouncement(SectionSpeedGuide.entrySpeech(limit, cam.sectionLenM))
+        announceGuidance(SectionSpeedGuide.entrySpeech(limit, cam.sectionLenM))
         playOverspeedWarningChime()
     }
 
@@ -4183,7 +4213,7 @@ class HudStreamingService : Service() {
         if (sectionTracker.sectionLimitKmh > 0) sectionLimitKmh = sectionTracker.sectionLimitKmh
         // v3.9: 1km·500m·200m·100m 지점에서 한 번씩만 남은 거리 음성 안내
         sectionAnnouncer.onRemaining(progress.remainingM)?.let {
-            uiCallback?.onGuidanceAnnouncement(it)
+            announceGuidance(it)
         }
     }
 
@@ -4339,6 +4369,8 @@ class HudStreamingService : Service() {
      * (원본 음원을 복제하지 않는다 — [SpeedAlertChimeSynth.urgentDdingDongPcm])
      */
     private fun playSpeedAlertChime() {
+        // v5.4: 순정 내비 알림 연동 모드 ON 이면 자체 경고음 자동 음소거(순정 앱이 낸다 — 소리 중복 0건)
+        if (mirrorVoiceMuted()) return
         try {
             speedAlertChime.playUrgentDdingDong()
         } catch (e: Exception) {
@@ -4348,6 +4380,7 @@ class HudStreamingService : Service() {
 
     /** v5.2 (#10): 600m 단속구간 사전 예고음 — 올라가는 `띠링~` (과속 경고음과 구분). */
     private fun playSpeedAdvanceChime() {
+        if (mirrorVoiceMuted()) return
         try {
             speedAlertChime.playAdvanceChime()
         } catch (e: Exception) {
@@ -4360,6 +4393,7 @@ class HudStreamingService : Service() {
      * (v2.23까지는 ToneGenerator 단조 벨을 두 번 울렸다)
      */
     private fun playOverspeedWarningChime() {
+        if (mirrorVoiceMuted()) return
         try {
             warningChime.playOverspeedWarning()
         } catch (e: Exception) {
@@ -4369,10 +4403,157 @@ class HudStreamingService : Service() {
 
     /** v2.24: 일반 과속 주의 1회 알림 — 2음 `"띠-링!"`. */
     private fun playOverspeedNoticeChime() {
+        if (mirrorVoiceMuted()) return
         try {
             warningChime.playOverspeedNotice()
         } catch (e: Exception) {
             Log.w(TAG, "과속 주의음 재생 실패: ${e.message}")
+        }
+    }
+
+    // ── v5.4: 순정 내비 알림 연동 ───────────────────────────────────────────
+
+    /** v5.4: 연동 모드 ON 이면 자체 TTS·경고음 자동 음소거([MirrorNavPolicy.muteSelfVoiceInMirrorMode]). */
+    private fun mirrorVoiceMuted(): Boolean =
+        MirrorNavPolicy.muteSelfVoiceInMirrorMode(MirrorNavSetting.loadCached(applicationContext))
+
+    /** v5.4: 자체 길안내 음성 — 연동 모드 ON 이면 조용히 건너뛴다(순정 앱이 읽는다). */
+    private fun announceGuidance(text: String) {
+        if (mirrorVoiceMuted()) return
+        uiCallback?.onGuidanceAnnouncement(text)
+    }
+
+    /**
+     * v5.4: 알림 리스너가 해석한 순정 내비 상태를 받는다.
+     * 즉시 안경으로 상태를 보내고(위치 틱을 기다리지 않음) 필요한 보조 차선 조회를 예약한다.
+     */
+    fun onExternalNavNotification(state: MirrorNavState) {
+        mirrorNavState = state
+        mirrorNavAtMs = System.currentTimeMillis()
+        mainHandler.post {
+            broadcastStateNow()
+            maybeQueryMirrorLaneHint()
+        }
+    }
+
+    /** v5.4: 순정 내비 알림이 사라지면(같은 출처 패키지) 연동 상태를 해제한다. */
+    fun onExternalNavNotificationRemoved(packageName: String) {
+        val cur = mirrorNavState ?: return
+        if (cur.source.packages.none { it.equals(packageName, ignoreCase = true) }) return
+        mirrorNavState = null
+        mirrorNavAtMs = 0L
+        mirrorLaneGate.clear()
+        mirrorLaneCache = null
+        mirrorLaneCacheKey = ""
+        mainHandler.post { broadcastStateNow() }
+    }
+
+    /** v5.4: 연동 설정이 바뀌면 즉시 안경 상태를 갱신하고 보조 차선 조회를 예약한다. */
+    fun onExternalNavSettingChanged() {
+        mainHandler.post {
+            broadcastStateNow()
+            maybeQueryMirrorLaneHint()
+        }
+    }
+
+    /** v5.4: 지금 연동 HUD 가 유효한가 — 설정 ON + 최근 순정 알림(90초 안). */
+    internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!MirrorNavSetting.loadCached(applicationContext)) return false
+        if (mirrorNavState == null) return false
+        return MirrorNavPolicy.isFresh(mirrorNavAtMs, nowMs)
+    }
+
+    /**
+     * v5.4: StateMessage 에 순정 내비 연동 덮어쓰기를 적용한다.
+     * 설정 OFF·최근 알림 없음이면 원본 메시지를 그대로 돌려준다(v5.3 동작 100% 보존).
+     */
+    internal fun applyMirrorOverlay(msg: StateMessage): StateMessage {
+        if (!mirrorNavActive()) return msg
+        val noti = mirrorNavState ?: return msg
+        val now = System.currentTimeMillis()
+        val key = mirrorLaneGate.keyFor(msg.latitude, msg.longitude, noti.maneuver)
+        val laneHint = if (mirrorLaneCacheKey == key) mirrorLaneCache else mirrorLaneGate.cachedResult(key, now)
+        val tol = overspeedToleranceKmh()
+        val overlay = MirrorNavPolicy.overlay(
+            noti = noti,
+            db = MirrorNavPolicy.DbFallback(
+                cameraDistM = msg.cameraDistM,
+                cameraLimitKmh = msg.cameraLimitKmh,
+                cameraIsMobile = msg.cameraIsMobile,
+                roadAlertKind = msg.roadAlertKind,
+                roadAlertText = msg.roadAlertText,
+                roadAlertDistM = msg.roadAlertDistM,
+                schoolZoneDistM = msg.schoolZoneDistM,
+                schoolZoneName = msg.schoolZoneName,
+                inSchoolZone = msg.inSchoolZone,
+                sectionRemainingM = msg.sectionRemainingM,
+                speedLimitKmh = msg.speedLimitKmh
+            ),
+            laneHintEnabled = MirrorLaneHintSetting.loadCached(applicationContext),
+            laneHint = laneHint,
+            speedMps = msg.speed,
+            toleranceKmh = tol
+        )
+        val speedKmh = msg.speed.coerceAtLeast(0f) * 3.6f
+        val over = overlay.speedLimitKmh > 0 && speedKmh > overlay.speedLimitKmh + tol
+        return msg.copy(
+            speedLimitKmh = overlay.speedLimitKmh,
+            overSpeed = over,
+            distToNextStep = if (overlay.distanceM >= 0) overlay.distanceM.toDouble() else msg.distToNextStep,
+            stateManeuver = overlay.maneuver,
+            roadName = overlay.roadName,
+            travelMode = overlay.travelMode,
+            iconMode = overlay.iconMode,
+            transitArrivalText = if (overlay.travelMode == "transit") overlay.transitText else msg.transitArrivalText,
+            mirrorMode = true,
+            mirrorSource = overlay.mirrorSource,
+            mirrorEtaText = overlay.mirrorEtaText,
+            mirrorRemainText = overlay.mirrorRemainText,
+            mirrorLaneHint = overlay.mirrorLaneHint,
+            mirrorLaneCodes = overlay.mirrorLaneCodes,
+            mirrorChipText = overlay.mirrorChipText,
+            mirrorChipKind = overlay.mirrorChipKind
+        )
+    }
+
+    /**
+     * v5.4: 회전 300m 이내 + 보조 차선 힌트 ON + 카카오 REST 키 있음일 때만
+     * 백그라운드로 경량 보조 조회 1회(캐시 60초·쿨다운 20초). 키 없음·실패·불일치는 폴백 힌트로 처리된다.
+     */
+    private fun maybeQueryMirrorLaneHint() {
+        if (!mirrorNavActive()) return
+        val noti = mirrorNavState ?: return
+        val hintOn = MirrorLaneHintSetting.loadCached(applicationContext)
+        if (!MirrorNavPolicy.needsLaneHint(noti.maneuver, noti.distanceM, hintOn)) return
+        if (mirrorLaneQuerying) return
+        val pos = navigationManager?.displayState()
+        val lat = pos?.lat ?: lastLat
+        val lng = pos?.lng ?: lastLng
+        if (lat == 0.0 && lng == 0.0) return
+        val now = System.currentTimeMillis()
+        val key = mirrorLaneGate.keyFor(lat, lng, noti.maneuver)
+        if (!mirrorLaneGate.shouldQuery(key, lat, lng, now)) return
+        val keys = try { RouteApiSettings.load(applicationContext) } catch (_: Exception) { null }
+        if (keys == null || !keys.hasKakao) return // 키 미입력 — 안경은 단순 방향 힌트로 폴백
+        val apiKey = keys.kakaoRestKey
+        val bearing = lastHeadingDeg ?: lastBearing
+        val maneuver = noti.maneuver
+        val dist = noti.distanceM
+        mirrorLaneGate.markQuery(now)
+        mirrorLaneQuerying = true
+        mirrorLaneExecutor.execute {
+            val hint = try {
+                MirrorLaneHintClient.fetchHint(apiKey, lat, lng, bearing, maneuver, dist)
+            } catch (_: Exception) {
+                null
+            }
+            mainHandler.post {
+                mirrorLaneQuerying = false
+                mirrorLaneGate.put(key, lat, lng, System.currentTimeMillis(), hint)
+                mirrorLaneCache = hint
+                mirrorLaneCacheKey = key
+                broadcastStateNow()
+            }
         }
     }
 

@@ -181,6 +181,22 @@ data class HudState(
     val highwayGuide: String = "",
     /** v5.3: 고속도로 안내 종류 — `enter`|`exit`|`jc`|`ic`|`toll`|`direction` */
     val highwayGuideKind: String = "",
+    /** v5.4: 순정 내비 알림 연동 모드 — true 면 안경이 연동 전용 HUD(상단 배터리·단속 칩, 가운데 60% 비움/보조 차선, 하단 3분할)를 그린다 */
+    val mirrorMode: Boolean = false,
+    /** v5.4: 연동 출처 — `naver` | `tmap` | `kakao` */
+    val mirrorSource: String = "",
+    /** v5.4: 순정 알림 도착 예정 문구 (예: `도착 19:12`) */
+    val mirrorEtaText: String = "",
+    /** v5.4: 순정 알림 남은 시간·거리 (예: `남은 38분 · 24.5km`) */
+    val mirrorRemainText: String = "",
+    /** v5.4: 회전 300m 이내 보조 차선 힌트 (예: `우회전 3·4차선 (보조 참고)` / `우회전 → 우측 차선`) */
+    val mirrorLaneHint: String = "",
+    /** v5.4: 보조 차선 4칼 코드 (예: `S,S,R,R`) */
+    val mirrorLaneCodes: String = "",
+    /** v5.4: 상단 중앙 단속/공사 칩 문구 (순정 알림 1순위 → 경찰청 DB·로컬 DB 보완) */
+    val mirrorChipText: String = "",
+    /** v5.4: 상단 칩 종류 — `camera_noti` | `camera_db` | `mobile` | `construction` | `school` | `section` | `caution` */
+    val mirrorChipKind: String = "",
     /** v3.9: 전방 톨게이트 — 이름(`인천톨게이트`), 차종별 예상 통행료(원), 남은 거리(m) */
     val tollName: String = "",
     val tollFareWon: Int = -1,

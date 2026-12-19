@@ -265,6 +265,15 @@ class BluetoothClient(
                     transitBoardText = parsed.msg.transitBoardText,
                     highwayGuide = parsed.msg.highwayGuide,
                     highwayGuideKind = parsed.msg.highwayGuideKind,
+                    // v5.4: 순정 내비 알림 연동 — 새 폰이 보낸 경우에만 덮어쓰고, 없으면 기본값(꺼짐)
+                    mirrorMode = parsed.msg.mirrorMode,
+                    mirrorSource = parsed.msg.mirrorSource,
+                    mirrorEtaText = parsed.msg.mirrorEtaText,
+                    mirrorRemainText = parsed.msg.mirrorRemainText,
+                    mirrorLaneHint = parsed.msg.mirrorLaneHint,
+                    mirrorLaneCodes = parsed.msg.mirrorLaneCodes,
+                    mirrorChipText = parsed.msg.mirrorChipText,
+                    mirrorChipKind = parsed.msg.mirrorChipKind,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }

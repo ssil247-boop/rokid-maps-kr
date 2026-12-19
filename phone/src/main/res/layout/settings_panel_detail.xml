@@ -5,6 +5,132 @@
     android:layout_height="wrap_content"
     android:orientation="vertical">
 
+<!-- v5.4: 순정 내비 알림 연동 (네이버지도·티맵·카카오내비·카카오맵 진행 중 알림 미러링) -->
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="@drawable/bg_card"
+    android:padding="16dp"
+    android:layout_marginBottom="12dp">
+
+    <TextView
+        style="@style/SectionTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="순정 내비 알림 연동" />
+
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="순정 내비 알림 연동 ON/OFF"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="켜면 네이버지도·티맵·카카오내비·카카오맵의 진행 중 알림을 안경 하단 3분할 HUD로 미러링합니다. 음성·과속 경고는 순정 앱이 그대로 내고, 자체 음성·경고음은 자동으로 끕니다 (기본 OFF · 기존 자체 내비 동작 그대로)"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchMirrorNav"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="false"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingVertical="8dp">
+
+        <TextView
+            android:id="@+id/mirrorNavStatusText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="알림 접근 권한: 확인 필요"
+            android:textColor="#757575"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnMirrorNotifAccess"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:minWidth="0dp"
+            android:text="설정으로 이동"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#00E676"
+            android:textSize="12sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="14dp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/mirrorNavAppsText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="지원 앱: 네이버지도 · 티맵 · 카카오내비 · 카카오맵 (진행 중 알림만 읽음 — 접근성 서비스·화면 크롤링 없음)"
+        android:textColor="#757575"
+        android:textSize="11sp" />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A"
+        android:layout_marginVertical="10dp" />
+
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="보조 차선 힌트 ON/OFF"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="회전 300m 이내에만 초단순 4칸 보조 차선을 띄우고 직진 중에는 가운데 60%를 비웁니다. 카카오 REST 키가 있으면 경량 보조 조회(캐시·쿨다운)로 확인하고, 없거나 실패·불일치면 단순 방향 힌트(우회전 → 우측 차선)로 폴백합니다 (기본 ON)"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchMirrorLaneHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
+</LinearLayout>
+
 <LinearLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"

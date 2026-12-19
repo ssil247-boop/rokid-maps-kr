@@ -1,0 +1,302 @@
+package com.rokid.hud.phone
+
+import java.util.Locale
+
+/**
+ * v5.4: **순정 내비 알림 연동 정책** — 안드로이드에 의존하지 않는 순수 Kotlin 규칙.
+ *
+ * 1. **소리 중복 0건** — 연동 모드 ON 이면 자체 TTS·경고음 자동 음소거([muteSelfVoiceInMirrorMode]).
+ * 2. **단속/제한속도 우선순위** — 순정 알림에 단속/제한속도가 있으면 1순위([topChip]),
+ *    없을 때만 경찰청 31,073곳 단속카메라 DB + 로컬 `공사중`/`보호구역`/`음성 제보` DB로 보완.
+ * 3. **회전 300m 이내 보조 차선 힌트** — 카카오 보조 조회 결과([MirrorLaneHintResult])가 있으면 4칸
+ *    (`↑ ↑ ↱ ↱` + `우회전 3·4차선 (보조 참고)`), 없으면 안전한 단순 방향 힌트(`우회전 → 우측 차선`)로 폴백.
+ *    직진 중이거나 300m 밖이거나 설정 OFF 면 빈 값 → 안경 가운데 60% 완전 비움.
+ */
+object MirrorNavPolicy {
+
+    /** 알림이 끊긴 뒤에도 연동 HUD 를 유지하는 시간(ms) — 순정 앱이 알림을 지우면 즉시 해제된다. */
+    const val MIRROR_STALE_MS = 90_000L
+
+    /** 보조 차선 힌트를 띄우는 최대 회전 거리(m). */
+    const val LANE_HINT_RANGE_M = 300
+
+    /** 보조 차선 초단순 4칸 수. */
+    const val MIRROR_LANE_CELLS = 4
+
+    /** 카카오 길찾기 응답에 차선 수 필드가 없을 때 쓰는 안전한 기본 차선 수(보조 참고). */
+    const val DEFAULT_LANE_COUNT = 4
+
+    /** 연동 모드 ON 일 때 자체 TTS·경고음을 음소거하는가 — 소리 중복 0건 보장. */
+    fun muteSelfVoiceInMirrorMode(mirrorModeOn: Boolean): Boolean = mirrorModeOn
+
+    /** 마지막 순정 알림 시각이 아직 유효한가. */
+    fun isFresh(notifiedAtMs: Long, nowMs: Long, ttlMs: Long = MIRROR_STALE_MS): Boolean =
+        notifiedAtMs > 0L && nowMs >= notifiedAtMs && nowMs - notifiedAtMs <= ttlMs
+
+    /** 앱 공통 maneuver 키를 연동 HUD 용으로 정규화한다. */
+    fun normalizeManeuver(maneuver: String?): String {
+        val m = maneuver?.trim()?.lowercase(Locale.ROOT)?.replace('-', '_')?.replace(' ', '_') ?: return ""
+        return when {
+            m.isEmpty() -> ""
+            m.contains("uturn") || m.contains("u_turn") -> "uturn"
+            m.contains("left") -> "left"
+            m.contains("right") -> "right"
+            m.contains("highway") || m.contains("ramp") -> "highway_enter"
+            m.contains("ic_exit") || m == "exit" -> "ic_exit"
+            m.contains("roundabout") || m.contains("rotary") -> "roundabout"
+            m.contains("fork") -> "fork"
+            m.contains("straight") || m.contains("continue") -> "straight"
+            else -> m
+        }
+    }
+
+    /** 회전 방향(좌회전·우회전·유턴 계열)인가 — 보조 차선 힌트 대상. */
+    fun isTurnForLaneHint(maneuver: String?): Boolean {
+        val m = maneuver?.trim()?.lowercase(Locale.ROOT) ?: return false
+        if (m.isEmpty()) return false
+        return m.contains("left") || m.contains("right") || m.contains("uturn") || m.contains("u_turn") ||
+            m.contains("유턴") || m.contains("좌회전") || m.contains("우회전")
+    }
+
+    /**
+     * 지금 보조 차선 힌트를 띄워야 하는가:
+     * 설정 ON + 회전 방향 + 남은 거리 300m 이내(0~300m). 직진·거리 없음(-1)·300m 밖은 false → 가운데 비움.
+     */
+    fun needsLaneHint(maneuver: String?, distanceM: Int, hintEnabled: Boolean): Boolean {
+        if (!hintEnabled) return false
+        if (!isTurnForLaneHint(maneuver)) return false
+        return distanceM in 0..LANE_HINT_RANGE_M
+    }
+
+    /** 키 없음·실패·불일치 시 폴백 — 안전한 단순 방향 힌트. */
+    fun fallbackLaneHint(maneuver: String?): MirrorLaneHintResult {
+        return when (directionFamily(maneuver)) {
+            "left" -> MirrorLaneHintResult("L,S,S,S", "좌회전 → 좌측 차선")
+            "right" -> MirrorLaneHintResult("S,S,S,R", "우회전 → 우측 차선")
+            "uturn" -> MirrorLaneHintResult("U,S,S,S", "유턴 → 좌측 차선")
+            else -> MirrorLaneHintResult()
+        }
+    }
+
+    /**
+     * 카카오 보조 조회 성공 시 힌트 — 초단순 4칸 + `우회전 3·4차선 (보조 참고)`.
+     *
+     * 카카오모빌리티 길찾기 응답에는 차선 수 필드가 없어(2026-12-19 실측 확인) [laneCount] 는
+     * 기본 4차선 참고값을 쓴다 — 화면에도 항상 `(보조 참고)` 를 붙여 실제 차선 표지와 다를 수 있음을 밝힌다.
+     */
+    fun kakaoLaneHint(maneuver: String?, laneCount: Int = DEFAULT_LANE_COUNT): MirrorLaneHintResult {
+        val family = directionFamily(maneuver)
+        if (family.isEmpty()) return MirrorLaneHintResult()
+        val n = laneCount.coerceIn(2, 5)
+        val highlight = if (n <= 2) 1 else 2
+        val cells = MutableList(MIRROR_LANE_CELLS) { "S" }
+        val label: String
+        when (family) {
+            "right" -> {
+                val first = n - highlight + 1
+                for (lane in first..n) {
+                    // 4칸 표시에서 오른쪽부터 채운다
+                    val idx = MIRROR_LANE_CELLS - (n - lane + 1)
+                    if (idx in cells.indices) cells[idx] = "R"
+                }
+                label = "우회전 ${laneRange(first, n)}차선 (보조 참고)"
+                // 차선 수가 4 미만이어도 초단순 표시는 오른쪽 2칸을 회전으로 보여 준다
+                if (highlight == 2) {
+                    cells[MIRROR_LANE_CELLS - 1] = "R"
+                    cells[MIRROR_LANE_CELLS - 2] = "R"
+                }
+            }
+            "left" -> {
+                for (lane in 1..highlight) {
+                    val idx = lane - 1
+                    if (idx in cells.indices) cells[idx] = "L"
+                }
+                label = "좌회전 ${laneRange(1, highlight)}차선 (보조 참고)"
+            }
+            else -> {
+                cells[0] = "U"
+                label = "유턴 1차선 (보조 참고)"
+            }
+        }
+        return MirrorLaneHintResult(cells.joinToString(","), label, fromKakao = true)
+    }
+
+    /** maneuver 키의 방향 계열 — `left` | `right` | `uturn` | "" (회전 아님). */
+    fun directionFamilyOf(maneuver: String?): String {
+        val m = normalizeManeuver(maneuver)
+        return when {
+            m.contains("uturn") || m.contains("유턴") -> "uturn"
+            m.contains("left") || m.contains("좌회전") -> "left"
+            m.contains("right") || m.contains("우회전") -> "right"
+            else -> ""
+        }
+    }
+
+    private fun laneRange(from: Int, to: Int): String = if (from == to) "$from" else "$from·$to"
+
+    private fun directionFamily(maneuver: String?): String = directionFamilyOf(maneuver)
+
+    /** 로컬 DB·경찰청 DB 보완 입력. */
+    data class DbFallback(
+        val cameraDistM: Int = -1,
+        val cameraLimitKmh: Int = -1,
+        val cameraIsMobile: Boolean = false,
+        val roadAlertKind: String = "",
+        val roadAlertText: String = "",
+        val roadAlertDistM: Int = -1,
+        val schoolZoneDistM: Int = -1,
+        val schoolZoneName: String = "",
+        val inSchoolZone: Boolean = false,
+        val sectionRemainingM: Int = -1,
+        val speedLimitKmh: Int = -1
+    )
+
+    data class Chip(val text: String, val kind: String)
+
+    private fun distanceText(meters: Int): String =
+        if (meters >= 1000) String.format(Locale.US, "%.1fkm", meters / 1000.0) else "${meters}m"
+
+    /**
+     * 상단 중앙 단속/공사 칩 — **순정 알림 1순위** → 없을 때만 로컬·경찰청 DB 보완.
+     * 반환 null 이면 칩을 그리지 않는다(상단 중앙 비움).
+     */
+    fun topChip(noti: MirrorNavState, db: DbFallback): Chip? {
+        // 1순위: 순정 내비 알림의 단속/제한속도
+        if (noti.cameraText.isNotBlank()) return Chip(noti.cameraText, "camera_noti")
+        if (noti.speedLimitKmh > 0) return Chip("단속 (${noti.speedLimitKmh}km/h)", "camera_noti")
+
+        // 2순위: 로컬 DB(공사중·사고·음성 제보 등) + 경찰청 31,073곳 단속카메라 DB + 보호구역/구간단속
+        data class Candidate(val chip: Chip, val dist: Int, val order: Int)
+        val candidates = ArrayList<Candidate>(4)
+        if (db.roadAlertKind.isNotBlank()) {
+            val label = localAlertLabel(db.roadAlertKind, db.roadAlertText)
+            val dist = db.roadAlertDistM
+            val text = if (dist >= 0) "$label ${distanceText(dist)}" else label
+            candidates.add(Candidate(Chip(text, localChipKind(db.roadAlertKind)), if (dist >= 0) dist else 500, 0))
+        }
+        if (db.cameraDistM in 1..500) {
+            val limit = if (db.cameraLimitKmh > 0) " (${db.cameraLimitKmh}km/h)" else ""
+            val what = if (db.cameraIsMobile) "이동식 단속" else "단속"
+            candidates.add(Candidate(Chip("$what ${distanceText(db.cameraDistM)}$limit", if (db.cameraIsMobile) "mobile" else "camera_db"), db.cameraDistM, 1))
+        }
+        if (db.inSchoolZone) {
+            val name = db.schoolZoneName.ifBlank { "어린이보호구역" }
+            candidates.add(Candidate(Chip(name, "school"), 0, 2))
+        } else if (db.schoolZoneDistM in 1..300) {
+            candidates.add(Candidate(Chip("어린이보호구역 ${distanceText(db.schoolZoneDistM)}", "school"), db.schoolZoneDistM, 2))
+        }
+        if (db.sectionRemainingM >= 0) {
+            candidates.add(Candidate(Chip("구간단속 ${distanceText(db.sectionRemainingM)}", "section"), db.sectionRemainingM, 3))
+        }
+        val best = candidates.sortedWith(compareBy({ it.dist }, { it.order })).firstOrNull() ?: return null
+        return best.chip
+    }
+
+    private fun localAlertLabel(kind: String, text: String): String {
+        val base = when (kind.trim().lowercase(Locale.ROOT)) {
+            "construction", "roadwork" -> "공사중"
+            "accident" -> "사고"
+            "congestion", "traffic" -> "정체"
+            "hazard", "obstacle", "danger" -> "위험물"
+            "closure", "blocked", "closed" -> "차단"
+            "elderly_zone", "elderly" -> "노인보호구역"
+            "school_zone" -> "어린이보호구역"
+            "cam_mobile", "mobile_camera" -> "이동식 단속"
+            "cam_fixed", "fixed_camera" -> "고정 단속"
+            "speed_limit" -> "제한속도"
+            else -> kind.trim()
+        }
+        val t = text.trim()
+        if (t.isEmpty()) return base
+        return when {
+            t.contains(base) || base.contains(t) -> t
+            else -> "$t $base"
+        }
+    }
+
+    private fun localChipKind(kind: String): String = when (kind.trim().lowercase(Locale.ROOT)) {
+        "construction", "roadwork" -> "construction"
+        "school_zone", "elderly_zone", "elderly" -> "school"
+        "cam_mobile", "mobile_camera" -> "mobile"
+        "cam_fixed", "fixed_camera" -> "camera_db"
+        else -> "caution"
+    }
+
+    /** 순정 알림 연동 StateMessage 덮어쓰기 결과(순수 데이터). */
+    data class HudOverlay(
+        val mirrorSource: String,
+        val mirrorEtaText: String,
+        val mirrorRemainText: String,
+        val mirrorLaneHint: String,
+        val mirrorLaneCodes: String,
+        val mirrorChipText: String,
+        val mirrorChipKind: String,
+        val maneuver: String,
+        val distanceM: Int,
+        val roadName: String,
+        val travelMode: String,
+        val iconMode: String,
+        val transitText: String,
+        val speedLimitKmh: Int,
+        val overSpeed: Boolean
+    )
+
+    /**
+     * 순정 알림 + GPS 속도 + 자체 DB 보완값을 합쳐 안경 연동 HUD 값을 만든다.
+     *
+     * @param laneHint 카카오 보조 조회 결과(있으면). null·빈 라벨이면 폴백 힌트.
+     */
+    fun overlay(
+        noti: MirrorNavState,
+        db: DbFallback,
+        laneHintEnabled: Boolean,
+        laneHint: MirrorLaneHintResult? = null,
+        speedMps: Float = 0f,
+        toleranceKmh: Int = 3
+    ): HudOverlay {
+        val speedLimit = if (noti.speedLimitKmh > 0) noti.speedLimitKmh else db.speedLimitKmh
+        val speedKmh = speedMps.coerceAtLeast(0f) * 3.6f
+        val over = speedLimit > 0 && speedKmh > speedLimit + toleranceKmh
+        val hint = if (needsLaneHint(noti.maneuver, noti.distanceM, laneHintEnabled)) {
+            if (laneHint != null && laneHint.label.isNotBlank()) laneHint else fallbackLaneHint(noti.maneuver)
+        } else MirrorLaneHintResult()
+        val chip = topChip(noti, db)
+        val mode = noti.mode.ifBlank { "driving" }
+        val icon = when (mode) {
+            "transit" -> when {
+                noti.transitLine.contains("호선") -> "subway"
+                else -> "bus"
+            }
+            "walking" -> "walking"
+            "bicycle" -> "bicycle"
+            else -> "driving"
+        }
+        return HudOverlay(
+            mirrorSource = noti.source.key,
+            mirrorEtaText = noti.etaText,
+            mirrorRemainText = noti.remainText,
+            mirrorLaneHint = hint.label,
+            mirrorLaneCodes = hint.codes,
+            mirrorChipText = chip?.text.orEmpty(),
+            mirrorChipKind = chip?.kind.orEmpty(),
+            maneuver = noti.maneuver,
+            distanceM = noti.distanceM,
+            roadName = noti.roadName,
+            travelMode = mode,
+            iconMode = icon,
+            transitText = noti.transitText,
+            speedLimitKmh = speedLimit,
+            overSpeed = over
+        )
+    }
+}
+
+/**
+ * v5.4: 보조 차선 힌트 결과 — 4칸 코드(`S,S,R,R`)와 문구.
+ * [fromKakao] false 면 키 없음·실패·불일치로 단순 방향 힌트로 폴백한 것이다.
+ */
+data class MirrorLaneHintResult(
+    val codes: String = "",
+    val label: String = "",
+    val fromKakao: Boolean = false
+)

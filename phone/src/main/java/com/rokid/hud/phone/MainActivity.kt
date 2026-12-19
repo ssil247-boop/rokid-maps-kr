@@ -388,6 +388,20 @@ class MainActivity : AppCompatActivity() {
     private var cameraAssistPending = false
     private var suppressCameraAssistListener = false
 
+    // ── v5.4: 순정 내비 알림 연동 ───────────────────────────────────────────
+    /** 순정 내비 알림 연동 ON/OFF 스위치(기본 OFF) */
+    private lateinit var switchMirrorNav: Switch
+    /** 보조 차선 힌트 ON/OFF 스위치(기본 ON) */
+    private lateinit var switchMirrorLaneHint: Switch
+    /** 알림 접근 권한 상태 문구 */
+    private lateinit var mirrorNavStatusText: TextView
+    /** 알림 접근 권한 설정 화면 바로가기 버튼 */
+    private lateinit var btnMirrorNotifAccess: Button
+    /** 스위치 리스너 재귀 방지 */
+    private var suppressMirrorNavListener = false
+    /** 권한 안내 다이얼로그에서 설정 화면으로 보낸 뒤 돌아오면 자동으로 ON */
+    private var pendingMirrorNavEnable = false
+
     // Managers
     private lateinit var wifiShareManager: WifiShareManager
     private lateinit var savedPlacesManager: SavedPlacesManager
@@ -1426,7 +1440,7 @@ class MainActivity : AppCompatActivity() {
                 navOverspeedText.visibility = View.GONE
                 // v3.6: 도착 안내 — `도착하였습니다.`(집·회사는 전용 문구) 이어서 `안내를 종료합니다.`를 읽는다
                 //        (종료 문장은 onGuidanceAnnouncement 로 큐에 이어 붙는다).
-                if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) {
+                if (!mirrorMuted() && getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) {
                     btAudioRouter.speakAlert(arrivalText)
                 }
                 Toast.makeText(this@MainActivity, arrivalText, Toast.LENGTH_SHORT).show()
@@ -1447,6 +1461,7 @@ class MainActivity : AppCompatActivity() {
         override fun onWalkAnnouncement(text: String) {
             runOnUiThread {
                 if (text.isBlank()) return@runOnUiThread
+                if (mirrorMuted()) return@runOnUiThread
                 if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
                 btAudioRouter.speakWalkAnnouncement(text)
             }
@@ -1458,6 +1473,7 @@ class MainActivity : AppCompatActivity() {
         override fun onStepVoiceAnnouncement(text: String) {
             runOnUiThread {
                 if (text.isBlank()) return@runOnUiThread
+                if (mirrorMuted()) return@runOnUiThread
                 if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
                 btAudioRouter.speakDrivingAnnouncement(text)
             }
@@ -1469,6 +1485,7 @@ class MainActivity : AppCompatActivity() {
         override fun onGuidanceAnnouncement(text: String) {
             runOnUiThread {
                 if (text.isBlank()) return@runOnUiThread
+                if (mirrorMuted()) return@runOnUiThread
                 if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
                 // 도착 안내("목적지에 도착하였습니다.")를 끊지 않도록 종료 안내는 그 뒤에 이어 읽는다.
                 val append = text == GuidanceVoice.END_TEXT || text == GuidanceVoice.ARRIVAL_END_TEXT
@@ -1512,6 +1529,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (text.isBlank()) return@runOnUiThread
                 statusText.text = text
+                if (mirrorMuted()) return@runOnUiThread
                 if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
                 // v3.4: "길안내를 시작합니다." 로 시작하는 음성(바로 뒤에 도보 승차 안내가 이어 붙은 문장 포함)은
                 //       안내 시작 음성(notice)으로 읽는다 — 다음 구간 음성이 TTS QUEUE_FLUSH 로 끊지 않고
@@ -1555,7 +1573,7 @@ class MainActivity : AppCompatActivity() {
                     navTransitText.visibility = View.VISIBLE
                 }
                 updateNavProgressBar()
-                if (!announcement.isNullOrBlank() &&
+                if (!announcement.isNullOrBlank() && !mirrorMuted() &&
                     getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)
                 ) {
                     btAudioRouter.speakTransit(announcement)
@@ -1569,7 +1587,7 @@ class MainActivity : AppCompatActivity() {
                 if (hudText.isNotBlank()) {
                     statusText.text = "🕑 실시간 도착: $hudText"
                 }
-                if (!speech.isNullOrBlank() &&
+                if (!speech.isNullOrBlank() && !mirrorMuted() &&
                     getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)
                 ) {
                     // 앞서 읽던 정류장 도착·승차 안내를 끊지 않도록 QUEUE_ADD 로 이어 읽는다.
@@ -1615,12 +1633,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
         override fun onOverspeed(speedKmh: Int, limitKmh: Int) {
+            if (mirrorMuted()) return
             runOnUiThread { onOverspeedWarning(speedKmh, limitKmh) }
         }
         /** v4.6: 약 600m 단속구간 사전 예고(TMAP 벤치마킹) — 길안내 음성 ON 이면 `과속 시 경고음만` 설정과 무관하게 읽는다. */
         override fun onSpeedCameraAdvance(text: String) {
             runOnUiThread {
                 if (text.isBlank()) return@runOnUiThread
+                if (mirrorMuted()) return@runOnUiThread
                 if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
                 btAudioRouter.speakAlert(text)
             }
@@ -1629,6 +1649,7 @@ class MainActivity : AppCompatActivity() {
         /** 전방 과속 단속 카메라 접근 — 카메라당 1회 TTS 안내. v2.22: 이동식(제보) 카메라는 문구를 구분한다. */
         override fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int, isMobile: Boolean) {
             runOnUiThread {
+                if (mirrorMuted()) return@runOnUiThread
                 // v2.14: '경고음만' 설정이면 카메라 접근 TTS 안내 없이 서비스가 울리는 경고음만 남긴다.
                 val chimeOnly = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
                     .getBoolean(PREF_OVERSPEED_CHIME_ONLY, true)
@@ -1647,6 +1668,7 @@ class MainActivity : AppCompatActivity() {
         /** v2.22: 어린이보호구역 진입 전 경고 — TTS 설정이 켜져 있을 때만 읽는다. */
         override fun onSchoolZoneAlert(distanceM: Int, name: String, inZone: Boolean) {
             runOnUiThread {
+                if (mirrorMuted()) return@runOnUiThread
                 if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
                 val speech = if (inZone) "어린이보호구역입니다. 시속 30킬로미터 이하로 서행하세요."
                 else {
@@ -1662,7 +1684,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 statusText.text = text
                 Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
-                if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) btAudioRouter.speakAlert(text)
+                if (!mirrorMuted() && getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) btAudioRouter.speakAlert(text)
             }
         }
 
@@ -1670,7 +1692,7 @@ class MainActivity : AppCompatActivity() {
         override fun onArrivalParking(text: String) {
             runOnUiThread {
                 statusText.text = text
-                if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) btAudioRouter.speakAlert(text)
+                if (!mirrorMuted() && getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) btAudioRouter.speakAlert(text)
             }
         }
 
@@ -1956,6 +1978,36 @@ class MainActivity : AppCompatActivity() {
             try { ArTurnOnlySetting.save(this, checked) } catch (_: Exception) {}
             sendCurrentSettings()
         }
+        // v5.4: 순정 내비 알림 연동 ON/OFF + 보조 차선 힌트 ON/OFF
+        switchMirrorNav = findViewById(R.id.switchMirrorNav)
+        switchMirrorLaneHint = findViewById(R.id.switchMirrorLaneHint)
+        mirrorNavStatusText = findViewById(R.id.mirrorNavStatusText)
+        btnMirrorNotifAccess = findViewById(R.id.btnMirrorNotifAccess)
+        switchMirrorNav.isChecked = try { MirrorNavSetting.load(this) } catch (_: Exception) { MirrorNavSetting.DEFAULT_ON }
+        switchMirrorNav.setOnCheckedChangeListener { _, checked ->
+            if (suppressMirrorNavListener) return@setOnCheckedChangeListener
+            if (checked && !isNotificationListenerEnabled()) {
+                // ON 으로 켜면 알림 접근 권한 확인 — 미허용이면 안내 다이얼로그 + 설정 화면 바로가기 버튼
+                suppressMirrorNavListener = true
+                switchMirrorNav.isChecked = false
+                suppressMirrorNavListener = false
+                pendingMirrorNavEnable = true
+                showMirrorNavPermissionDialog()
+                return@setOnCheckedChangeListener
+            }
+            try { MirrorNavSetting.save(this, checked) } catch (_: Exception) {}
+            refreshMirrorNavStatus()
+            service?.onExternalNavSettingChanged()
+            sendCurrentSettings()
+        }
+        switchMirrorLaneHint.isChecked = try { MirrorLaneHintSetting.load(this) } catch (_: Exception) { MirrorLaneHintSetting.DEFAULT_ON }
+        switchMirrorLaneHint.setOnCheckedChangeListener { _, checked ->
+            try { MirrorLaneHintSetting.save(this, checked) } catch (_: Exception) {}
+            service?.onExternalNavSettingChanged()
+            sendCurrentSettings()
+        }
+        btnMirrorNotifAccess.setOnClickListener { openNotificationListenerSettings() }
+        refreshMirrorNavStatus()
         switchMiniMap.isChecked = miniPrefs.getBoolean(PREF_MINI_MAP, true)
         val savedStyle = miniPrefs.getString(PREF_MINI_MAP_STYLE, MINI_MAP_STYLE_DEFAULT) ?: MINI_MAP_STYLE_DEFAULT
         when (savedStyle) {
@@ -2968,6 +3020,8 @@ class MainActivity : AppCompatActivity() {
         updateGlassesStatus()
         updateCrashSummary()
         updateNotifStatus()
+        maybeCompleteMirrorNavEnable()
+        refreshMirrorNavStatus()
         refreshHomeWorkShortcuts()
         startLocationStatusTicker()
         if (bound) service?.uiCallback = navCallback
@@ -5019,6 +5073,61 @@ class MainActivity : AppCompatActivity() {
     private fun openNotificationListenerSettings() {
         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
+
+    // ── v5.4: 순정 내비 알림 연동 설정 보조 ─────────────────────────────────
+
+    /** 연동 모드 ON 인데 알림 접근 권한이 없을 때 — 안내 다이얼로그 + 설정 화면 바로가기. */
+    private fun showMirrorNavPermissionDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("알림 접근 권한이 필요합니다")
+            .setMessage(
+                "순정 내비 알림 연동을 켜려면 Balni 내비가 네이버지도·티맵·카카오내비·카카오맵의 " +
+                    "진행 중 알림을 읽을 수 있어야 합니다.\n\n" +
+                    "다음 화면에서 [Balni 내비]의 알림 접근을 허용해 주세요. " +
+                    "접근성 서비스나 화면 크롤링은 사용하지 않습니다."
+            )
+            .setPositiveButton("설정으로 이동") { _, _ ->
+                openNotificationListenerSettings()
+            }
+            .setNegativeButton("취소") { _, _ ->
+                pendingMirrorNavEnable = false
+                refreshMirrorNavStatus()
+            }
+            .show()
+    }
+
+    /** 알림 접근 권한 상태 문구·버튼을 갱신한다. */
+    private fun refreshMirrorNavStatus() {
+        if (!::mirrorNavStatusText.isInitialized) return
+        val enabled = isNotificationListenerEnabled()
+        val on = try { MirrorNavSetting.load(this) } catch (_: Exception) { false }
+        mirrorNavStatusText.text = when {
+            enabled && on -> "알림 접근 권한: 허용됨 · 연동 ON"
+            enabled -> "알림 접근 권한: 허용됨 (연동 OFF)"
+            else -> "알림 접근 권한: 필요 — 설정에서 Balni 내비를 허용하세요"
+        }
+        mirrorNavStatusText.setTextColor(if (enabled) 0xFF66BB6A.toInt() else 0xFFFFB74D.toInt())
+        btnMirrorNotifAccess.text = if (enabled) "허용됨" else "설정으로 이동"
+        btnMirrorNotifAccess.isEnabled = !enabled
+    }
+
+    /** 설정 화면에서 알림 접근을 허용하고 돌아오면 연동 스위치를 자동으로 ON 한다. */
+    private fun maybeCompleteMirrorNavEnable() {
+        if (!pendingMirrorNavEnable) return
+        if (!isNotificationListenerEnabled()) return
+        pendingMirrorNavEnable = false
+        suppressMirrorNavListener = true
+        switchMirrorNav.isChecked = true
+        suppressMirrorNavListener = false
+        try { MirrorNavSetting.save(this, true) } catch (_: Exception) {}
+        service?.onExternalNavSettingChanged()
+        sendCurrentSettings()
+        Toast.makeText(this, "순정 내비 알림 연동을 켰습니다", Toast.LENGTH_SHORT).show()
+    }
+
+    /** v5.4: 연동 모드 ON 이면 자체 음성·경고음을 음소거한다(소리 중복 0건). */
+    private fun mirrorMuted(): Boolean =
+        MirrorNavPolicy.muteSelfVoiceInMirrorMode(try { MirrorNavSetting.loadCached(this) } catch (_: Exception) { false })
 
     private fun isNotificationListenerEnabled(): Boolean {
         val cn = ComponentName(this, HudNotificationListenerService::class.java)
