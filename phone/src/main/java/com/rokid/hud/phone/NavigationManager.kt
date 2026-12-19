@@ -54,8 +54,14 @@ interface NavigationCallback {
     /** v4.5: 스트리밍 서비스가 시간 초과(onTimeout) 등으로 스스로 종료됐을 때 — 폰 화면 스트리밍 상태를 OFF 로 되돌린다. */
     fun onStreamingServiceStopped() {}
 
-    /** 전방 500m 안 과속 단속 카메라에 처음 접근할 때 1회 — TTS 안내용 */
+    /** 전방 300m 안 과속 단속 카메라에 접근할 때 1회 — TTS 안내용(v4.6: 600m 사전 예고 뒤 2차 안내) */
     fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int, isMobile: Boolean = false) {}
+
+    /**
+     * v4.6: 전방 약 600m 단속구간 사전 예고 — TMAP식 문장(`약 600미터 앞에 시속 50킬로미터 신호과속 단속 구간입니다.`).
+     * 카메라당 1회, 길안내 음성 설정이 켜져 있으면 읽는다.
+     */
+    fun onSpeedCameraAdvance(text: String) {}
 
     /**
      * v2.22: 어린이보호구역 경고 — 구역에 처음 들어오기 전 1회, 또는 구역 안으로 들어설 때.
@@ -410,6 +416,24 @@ class NavigationManager(
     private val highwayCautionAnnounced = HashSet<Int>()
 
     /**
+     * v4.6: 안경 오른쪽 미니맵 강조용 — 다음 회전의 구조물(고가·터널·진출·합류) 종류와 이름.
+     * 지하차도는 [EntryGuidance.underpass] 가 따로 있으므로 여기서는 NONE 을 돌려준다.
+     * 회전 지점이 450m 안으로 들어왔을 때만 돌려준다.
+     */
+    fun structureAt(lat: Double, lng: Double): Pair<StructureKind, String> {
+        if (!isNavigating || travelMode != TravelMode.DRIVING || isWalkingGuidance || steps.isEmpty()) {
+            return Pair(StructureKind.NONE, "")
+        }
+        val turn = currentGuidanceTurn(lat, lng) ?: return Pair(StructureKind.NONE, "")
+        if (turn.distanceM > 450.0) return Pair(StructureKind.NONE, "")
+        val step = turn.step
+        val kind = StructureAdvancePolicy.kindOf(step.instruction, step.roadName)
+        if (kind == StructureKind.NONE || kind == StructureKind.UNDERPASS) return Pair(StructureKind.NONE, "")
+        val name = StructureAdvancePolicy.nameOf(kind, step.instruction, step.facilityName, step.roadName)
+        return Pair(kind, name)
+    }
+
+    /**
      * v2.28: 안경 차선 박스용 — 지금 안내 중인 회전의 차선 칸 코드(`L,L,-,-`).
      * 회전 지점 조회([TurnLandmarkClient])로 모은 OSM `turn:lanes` 가 있으면 그것을 쓰고,
      * 없으면 [LaneGuidePolicy] 의 한국 도로 표준 기본값을 쓴다.
@@ -487,6 +511,8 @@ class NavigationManager(
 
     /** v2.24: 차량 단계별 음성 안내 상태 기계 — 스텝마다 거리 구간(>800m·500·300·100·임박)별 1회. */
     private val stepVoice = StepVoiceTracker()
+    /** v4.6: 고가·터널·진출·합류 구조물 사전 안내 — 스텝마다 1회(지하차도는 [StepVoiceTracker] 가 맡는다) */
+    private val structureVoice = StructureAdvanceTracker()
 
     /** v2.24: 지금 안내 중인 회전 지점(교차로) — 번호·스텝·남은 거리. */
     data class GuidanceTurn(val index: Int, val step: NavigationStep, val distanceM: Double)
@@ -536,6 +562,7 @@ class NavigationManager(
     private fun resetGuidanceTurn() {
         turnTracker.reset()
         highwayCautionAnnounced.clear()
+        structureVoice.reset()
     }
 
     fun startNavigation(
@@ -2020,6 +2047,21 @@ class NavigationManager(
         if (text != null) {
             mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(text) }
             return
+        }
+        // v4.6: 터널·고가도로·진출·합류 사전 안내 — 그 스텝에서 [StepVoiceTracker] 가 아직 아무 말도
+        //      하지 않았을 때만(방향전환 안내와 겹쳐 두 문장이 연달아 읽히지 않게) 300m 안에서 1회 읽는다.
+        if (stepVoice.spokenKeys().isEmpty()) {
+            val structureText = structureVoice.announce(
+                stepIndex = index,
+                instruction = target.instruction,
+                roadName = target.roadName,
+                distM = dist,
+                facilityName = target.facilityName
+            )
+            if (structureText != null) {
+                mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(structureText) }
+                return
+            }
         }
         // v2.28: 경로는 일반도로(옆길)인데 바로 옆에 고속도로 진입 램프·IC가 있으면 한 번만 짧게 주의를 읽는다.
         if (entry.highway == HighwayEntryState.CAUTION && dist <= HighwayEntryPolicy.RAMP_NEAR_M &&

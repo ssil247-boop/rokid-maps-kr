@@ -159,6 +159,10 @@ data class HudState(
     val underpassName: String = "",
     /** v2.28: 고속도로 진입 — `enter`(진입 배지) | `caution`(하단 경고 밴드). 빈 문자열이면 해당 없음 */
     val highwayEntry: String = "",
+    /** v4.6: 지하차도 밖 구조물 진입 예고 — `overpass` | `tunnel` | `exit` | `merge`. 없으면 빈 문자열 */
+    val structureKind: String = "",
+    /** v4.6: 구조물 이름(예: `원이시루 터널`) — 모르면 빈 문자열 */
+    val structureName: String = "",
     /** v3.0: 도착까지 남은 예상 시간(분) — 하단 3분할 왼쪽 `🚗 HH:MM` 도착 예정 시각. 모르면 -1 */
     val etaMinutes: Int = -1,
     /** v3.2: 다다음 회전 예고 — 방향(`left`·`right`·`uturn`)과 현재 회전 지점부터의 거리(m). 없으면 빈 문자열·-1 */

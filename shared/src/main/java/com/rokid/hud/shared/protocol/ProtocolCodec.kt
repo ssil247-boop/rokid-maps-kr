@@ -67,6 +67,9 @@ object ProtocolCodec {
         if (msg.underpass.isNotEmpty()) put(ProtocolConstants.FIELD_UNDERPASS, msg.underpass)
         if (msg.underpassName.isNotEmpty()) put(ProtocolConstants.FIELD_UNDERPASS_NAME, msg.underpassName)
         if (msg.highwayEntry.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_ENTRY, msg.highwayEntry)
+        // v4.6: 고가·터널·진출·합류 구조물 예고 — 안경 미니맵 강조용
+        if (msg.structureKind.isNotEmpty()) put(ProtocolConstants.FIELD_STRUCTURE_KIND, msg.structureKind)
+        if (msg.structureName.isNotEmpty()) put(ProtocolConstants.FIELD_STRUCTURE_NAME, msg.structureName)
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
         if (msg.etaMinutes >= 0) put(ProtocolConstants.FIELD_ETA_MINUTES, msg.etaMinutes)
         // v3.2: 다다음 회전 예고 — 가까운 연속 회전(≤400m)이 있을 때만 싣는다
@@ -447,6 +450,8 @@ object ProtocolCodec {
                         underpass = json.optString(ProtocolConstants.FIELD_UNDERPASS, ""),
                         underpassName = json.optString(ProtocolConstants.FIELD_UNDERPASS_NAME, ""),
                         highwayEntry = json.optString(ProtocolConstants.FIELD_HIGHWAY_ENTRY, ""),
+                        structureKind = json.optString(ProtocolConstants.FIELD_STRUCTURE_KIND, ""),
+                        structureName = json.optString(ProtocolConstants.FIELD_STRUCTURE_NAME, ""),
                         // v3.0: 도착까지 남은 예상 시간(분) — 없으면 -1
                         etaMinutes = json.optInt(ProtocolConstants.FIELD_ETA_MINUTES, -1),
                         // v3.2: 다다음 회전 예고 — 없으면 빈 문자열·-1

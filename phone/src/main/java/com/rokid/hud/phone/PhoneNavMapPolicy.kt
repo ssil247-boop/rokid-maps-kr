@@ -151,6 +151,29 @@ object PhoneNavMapPolicy {
         return d
     }
 
+    /** v4.6: 폰 지도 위 경로선 시인성 — 바깥 케이싱(짙은 남색·넓은 선)과 안쪽 밝은 코어(파란 실선) 색·굵기. */
+    const val ROUTE_CASING_COLOR = 0xCC08254A.toInt()
+    const val ROUTE_CORE_COLOR = 0xFF1E88E5.toInt()
+    const val ROUTE_CASING_WIDTH = 30f
+    const val ROUTE_CORE_WIDTH = 17f
+
+    /**
+     * v4.6: 폰 상단 배너용 구조물 진입 안내 한 줄 — `원이시루 터널 진입 280m`, `고가도로 진입 200m`, `진출로 150m`.
+     * 구조물이 없으면 null. 거리는 10m 단위로 반올림(450m 안일 때만 붙인다).
+     */
+    fun structureBanner(kind: StructureKind, name: String = "", distM: Double = -1.0): String? {
+        if (kind == StructureKind.NONE || kind == StructureKind.UNDERPASS) return null
+        val label = name.trim().ifBlank { StructureAdvancePolicy.defaultLabel(kind) }
+        val action = when (kind) {
+            StructureKind.OVERPASS, StructureKind.TUNNEL -> "$label 진입"
+            StructureKind.EXIT -> label
+            StructureKind.MERGE -> if (name.isBlank()) "합류 구간" else "$label 합류"
+            else -> return null
+        }
+        val d = ((distM + 5.0) / 10.0).toInt() * 10
+        return if (d in 1..450) "$action ${d}m" else action
+    }
+
     /**
      * 방향 화살표(▲) 삼각형의 세 꼭짓점 — 앞쪽 끝(tip), 왼쪽 뒤, 오른쪽 뒤 순서.
      * [lengthM] 길이, [halfWidthM] 반폭(중심→뒤 모서리).

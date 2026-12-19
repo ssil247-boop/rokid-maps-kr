@@ -108,8 +108,10 @@ class HudStreamingService : Service() {
         /** 대중교통 승차 중 GPS 음영 구간 — 시간 기반 진행 추정 갱신 간격 */
         private const val TRANSIT_TIME_TICK_MS = 1_000L
         // ── 전방 과속 단속 카메라 ──
-        /** 이 거리(m) 안의 전방 카메라를 알린다. */
-        private const val CAMERA_ALERT_RANGE_M = 500.0
+        /** v4.6: 2차 접근 알림(기존 TTS)을 보내는 거리(m) — 600m 예고 뒤 300m에서 한 번 더 짧게. */
+        private const val CAMERA_ALERT_RANGE_M = 300.0
+        /** v4.6: 전방 카메라를 살펴보는 상한 거리(m) — TMAP 벤치마킹 600m 사전 예고(허용 640m). */
+        private const val CAMERA_LOOKAHEAD_M = 640.0
         /** 차량 진행 방위 대미 이 각도(도) 안이면 "전방"으로 본다. */
         private const val CAMERA_AHEAD_HALF_ANGLE_DEG = 60.0
         /** 전방 판정 좌우 여유(m) — 가까운 카메라의 옆 도로·반대 차선 오탐을 줄인다(v2.15). */
@@ -359,6 +361,16 @@ class HudStreamingService : Service() {
     private var lastCameraChimeMs: Long = 0L
     /** v2.24: 티맵 스타일 과속 경고음(AudioTrack PCM 합성, 실패 시 ToneGenerator 대체) */
     private val warningChime by lazy { TmapWarningChime(applicationContext) }
+    /** v4.6: TMAP 벤치마킹 `띵동~` 2음 차임(SpeedAlertChimeSynth PCM · AudioTrack 해제 보장) */
+    private val speedAlertChime by lazy { SpeedAlertChime(applicationContext) }
+    /** v4.6: `띵동~` 쿨다운(5초)·감속 리셋 게이지 */
+    private val speedAlertGate = SpeedAlertGate()
+    /** v4.6: 카메라별 600m 사전 예고 1회 기록 */
+    private val cameraAdvanceTracker = SpeedCameraAdvanceTracker()
+    /** v4.6: 전방 카메라/단속구간 제한 기준으로 지금 과속 중인지 — 통합 게이지에 넣는다 */
+    @Volatile private var cameraZoneSpeeding: Boolean = false
+    /** v4.6: 폰 '음성 안내' 설정(ttsEnabled) — OFF 면 띵동~·음성 모두 무음 */
+    @Volatile private var voiceGuidanceEnabled: Boolean = true
     /** v2.24: 목적지 도착 시 안내 자동 종료 정책(도착·종료 안내 뒤 HUD·폰 상태 정리) */
     private val arrivalPolicy = ArrivalGuidePolicy()
     /** 안내 세션 번호 — 도착 정리가 새 안내를 지우지 않도록 구분한다. */
@@ -521,6 +533,8 @@ class HudStreamingService : Service() {
         modeArbiter.reset()
         // v2.24: AudioTrack 경고음 정리
         try { warningChime.release() } catch (_: Exception) {}
+        // v4.6: 띵동~ 과속 경고음 AudioTrack·ToneGenerator 해제(미디어 서버 꼬임 방지)
+        try { speedAlertChime.release() } catch (_: Exception) {}
         tmapSpeedExecutor.shutdownNow()
         cameraApiExecutor.shutdownNow()
         fuelExecutor.shutdownNow()
@@ -579,6 +593,11 @@ class HudStreamingService : Service() {
         try { voiceFieldReporter?.release() } catch (_: Exception) {}
         voiceFieldReporter = null
         try { warningChime.release() } catch (_: Exception) {}
+        // v4.6: 띵동~ 과속 경고음·쿨다운·600m 예고 기록 정리
+        try { speedAlertChime.release() } catch (_: Exception) {}
+        speedAlertGate.reset()
+        cameraAdvanceTracker.reset()
+        cameraZoneSpeeding = false
         try { locationCallback?.let { fusedLocationClient?.removeLocationUpdates(it) } } catch (_: Exception) {}
         locationCallback = null
         fusedLocationClient = null
@@ -677,6 +696,10 @@ class HudStreamingService : Service() {
             /** 전방 과속 단속 카메라 접근(TTS 1회) */
             override fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int, isMobile: Boolean) {
                 uiCallback?.onSpeedCameraAlert(distanceM, limitKmh, isMobile)
+            }
+            /** v4.6: 약 600m 단속구간 사전 예고(TMAP 벤치마킹) */
+            override fun onSpeedCameraAdvance(text: String) {
+                uiCallback?.onSpeedCameraAdvance(text)
             }
             /** v2.22: 어린이보호구역 진입 전/안내 경고 */
             override fun onSchoolZoneAlert(distanceM: Int, name: String, inZone: Boolean) {
@@ -895,6 +918,11 @@ class HudStreamingService : Service() {
         sectionAvgKmh = -1f
         // v3.9: 구간단속 음성·도로표지판·톨게이트·주차장/건물 가드 상태 초기화
         sectionAnnouncer.reset()
+        // v4.6: 띵동~ 과속 경고음 — 안내가 끝나면 재생 중인 AudioTrack 을 바로 해제하고 쿨다운·예고 기록을 비운다
+        try { speedAlertChime.releaseTrack() } catch (_: Exception) {}
+        speedAlertGate.reset()
+        cameraZoneSpeeding = false
+        cameraAdvanceTracker.reset()
         roadSignTracker.reset()
         tollgateTracker.reset()
         indoorParkingGuard.reset()
@@ -1426,6 +1454,8 @@ class HudStreamingService : Service() {
             arTurnOnlyEnabled, cameraAssistEnabled
         )
         cachedSettings = msg
+        // v4.6: 띵동~ 과속 경고음·음성 사전 예고는 폰 '음성 안내' 설정 OFF 일 때 무음
+        voiceGuidanceEnabled = ttsEnabled
         // v2.21: 도보 음성 안내도 피트·마일 설정을 따른다.
         navigationManager?.useImperialForVoice = useImperial
         broadcast(ProtocolCodec.encodeSettings(msg))
@@ -2461,6 +2491,8 @@ class HudStreamingService : Service() {
         val turn = if (driving && hasFix) nav?.currentGuidanceTurn(lat, lng) else null
         // v2.28: 지하차도·고속도로 진입 상태(배지·경고 밴드)와 차선 박스 코드
         val entry = if (driving && hasFix) nav?.entryGuidance(lat, lng) else null
+        // v4.6: 고가·터널·진출·합류 구조물 예고 — 안경 미니맵 강조용
+        val structure = if (driving && hasFix) nav?.structureAt(lat, lng) else null
         val laneTurns = if (driving && hasFix) nav?.laneTurnsAt(lat, lng).orEmpty() else ""
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
         val etaMinutes = if (driving) nav?.remainingEtaMinutes() ?: -1 else -1
@@ -2495,6 +2527,8 @@ class HudStreamingService : Service() {
             underpass = entry?.underpass?.key.orEmpty(),
             underpassName = entry?.underpassName.orEmpty(),
             highwayEntry = entry?.highway?.key.orEmpty(),
+            structureKind = structure?.first?.key.orEmpty(),
+            structureName = structure?.second.orEmpty(),
             etaMinutes = etaMinutes,
             nextTurnManeuver = nextTurn?.maneuver.orEmpty(),
             nextTurnDistM = nextTurn?.distanceM ?: -1,
@@ -2764,12 +2798,19 @@ class HudStreamingService : Service() {
         if (speedLimit > 0 && driving) currentLimitKmh = speedLimit
         val speedKmh = loc.speed.coerceAtLeast(0f) * 3.6f
         val overSpeed = speedLimit > 0 && speedKmh > speedLimit + overspeedToleranceKmh()
+        val overNowMs = System.currentTimeMillis()
+        // v4.6: TMAP 벤치마킹 `띵동~` 과속 경고음 — 제한속도(+허용 마진) 초과 또는 단속구간 제한 초과가
+        //       이어지면 즉시 1회 → 5초 간격으로 울리고, 허용 범위로 내려오면 리셋한다.
+        //       폰 '음성 안내' 설정이 OFF 면 무음(게이트도 리셋).
+        if (driving && voiceGuidanceEnabled) {
+            if (speedAlertGate.onTick(overNowMs, overSpeed || cameraZoneSpeeding)) playSpeedAlertChime()
+        } else {
+            speedAlertGate.reset()
+        }
         if (overSpeed) {
-            val now = System.currentTimeMillis()
-            if (now - lastOverspeedWarnTime >= OVERSPEED_COOLDOWN_MS) {
-                lastOverspeedWarnTime = now
-                // v2.14: '경고음만' 설정이면 상세 음성(폰 TTS) 대신 티맵식 경고음을 울린다(12초 간격).
-                if (isOverspeedChimeOnly()) playOverspeedNoticeChime()
+            if (overNowMs - lastOverspeedWarnTime >= OVERSPEED_COOLDOWN_MS) {
+                lastOverspeedWarnTime = overNowMs
+                // v2.14: '경고음만' 설정은 상세 음성(폰 TTS)만 막는다 — 경고음은 위의 띵동~ 게이트가 맡는다.
                 uiCallback?.onOverspeed(speedKmh.roundToInt(), speedLimit)
             }
         }
@@ -2779,6 +2820,8 @@ class HudStreamingService : Service() {
         val turn = if (driving) navigationManager?.currentGuidanceTurn(outLat, outLng) else null
         // v2.28: 지하차도·고속도로 진입 상태와 차선 박스 코드
         val entry = if (driving) navigationManager?.entryGuidance(outLat, outLng) else null
+        // v4.6: 고가도로·터널·진출·합류 구조물 예고(안경 미니맵 강조 연동)
+        val structure = if (driving) navigationManager?.structureAt(outLat, outLng) else null
         val laneTurns = if (driving) navigationManager?.laneTurnsAt(outLat, outLng).orEmpty() else ""
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
         val etaMinutes = if (driving) navigationManager?.remainingEtaMinutes() ?: -1 else -1
@@ -2817,6 +2860,8 @@ class HudStreamingService : Service() {
                 underpass = entry?.underpass?.key.orEmpty(),
                 underpassName = entry?.underpassName.orEmpty(),
                 highwayEntry = entry?.highway?.key.orEmpty(),
+                structureKind = structure?.first?.key.orEmpty(),
+                structureName = structure?.second.orEmpty(),
                 etaMinutes = etaMinutes,
                 nextTurnManeuver = nextTurn?.maneuver.orEmpty(),
                 nextTurnDistM = nextTurn?.distanceM ?: -1,
@@ -3025,6 +3070,16 @@ class HudStreamingService : Service() {
             parkingDistM = place?.parkingDistM ?: -1.0,
             buildingDistM = place?.buildingDistM ?: -1.0
         )
+    }
+
+    /** v4.6: 폰 상단 배너 — 고가·터널·진출·합류 구조물 진입 안내 한 줄. 없으면 null. */
+    fun structureBannerText(): String? {
+        if (!isDrivingGuidance()) return null
+        val nav = navigationManager ?: return null
+        val (kind, name) = nav.structureAt(lastLat, lastLng)
+        if (kind == StructureKind.NONE) return null
+        val dist = nav.getDisplayDistanceToNextStep(lastLat, lastLng)
+        return PhoneNavMapPolicy.structureBanner(kind, name, dist)
     }
 
     /** v3.9: 폰 상단 배너 — 구간단속 남은 거리(`구간단속 1.2km 남음 · 제한 80km/h`). 없으면 null. */
@@ -3575,6 +3630,10 @@ class HudStreamingService : Service() {
         prevFixLng = 0.0
         lastHeadingDeg = null
         cameraLastDist.clear()
+        // v4.6: 600m 예고 기록·띵동~ 게이트도 함께 초기화
+        cameraAdvanceTracker.reset()
+        cameraZoneSpeeding = false
+        speedAlertGate.reset()
         clearActiveSection()
     }
 
@@ -3652,14 +3711,14 @@ class HudStreamingService : Service() {
         val speedMps = if (loc.hasSpeed()) loc.speed else 0f
 
         val cameras = if (cameraDb.count > 0) {
-            cameraDb.getCamerasNear(lat, lng, CAMERA_ALERT_RANGE_M + 100.0)
+            cameraDb.getCamerasNear(lat, lng, CAMERA_LOOKAHEAD_M + 100.0)
         } else {
             // 내장 DB 가 비어 있을 때만 OSM 비상 조회를 쓴다.
             speedLimitClient.getNearbySpeedCameras(lat, lng)
         }
         // v2.22 → v3.6: 사용자가 제보한 이동식 카메라를 같은 목록에 합쳐 경고한다 — 제보한 제한속도도 함께 쓴다.
         val reportedCameras = try {
-            mobileCameraStore.nearby(lat, lng, CAMERA_ALERT_RANGE_M + 100.0).map {
+            mobileCameraStore.nearby(lat, lng, CAMERA_LOOKAHEAD_M + 100.0).map {
                 SpeedCamera(lat = it.lat, lng = it.lng, maxspeedKmh = if (it.limitKmh > 0) it.limitKmh else 0, isMobile = true)
             }
         } catch (e: Exception) {
@@ -3677,13 +3736,15 @@ class HudStreamingService : Service() {
         val validKeys = allCameras.map { it.key }.toHashSet()
         cameraLastDist.keys.removeAll { it !in validKeys }
         if (validKeys.isNotEmpty()) cameraPassedAt.keys.removeAll { it !in validKeys }
+        // v4.6: 반경 밖으로 멀어진 카메라의 600m 예고 기록을 지운다 → 다시 접근하면 또 안내.
+        cameraAdvanceTracker.retain(validKeys)
 
         var best: SpeedCamera? = null
         var bestDist = Double.MAX_VALUE
         for (cam in allCameras) {
             val key = cam.key
             val d = haversineM(lat, lng, cam.lat, cam.lng)
-            if (d > CAMERA_ALERT_RANGE_M) {
+            if (d > CAMERA_LOOKAHEAD_M) {
                 cameraLastDist.remove(key)
                 continue
             }
@@ -3727,6 +3788,7 @@ class HudStreamingService : Service() {
             cameraAheadLimitKmh = -1
             cameraIsMobileFlag = false
             lastCameraChimeMs = 0L
+            cameraZoneSpeeding = false
             return
         }
         // v2.24: 전방 300m 안 제한속도 있는 카메라를 도로 제한속도 판정에도 넣는다(실제 단속 기준).
@@ -3743,23 +3805,33 @@ class HudStreamingService : Service() {
         cameraDistM = bestDist.roundToInt()
         cameraLimitKmh = limit
 
-        // TTS 1회: 카메라가 처음 500m 안으로 들어왔을 때
-        if (cameraSpoken.add(best.key)) {
+        // TTS 1회: 카메라가 처음 ~600m 안으로 들어왔을 때 — v4.6 TMAP식 사전 예고
+        //   `약 600미터 앞에 시속 50킬로미터 신호과속 단속 구간입니다.` (허용 범위 640m, 카메라당 1회)
+        if (cameraAdvanceTracker.shouldAnnounce(best.key, bestDist, now)) {
+            val advance = SpeedCameraVoicePolicy.advanceText(limit, best.typeMask, best.isSection, best.isMobile)
+            if (advance.isNotBlank()) uiCallback?.onSpeedCameraAdvance(advance)
+        }
+        // TTS 1회: 카메라가 처음 300m 안으로 들어왔을 때 (2차 짧은 안내 — '경고음만' 설정이면 생략)
+        if (bestDist <= CAMERA_ALERT_RANGE_M && cameraSpoken.add(best.key)) {
             // v3.6: 사용자 제보 이동식 단속 카메라는 접근 즉시 `띠링띠링` 알림음을 함께 울린다.
             if (best.isMobile) playOverspeedNoticeChime()
             uiCallback?.onSpeedCameraAlert(bestDist.roundToInt(), limit, best.isMobile)
         }
 
-        // 과속 중이면 지나갈 때까지(또는 속도를 줄일 때까지) 2초 간격 티맵식 경고음
+        // v4.6: 과속 중이면 지나갈 때까지(또는 감속할 때까지) TMAP식 `띵동~` 2음 차임을
+        //       5초 간격으로 울린다 — 반복음은 아래 통합 게이트(onLocationUpdate)가 맡는다.
         val speedKmh = speedMps * 3.6f
         val speeding = limit > 0 && speedKmh > limit + OVERSPEED_TOLERANCE_KMH_F
-        if (speeding) {
-            if (now - lastCameraChimeMs >= CAMERA_CHIME_INTERVAL_MS) {
-                lastCameraChimeMs = now
-                playOverspeedWarningChime()
-            }
-        } else {
-            lastCameraChimeMs = 0L
+        cameraZoneSpeeding = speeding
+        if (!speeding) lastCameraChimeMs = 0L
+    }
+
+    /** v4.6: TMAP 벤치마킹 `띵동~` 과속 경고음 — E5→C5 2음 차임(SpeedAlertChimeSynth). */
+    private fun playSpeedAlertChime() {
+        try {
+            speedAlertChime.playDdingDong()
+        } catch (e: Exception) {
+            Log.w(TAG, "띵동~ 과속 경고음 재생 실패: ${e.message}")
         }
     }
 

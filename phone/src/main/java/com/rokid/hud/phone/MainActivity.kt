@@ -1154,6 +1154,15 @@ class MainActivity : AppCompatActivity() {
         override fun onOverspeed(speedKmh: Int, limitKmh: Int) {
             runOnUiThread { onOverspeedWarning(speedKmh, limitKmh) }
         }
+        /** v4.6: 약 600m 단속구간 사전 예고(TMAP 벤치마킹) — 길안내 음성 ON 이면 `과속 시 경고음만` 설정과 무관하게 읽는다. */
+        override fun onSpeedCameraAdvance(text: String) {
+            runOnUiThread {
+                if (text.isBlank()) return@runOnUiThread
+                if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
+                btAudioRouter.speakAlert(text)
+            }
+        }
+
         /** 전방 과속 단속 카메라 접근 — 카메라당 1회 TTS 안내. v2.22: 이동식(제보) 카메라는 문구를 구분한다. */
         override fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int, isMobile: Boolean) {
             runOnUiThread {
@@ -3799,14 +3808,26 @@ class MainActivity : AppCompatActivity() {
                     outlinePaint.strokeCap = Paint.Cap.ROUND
                     outlinePaint.pathEffect = DashPathEffect(floatArrayOf(0.1f, 26f), 0f)
                 } else {
-                    // 버스·지하철·차량 — 굵은 파란 실선
-                    outlinePaint.color = Color.parseColor("#1565C0")
-                    outlinePaint.strokeWidth = 20f
+                    // 버스·지하철·차량 — 굵은 파란 실선(v4.6: 짙은 남색 케이싱 위에 밝은 파란 코어로 시인성 강화)
+                    outlinePaint.color = Color.parseColor("#08254A")
+                    outlinePaint.strokeWidth = PhoneNavMapPolicy.ROUTE_CASING_WIDTH
                     outlinePaint.strokeCap = Paint.Cap.ROUND
                     outlinePaint.strokeJoin = Paint.Join.ROUND
                 }
             }
             added.add(line)
+            if (!span.walking) {
+                // v4.6: 이중 리본 — 케이싱 위에 밝은 코어 경로선
+                val core = Polyline().apply {
+                    setPoints(pts)
+                    outlinePaint.isAntiAlias = true
+                    outlinePaint.color = Color.parseColor("#1E88E5")
+                    outlinePaint.strokeWidth = PhoneNavMapPolicy.ROUTE_CORE_WIDTH
+                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeJoin = Paint.Join.ROUND
+                }
+                added.add(core)
+            }
         }
         // 실선 구간 위 방향 화살표(▲)
         for (span in RouteStylePolicy.spans(mask)) {
@@ -3840,6 +3861,7 @@ class MainActivity : AppCompatActivity() {
             else -> svc.sectionSpeedBannerText()?.let { "🚨 $it" }
                 ?: svc.tollBannerText()?.let { "🎫 $it" }
                 ?: svc.roadSignBannerText()?.let { "⚠ $it" }
+                ?: svc.structureBannerText()?.let { "🛣 $it" }
         }
         if (text.isNullOrBlank()) {
             if (navGuidanceBanner.visibility != View.GONE) navGuidanceBanner.visibility = View.GONE

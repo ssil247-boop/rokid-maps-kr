@@ -1781,10 +1781,168 @@ object HudRenderPolicy {
         val mpp = metersPerPixel(zoom, latDeg)
         return halfPx * mpp / scale
     }
-    /** 초미니 지도 자차 화살표 크기(px) */
-    const val TRIPLE_MAP_CAR_SIZE = 15f
+    /** 초미니 지도 자차 화살표 크기(px) — v4.6: 15 → 17px 시인성 강화(Heading-Up 유지) */
+    const val TRIPLE_MAP_CAR_SIZE = 17f
     /** 초미니 지도에 카메라 점을 찍는 거리 범위(m) — 상태의 cameraDistM 과 같은 500m */
     const val TRIPLE_MAP_CAMERA_RANGE_M = 500
+
+    // ── v4.6: TMAP 벤치마킹 — 오른쪽 미니맵 시인성 강화(단색 녹색 #00FF66 · 알파·굵기·패턴만) ──
+    /** 경로 이중 리본 — 바깥 케이싱 굵기(px, 낮은 알파) */
+    const val TRIPLE_MAP_ROUTE_CASING_STROKE = TRIPLE_MAP_ROUTE_STROKE + 4.0f
+    /** 경로 이중 리본 — 안쪽 밝은 코어 굵기(px) */
+    const val TRIPLE_MAP_ROUTE_CORE_STROKE = 3.6f
+    /** 케이싱 알파(0~255) — 단색 녹색 위계는 알파로 준다 */
+    const val TRIPLE_MAP_CASING_ALPHA = 110
+    /** 경로 방향 화살표(▲) 간격(m) — 차량 미니맵(63도·약 2.7m/px)에서 16px 간격 */
+    const val TRIPLE_ROUTE_ARROW_SPACING_M = 45.0
+    /** 경로 방향 화살표를 피하는 자차 바로 앞 거리(m) — 자차 화살표·앞쪽 V(약 22px) 뒤부터 */
+    const val TRIPLE_ROUTE_ARROW_START_M = 70.0
+    /** 경로 방향 화살표 최대 개수 */
+    const val TRIPLE_ROUTE_ARROW_MAX = 3
+    /** 경로 방향 화살표 크기(px) */
+    const val TRIPLE_ROUTE_ARROW_SIZE = 5.4f
+    /** 다음 회전(교차로) 강조 원 반지름(px) */
+    const val TRIPLE_TURN_MARKER_RADIUS = 5.4f
+    /** 다음 회전 강조 원 중심 점 반지름(px) */
+    const val TRIPLE_TURN_MARKER_DOT = 1.8f
+    /** 단속카메라 링 반지름(px) */
+    const val TRIPLE_CAMERA_MARKER_RADIUS = 7.4f
+    /** 단속카메라 링 안 속도 숫자 글자 크기(px) */
+    const val TRIPLE_CAMERA_TEXT_SIZE = 7.5f
+    /** 지하차도 양옆 벽 가이드 — 경로선에서 좌우로 띄우는 거리(px) */
+    const val TRIPLE_UNDERPASS_WALL_OFFSET = 8.0f
+    /** 지하차도 벽 점선 선 굵기(px) */
+    const val TRIPLE_UNDERPASS_WALL_STROKE = 1.4f
+    /** 지하차도 벽 점선 on/off 길이(px) */
+    const val TRIPLE_UNDERPASS_DASH_ON = 4.0f
+    const val TRIPLE_UNDERPASS_DASH_OFF = 3.2f
+    /** 고가·분기 진입 강조 꺾쇠 크기(px)와 개수 */
+    const val TRIPLE_ENTRY_CHEVRON_SIZE = 4.8f
+    const val TRIPLE_ENTRY_CHEVRON_COUNT = 2
+    /** 강조 꺾쇠 사이 간격(px) — 크기 + 3.6 */
+    const val TRIPLE_ENTRY_CHEVRON_GAP = TRIPLE_ENTRY_CHEVRON_SIZE + 3.6f
+    /** 자차 삼각형 앞쪽 방향 표시(작은 위쪽 V) 크기(px) */
+    const val TRIPLE_CAR_NOSE_SIZE = 4.6f
+
+    /** 경로 방향 화살표 한 개 — 위치(위도·경도)와 진행 방위(도, 0=북). */
+    data class RouteArrow(val lat: Double, val lng: Double, val bearingDeg: Double)
+
+    /** 경로선을 따라 자차 위치에서 남은 전체 거리(m) — 경로가 없으면 0. */
+    fun remainingRouteDistanceM(waypoints: List<Waypoint>, lat: Double, lng: Double): Double {
+        if (waypoints.size < 2) return 0.0
+        val hit = nearestRouteSegment(waypoints, lat, lng) ?: return 0.0
+        var total = 0.0
+        val a = waypoints[hit.index]
+        val b = waypoints[hit.index + 1]
+        total += distanceM(a.latitude, a.longitude, b.latitude, b.longitude) * (1.0 - hit.t)
+        for (i in hit.index + 1 until waypoints.size - 1) {
+            val s = waypoints[i]
+            val e = waypoints[i + 1]
+            total += distanceM(s.latitude, s.longitude, e.latitude, e.longitude)
+        }
+        return total
+    }
+
+    /**
+     * 경로 위에 그릴 **방향 화살표(▲)** 지점들 — 자차 앞 [TRIPLE_ROUTE_ARROW_START_M] 부터
+     * [TRIPLE_ROUTE_ARROW_SPACING_M] 간격, 최대 [TRIPLE_ROUTE_ARROW_MAX] 개, [maxAheadM] 안.
+     * 경로 끝을 넘어서면 거기서 멈춘다. 도보 구간은 절반 간격·절반 거리로 촘촘히.
+     *
+     * @return 위치와 진행 방위(도, 0=북) 목록 — 경로·자차 위치를 모르면 빈 목록
+     */
+    fun tripleRouteArrows(
+        waypoints: List<Waypoint>,
+        lat: Double,
+        lng: Double,
+        maxAheadM: Double = 220.0,
+        walking: Boolean = false
+    ): List<RouteArrow> {
+        if (waypoints.size < 2) return emptyList()
+        val remain = remainingRouteDistanceM(waypoints, lat, lng)
+        if (remain <= 1.0) return emptyList()
+        val factor = if (walking) 0.5 else 1.0
+        val start = if (walking) TRIPLE_ROUTE_ARROW_START_M * 0.75 else TRIPLE_ROUTE_ARROW_START_M
+        val spacing = TRIPLE_ROUTE_ARROW_SPACING_M * factor
+        val limit = minOf(maxAheadM, remain)
+        val out = ArrayList<RouteArrow>(TRIPLE_ROUTE_ARROW_MAX)
+        var ahead = start
+        while (out.size < TRIPLE_ROUTE_ARROW_MAX && ahead < limit) {
+            val p = pointAlongRoute(waypoints, lat, lng, ahead) ?: break
+            val p2 = pointAlongRoute(waypoints, lat, lng, minOf(ahead + 4.0, limit))
+                ?: pointAlongRoute(waypoints, lat, lng, ahead + 4.0) ?: p
+            val bearing = if (p[0] != p2[0] || p[1] != p2[1]) {
+                headingDeg(p[0], p[1], p2[0], p2[1])
+            } else {
+                headingDeg(lat, lng, p[0], p[1])
+            }
+            out.add(RouteArrow(p[0], p[1], bearing))
+            ahead += spacing
+        }
+        return out
+    }
+
+    /**
+     * 폴리라인 좌우 평행 오프셋 — 지하차도 양옆 점선 벽 가이드.
+     * 각 점은 `floatArrayOf(x, y)`.
+     */
+    data class OffsetSides(val left: List<FloatArray>, val right: List<FloatArray>)
+
+    /** 화면 좌표 폴리라인 [xs]/[ys] 를 좌우로 [offset] px 평행 이동한 두 폴리라인. 점이 2개 미만이면 null. */
+    fun offsetPolyline(xs: FloatArray, ys: FloatArray, offset: Float): OffsetSides? {
+        val n = minOf(xs.size, ys.size)
+        if (n < 2) return null
+        val left = ArrayList<FloatArray>(n)
+        val right = ArrayList<FloatArray>(n)
+        for (i in 0 until n) {
+            val prevI = maxOf(0, i - 1)
+            val nextI = minOf(n - 1, i + 1)
+            var dx = xs[nextI] - xs[prevI]
+            var dy = ys[nextI] - ys[prevI]
+            val len = kotlin.math.sqrt(dx * dx + dy * dy)
+            if (len < 1e-4f) {
+                dx = 1f; dy = 0f
+            } else {
+                dx /= len; dy /= len
+            }
+            // 진행 방향의 왼쪽 법선(-dy, dx)
+            val nx = -dy
+            val ny = dx
+            left.add(floatArrayOf(xs[i] + nx * offset, ys[i] + ny * offset))
+            right.add(floatArrayOf(xs[i] - nx * offset, ys[i] - ny * offset))
+        }
+        return OffsetSides(left, right)
+    }
+
+    /** 단속카메라 링 안에 넣을 제한속도 숫자 — 모르면 빈 문자열(점만 찍는다). */
+    fun tripleCameraBadgeText(limitKmh: Int): String =
+        if (limitKmh in 1..199) limitKmh.toString() else ""
+
+    /** v4.6: 오른쪽 미니맵 강조 종류 — 상태 값으로 판정(테스트용). */
+    enum class TripleStructure {
+        NONE, UNDERPASS, UNDERPASS_SIDE, OVERPASS, TUNNEL, EXIT, MERGE, HIGHWAY_ENTRY, HIGHWAY_CAUTION
+    }
+
+    /** 지하차도·고가·터널·진출·합류·고속도로 진입 상태를 하나의 강조 종류로 묶는다. */
+    fun tripleStructure(underpass: String?, highwayEntry: String?, structureKind: String?): TripleStructure = when {
+        underpass == "enter" -> TripleStructure.UNDERPASS
+        underpass == "side" || underpass == "side_left" -> TripleStructure.UNDERPASS_SIDE
+        structureKind == "overpass" -> TripleStructure.OVERPASS
+        structureKind == "tunnel" -> TripleStructure.TUNNEL
+        structureKind == "exit" -> TripleStructure.EXIT
+        structureKind == "merge" -> TripleStructure.MERGE
+        highwayEntry == "enter" -> TripleStructure.HIGHWAY_ENTRY
+        highwayEntry == "caution" -> TripleStructure.HIGHWAY_CAUTION
+        else -> TripleStructure.NONE
+    }
+
+    /** 미니맵에 지하차도 양옆 점선 벽 가이드를 그릴지 — 지하차도 진입·터널 진입. */
+    fun tripleShowsUnderpassWalls(underpass: String?, structureKind: String?): Boolean =
+        underpass == "enter" || structureKind == "tunnel"
+
+    /** 미니맵에 진입부 강조 꺾쇠(`>>`)를 그릴지 — 고가·진출·합류·고속도로 진입(주의). */
+    fun tripleShowsEntryChevrons(underpass: String?, highwayEntry: String?, structureKind: String?): Boolean =
+        highwayEntry == "enter" || highwayEntry == "caution" ||
+            structureKind == "overpass" || structureKind == "exit" || structureKind == "merge"
 
     /**
      * 경로선을 따라 [aheadM] 만큼 앞선 지점의 (위도, 경도). 경로가 2점 미만이거나 aheadM<0 이면 null.

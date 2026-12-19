@@ -12,13 +12,14 @@
 `ssil247-boop/rokid-maps-kr` — [chartmann1590/Rokid-Maps](https://github.com/chartmann1590/Rokid-Maps)(업스트림 v1.0)를 기반으로 개조한 로키드 AI 글래스용 내비게이션 앱의 개발·버전별 이력입니다. 각 버전에서 발견·수정한 오류도 함께 기록합니다.
 
 - 저장소: <https://github.com/ssil247-boop/rokid-maps-kr>
-- 최신 테스트 빌드: v4.5 (`versionCode 46`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) · v2.28 이전 안정판은 [`v2.28`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/v2.28) 로 보존 · v3.8 복구판은 [`v3.8`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/v3.8)
+- 최신 테스트 빌드: v4.6 (`versionCode 47`) — Release [`apk-latest`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/apk-latest) · v2.28 이전 안정판은 [`v2.28`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/v2.28) 로 보존 · v3.8 복구판은 [`v3.8`](https://github.com/ssil247-boop/rokid-maps-kr/releases/tag/v3.8)
 - **이 저장소와 APK는 개인 개발·테스트용이며 일반 사용자는 다운로드·설치하지 마세요.**
 
 ## 버전 요약
 
 | 버전 | versionCode | 날짜 | 핵심 변경 | 주요 오류·수정 |
 | --- | --- | --- | --- | --- |
+| v4.6 | 47 | 2026-12-19 | **TMAP 벤치마킹 — 600m 단속구간 사전 예고 · 자체 합성 `띵동~` 과속 경고음 · 지하차도/고가/터널/진출/합류 예고 · 안경 오른쪽 미니맵 TMAP 스타일 강화** — ① `SpeedCameraVoicePolicy`·`SpeedCameraAdvanceTracker`: 전방 단속카메라가 **640m 안**에 들어오면 카메라당 1회 TMAP식 사전 예고 — `약 600미터 앞에 시속 50킬로미터 신호과속 단속 구간입니다.` / 일반 `과속 단속 구간입니다.` / 구간단속 / 이동식 제보, 제한속도를 모르면 시속 생략. 기존 500m 알림은 **300m 2차 짧은 알림**으로 정리, 카메라 탐색 640m. '과속 시 경고음만' 설정과 무관하게 길안내 음성 ON이면 읽는다. ② `SpeedAlertChimeSynth` + `SpeedAlertChime` + `SpeedAlertPolicy`: 순수 PCM 2음 차임 **`띵동~`(E5 659Hz → C5 523Hz, 코사인 어택 10ms·여운 90ms·종소리 감쇠·2/3배음)** 을 직접 합성해 AudioTrack 으로 재생, 제한속도+허용 마진 초과(또는 단속구간 제한 초과) 시 즉시 1회 → **5초 간격** → 허용 범위로 내려오면 리셋. AudioTrack 은 재생 종료 250ms 뒤·안내 종료(`stopNavigation`)·`onDestroy`·`disconnectAndStop` 에서 반드시 해제, **음성 안내 OFF 면 무음**. ③ `StructureAdvancePolicy`·`StructureAdvanceTracker`: `고가`·`고가도로`·`터널`·`진출`·`합류` 안내문구/도로명을 감지해 300m 안에서 1회 자연스러운 사전 안내(예: `약 300미터 앞에 원이시루 터널 진입입니다.`), 방향전환 안내·지하차도(기존 `UnderpassClassifier`)와 겹치지 않게 그 스텝에서 `StepVoiceTracker` 가 아무 말도 하지 않았을 때만. 프로토콜 `StateMessage.structureKind`(`stK`)·`structureName`(`stN`) 추가 → 안경 미니맵 강조 연동. ④ **안경 오른쪽 미니맵 TMAP 스타일**(중앙 AR·상단 2/3·3분할 배치 그대로, 단색 녹색 **#00FF66** · 알파·굵기·패턴만): 경로 **이중 리본**(낮은 알파 케이싱 9.5px + 밝은 코어 3.6px) · 경로 **방향 화살표 ▲**(70m부터 45m 간격 최대 3개, 회전 앞 30m 비움) · 지하차도·터널 **점선 양옆 벽 가이드** · 고가·분기·진출·합류·고속도로 진입 **강조 꺾쇠 `>>`** · 단속카메라 **링+제한속도 숫자**(`50`, 모르면 점) · 다음 회전 강조 원+점 · 자차 15→**17px**+헤일로+앞쪽 V(Heading-Up). ⑤ 폰 지도 경로선도 이중 리본(짙은 남색 30px + 밝은 파랑 17px), 상단 배너에 구조물 진입 안내(`원이시루 터널 진입 280m`). **v4.5 기능·v4.4 AR 정렬·기존 `v2.28`/`v3.8` 백업 태그 그대로.** 단위 테스트 **830개 전수 통과**(shared 81 · glasses 220 · phone 529, 신규 34) | 600m 예고와 500m 알림이 100m 간격으로 겹치던 것을 300m 2차 알림으로 정리, 카메라 반복음(2초)을 5초 `띵동~` 게이트로 통일, 경로선·마커 위에 놓인 화살표·숫자가 같은 밝기 녹색에 묻히지 않게 어두운 노치, 꺾쇠가 경로선 위에서 보이도록 노치 추가, 버전 테스트 47/"4.6" 갱신 |
 | v4.5 | 46 | 2026-12-19 | **스트리밍 버튼 메인 헤더 이동 · 자동 해제 수정 · `길안내 시작` 버튼 잠김 수정** — ① v4.4에서 설정 펌업 탭으로 들어간 스트리밍 버튼(`btnStart`)을 메인 헤더 `⚙️` 왼쪽 **컴팩트 칩**(`📡 스트리밍 OFF` → `📡 연결 중…` → `📡 스트리밍 ON`)으로 꺼냄. 설정 펌업 탭에는 읽기 전용 `streamingStatusText`만(버튼 중복 제거). ② `StreamingControlPolicy` 상태 기계 + `HudStreamingService.isServiceRunning()` 생존 플래그 + `onStreamingServiceStopped` 콜백: `onResume`·`closeSettings()`에서 서비스에 자동 재바인드·ON 복원, 5초 연결 타임아웃. ③ `NavStartPolicy`: 실제 출발 접수 때만 `btnNavigate` 잠금, 스트림 꺼짐·연결 준비 전에는 버튼 살려 두고 안내 토스트만, 12초 경로응답 타임아웃, `hideNavUi`/`showNavStatus`/`resetNavUi`/오류/연결해제 전부에서 `clearNavStartPending()` 버튼 복구. 단위 테스트 796개 통과 | 설정 창 안 버튼으로 인한 상태 안 보임·자동 해제(화면 재생성/서비스 종료 미동기화), `btnNavigate`가 서비스·내비 매니저 준비 전 비활성화되어 응답 없으면 영영 잠기던 문제, 버전 테스트 46/"4.5" 갱신 |
 | v4.4 | 45 | 2026-12-19 | **심플 메인 UI · ⚙️ 드롭다운 설정 · AR 차선폭/중심 픽셀 일치 · 회전 직후 0.6초 스냅샷 부스트 · 경찰청 DB 보호구역 코드 수정 · 안전장치** — ① 메인 화면은 전면 지도 + 검색창 + 집/회사 + 차량·대중교통·도보 + 길안내 시작/가상 테스트만 남기고, API 입력·안경 연결/펌업·세부설정·후원은 우측 상단 ⚙️ 카카오톡 스타일 둥근 흰색 팝업 4줄(부동산 v1.17 과 동일)로 이동. ② 안경 카메라 차선 정렬이 반폭 비율을 그대로 쓰던 v4.3 어긋남(레일 위 2.9배·아래 2.3배·중심 이동 21.2px vs 48.0px)을 **선 피팅 기울기+소실점 가로 오프셋**으로 수정, 검출기 서브픽셀 중심 보정. ③ 회전 직후 5초 동안 스냅샷 간격 1.8초→0.6초 부스트. ④ 무인교통단속카메라 보호구역구분(원천 2=어린이·1=노인) 반전 버그 수정·DB 재빌드(31,073곳), 어린이보호구역 DB 중복 9쌍 정리(12,413곳). ⑤ osmdroid 6.1.20, `onTimeout` 안전 종료, `START_NOT_STICKY`, 오디오 모드 복원, `CrashRecorder` 자체 크래시 기록·제보 내역 보기. 단위 테스트 787개 통과 | 보호구역 코드 반전, AR 레일 폭·중심 오차, 포그라운드 타임아웃·SCO 종료 처리, 버전 테스트 45/"4.4" 갱신 |
 | v4.3 | 44 | 2026-12-19 | **안경 카메라 차선 정렬 · 3.0초 Ease-In-Out 스르륵 · 필요할 때만 차량 AR(눈 피로 방지)** — ① **안경 자체 카메라 차선 정렬**: `:glasses`에 `CAMERA` 권한·`GlassesLaneDetector`(합성 차선 단위 테스트) · `GlassesLaneCameraTracker`(Camera2 1.8초 저주기 스냅샷, 카메라 보조 AR ON + 차량 주행 중일 때만, 6초 스테일/8초 릴리즈) · `HudActivity` 권한 확인·요청(없으면 폰 보정/기본 레일 폴백). `LaneFitResult(horizonYFrac, topHalfWidthFrac, bottomHalfWidthFrac, centerOffset, confidence)` 신뢰도 ≥ 0.40이면 `HudView`가 사다리꼴 레일 **상단 y(소실점 부근, 차량 AR 영역 285~307 클램프 · 하단 3분할 경계 준수) · 상/하단 반폭 · 중심 오프셋**을 `ArMotionSmoother`(τ 450/480ms)로 부드럽게 보간해 실제 차선 라인에 맞춤. ② **스르륵 3.0초 + Ease-In-Out**: `AR_WALK_PULSE_PERIOD_MS = 3000L` · `AR_DRIVE_PULSE_PERIOD_MS = 3000L` · `AR_SMOOTH_TAU_MS = 450f` · `AR_SLIDE_TAU_MS = 480f` · `ArMotionSmoother.easeInOutFade()` 사인 페이드 인·아웃 + `chevronSizeFade()`(양 끝 0.55×→가운데 1.0×)를 도보 입체 셰브론·직진 5중 셰브론·교차로 가로 셰브론에 적용. ③ **눈 피로 방지 — `'필요할 때만 차량 AR 켜기'`**(폰 `activity_main.xml` `switchArTurnOnly`, 기본 OFF, `ArTurnOnlySetting`/EncryptedSharedPreferences `ar_turn_only`): ON 이면 `DriveArArrowPolicy`·`HudRenderPolicy.driveArTurnOnlyNeeded`가 직진 평상시 숨김, 교차로 회전(좌·우회전·유턴 250m 이내)·차선 변경(`lane_left`/`lane_right`)·나들목/분기점/IC/JC 진입 때만 자동 ON(도보 AR 무관). 프로토콜 `StateMessage.arTurnOnlyEnabled`(`arTurnOnly`, false 생략)·`SettingsMessage` + `cameraAssistEnabled`(`camArOn`). ④ versionCode 44/"4.3" · 단위 테스트 **765개 전수 통과** · 예상화면 `preview_glasses_v4_3.png`·`preview_phone_v4_3.png` | v4.1/v4.2 속도 상수 테스트를 v4.3 값(3.0초·τ 450/480ms)으로 갱신, `HudV42Test` 배선 기대값(v4.3 레일 호출 시그니처·반복 주기) 갱신, `SecurityConfigV33Test` 버전 검사 44/"4.3" 갱신, `GlassesLaneDetector` 소실점 방향(화면 좌표 aL<0·aR>0)과 소실점 부근 좁은 행 필터(12% 폭) 보정 |
@@ -621,6 +622,54 @@
 - dex 문자열 확인: 폰 `route_hud`·`mapStyle`, 안경 `HudRenderPolicy`·`AUTO_ZOOM`·`route_hud`·`mapStyle`; 폰 APK 리소스에 `지도 표시 방식`·`순수 경로선 HUD`·`도로 단선 지도` 문구 포함.
 - sha256 — phone `861da7ade40e5674b7a9307dfcb43f23e2d05e4b35a86396496677e5d91fdc2d`, glasses `593845c84c52961e24a6cb652ae4b224331c5b24fdf52c1df6faf980781d4e79`.
 - **실기기 확인 필요**: ① 폰 설정 `지도 표시 방식`을 `순수 경로선 HUD`로 바꿨을 때 안경에 타일 없이 경로선·화살표·주요 지점·상단 안내만 뜨는지 ② 교차로 250m 안에서 지도·경로선이 한 단계 확대되고 지나면 원래 줌으로 돌아오는지 ③ 정중앙 40% 구간에 안내 글자·회전 화살표가 없는지 ④ 상단 띠에서 안내 문구가 잘리지 않는지. 작업 환경에는 폰·안경 실기기가 없어 실제 화면 동작은 직접 확인하지 못했습니다.
+
+## v4.6 — TMAP 벤치마킹: 600m 단속 예고 · `띵동~` 과속 경고음 · 지하차도/고가 예고 · 오른쪽 미니맵 강화 (versionCode 47, 2026-12-19)
+
+> 사용자 요청: 참고 유튜브 쇼츠 `T-MAP내비게이션 경고음 뜻 알고 계신가요?` — ① 600m 앞 신호·과속 단속 구간 사전 예고 ② 제한속도 초과 시 즉시 `띵동~` 경고음 ③ 지하차도·고가 진입을 지도에 직관적으로 구분 표시. "증강현실은 유지하면서 오른쪽 지도표시를 티맵 벤치마킹."
+>
+> **저작권·법규**: TMAP의 실제 음원·문구·지도 타일/이미지·상표 자산은 복제하지 않았다. UX 타이밍·표현 방식·안내 구조만 벤치마킹했고, `띵동~` 차임은 순수 코드(PCM 사인파+배음)로 직접 합성한 오리지널 차임이다.
+
+### ① 600m 단속구간 사전 예고 (`SpeedCameraVoicePolicy.kt`, `SpeedCameraAdvanceTracker`)
+- 전방 단속카메라 탐색 반경을 500m → **640m**(`CAMERA_LOOKAHEAD_M`)로 넓혀, 카메라가 처음 반경 안에 들어오면 카메라당 1회 사전 예고를 보낸다(`onSpeedCameraAdvance`).
+  - 신호과속: `약 600미터 앞에 시속 50킬로미터 신호과속 단속 구간입니다.` (`typeMask` 에 `TYPE_SIGNAL`)
+  - 과속: `약 600미터 앞에 시속 50킬로미터 과속 단속 구간입니다.`
+  - 구간단속: `약 600미터 앞에 시속 80킬로미터 구간단속 구간입니다.`
+  - 이동식 제보: `약 600미터 앞에 이동식 단속 카메라 제보가 있습니다. 시속 50킬로미터 구간입니다.`
+  - 제한속도를 모르면 시속 부분을 뺀 `약 600미터 앞에 과속 단속 구간입니다.`
+- 중복 방지: 카메라 키별 1회 + 20초 쿨다운(`RE_ANNOUNCE_COOLDOWN_MS`), 카메라가 반경 밖으로 멀어지면(`retain`) 기록을 지워 재접근 때 다시 안내.
+- 기존 500m TTS 1회 알림은 **300m 2차 짧은 알림**(`CAMERA_ALERT_RANGE_M = 300.0`, `onSpeedCameraAlert`)으로 정리해 600m 예고와 겹치지 않게 했다. `'과속 시 경고음만'` 설정은 300m 상세 TTS만 막고, **600m 예고는 길안내 음성(`ttsEnabled`) ON 이면 읽는다.**
+- 거리 문구는 `SpeedCameraVoicePolicy.distancePhrase()` — 50m 단위 반올림, 1km 이상은 킬로미터.
+
+### ② 자체 합성 `띵동~` 과속 경고음 (`SpeedAlertChimeSynth.kt`, `SpeedAlertChime.kt`, `SpeedAlertPolicy.kt`)
+- **`띵동~` 2음 차임** — `띵` E5(659.26Hz, 150ms) → `동~` C5(523.25Hz, 380ms), 사이 25ms. 코사인 어택 10ms · 여운 90ms · 종소리 감쇠(1→0.45) · 2배음 18% · 3배음 5%, 피크 0.40(−8dBFS) 클리핑 0. 실제 TMAP 음원을 쓰지 않은 순수 합성.
+- `SpeedAlertChime` 이 `AudioTrack`(USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)으로 재생하고, **재생 종료 250ms 뒤 자동 stop·release**, 새 재생 전 이전 트랙 정리, **`stopNavigation`(길안내 종료)·`onDestroy`·`disconnectAndStop` 에서 반드시 해제**. AudioTrack 실패 시 `ToneGenerator` 한 번으로 대체.
+- **`SpeedAlertGate`**: 제한속도+허용 마진(설정값) 초과(`SpeedAlertPolicy.isOver`) 또는 단속구간 제한 초과(`cameraZoneSpeeding`)가 시작되면 **즉시 1회**, 계속 초과 중이면 **5초 간격**(`COOLDOWN_MS = 5000`, 4~6초 범위)으로 다시, 허용 범위로 내려오면 **리셋**되어 다음 초과 때 곧바로 울린다. 과거 2초 간격 띠링띠링 반복은 이 게이트로 통일.
+- **음성 안내 OFF(`ttsEnabled=false`)면 무음** — 서비스 `voiceGuidanceEnabled` 를 `sendSettings` 에서 갱신하고 OFF 면 게이트를 리셋. 기존 `띠링띠링`(`WarningChimeSynth`)은 구간단속 진입·이동식 카메라 제보 알림으로 유지.
+
+### ③ 지하차도·고가도로·터널·진출·합류 사전 안내 (`StructureAdvancePolicy.kt`, `StructureAdvanceTracker`)
+- `StructureKind` = `UNDERPASS · OVERPASS · TUNNEL · EXIT · MERGE`. 안내문구·도로명에서 판정(우선순위 지하차도 → 고가도로 → 터널 → 진출 → 합류, `최고가` 같은 단어는 고가도로가 아님). 이름도 뽑는다(`원이시루 터널`, `문학지하차도`).
+- `NavigationManager.updateStepVoice()` — 방향전환 안내(`StepVoiceTracker`)가 그 스텝에서 아직 아무 말도 하지 않았을 때만, 350m 안에서 1회 자연스러운 사전 안내.
+  - 고가도로/터널: `약 300미터 앞에 원이시루 터널 진입입니다.` / `약 300미터 앞에 고가도로 진입입니다.`
+  - 진출: `약 300미터 앞에 진출로입니다.` / `약 300미터 앞에 서인천IC 진출입니다.`
+  - 합류: `약 300미터 앞에 합류 구간입니다.`
+- 지하차도는 기존 `UnderpassClassifier`/`StepVoiceTracker`(300m 예고 → `지하차도로 진입하세요.`)가 계속 맡는다(중복 금지).
+- `NavigationManager.structureAt(lat,lng)` (회전 450m 안) → `StateMessage.structureKind`(`stK`)·`structureName`(`stN`, 값 있을 때만 전송, 구버전 호환) → 안경 `HudState` 반영.
+- 폰 상단 배너(`structureBannerText` → `navGuidanceBanner`): `원이시루 터널 진입 280m` · `고가도로 진입 200m` · `진출로 90m`.
+
+### ④ 안경 오른쪽 미니맵 TMAP 스타일 강화 (`HudView.drawTripleMiniMap`, `HudRenderPolicy`)
+- **중앙 AR(상단 2/3)은 전혀 건드리지 않는다** — 모든 새 요소는 `tripleMapRect` clipRect 안, 단색 녹색 **#00FF66**(`hudMapGreen`)에 알파·굵기·점선/이중선 패턴으로만 위계를 준다.
+- **도로 위계·경로 이중 리본**: 낮은 알파 케이싱(α110, 9.5px) + 밝은 코어(3.6px) 위에 **경로 방향 화살표 ▲**(자차 앞 70m부터 45m 간격, 최대 3개, 도보는 0.75/0.5 배율, 다음 회전 30m 안은 비움). 화살표는 어두운 초록 노치 위에 그려 리본 위에서도 또렷하다.
+- **지하차도·터널**: 경로선 좌우 **점선 벽 가이드**(`offsetPolyline`, ±8px, 점선 4.0/3.2px).
+- **고가·분기·진출·합류·고속도로 진입**: 회전 지점을 지나 진출 방향으로 **강조 꺾쇠 `>>`** 2개(`turnExitHeadingDeg` 방향, 노치 위에 밝은 꺾쇠).
+- **다음 회전**: 밝은 원(반지름 5.4) + 중심 점 / **단속카메라**: 링(7.4) + 제한속도 숫자(`50`, 모르면 점) — 경로선 위에 묻히지 않게 어두운 노치를 깐 뒤 그린다.
+- **자차**: Heading-Up 유지, 15→**17px** 삼각형 + 낮은 알파 헤일로 + 앞쪽 방향 V.
+- 폰 지도(`updateNavMap`)도 경로선을 짙은 남색 케이싱(30) + 밝은 파랑 코어(17) 이중 리본으로 그려 시인성을 맞췄다(흰 방향 화살표 유지).
+
+### 버전·검증
+- `phone`/`glasses` **versionCode 47 / versionName "4.6"**. `v2.28`·`v3.8` 백업 태그 릴리스는 그대로.
+- 단위 테스트 **830개 전수 통과**(실패 0) — shared 81 · glasses 220 · phone 529. 신규: `V46TmapBenchmarkTest`(phone, 15) · `HudV46Test`(glasses, 12) · `ProtocolV46Test`(shared, 3) → +30, 기존 버전 테스트 갱신 등.
+- 예상화면: `screenshots/preview_glasses_v4_6.png`(v4.5 전후 비교 + 지하차도 벽 + 고가 꺾쇠, 중앙 AR 픽셀 동일 검증) · `screenshots/preview_phone_v4_6_main.png`(이중 리본 경로 + 구조물 배너). 렌더 스크립트 `tools/hud_preview_v246.py` · `tools/phone_preview_v246.py`.
+- **실기기 확인 필요**: 폰·안경 실기기가 없어 실제 `띵동~` 소리·600m 예고 발화·미니맵 시인성은 직접 확인하지 못했다.
 
 ## v4.5 — 스트리밍 버튼 메인 헤더 이동 · 자동 해제 수정 · `길안내 시작` 버튼 잠김 수정 (versionCode 46, 2026-12-19)
 

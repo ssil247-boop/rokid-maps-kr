@@ -55,6 +55,13 @@ data class StateMessage(
     /** v2.28: 고속도로 진입 — `enter`(진입) | `caution`(진입 주의). 빈 문자열이면 해당 없음. */
     val highwayEntry: String = "",
     /**
+     * v4.6: 지하차도 밖 구조물 진입 예고 — `overpass`(고가도로) | `tunnel`(터널) | `exit`(진출) | `merge`(합류).
+     * 안경 오른쪽 미니맵이 같은 종류를 강조 꺾쇠로 그린다. 없으면 빈 문자열.
+     */
+    val structureKind: String = "",
+    /** v4.6: 구조물 이름(예: `원이시루 터널`) — 모르면 빈 문자열. */
+    val structureName: String = "",
+    /**
      * v3.0: 도착까지 남은 예상 시간(분). 안경 하단 3분할 HUD 왼쪽의 `🚗 HH:MM` 도착 예정 시각 계산에 쓴다.
      * 안내 중이 아니거나 모르면 -1.
      */
