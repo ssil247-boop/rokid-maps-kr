@@ -3,6 +3,7 @@
     <string name="app_name">Balni 내비</string>
     <string name="brand_title">Balni의 HUD 내비게이션</string>
     <string name="desc_open_settings">설정 열기</string>
+    <string name="desc_stream_toggle">안경 스트리밍 켜기/끄기</string>
     <string name="menu_detail">⚙️ 세부 설정</string>
     <string name="menu_api">🔑 API 입력</string>
     <string name="menu_update">🔄 펌업 (업데이트)</string>

@@ -51,6 +51,9 @@ interface NavigationCallback {
     /** 음성 "경로 취소" 등으로 내비게이션이 중단됐을 때 — 폰 화면의 안내 상태를 초기화한다. */
     fun onNavigationStopped() {}
 
+    /** v4.5: 스트리밍 서비스가 시간 초과(onTimeout) 등으로 스스로 종료됐을 때 — 폰 화면 스트리밍 상태를 OFF 로 되돌린다. */
+    fun onStreamingServiceStopped() {}
+
     /** 전방 500m 안 과속 단속 카메라에 처음 접근할 때 1회 — TTS 안내용 */
     fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int, isMobile: Boolean = false) {}
 

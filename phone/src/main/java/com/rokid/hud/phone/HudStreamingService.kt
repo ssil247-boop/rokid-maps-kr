@@ -54,6 +54,10 @@ class HudStreamingService : Service() {
         private const val NOTIFICATION_ID = 1
         /** v2.17: 폰 앱 '연결 끊기' 명령 액션 */
         const val ACTION_DISCONNECT = "com.rokid.hud.phone.action.DISCONNECT"
+        /** v4.5: 이 프로세스에서 스트리밍 서비스가 실제로 살아 있는지 — 화면 재생성 뒤 상태 복원에 쓴다. */
+        @Volatile private var processRunning = false
+        /** v4.5: Activity 가 화면 재생성·복귀 때 서비스 생존 여부를 확인한다. */
+        fun isServiceRunning(): Boolean = processRunning
         private const val LOCATION_INTERVAL_MS = 1000L
         /**
          * v2.27: 차량 안내는 일반 내비 앱처럼 **500~1000ms 간격·최소 이동거리 0m**의 고정밀 위치를 받는다.
@@ -390,6 +394,7 @@ class HudStreamingService : Service() {
             disconnectAndStop()
             return START_NOT_STICKY
         }
+        processRunning = true
         startForegroundWithTypes()
         if (!running) {
             running = true
@@ -490,6 +495,7 @@ class HudStreamingService : Service() {
 
     override fun onDestroy() {
         running = false
+        processRunning = false
         stateTickerHandler.removeCallbacksAndMessages(null)
         landmarkTickHandler.removeCallbacksAndMessages(null)
         transitTickHandler.removeCallbacksAndMessages(null)
@@ -551,6 +557,7 @@ class HudStreamingService : Service() {
      */
     fun disconnectAndStop() {
         running = false
+        processRunning = false
         modeArbiter.reset()
         stateTickerHandler.removeCallbacksAndMessages(null)
         landmarkTickHandler.removeCallbacksAndMessages(null)
@@ -585,6 +592,9 @@ class HudStreamingService : Service() {
         try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
         wakeLock = null
         try { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}
+        // v4.5: 시간 초과 등으로 서비스가 스스로 끝났을 때 Activity 화면의 스트리밍 상태도 OFF 로 맞춘다
+        //       (연결 끊기 버튼 경로에서는 Activity 가 uiCallback 을 먼저 null 로 비워 둔다).
+        try { uiCallback?.onStreamingServiceStopped() } catch (_: Exception) {}
         stopSelf()
         Log.i(TAG, "연결 끊기 완료 — running=false, SPP 서버·안경 세션·위치·전경 알림 종료")
     }

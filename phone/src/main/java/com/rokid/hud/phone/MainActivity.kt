@@ -121,7 +121,10 @@ class MainActivity : AppCompatActivity() {
     private var idleMapCenteredOnce = false
 
     // Header & status
+    /** v4.5: 메인 헤더의 스트리밍 칩 버튼(⚙️ 왼쪽) — 설정 창 밖에서 언제든 ON/OFF */
     private lateinit var btnStart: Button
+    /** v4.5: 설정 펌업 탭에 남긴 읽기 전용 스트리밍 상태 문구(버튼 중복 없음) */
+    private lateinit var streamingStatusText: TextView
     private lateinit var locationStatusDot: View
     private lateinit var locationStatusText: TextView
     private lateinit var glassesStatusDot: View
@@ -321,7 +324,16 @@ class MainActivity : AppCompatActivity() {
     // State
     private var service: HudStreamingService? = null
     private var bound = false
+    /** 사용자가 스트리밍을 켜려 한 상태(서비스 바인드 전에도 ON 표시를 유지하기 위한 요청 값). */
     private var streaming = false
+    /** v4.5: bindService() 를 호출해 결과를 기다리는 중인지 */
+    private var bindingRequested = false
+    /** v4.5: 스트리밍을 켠 시각(연결 타임아웃 판정용) */
+    private var streamingRequestedAtMs = 0L
+    /** v4.5: `길안내 시작` 을 눌러 경로 계산 응답을 기다리는 중인지 */
+    private var navStartPending = false
+    /** v4.5: `길안내 시작` 을 누른 시각(응답 타임아웃 판정용) */
+    private var navStartRequestedAtMs = 0L
     private var searchResultsList: List<SearchResult> = emptyList()
     private var savedPlacesList: List<SavedPlace> = emptyList()
     private var selectedDest: SearchResult? = null
@@ -449,6 +461,34 @@ class MainActivity : AppCompatActivity() {
      * 폰 화면 상단의 위치(GPS) 상태를 2초마다 갱신한다.
      * "위치 수신 중 (정확도 12m)" / "위치 대기 중 (폰 GPS 켜짐 확인 필요)" — 실내에서 위치를 못 잡는지 바로 보인다.
      */
+    /** v4.5: 스트리밍 연결 타임아웃 · `길안내 시작` 응답 타임아웃을 관리한다. */
+    private val uiStateHandler = Handler(Looper.getMainLooper())
+    private val streamingConnectTimeoutRunnable = Runnable {
+        if (StreamingControlPolicy.shouldGiveUpConnecting(
+                requested = streaming,
+                bound = bound,
+                elapsedMs = System.currentTimeMillis() - streamingRequestedAtMs
+            )
+        ) {
+            streaming = false
+            bindingRequested = false
+            streamingRequestedAtMs = 0L
+            if (::statusText.isInitialized) statusText.text = "안경 연결을 맺지 못했습니다 — 📡 버튼을 다시 눌러 주세요"
+            updateStreamingUi(updateStatusLine = false)
+            updateGlassesStatus()
+            refreshNavStartButtonEnabled()
+        }
+    }
+    private val navStartTimeoutRunnable = Runnable {
+        if (navStartPending && NavStartPolicy.isStale(navStartRequestedAtMs, System.currentTimeMillis())) {
+            navStartPending = false
+            navStartRequestedAtMs = 0L
+            refreshNavStartButtonEnabled()
+            if (::routeInfoText.isInitialized) routeInfoText.text = NavStartPolicy.timeoutNotice()
+            Toast.makeText(this, NavStartPolicy.timeoutNotice(), Toast.LENGTH_SHORT).show()
+        }
+    }
+
     private val locationStatusHandler = Handler(Looper.getMainLooper())
     private val locationStatusRunnable = object : Runnable {
         override fun run() {
@@ -493,7 +533,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateLocationStatusUi() {
         val svc = service
         if (svc == null) {
-            locationStatusText.text = if (streaming) "위치 대기 중 (서비스 연결 중…)" else "위치 대기 중 (스트리밍 시작 필요)"
+            locationStatusText.text = if (streaming) "위치 대기 중 (서비스 연결 중…)" else "위치 대기 중 (스트리밍 OFF · 위쪽 📡 버튼)"
             locationStatusText.setTextColor(0xFFFFB74D.toInt())
             locationStatusDot.setBackgroundResource(R.drawable.bg_status_dot_disconnected)
             return
@@ -804,17 +844,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val connection = object : ServiceConnection {
+    private val connection: ServiceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             service = (binder as HudStreamingService.LocalBinder).getService()
             bound = true
+            bindingRequested = false
             streaming = true
+            streamingRequestedAtMs = 0L
+            uiStateHandler.removeCallbacks(streamingConnectTimeoutRunnable)
             service?.uiCallback = navCallback
             sendCurrentSettings()
             updateStreamingUi()
             updateGlassesStatus()
             updateCacheSizeText()
             updateLocationStatusUi()
+            refreshNavStartButtonEnabled()
             // v2.25: 안경 스트리밍을 켜지 않은 상태에서 `내비안내 테스트` 를 먼저 눌렀다면 연결 직후 시작한다.
             if (pendingDemoStart) {
                 pendingDemoStart = false
@@ -822,12 +866,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
         override fun onServiceDisconnected(name: ComponentName?) {
-            service = null; bound = false; streaming = false
+            service = null; bound = false; bindingRequested = false; streaming = false
+            streamingRequestedAtMs = 0L
+            uiStateHandler.removeCallbacks(streamingConnectTimeoutRunnable)
+            clearNavStartPending()
             updateStreamingUi()
+            updateGlassesStatus()
+            refreshNavStartButtonEnabled()
         }
     }
 
-    private val navCallback = object : NavigationCallback {
+    private val navCallback: NavigationCallback = object : NavigationCallback {
         override fun onRouteCalculated(result: RouteResult) {
             runOnUiThread {
                 currentRouteResult = result
@@ -886,7 +935,7 @@ class MainActivity : AppCompatActivity() {
         override fun onNavigationError(message: String) {
             runOnUiThread {
                 Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
-                btnNavigate.isEnabled = true
+                clearNavStartPending()
                 routeInfoText.text = message
                 hideNavUi()
             }
@@ -1065,6 +1114,25 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        /** v4.5: 스트리밍 서비스가 시간 초과 등으로 스스로 종료됨 — 화면 상태를 OFF 로 되돌린다. */
+        override fun onStreamingServiceStopped() {
+            runOnUiThread {
+                streaming = false
+                streamingRequestedAtMs = 0L
+                bindingRequested = false
+                uiStateHandler.removeCallbacks(streamingConnectTimeoutRunnable)
+                if (bound) {
+                    try { unbindService(connection) } catch (_: Exception) {}
+                    bound = false
+                }
+                service = null
+                resetNavUi()
+                updateStreamingUi(updateStatusLine = false)
+                updateGlassesStatus()
+                refreshNavStartButtonEnabled()
+            }
+        }
+
         /** 음성 "경로 취소" 등으로 서비스 쪽 내비게이션이 중단됨 — 폰 화면도 초기화한다. */
         override fun onNavigationStopped() {
             runOnUiThread {
@@ -1209,6 +1277,7 @@ class MainActivity : AppCompatActivity() {
         btnCrashLog = findViewById(R.id.btnCrashLog)
         crashSummaryText = findViewById(R.id.crashSummaryText)
         btnStart = findViewById(R.id.btnStart)
+        streamingStatusText = findViewById(R.id.streamingStatusText)
         locationStatusDot = findViewById(R.id.locationStatusDot)
         locationStatusText = findViewById(R.id.locationStatusText)
         glassesStatusDot = findViewById(R.id.glassesStatusDot)
@@ -1816,9 +1885,13 @@ class MainActivity : AppCompatActivity() {
         btnEditHomeWork.setOnClickListener { showHomeWorkEditMenu() }
         btnReportHistory.setOnClickListener { showReportHistoryDialog() }
         btnCrashLog.setOnClickListener { showCrashLogDialog() }
-        // v2.17: 스트리밍 중에는 같은 버튼이 "연결 끊기"로 바뀌어 폰에서 안경 연결을 끊는다.
+        // v4.5: 메인 헤더의 스트리밍 칩 버튼 하나로 켜고 끈다(설정 창 안에는 읽기 전용 상태만).
         btnStart.setOnClickListener {
-            if (streaming) stopStreamingAndDisconnect() else checkPermissionsAndStart()
+            val state = StreamingControlPolicy.state(streaming, bound, service != null)
+            when (StreamingControlPolicy.actionFor(state)) {
+                StreamingControlPolicy.Action.START -> checkPermissionsAndStart()
+                StreamingControlPolicy.Action.STOP -> stopStreamingAndDisconnect()
+            }
         }
         btnScanGlasses.setOnClickListener {
             startActivity(Intent(this, DeviceScanActivity::class.java))
@@ -2061,6 +2134,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun closeSettings() {
         if (::settingsOverlay.isInitialized) settingsOverlay.visibility = View.GONE
+        // v4.5: 설정 창을 닫아 지도로 돌아오는 순간 메인 헤더 칩·`길안내 시작` 버튼 상태를 실제 서비스 상태로 다시 맞춘다.
+        syncStreamingStateOnResume()
     }
 
     override fun onBackPressed() {
@@ -2302,14 +2377,18 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         navMapView.onResume()
+        // v4.5: 화면이 다시 만들어졌거나 돌아온 경우에도 실제 서비스 상태와 화면을 맞춘다.
+        syncStreamingStateOnResume()
         updateGlassesStatus()
         updateCrashSummary()
         updateNotifStatus()
         refreshHomeWorkShortcuts()
         startLocationStatusTicker()
         if (bound) service?.uiCallback = navCallback
-        if (streaming) btAudioRouter.connectAudio()
+        val state = StreamingControlPolicy.state(streaming, bound, service != null)
+        if (StreamingControlPolicy.isOn(state)) btAudioRouter.connectAudio()
         if (bound) updateCacheSizeText()
+        refreshNavStartButtonEnabled()
     }
 
     override fun onPause() {
@@ -2320,49 +2399,106 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         stopLocationStatusTicker()
+        uiStateHandler.removeCallbacks(streamingConnectTimeoutRunnable)
+        uiStateHandler.removeCallbacks(navStartTimeoutRunnable)
         btAudioRouter.release()
         wifiShareManager.release()
-        if (bound) { unbindService(connection); bound = false }
+        if (bound) {
+            try { unbindService(connection) } catch (_: Exception) {}
+            bound = false
+        }
+        bindingRequested = false
         super.onDestroy()
     }
 
-    // ── Glasses status ─────────────────────────────────────────────────────
+    // ── Glasses status · v4.5 스트리밍 상태 동기화 ─────────────────────────────
 
-    private fun updateGlassesStatus() {
-        val prefs = getSharedPreferences(PREFS_GLASSES, MODE_PRIVATE)
-        val savedName = prefs.getString("glasses_name", null)
-        // v2.17: 점·문구는 "지금 붙어 있는지"를 보여 준다. 스트리밍을 끊었으면 페어링 이름만 남기고 미연결로 표시한다.
-        if (savedName != null) {
-            // v2.22: 안경이 배터리를 보고했으면 잔량을 함께 보여 준다.
-            val batt = if (glassesBatteryPct in 0..100) " · 배터리 ${glassesBatteryPct}%" else ""
-            glassesStatusText.text =
-                if (streaming) "연결됨: $savedName$batt" else "안경 미연결 (페어링: $savedName)$batt"
-            glassesStatusDot.setBackgroundResource(
-                if (streaming) R.drawable.bg_status_dot_connected else R.drawable.bg_status_dot_disconnected
-            )
-            btnScanGlasses.text = "변경"
-        } else {
-            glassesStatusText.text = "안경 미연결"
-            glassesStatusDot.setBackgroundResource(R.drawable.bg_status_dot_disconnected)
-            btnScanGlasses.text = "안경 페어링"
+    /**
+     * v4.5: 화면이 다시 만들어졌거나 다른 화면에서 돌아왔을 때 실제 서비스 상태와 화면 상태를 맞춘다.
+     *
+     * - 서비스는 살아 있는데 Activity 쪽 바인드·`streaming` 값만 잃은 경우: ON 으로 복원하고 다시 바인드한다.
+     *   (v4.4 는 이 복원이 없어, 화면이 재생성되면 서비스가 돌고 있어도 스트리밍 버튼이 OFF 로 보였다.)
+     * - 서비스가 이미 끝났는데 요청만 남은 경우: 연결 타임아웃을 넘겼으면 OFF 로 정리한다.
+     */
+    private fun syncStreamingStateOnResume() {
+        val serviceAlive = HudStreamingService.isServiceRunning()
+        val elapsed = if (streamingRequestedAtMs > 0L) System.currentTimeMillis() - streamingRequestedAtMs else 0L
+        if (!streaming && StreamingControlPolicy.shouldRestoreOnResume(bound, bindingRequested, serviceAlive)) {
+            streaming = true
+            streamingRequestedAtMs = 0L
+            bindStreamingService()
+        } else if (StreamingControlPolicy.shouldResetOnResume(streaming, bound, bindingRequested, serviceAlive, elapsed)) {
+            streaming = false
+            streamingRequestedAtMs = 0L
+            bindingRequested = false
+        } else if (streaming && serviceAlive && !bound && !bindingRequested) {
+            bindStreamingService()
+        }
+        updateStreamingUi(updateStatusLine = false)
+        updateGlassesStatus()
+        refreshNavStartButtonEnabled()
+    }
+
+    /** v4.5: 서비스에 바인드한다(이미 바인드·요청 중이면 중복 호출하지 않는다). */
+    private fun bindStreamingService(): Boolean {
+        if (bound) return true
+        if (bindingRequested) return true
+        val intent = Intent(this, HudStreamingService::class.java)
+        return try {
+            val ok = bindService(intent, connection, Context.BIND_AUTO_CREATE)
+            bindingRequested = ok
+            if (!ok) Log.w(TAG, "bindService returned false")
+            ok
+        } catch (e: Exception) {
+            Log.w(TAG, "서비스 바인드 실패: ${e.message}")
+            bindingRequested = false
+            false
         }
     }
 
-    private fun updateStreamingUi() {
-        if (streaming) {
-            // v2.17: 스트리밍 중에도 버튼을 살려 두고 "연결 끊기"로 바꾼다(빨간 톤).
-            btnStart.text = "연결 끊기"
+    private fun updateGlassesStatus() {
+        if (!::glassesStatusText.isInitialized) return
+        val prefs = getSharedPreferences(PREFS_GLASSES, MODE_PRIVATE)
+        val savedName = prefs.getString("glasses_name", null)
+        val state = StreamingControlPolicy.state(streaming, bound, service != null)
+        glassesStatusText.text = StreamingControlPolicy.glassesStatusText(savedName, glassesBatteryPct, state)
+        glassesStatusDot.setBackgroundResource(
+            if (StreamingControlPolicy.isOn(state)) R.drawable.bg_status_dot_connected
+            else R.drawable.bg_status_dot_disconnected
+        )
+        btnScanGlasses.text = if (savedName != null) "변경" else "안경 페어링"
+    }
+
+    /** v4.5: 메인 헤더 칩 버튼과 설정 펌업 탭의 상태 문구를 같은 상태 기계에서 함께 갱신한다. */
+    private fun updateStreamingUi(updateStatusLine: Boolean = true) {
+        val state = StreamingControlPolicy.state(streaming, bound, service != null)
+        if (::btnStart.isInitialized) {
+            btnStart.text = StreamingControlPolicy.chipLabel(state)
             btnStart.isEnabled = true
-            btnStart.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFFC62828.toInt())
-            btnStart.setTextColor(0xFFFFFFFF.toInt())
-            statusText.text = "안경으로 스트리밍 중 — 목적지를 검색하세요"
-        } else {
-            btnStart.text = "스트리밍 시작"
-            btnStart.isEnabled = true
-            btnStart.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFF00E676.toInt())
-            btnStart.setTextColor(0xFF000000.toInt())
-            statusText.text = "스트리밍 시작을 눌러 주세요"
+            btnStart.backgroundTintList = android.content.res.ColorStateList.valueOf(StreamingControlPolicy.chipBackgroundColor(state))
+            btnStart.setTextColor(StreamingControlPolicy.chipTextColor(state))
         }
+        if (::streamingStatusText.isInitialized) {
+            streamingStatusText.text = StreamingControlPolicy.settingsStatusLabel(state)
+        }
+        if (updateStatusLine && ::statusText.isInitialized) {
+            statusText.text = StreamingControlPolicy.statusLine(state)
+        }
+        refreshNavStartButtonEnabled()
+    }
+
+    /** v4.5: `길안내 시작` 대기 상태를 풀고 버튼을 지금 상태에 맞춘다. */
+    private fun clearNavStartPending() {
+        navStartPending = false
+        navStartRequestedAtMs = 0L
+        uiStateHandler.removeCallbacks(navStartTimeoutRunnable)
+        refreshNavStartButtonEnabled()
+    }
+
+    /** v4.5: 목적지가 있고 경로 계산 대기 중이 아닐 때만 `길안내 시작` 을 활성화한다(서비스 준비 전이라도 눌러서 안내를 받을 수 있게 유지). */
+    private fun refreshNavStartButtonEnabled() {
+        if (!::btnNavigate.isInitialized) return
+        btnNavigate.isEnabled = NavStartPolicy.isButtonEnabled(selectedDest != null, navStartPending)
     }
 
     /**
@@ -2370,6 +2506,8 @@ class MainActivity : AppCompatActivity() {
      * 서비스 언바인드·종료(onDestroy 에서 SPP 서버 소켓·안경 세션·위치 수신·WakeLock 종료) → 화면 초기화.
      */
     private fun stopStreamingAndDisconnect() {
+        uiStateHandler.removeCallbacks(streamingConnectTimeoutRunnable)
+        clearNavStartPending()
         // 1) 진행 중인 내비게이션이 있으면 정리한다(안경에 빈 경로·스텝 전송 포함).
         //    v2.23: 안경 연결을 끊는 것은 안내 중지가 아니므로 "길안내를 마칩니다."는 읽지 않는다(오디오도 함께 끊긴다).
         if (service?.navigationManager?.isNavigating == true) {
@@ -2390,14 +2528,14 @@ class MainActivity : AppCompatActivity() {
         }
         try { if (bound) unbindService(connection) } catch (_: Exception) {}
         bound = false
+        bindingRequested = false
         service = null
         streaming = false
+        streamingRequestedAtMs = 0L
         updateStreamingUi()
         updateGlassesStatus()
-        // 끊은 직후에는 안경 상태줄을 분명히 "미연결"로 보여 준다(다시 시작하면 onServiceConnected 가 "연결됨"으로 되돌린다).
-        glassesStatusText.text = "안경 미연결"
-        glassesStatusDot.setBackgroundResource(R.drawable.bg_status_dot_disconnected)
-        statusText.text = "안경 연결을 끊었습니다 — 다시 연결하려면 '스트리밍 시작'"
+        refreshNavStartButtonEnabled()
+        statusText.text = "안경 연결을 끊었습니다 — 다시 연결하려면 위쪽 📡 스트리밍 버튼"
         updateLocationStatusUi()
         Toast.makeText(this, "안경 연결을 끊었습니다", Toast.LENGTH_SHORT).show()
     }
@@ -2784,12 +2922,12 @@ class MainActivity : AppCompatActivity() {
         resetTransitOptionsUi()
         routeCard.visibility = View.VISIBLE
         hideNavUi()
-        btnNavigate.isEnabled = true
+        refreshNavStartButtonEnabled()
         btnSavePlace.text = "저장"
         btnSavePlace.isEnabled = true
         if (!bound || service == null) {
-            routeInfoText.text = "이동 수단: ${travelMode.labelKo} — '스트리밍 시작'을 누르면 이 목적지로 안내합니다"
-            Toast.makeText(this, "먼저 스트리밍을 시작하세요 — 시작하면 바로 안내합니다", Toast.LENGTH_LONG).show()
+            routeInfoText.text = "이동 수단: ${travelMode.labelKo} — 위쪽 📡 스트리밍 버튼을 누르면 이 목적지로 안내합니다"
+            Toast.makeText(this, "먼저 스트리밍을 켜세요 — 켜면 바로 안내합니다", Toast.LENGTH_LONG).show()
             return
         }
         startNavigation()
@@ -2959,7 +3097,7 @@ class MainActivity : AppCompatActivity() {
                 if (!isValidLocation(loc) || loc == null) {
                     Toast.makeText(
                         this,
-                        "현재 위치를 확인하지 못했습니다. 폰 GPS(위치)를 켜고 잠시 뒤 다시 눌러 주세요. '스트리밍 시작' 후에는 더 정확합니다",
+                        "현재 위치를 확인하지 못했습니다. 폰 GPS(위치)를 켜고 잠시 뒤 다시 눌러 주세요. 위쪽 📡 스트리밍을 켜면 더 정확합니다",
                         Toast.LENGTH_LONG
                     ).show()
                     return@runOnUiThread
@@ -3110,7 +3248,7 @@ class MainActivity : AppCompatActivity() {
         resetTransitOptionsUi()
         routeCard.visibility = View.VISIBLE
         hideNavUi()
-        btnNavigate.isEnabled = true
+        refreshNavStartButtonEnabled()
         btnSavePlace.text = "저장"
         btnSavePlace.isEnabled = true
         // v2.26: 목적지를 고를 때마다 가상 테스트도 그 목적지 기준으로 바뀐다.
@@ -3152,19 +3290,45 @@ class MainActivity : AppCompatActivity() {
     // ── Navigation ─────────────────────────────────────────────────────────
 
     private fun startNavigation() {
-        val dest = selectedDest ?: return
-        if (!bound || service == null) {
-            Toast.makeText(this, "먼저 스트리밍을 시작하세요", Toast.LENGTH_SHORT).show()
+        // v4.5: 먼저 서비스 생존 여부를 동기화한다(화면 재생성·복귀 직후에도 바로 눌릴 수 있게).
+        syncStreamingStateOnResume()
+        val dest = selectedDest
+        val svc = service
+        val decision = NavStartPolicy.decide(
+            hasDestination = dest != null,
+            streamingRequested = streaming,
+            bound = bound,
+            serviceReady = svc != null,
+            navigationManagerReady = svc?.navigationManager != null,
+            pending = navStartPending
+        )
+        // v4.5: 준비가 덜 됐거나 스트리밍이 꺼져 있으면 **버튼을 비활성화하지 않고** 안내만 띄운다.
+        if (decision != NavStartPolicy.Decision.START) {
+            if (decision == NavStartPolicy.Decision.SERVICE_NOT_READY && streaming && !bound && !bindingRequested && HudStreamingService.isServiceRunning()) {
+                bindStreamingService()
+            }
+            NavStartPolicy.guardMessage(decision, streaming)?.let {
+                Toast.makeText(this, it, Toast.LENGTH_LONG).show()
+            }
+            refreshNavStartButtonEnabled()
             return
         }
+        dest ?: return
+        svc ?: return
         // v3.6: 가상 테스트 음성이 남아 있으면 멈추고 실제 길안내만 시작한다(상호 배제).
         btAudioRouter.stopSpeech()
         val frequentMode = routePreference == ROUTE_PREF_FREQUENT && travelMode == TravelMode.DRIVING
         routeInfoText.text = "${travelMode.labelKo} 경로 계산 중..."
         if (frequentMode) routeInfoText.text = "자주 가는 경로로 안내 준비 중..."
         // v2.12: 내비 시작 시 음성 듣기/재시도 루프를 즉시 정지 (서비스 쪽 startNavigation에서도 호출).
-        service?.cancelVoicePrompt()
-        btnNavigate.isEnabled = false
+        svc.cancelVoicePrompt()
+        svc.uiCallback = navCallback
+        // v4.5: 실제로 출발을 접수할 때만 버튼을 잠그고, 응답이 없으면 타임아웃으로 반드시 풀어 준다.
+        navStartPending = true
+        navStartRequestedAtMs = System.currentTimeMillis()
+        refreshNavStartButtonEnabled()
+        uiStateHandler.removeCallbacks(navStartTimeoutRunnable)
+        uiStateHandler.postDelayed(navStartTimeoutRunnable, NavStartPolicy.ROUTE_START_TIMEOUT_MS)
         navSummaryPanel.visibility = View.GONE
         navOverspeedText.visibility = View.GONE
         // 대중교통 경로 선택 목록에서 고른 후보가 있으면 그 경로로 바로 안내를 시작한다.
@@ -3174,21 +3338,28 @@ class MainActivity : AppCompatActivity() {
         } else null
         transitOptionsRequestId++ // 늦게 도착하는 목록/도착정보 콜백 무시
         transitOptionsContainer.visibility = View.GONE
-        if (chosen != null) {
-            routeInfoText.text = "선택한 대중교통 경로로 안내를 시작합니다..."
-            service!!.startNavigationWithRoute(
-                dest.lat, dest.lng, travelMode, chosen.result,
-                destName = dest.displayName.substringBefore(",").trim()
-            )
-        } else {
-            // v2.22: 경유지는 차량 경로에만 싣는다(대중교통·도보 경로는 경유지 미지원).
-            val via = if (travelMode == TravelMode.DRIVING) {
-                selectedWaypoints.map { Waypoint(it.lat, it.lng) }
-            } else emptyList()
-            service!!.startNavigation(
-                dest.lat, dest.lng, travelMode, via, frequentMode,
-                destName = dest.displayName.substringBefore(",").trim()
-            )
+        try {
+            if (chosen != null) {
+                routeInfoText.text = "선택한 대중교통 경로로 안내를 시작합니다..."
+                svc.startNavigationWithRoute(
+                    dest.lat, dest.lng, travelMode, chosen.result,
+                    destName = dest.displayName.substringBefore(",").trim()
+                )
+            } else {
+                // v2.22: 경유지는 차량 경로에만 싣는다(대중교통·도보 경로는 경유지 미지원).
+                val via = if (travelMode == TravelMode.DRIVING) {
+                    selectedWaypoints.map { Waypoint(it.lat, it.lng) }
+                } else emptyList()
+                svc.startNavigation(
+                    dest.lat, dest.lng, travelMode, via, frequentMode,
+                    destName = dest.displayName.substringBefore(",").trim()
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "startNavigation 실패: ${e.message}")
+            clearNavStartPending()
+            routeInfoText.text = "길안내를 시작하지 못했습니다: ${e.message}"
+            Toast.makeText(this, "길안내를 시작하지 못했습니다", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -3356,11 +3527,13 @@ class MainActivity : AppCompatActivity() {
         if (::navBottomBar.isInitialized) navBottomBar.visibility = View.GONE
         if (::mainRoot.isInitialized) mainRoot.visibility = View.VISIBLE
         idleMapCenteredOnce = false
+        clearNavStartPending()
     }
 
     private fun showNavStatus() {
         navStatus.visibility = View.VISIBLE
-        btnNavigate.isEnabled = true
+        // v4.5: 경로 결과가 오면 대기 상태를 풀고 버튼을 다시 살린다.
+        clearNavStartPending()
         val showFullSteps = getSharedPreferences(PREFS_HUD, MODE_PRIVATE).getBoolean(PREF_SHOW_FULL_ROUTE_STEPS, false)
         switchShowFullRouteSteps.isChecked = showFullSteps
         navFullStepsPanel.visibility = if (showFullSteps) View.VISIBLE else View.GONE
@@ -3396,6 +3569,7 @@ class MainActivity : AppCompatActivity() {
 
     /** 내비게이션 안내 화면·상태를 초기화한다(중지 버튼·음성 취소 공용). */
     private fun resetNavUi() {
+        clearNavStartPending()
         navMapHandler.removeCallbacks(navMapUpdateRunnable)
         navMapHandler.removeCallbacks(mapHeadingRunnable)
         navMapOrientationDeg = 0.0
@@ -3841,17 +4015,20 @@ class MainActivity : AppCompatActivity() {
             Log.w(TAG, "foreground service 시작 실패: ${e.message}")
             Toast.makeText(this, "서비스를 시작하지 못했습니다 — 잠시 후 다시 시도하세요: ${e.message}", Toast.LENGTH_LONG).show()
             streaming = false
+            bindingRequested = false
+            streamingRequestedAtMs = 0L
             updateStreamingUi()
+            updateGlassesStatus()
             return
         }
-        try {
-            bindService(intent, connection, Context.BIND_AUTO_CREATE)
-        } catch (e: Exception) {
-            Log.w(TAG, "서비스 바인드 실패: ${e.message}")
-        }
         streaming = true
+        streamingRequestedAtMs = System.currentTimeMillis()
+        bindStreamingService()
         updateStreamingUi()
-        statusText.text = "스트리밍 시작됨 — 목적지를 검색하세요"
+        updateGlassesStatus()
+        refreshNavStartButtonEnabled()
+        uiStateHandler.removeCallbacks(streamingConnectTimeoutRunnable)
+        uiStateHandler.postDelayed(streamingConnectTimeoutRunnable, StreamingControlPolicy.CONNECT_TIMEOUT_MS + 200L)
         btAudioRouter.connectAudio()
         promptBatteryOptimizationIfNeeded()
     }

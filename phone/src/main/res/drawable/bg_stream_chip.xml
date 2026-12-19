@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v4.5: 메인 헤더 스트리밍 칩 버튼 배경 (상태에 따라 backgroundTint 로 색을 바꾼다) -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#252A2E" />
+    <corners android:radius="20dp" />
+    <stroke android:width="1dp" android:color="#3A434B" />
+</shape>

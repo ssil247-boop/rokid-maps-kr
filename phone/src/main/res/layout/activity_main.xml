@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- v4.4: 심플 메인 — 전면 지도 위에 검색창 · 집/회사 · 이동수단 · 길안내만.
-     설정(API·세부 설정·펌업·후원)은 우측 상단 ⚙️ → 둥근 흰색 드롭다운(4줄) → 설정 패널로 옮겼다.
+     v4.5: 안경 스트리밍 버튼을 메인 헤더(⚙️ 왼쪽)로 꺼내 언제든 한눈에 ON/OFF — [📡 스트리밍 OFF/ON].
+     설정(API·세부 설정·펌업·후원)은 우측 상단 ⚙️ → 둥근 흰색 드롭다운(4줄) → 설정 패널.
      길안내 중에는 navOverlay(상단 안내 바 + 하단 진행 바)가 지도 위에 뜬다. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
@@ -22,7 +23,7 @@
         android:layout_height="match_parent"
         android:orientation="vertical">
 
-        <!-- HEADER: Balni 내비 + ⚙️ 설정 -->
+        <!-- HEADER: Balni 내비 + 📡 스트리밍 칩(v4.5) + ⚙️ 설정 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -55,6 +56,28 @@
                     android:textColor="#00E676"
                     android:textSize="13sp" />
             </LinearLayout>
+
+            <!-- v4.5: 스트리밍 버튼을 설정 창 밖 메인 헤더(⚙️ 왼쪽)로 꺼냈다 — 언제든 한눈에 ON/OFF · 원터치 -->
+            <Button
+                android:id="@+id/btnStart"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="8dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:background="@drawable/bg_stream_chip"
+                android:backgroundTint="#252A2E"
+                android:text="📡 스트리밍 OFF"
+                android:textColor="#B0BEC5"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:singleLine="true"
+                android:maxLines="1"
+                android:contentDescription="@string/desc_stream_toggle" />
 
             <ImageButton
                 android:id="@+id/btnSettings"

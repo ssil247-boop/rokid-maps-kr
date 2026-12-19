@@ -56,9 +56,10 @@ class V44SimpleUiAndDbTest {
             assertTrue("메인의 $id", id in mainIds)
         }
         // 메인에서 설정 패널로 옮긴 것 — 메인에는 없어야 한다
+        // v4.5: 스트리밍 버튼(btnStart)은 설정 창 밖 메인 헤더로 되돌아왔다(V45StreamingNavFlowTest 에서 별도 검증).
         for (id in listOf("etTmapKey", "spinnerRoutingProvider", "btnSaveApiKeys", "switchTts", "switchArAnimation",
             "switchArTurnOnly", "switchCameraArAssist", "switchDriveArArrow", "switchWalkArArrow", "spinnerVehicleClass",
-            "spinnerOverspeedTolerance", "btnStart", "btnScanGlasses", "btnUpdateGlassesApp", "btnUpdateCheck",
+            "spinnerOverspeedTolerance", "btnScanGlasses", "btnUpdateGlassesApp", "btnUpdateCheck",
             "btnGlassesFirmware", "switchAutoGlassesUpdate", "btnBuyMeACoffee", "btnPrefRecommended", "btnSaveHome")) {
             assertFalse("$id 는 메인이 아니라 설정 패널에 있어야 한다", id in mainIds)
         }
@@ -88,7 +89,7 @@ class V44SimpleUiAndDbTest {
             "etSeoulSubwayKey", "etSponsorUrl", "btnSaveApiKeys", "spinnerRoutingProvider")) {
             assertTrue("API 입력의 $id", id in api)
         }
-        for (id in listOf("btnStart", "btnScanGlasses", "btnUpdateGlassesApp", "glassesStatusBar", "locationStatusBar",
+        for (id in listOf("streamingStatusText", "btnScanGlasses", "btnUpdateGlassesApp", "glassesStatusBar", "locationStatusBar",
             "updateStatusText", "glassesVersionText", "btnUpdateCheck", "btnGlassesFirmware", "switchAutoGlassesUpdate")) {
             assertTrue("펌업의 $id", id in update)
         }
