@@ -450,14 +450,14 @@
         android:insetBottom="0dp"
         android:layout_marginEnd="6dp" />
 
-    <!-- v2.26: 가상 테스트를 길안내 시작 바로 옆으로 — 검색한 목적지로 그대로 체험 -->
+    <!-- v2.26: 모의주행을 길안내 시작 바로 옆으로 — 검색한 목적지로 그대로 체험 -->
     <Button
         android:id="@+id/btnDemoTest"
         android:layout_width="0dp"
         android:layout_height="44dp"
         android:layout_weight="3"
         android:minWidth="0dp"
-        android:text="🧪 가상 테스트"
+        android:text="🧪 모의주행"
         android:backgroundTint="#1B3A1B"
         android:textColor="#69F0AE"
         android:textStyle="bold"
@@ -976,6 +976,14 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
+    <!-- v5.0: 아치형 터널 입구 포털 그래픽 — 터널 진입 안내 때만 보인다 -->
+    <com.rokid.hud.phone.TunnelPortalView
+        android:id="@+id/navTunnelPortal"
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:layout_marginTop="4dp"
+        android:visibility="gone" />
+
     <!-- v3.9: 전면 지도에서도 바로 탭하는 제보 버튼(기존 다이얼로그·저장 로직 공용) -->
     <LinearLayout
         android:id="@+id/navOverlayReportRow"
@@ -1030,6 +1038,15 @@
             android:insetBottom="0dp" />
     </LinearLayout>
 </LinearLayout>
+
+<!-- v5.0: 경량 2.5D 차선 분기 다이어그램 — 교차로·IC/JC·진출입로 400m 이내에만 보인다 -->
+<com.rokid.hud.phone.LaneBranchDiagramView
+    android:id="@+id/navLaneBranchView"
+    android:layout_width="210dp"
+    android:layout_height="156dp"
+    android:layout_gravity="bottom|center_horizontal"
+    android:layout_marginBottom="18dp"
+    android:visibility="gone" />
 
 <!-- 하단 콤팩트 진행 바 (대중교통·도보 안내 중에만 보인다) -->
 <LinearLayout

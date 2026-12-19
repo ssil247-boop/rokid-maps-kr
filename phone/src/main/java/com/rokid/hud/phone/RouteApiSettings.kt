@@ -32,7 +32,13 @@ data class RouteApiKeys(
     /** 공공데이터포털(data.go.kr) 인증키 — 국토교통부 TAGO 버스 도착 정보 */
     val dataGoKrKey: String = "",
     /** 서울 열린데이터광장 실시간 지하철 도착 정보 인증키 (본인이 발급받은 키만 사용) */
-    val seoulSubwayKey: String = ""
+    val seoulSubwayKey: String = "",
+    /** v5.0: 서울 T Data(서울교통빅데이터) 신호제어기 신호정보·잔여시간 Open API 인증키 */
+    val seoulTDataKey: String = "",
+    /** v5.0: 경찰청 신호 개방 데이터(공공데이터포털) 인증키 — 인천 교차로 TOD 계획 */
+    val policeSignalKey: String = "",
+    /** v5.0: 서울 T Data 신호 조회용 교차로 ID(itstId, 5자리, 선택 — 사용자가 아는 경우만) */
+    val seoulSignalItstId: String = ""
 ) {
     val hasTmap: Boolean get() = tmapKey.isNotBlank()
     val hasOdsay: Boolean get() = odsayKey.isNotBlank()
@@ -40,6 +46,10 @@ data class RouteApiKeys(
     val hasNaver: Boolean get() = naverClientId.isNotBlank() && naverClientSecret.isNotBlank()
     val hasDataGoKr: Boolean get() = dataGoKrKey.isNotBlank()
     val hasSeoulSubway: Boolean get() = seoulSubwayKey.isNotBlank()
+    /** v5.0: 서울 T Data 신호등 API 사용 가능 여부 */
+    val hasSeoulTData: Boolean get() = seoulTDataKey.isNotBlank()
+    /** v5.0: 경찰청 신호 개방 데이터 키 사용 가능 여부 */
+    val hasPoliceSignal: Boolean get() = policeSignalKey.isNotBlank()
 
     /** True when at least one source can give real-time transit arrivals. */
     val hasTransitRealtime: Boolean get() = hasDataGoKr || hasSeoulSubway
@@ -165,11 +175,15 @@ object RouteApiSettingsStore {
     const val KEY_DATA_GO_KR = "data_go_kr_key"
     const val KEY_SEOUL_SUBWAY = "seoul_subway_key"
     const val KEY_SPONSOR_URL = "sponsor_url"
+    /** v5.0: 신호등 API 키 — 서울 T Data / 경찰청 신호 개방 데이터 / 서울 교차로 ID */
+    const val KEY_SEOUL_TDATA = "seoul_tdata_key"
+    const val KEY_POLICE_SIGNAL = "police_signal_key"
+    const val KEY_SEOUL_ITST = "seoul_signal_itst_id"
 
     /** v3.2 이하 평문 저장소에 있던 API 키·비밀값 키 목록. */
     val SECRET_KEYS = listOf(
         KEY_TMAP, KEY_ODSAY, KEY_GOOGLE, KEY_NAVER_ID, KEY_NAVER_SECRET,
-        KEY_DATA_GO_KR, KEY_SEOUL_SUBWAY
+        KEY_DATA_GO_KR, KEY_SEOUL_SUBWAY, KEY_SEOUL_TDATA, KEY_POLICE_SIGNAL
     )
 
     /** 기본 후원 링크 — 성실님 카카오페이 송금 QR 링크 */
@@ -183,6 +197,9 @@ object RouteApiSettingsStore {
         val naverSecret = store.getString(KEY_NAVER_SECRET, "") ?: ""
         val dataGoKr = store.getString(KEY_DATA_GO_KR, "") ?: ""
         val seoulSubway = store.getString(KEY_SEOUL_SUBWAY, "") ?: ""
+        val seoulTData = store.getString(KEY_SEOUL_TDATA, "") ?: ""
+        val policeSignal = store.getString(KEY_POLICE_SIGNAL, "") ?: ""
+        val seoulItst = store.getString(KEY_SEOUL_ITST, "") ?: ""
         val savedProvider = store.getString(KEY_PROVIDER, null)
         val storedProvider = if (savedProvider.isNullOrBlank()) RoutingProvider.AUTO else RoutingProvider.fromKey(savedProvider)
         val hasTmap = tmap.isNotBlank()
@@ -201,7 +218,10 @@ object RouteApiSettingsStore {
             naverClientId = naverId,
             naverClientSecret = naverSecret,
             dataGoKrKey = dataGoKr,
-            seoulSubwayKey = seoulSubway
+            seoulSubwayKey = seoulSubway,
+            seoulTDataKey = seoulTData,
+            policeSignalKey = policeSignal,
+            seoulSignalItstId = seoulItst
         )
     }
 
@@ -214,6 +234,9 @@ object RouteApiSettingsStore {
         store.putString(KEY_NAVER_SECRET, keys.naverClientSecret.trim())
         store.putString(KEY_DATA_GO_KR, keys.dataGoKrKey.trim())
         store.putString(KEY_SEOUL_SUBWAY, keys.seoulSubwayKey.trim())
+        store.putString(KEY_SEOUL_TDATA, keys.seoulTDataKey.trim())
+        store.putString(KEY_POLICE_SIGNAL, keys.policeSignalKey.trim())
+        store.putString(KEY_SEOUL_ITST, keys.seoulSignalItstId.trim())
     }
 
     /** 후원 버튼(`커피 한 잔 후원하기`)에 연결할 링크 — 기본값은 카카오페이 송금 링크. */

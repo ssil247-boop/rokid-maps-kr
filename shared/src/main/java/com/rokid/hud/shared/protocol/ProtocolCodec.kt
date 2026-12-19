@@ -120,6 +120,20 @@ object ProtocolCodec {
         if (msg.arTurnOnlyEnabled) put(ProtocolConstants.FIELD_AR_TURN_ONLY, true)
         // v4.3: 카메라 보조 AR 스위치 — 기본(false)이면 생략한다
         if (msg.cameraAssistEnabled) put(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, true)
+        // v5.0: 실시간 신호등 — 상태·남은 초·방향/라벨(없으면 생략)
+        if (msg.signalState.isNotEmpty()) put(ProtocolConstants.FIELD_SIGNAL_STATE, msg.signalState)
+        if (msg.signalRemainSec >= 0) put(ProtocolConstants.FIELD_SIGNAL_REMAIN, msg.signalRemainSec)
+        if (msg.signalLabel.isNotEmpty()) put(ProtocolConstants.FIELD_SIGNAL_LABEL, msg.signalLabel)
+        // v5.0: 자동 확대 강도(0..1) — 기본 0이면 생략
+        if (msg.dynamicZoom > 0.001f && msg.dynamicZoom.isFinite()) {
+            put(ProtocolConstants.FIELD_DYNAMIC_ZOOM, msg.dynamicZoom.toDouble())
+        }
+        // v5.0: 급커브·사고다발 주의 배지 — 없으면 생략
+        if (msg.cautionKind.isNotEmpty()) put(ProtocolConstants.FIELD_CAUTION_KIND, msg.cautionKind)
+        if (msg.cautionText.isNotEmpty()) put(ProtocolConstants.FIELD_CAUTION_TEXT, msg.cautionText)
+        if (msg.cautionDistM >= 0) put(ProtocolConstants.FIELD_CAUTION_DIST, msg.cautionDistM)
+        // v5.0: 확장 안내 스위치 — 기본(true)이면 생략한다
+        if (!msg.v5ExtrasEnabled) put(ProtocolConstants.FIELD_V5_EXTRAS, false)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -488,7 +502,17 @@ object ProtocolCodec {
                         arAnimationEnabled = json.optBoolean(ProtocolConstants.FIELD_AR_ANIMATION, true),
                         // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치 — 없으면 기본 false
                         arTurnOnlyEnabled = json.optBoolean(ProtocolConstants.FIELD_AR_TURN_ONLY, false),
-                        cameraAssistEnabled = json.optBoolean(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, false)
+                        cameraAssistEnabled = json.optBoolean(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, false),
+                        // v5.0: 실시간 신호등 · 자동 확대 강도 · 급커브/사고다발 주의 배지 — 없으면 기본값
+                        signalState = json.optString(ProtocolConstants.FIELD_SIGNAL_STATE, ""),
+                        signalRemainSec = json.optInt(ProtocolConstants.FIELD_SIGNAL_REMAIN, -1),
+                        signalLabel = json.optString(ProtocolConstants.FIELD_SIGNAL_LABEL, ""),
+                        dynamicZoom = json.optDouble(ProtocolConstants.FIELD_DYNAMIC_ZOOM, 0.0).toFloat(),
+                        cautionKind = json.optString(ProtocolConstants.FIELD_CAUTION_KIND, ""),
+                        cautionText = json.optString(ProtocolConstants.FIELD_CAUTION_TEXT, ""),
+                        cautionDistM = json.optInt(ProtocolConstants.FIELD_CAUTION_DIST, -1),
+                        // v5.0: 확장 안내 스위치 — 없으면 기본 true
+                        v5ExtrasEnabled = json.optBoolean(ProtocolConstants.FIELD_V5_EXTRAS, true)
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {

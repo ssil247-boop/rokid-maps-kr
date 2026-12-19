@@ -156,7 +156,31 @@ data class StateMessage(
      * v4.3: 카메라 보조 AR 스위치(폰 설정) — 안경 전방 카메라 차선 정렬은 이 값이 true 이고
      * 차량 주행 중일 때만 동작한다(기본 false, 프로토콜 `camArOn`).
      */
-    val cameraAssistEnabled: Boolean = false
+    val cameraAssistEnabled: Boolean = false,
+    /**
+     * v5.0: 실시간 신호등 정보 — 상태(`green` | `red` | `yellow`), 남은 초, 방향/라벨(예: `직진`).
+     * 신호등 정보 표시 OFF 이거나 정보가 없으면 빈 문자열·-1(프로토콜 `sgS`/`sgR`/`sgL`).
+     */
+    val signalState: String = "",
+    val signalRemainSec: Int = -1,
+    val signalLabel: String = "",
+    /**
+     * v5.0: 교차로·지하차도·IC/JC 300m 이내 자동 확대 강도(0..1, 부드럽게 보간된 값, 프로토콜 `dz`).
+     * 안경 오른쪽 미니맵이 이 값만큼 더 크게 그린다(기본 0).
+     */
+    val dynamicZoom: Float = 0f,
+    /**
+     * v5.0: 급커브·사고다발 주의 배지 — 종류 키(`sharp_curve` | `accident`), 표시 문구, 남은 거리(m).
+     * 없으면 빈 문자열·-1(프로토콜 `czK`/`czT`/`czD`).
+     */
+    val cautionKind: String = "",
+    val cautionText: String = "",
+    val cautionDistM: Int = -1,
+    /**
+     * v5.0: 확장 안내(2.5D 분기·자동 확대·터널 아치 포털) 스위치 — 기본 true.
+     * false 면 안경이 v4.6 화면처럼 터널 아치·자동 확대를 끄고 그린다(프로토콜 `v5x`, 기본 true 생략).
+     */
+    val v5ExtrasEnabled: Boolean = true
 )
 
 data class Waypoint(

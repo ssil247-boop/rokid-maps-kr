@@ -245,6 +245,15 @@ class BluetoothClient(
                     // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치(기본 false)
                     arTurnOnlyEnabled = parsed.msg.arTurnOnlyEnabled,
                     cameraAssistEnabled = parsed.msg.cameraAssistEnabled,
+                    // v5.0: 실시간 신호등 · 자동 확대 강도 · 급커브/사고다발 주의 배지
+                    signalState = parsed.msg.signalState,
+                    signalRemainSec = parsed.msg.signalRemainSec,
+                    signalLabel = parsed.msg.signalLabel,
+                    dynamicZoom = parsed.msg.dynamicZoom,
+                    cautionKind = parsed.msg.cautionKind,
+                    cautionText = parsed.msg.cautionText,
+                    cautionDistM = parsed.msg.cautionDistM,
+                    v5ExtrasEnabled = parsed.msg.v5ExtrasEnabled,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }

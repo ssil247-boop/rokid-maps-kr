@@ -1108,6 +1108,41 @@ object HudRenderPolicy {
     /** v3.5: 대중교통 실시간 도착 한 줄을 띄우는가 — 받은 글자가 비어 있지 않을 때. */
     fun tripleShowsTransitArrival(text: String?): Boolean = !text.isNullOrBlank()
 
+    // ── v5.0: 신호등 배지 · 급커브/사고다발 주의 배지 · 터널 아치 포털 ─────────────
+
+    /** v5.0: 신호등 배지 글자 크기(px) — 가운데 구역 맨 아래(대중교통 도착 줄 자리)에 그린다. */
+    const val TRIPLE_SIGNAL_TEXT_SIZE = 13f
+
+    /** v5.0: 안경 HUD 신호 배지 — `[▲ 진행 12s]` / `[■ 정지 25s]` / `[● 황색]`. 없으면 빈 문자열. */
+    fun tripleSignalBadge(signalState: String?, remainSec: Int): String =
+        com.rokid.hud.shared.guide.SignalDisplayPolicy.badgeText(signalState, remainSec)
+
+    /** v5.0: 신호 배지를 가운데 구역 맨 아래(대중교통 도착 줄과 같은 자리)에 띄우는가. */
+    fun tripleShowsSignalBadge(signalState: String?): Boolean =
+        com.rokid.hud.shared.guide.SignalDisplayPolicy.isActive(signalState)
+
+    /** v5.0: 급커브·사고다발 주의 배지 — `급커브 주의 300m`. 없으면 빈 문자열. */
+    fun tripleCautionBadge(text: String?, distM: Int): String {
+        val t = text?.trim().orEmpty()
+        if (t.isEmpty()) return ""
+        return if (distM >= 0) "$t ${distM}m" else t
+    }
+
+    /** v5.0: 터널 진입 아치 포털 그래픽을 그리는가 — 구조물 종류가 터널일 때. */
+    fun tripleShowsTunnelPortal(structureKind: String?, underpass: String?): Boolean =
+        structureKind == "tunnel"
+
+    /**
+     * v5.0: 터널 아치 포털 그래픽 자리 — 차선 라벨·차선 화살표 줄과 같은 높이(가운데 구역 맨 위).
+     * 터널 진입 중에는 차선 화살표 대신 이 그래픽을 그린다.
+     */
+    fun tripleTunnelPortalRect(w: Float, h: Float): FloatArray {
+        val z = tripleCenterZone(w, h)
+        val s = tripleCenterScale(h)
+        val top = z[1] + TRIPLE_LANE_LABEL_TOP * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, z[1] + (TRIPLE_LANE_TOP + TRIPLE_LANE_ROW_H) * s)
+    }
+
     // ── 가운데: 차선 화살표 열 · 회전 아이콘+남은 거리 · 도로/진입 안내명 + 배지 ──
 
     /** 차선 화살표 한 칸 폭(px) */
@@ -1765,8 +1800,18 @@ object HudRenderPolicy {
     /** v3.8: 초미니 지도 타일 단계 — 도보는 17, 차량·대중교통은 16. */
     fun tripleMapZoom(walking: Boolean): Int = if (walking) TRIPLE_WALK_MAP_ZOOM else TRIPLE_MAP_ZOOM
 
-    /** v3.8: 초미니 지도 화면 배율 — 도보는 0.5, 차량·대중교통은 0.7. */
-    fun tripleMapScale(walking: Boolean): Float = if (walking) TRIPLE_WALK_MAP_SCALE else TRIPLE_MAP_SCALE
+    /**
+     * v5.0: 교차로·지하차도·IC/JC 300m 이내 자동 확대 강도(0..1) — 오른쪽 미니맵 배율에 곱해진다.
+     * 타일 줌은 그대로 두고 배율만 키우므로 타일 재적재 없이 부드럽게 확대·복귀한다.
+     */
+    const val TRIPLE_DYNAMIC_ZOOM_GAIN = 0.45f
+
+    /** v3.8: 초미니 지도 화면 배율 — 도보는 0.5, 차량·대중교통은 0.7. v5.0: dynamicZoom(0..1) 만큼 최대 1.45배 확대. */
+    fun tripleMapScale(walking: Boolean, dynamicZoom: Float = 0f): Float {
+        val base = if (walking) TRIPLE_WALK_MAP_SCALE else TRIPLE_MAP_SCALE
+        val dz = if (dynamicZoom.isFinite()) dynamicZoom.coerceIn(0f, 1f) else 0f
+        return base * (1f + TRIPLE_DYNAMIC_ZOOM_GAIN * dz)
+    }
 
     /**
      * v3.8: 초미니 지도가 덮는 실제 반경(m) — 지도 사각형 짧은 변의 절반이 나타내는 거리(위도 보정).

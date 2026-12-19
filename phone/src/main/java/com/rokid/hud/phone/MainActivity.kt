@@ -226,6 +226,9 @@ class MainActivity : AppCompatActivity() {
 
     // v3.8: 전면 지도 내비 모드 — 지도·상단 안내 바·하단 콤팩트 진행 바
     private lateinit var navOverlay: FrameLayout
+    /** v5.0: 2.5D 차선 분기 다이어그램 · 아치형 터널 포털 그래픽 */
+    private lateinit var navLaneBranchView: LaneBranchDiagramView
+    private lateinit var navTunnelPortal: TunnelPortalView
     private lateinit var navBottomBar: LinearLayout
     private lateinit var navProgressLabel: TextView
     private lateinit var navProgressDetail: TextView
@@ -287,6 +290,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etNaverSecret: EditText
     private lateinit var etDataGoKrKey: EditText
     private lateinit var etSeoulSubwayKey: EditText
+    private lateinit var etSeoulTDataKey: EditText
+    private lateinit var etSeoulSignalItstId: EditText
+    private lateinit var etPoliceSignalKey: EditText
     private lateinit var etSponsorUrl: EditText
     private lateinit var btnSaveApiKeys: Button
 
@@ -309,6 +315,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchCameraArAssist: android.widget.Switch
     /** v4.2: AR 애니메이션(스르륵) 스위치(기본 ON — OFF 면 정적 고정 표시) */
     private lateinit var switchArAnimation: android.widget.Switch
+    /** v5.0: 신호등 정보 표시 · v5.0 확장 안내(2.5D 분기·자동 확대·터널 아치) 스위치 */
+    private lateinit var switchSignalDisplay: android.widget.Switch
+    private lateinit var switchV5Extras: android.widget.Switch
     /** v4.3: 필요할 때만 차량 AR 켜기 스위치(기본 OFF) */
     private lateinit var switchArTurnOnly: android.widget.Switch
     /** v4.0: 카메라 권한 요청 결과를 기다리는 중인지(스위치 리스너 재귀 방지) */
@@ -371,8 +380,10 @@ class MainActivity : AppCompatActivity() {
             if (!::navMapView.isInitialized || !::navOverlay.isInitialized || navOverlay.visibility != View.VISIBLE) return
             val (lat, lng) = service?.getLastLocation() ?: return
             // v3.8: 도보 안내(대중교통 도보 구간 포함)는 근접 줌 18.8, 승차·주행은 16.5로 부드럽게 전환
+            // v5.0: 교차로·지하차도·IC/JC 300m 안에서는 다이내믹 줌 — 자동 확대·복귀
             val walking = isWalkingGuidanceNow()
-            navMapZoom = PhoneNavMapPolicy.stepZoom(navMapZoom, PhoneNavMapPolicy.targetZoom(walking))
+            val zoomTarget = DynamicZoomPolicy.phoneTargetZoom(walking, service?.dynamicZoomBoost() ?: 0f)
+            navMapZoom = PhoneNavMapPolicy.stepZoom(navMapZoom, zoomTarget)
             navMapView.controller.setZoom(navMapZoom)
             navMapView.controller.setCenter(GeoPoint(lat, lng))
             // v3.8: 내 위치를 화면 가운데보다 32% 아래에 둔다 — 앞쪽 진행 경로가 넓게 보인다.
@@ -1026,9 +1037,9 @@ class MainActivity : AppCompatActivity() {
                 updateDemoButton()
                 val mode = TravelMode.fromKey(modeKey)
                 travelMode = mode
-                routeDestText.text = "🧪 가상 체험 · ${mode.labelKo}"
+                routeDestText.text = "🧪 모의주행 · ${mode.labelKo}"
                 routeInfoText.text = "실제 GPS 이동 없이 안내를 체험합니다"
-                navInstructionText.text = "${mode.labelKo} 가상 안내를 준비합니다..."
+                navInstructionText.text = "${mode.labelKo} 모의주행을 준비합니다..."
                 navDistanceText.text = ""
                 // 폰 지도에 가상 경로선을 그린다(체험 위치는 서비스가 재생기 좌표로 돌려준다).
                 currentRouteWaypoints = service?.demoRouteWaypoints().orEmpty()
@@ -1038,7 +1049,7 @@ class MainActivity : AppCompatActivity() {
                 updateNavProgressBar()
                 Toast.makeText(
                     this@MainActivity,
-                    "🧪 ${mode.labelKo} 가상 체험을 시작합니다 (약 20~30초)",
+                    "🧪 ${mode.labelKo} 모의주행을 시작합니다 (약 20~30초)",
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -1348,6 +1359,8 @@ class MainActivity : AppCompatActivity() {
         btnNavOverlayStop.setOnClickListener { stopNavigation() }
         // v3.9: 전면 지도 상단 배너 + 지도 위 제보 버튼(기존 다이얼로그·저장 로직 그대로 연결)
         navGuidanceBanner = findViewById(R.id.navGuidanceBanner)
+        navLaneBranchView = findViewById(R.id.navLaneBranchView)
+        navTunnelPortal = findViewById(R.id.navTunnelPortal)
         btnOverlayReportCamera = findViewById(R.id.btnOverlayReportCamera)
         btnOverlayReportSpeedLimit = findViewById(R.id.btnOverlayReportSpeedLimit)
         btnOverlayVoiceReport = findViewById(R.id.btnOverlayVoiceReport)
@@ -1435,6 +1448,20 @@ class MainActivity : AppCompatActivity() {
             try { ArAnimationSetting.save(this, checked) } catch (_: Exception) {}
             sendCurrentSettings()
         }
+        // v5.0: 신호등 정보 표시 스위치(기본 ON) — OFF 면 신호 배지·조회를 숨긴다.
+        switchSignalDisplay = findViewById(R.id.switchSignalDisplay)
+        switchSignalDisplay.isChecked = try { SignalDisplaySetting.load(this) } catch (_: Exception) { SignalDisplaySetting.DEFAULT_ON }
+        switchSignalDisplay.setOnCheckedChangeListener { _, checked ->
+            try { SignalDisplaySetting.save(this, checked) } catch (_: Exception) {}
+            sendCurrentSettings()
+        }
+        // v5.0: 확장 안내(2.5D 분기·자동 확대·터널 아치) 스위치(기본 ON) — OFF 면 v4.6 화면처럼
+        switchV5Extras = findViewById(R.id.switchV5Extras)
+        switchV5Extras.isChecked = try { V5ExtrasSetting.load(this) } catch (_: Exception) { V5ExtrasSetting.DEFAULT_ON }
+        switchV5Extras.setOnCheckedChangeListener { _, checked ->
+            try { V5ExtrasSetting.save(this, checked) } catch (_: Exception) {}
+            sendCurrentSettings()
+        }
         // v4.3: 필요할 때만 차량 AR 켜기 스위치(EncryptedSharedPreferences, 기본 OFF)
         //       ON 이면 직진 평상시 차량 AR 을 숨기고 회전 250m·차선변경·IC/JC 진입 때만 켠다.
         switchArTurnOnly = findViewById(R.id.switchArTurnOnly)
@@ -1481,6 +1508,9 @@ class MainActivity : AppCompatActivity() {
         etNaverSecret = findViewById(R.id.etNaverSecret)
         etDataGoKrKey = findViewById(R.id.etDataGoKrKey)
         etSeoulSubwayKey = findViewById(R.id.etSeoulSubwayKey)
+        etSeoulTDataKey = findViewById(R.id.etSeoulTDataKey)
+        etSeoulSignalItstId = findViewById(R.id.etSeoulSignalItstId)
+        etPoliceSignalKey = findViewById(R.id.etPoliceSignalKey)
         etSponsorUrl = findViewById(R.id.etSponsorUrl)
         btnSaveApiKeys = findViewById(R.id.btnSaveApiKeys)
         setupApiSettingsUi()
@@ -1971,9 +2001,12 @@ class MainActivity : AppCompatActivity() {
             if (svc == null || svc.connectedClientCount <= 0) {
                 updateStatusText.text = "안경이 연결되지 않았습니다 — 스트리밍을 먼저 시작하세요"
             } else {
-                updateStatusText.text = "안경 앱 준비 중…"
-                svc.pushGlassesUpdate(manual = true)
-                pollUpdateStatus()
+                // v5.0: 안경 펌업 다운로드도 비밀번호 게이트를 거친다.
+                UpdatePasswordGate.prompt(this) {
+                    updateStatusText.text = "안경 앱 준비 중…"
+                    svc.pushGlassesUpdate(manual = true)
+                    pollUpdateStatus()
+                }
             }
         }
 
@@ -3475,14 +3508,14 @@ class MainActivity : AppCompatActivity() {
             // 안경 스트리밍을 켜지 않아도 체험할 수 있게, 서비스를 띄우고 연결되면 자동 시작한다.
             pendingDemoStart = true
             checkPermissionsAndStart()
-            Toast.makeText(this, "가상 체험을 준비하는 중입니다…", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "모의주행을 준비하는 중입니다…", Toast.LENGTH_SHORT).show()
             return
         }
         if (plan.stopDemo) {
             svc!!.stopNavigationDemo(announce = true)
             demoRunning = false
             updateDemoButton()
-            Toast.makeText(this, "가상 체험을 중지했습니다", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "모의주행을 중지했습니다", Toast.LENGTH_SHORT).show()
             return
         }
         if (plan.stopNavigation) {
@@ -3511,10 +3544,10 @@ class MainActivity : AppCompatActivity() {
         demoRunning = started
         updateDemoButton()
         if (!started) {
-            Toast.makeText(this, "가상 체험을 시작하지 못했습니다", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "모의주행을 시작하지 못했습니다", Toast.LENGTH_SHORT).show()
         } else if (dest != null) {
             val name = dest.displayName.substringBefore(",").trim()
-            Toast.makeText(this, "가상 테스트: $name 경로를 준비하는 중입니다…", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "모의주행: $name 경로를 준비하는 중입니다…", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -3522,9 +3555,9 @@ class MainActivity : AppCompatActivity() {
     private fun updateDemoButton() {
         if (!::btnDemoTest.isInitialized) return
         btnDemoTest.text = when {
-            demoRunning -> "■ 테스트 중지"
-            selectedDest != null -> "🧪 가상 테스트"
-            else -> "🧪 샘플 체험"
+            demoRunning -> "■ 모의주행 중지"
+            selectedDest != null -> "🧪 모의주행"
+            else -> "🧪 모의주행"
         }
         btnDemoTest.setTextColor(if (demoRunning) 0xFFFF5252.toInt() else 0xFF69F0AE.toInt())
     }
@@ -3693,6 +3726,9 @@ class MainActivity : AppCompatActivity() {
         etNaverSecret.setText(keys.naverClientSecret)
         etDataGoKrKey.setText(keys.dataGoKrKey)
         etSeoulSubwayKey.setText(keys.seoulSubwayKey)
+        etSeoulTDataKey.setText(keys.seoulTDataKey)
+        etSeoulSignalItstId.setText(keys.seoulSignalItstId)
+        etPoliceSignalKey.setText(keys.policeSignalKey)
         etSponsorUrl.setText(RouteApiSettings.loadSponsorUrl(this))
         btnSaveApiKeys.setOnClickListener {
             val provider = providers.getOrElse(spinnerRoutingProvider.selectedItemPosition) { RoutingProvider.AUTO }
@@ -3706,7 +3742,10 @@ class MainActivity : AppCompatActivity() {
                     naverClientId = etNaverId.text.toString(),
                     naverClientSecret = etNaverSecret.text.toString(),
                     dataGoKrKey = etDataGoKrKey.text.toString(),
-                    seoulSubwayKey = etSeoulSubwayKey.text.toString()
+                    seoulSubwayKey = etSeoulSubwayKey.text.toString(),
+                    seoulTDataKey = etSeoulTDataKey.text.toString(),
+                    policeSignalKey = etPoliceSignalKey.text.toString(),
+                    seoulSignalItstId = etSeoulSignalItstId.text.toString()
                 )
             )
             RouteApiSettings.saveSponsorUrl(this, etSponsorUrl.text.toString())
@@ -3861,13 +3900,22 @@ class MainActivity : AppCompatActivity() {
             else -> svc.sectionSpeedBannerText()?.let { "🚨 $it" }
                 ?: svc.tollBannerText()?.let { "🎫 $it" }
                 ?: svc.roadSignBannerText()?.let { "⚠ $it" }
+                ?: svc.cautionBannerText()?.let { "⚠ $it" }
                 ?: svc.structureBannerText()?.let { "🛣 $it" }
+                ?: svc.signalBannerText()?.let { "🚦 $it" }
         }
         if (text.isNullOrBlank()) {
             if (navGuidanceBanner.visibility != View.GONE) navGuidanceBanner.visibility = View.GONE
         } else {
             navGuidanceBanner.text = text
             if (navGuidanceBanner.visibility != View.VISIBLE) navGuidanceBanner.visibility = View.VISIBLE
+        }
+        // v5.0: 아치형 터널 포털 그래픽(터널 진입 때만) · 2.5D 차선 분기 다이어그램(400m 안)
+        if (::navTunnelPortal.isInitialized) {
+            navTunnelPortal.bind(if (navOverlay.visibility == View.VISIBLE) svc?.tunnelPortalName() else null)
+        }
+        if (::navLaneBranchView.isInitialized) {
+            navLaneBranchView.bind(if (navOverlay.visibility == View.VISIBLE) svc?.laneBranchModel() else null)
         }
     }
 
@@ -4120,8 +4168,12 @@ class MainActivity : AppCompatActivity() {
                 if (glassesBehind) append(" · 안경 앱도 새 버전 있음")
             }
             refreshGlassesVersionText()
-            if (newer) downloadAndInstallPhoneUpdate()
+            if (newer) {
+                // v5.0: 펌업 다운로드 비밀번호 게이트 — 맞는 비밀번호를 입력해야만 내려받기를 시작한다.
+                UpdatePasswordGate.prompt(this) { downloadAndInstallPhoneUpdate() }
+            }
             // 안경이 연결돼 있으면 새 안경 앱도 밀어 준다(설정이 켜져 있을 때만).
+            // v5.0: 이 경로(자동 펌업)는 이미 내려받은 APK 만 보낸다 — 새 내려받기는 비밀번호 게이트를 거친다.
             service?.let { svc ->
                 if (svc.connectedClientCount > 0 && svc.autoGlassesUpdateEnabled) {
                     svc.maybeAutoPushGlasses("업데이트 확인")

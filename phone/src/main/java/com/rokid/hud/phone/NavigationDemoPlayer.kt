@@ -97,7 +97,24 @@ data class DemoSegment(
     /** 이 구간에 들어설 때 울리는 경고음 */
     val chime: DemoChime = DemoChime.NONE,
     /** 도착 구간인가 */
-    val arrived: Boolean = false
+    val arrived: Boolean = false,
+    // ── v5.0 모의주행 확장: 신호등 배지 · 구조물(터널) · 급커브/사고다발 · 차선 코드 ──
+    /** 신호등 상태 `green` | `red` | `yellow` — 비어 있으면 배지를 띄우지 않는다 */
+    val signalState: String = "",
+    val signalRemainStartSec: Int = -1,
+    val signalRemainEndSec: Int = -1,
+    val signalLabel: String = "",
+    /** 구조물 종류(`tunnel`·`overpass`·`exit`·`merge`)와 이름 */
+    val structureKind: String = "",
+    val structureName: String = "",
+    /** 급커브·사고다발 주의 배지 */
+    val cautionKind: String = "",
+    val cautionText: String = "",
+    val cautionDistStartM: Int = -1,
+    val cautionDistEndM: Int = -1,
+    /** 차선 칸 코드(`L,L,-,-`) — 폰 2.5D 분기 그림용 */
+    val laneTurns: String = "",
+    val roadName: String = ""
 ) {
     /** 구간 안 진행률 0.0~1.0 (시각이 구간 밖이면 0 또는 1). */
     fun progress(elapsedMs: Int): Float {
@@ -116,6 +133,14 @@ data class DemoSegment(
 
     fun schoolZoneDistAt(elapsedMs: Int): Int =
         lerpInt(schoolZoneDistStartM, schoolZoneDistEndM, progress(elapsedMs))
+
+    /** v5.0: 신호 남은 초 — 구간 안에서 선형 보간(모르면 -1). */
+    fun signalRemainAt(elapsedMs: Int): Int =
+        lerpInt(signalRemainStartSec, signalRemainEndSec, progress(elapsedMs))
+
+    /** v5.0: 급커브/사고다발 주의 배지 거리(m) — 구간 안에서 선형 보간(모르면 -1). */
+    fun cautionDistAt(elapsedMs: Int): Int =
+        lerpInt(cautionDistStartM, cautionDistEndM, progress(elapsedMs))
 
     private fun lerp(a: Double, b: Double, t: Float): Double = a + (b - a) * t
 
@@ -150,7 +175,21 @@ data class DemoFrame(
     /** v3.5: 대중교통 실시간 도착 HUD 한 줄 (없으면 빈 문자열) */
     val transitArrivalText: String,
     /** 도착 4초 뒤 — 재생이 끝나 자동 종료해야 한다. */
-    val finished: Boolean
+    val finished: Boolean,
+    /** v5.0: 신호등 배지(모의주행 테스트) — 없으면 빈 문자열·-1 */
+    val signalState: String = "",
+    val signalRemainSec: Int = -1,
+    val signalLabel: String = "",
+    /** v5.0: 구조물(터널 아치 포털) */
+    val structureKind: String = "",
+    val structureName: String = "",
+    /** v5.0: 급커브·사고다발 주의 배지 */
+    val cautionKind: String = "",
+    val cautionText: String = "",
+    val cautionDistM: Int = -1,
+    /** v5.0: 차선 코드·도로명 */
+    val laneTurns: String = "",
+    val roadName: String = ""
 ) {
     /** 폰·안경 과속 판정과 같은 식(제한속도 + 허용). */
     fun overSpeed(toleranceKmh: Int = 3): Boolean =
@@ -308,7 +347,18 @@ class NavigationDemoPlayer(
             iconMode = seg.iconMode.ifBlank { defaultIconMode() },
             transitArrivalText = if (finished) "" else seg.transitArrivalText,
             arrived = arrivedNow,
-            finished = finished
+            finished = finished,
+            // v5.0: 모의주행에서도 신호등 배지·터널 아치·주의 배지·차선 분기 그림을 시험할 수 있게
+            signalState = if (finished) "" else seg.signalState,
+            signalRemainSec = if (finished) -1 else seg.signalRemainAt(inSeg),
+            signalLabel = if (finished) "" else seg.signalLabel,
+            structureKind = if (finished) "" else seg.structureKind,
+            structureName = if (finished) "" else seg.structureName,
+            cautionKind = if (finished) "" else seg.cautionKind,
+            cautionText = if (finished) "" else seg.cautionText,
+            cautionDistM = if (finished) -1 else seg.cautionDistAt(inSeg),
+            laneTurns = if (finished) "" else seg.laneTurns,
+            roadName = if (finished) "" else seg.roadName
         )
     }
 
@@ -406,9 +456,9 @@ class NavigationDemoPlayer(
             totalDuration = 110.0,
             mode = TravelMode.DRIVING.key,
             summaryPoints = listOf(
-                SummaryPoint("depart", "출발지", "가상 주행 테스트", 0.0),
+                SummaryPoint("depart", "출발지", "모의주행 테스트", 0.0),
                 SummaryPoint("turn", "만수사거리", "우회전 · 어린이보호구역", TURN_DISTANCE_M),
-                SummaryPoint("arrive", "목적지", "가상 도착 지점", 760.0)
+                SummaryPoint("arrive", "목적지", "모의주행 도착 지점", 760.0)
             )
         )
         TravelMode.TRANSIT -> RouteResult(
@@ -425,11 +475,11 @@ class NavigationDemoPlayer(
             mode = TravelMode.TRANSIT.key,
             fareWon = 1_500,
             summaryPoints = listOf(
-                SummaryPoint("depart", "출발지", "가상 대중교통 테스트", 0.0),
+                SummaryPoint("depart", "출발지", "모의주행 대중교통 테스트", 0.0),
                 SummaryPoint("ride", DEMO_TRANSIT_STOPS.first(), "72번 버스 승차 · ${DEMO_TRANSIT_STOPS.size - 1}정거장", 120.0),
                 SummaryPoint("transfer", DEMO_SUBWAY_STOPS.first(), "하차 후 도보 120m → 1호선 환승", 1_350.0),
                 SummaryPoint("ride", DEMO_SUBWAY_STOPS.first(), "1호선 지하철 승차 · ${DEMO_SUBWAY_STOPS.size - 1}정거장", 1_350.0),
-                SummaryPoint("arrive", "목적지", "가상 도착 지점", 1_500.0)
+                SummaryPoint("arrive", "목적지", "모의주행 도착 지점", 1_500.0)
             )
         )
         TravelMode.WALKING -> RouteResult(
@@ -445,9 +495,9 @@ class NavigationDemoPlayer(
             totalDuration = 300.0,
             mode = TravelMode.WALKING.key,
             summaryPoints = listOf(
-                SummaryPoint("depart", "출발지", "가상 도보 테스트", 0.0),
+                SummaryPoint("depart", "출발지", "모의주행 도보 테스트", 0.0),
                 SummaryPoint("turn", "스타벅스 앞", "우회전", 240.0),
-                SummaryPoint("arrive", "목적지", "가상 도착 지점", 370.0)
+                SummaryPoint("arrive", "목적지", "모의주행 도착 지점", 370.0)
             )
         )
     }
@@ -959,12 +1009,16 @@ class NavigationDemoPlayer(
     /** 차량 — 우회전 접근 → 어린이보호구역·단속카메라·과속 → 도착. */
     private fun drivingSegments(): List<DemoSegment> {
         val turnInstruction = "우회전 — 만수사거리"
+        // v5.0: 모의주행에서도 신호등 배지·2.5D 차선 분기·터널 아치·급커브/사고다발을 시험한다.
+        val lanes = "S,S,R"
         return listOf(
             DemoSegment(
                 key = "start", startMs = 0, endMs = 3_000,
                 instruction = "직진 — 만수사거리 방면", maneuver = "straight",
                 distStartM = 470.0, distEndM = TURN_DISTANCE_M,
                 speedStartKmh = 38f, speedEndKmh = 45f, speedLimitKmh = 50,
+                signalState = "green", signalRemainStartSec = 14, signalRemainEndSec = 11, signalLabel = "직진",
+                roadName = "만수로",
                 voice = GuidanceVoice.START_TEXT
             ),
             DemoSegment(
@@ -973,6 +1027,8 @@ class NavigationDemoPlayer(
                 distStartM = 450.0, distEndM = 300.0,
                 speedStartKmh = 45f, speedEndKmh = 45f, speedLimitKmh = 50,
                 cameraDistStartM = 480, cameraDistEndM = 470, cameraLimitKmh = 50,
+                signalState = "green", signalRemainStartSec = 9, signalRemainEndSec = 6, signalLabel = "직진",
+                laneTurns = lanes, roadName = "만수로",
                 // v2.27: 사전 안내 1회(약 300미터 앞) — 이후 300m·100m 구간은 읽지 않는다.
                 voice = StepVoiceRules.advanceText(
                     turnInstruction, "right", 450.0, RoadClass.GENERAL
@@ -984,6 +1040,8 @@ class NavigationDemoPlayer(
                 distStartM = 300.0, distEndM = 120.0,
                 speedStartKmh = 45f, speedEndKmh = 35f, speedLimitKmh = 50,
                 cameraDistStartM = 300, cameraDistEndM = 260, cameraLimitKmh = 50,
+                signalState = "red", signalRemainStartSec = 25, signalRemainEndSec = 22, signalLabel = "직진",
+                laneTurns = lanes, roadName = "만수로",
                 voice = null
             ),
             DemoSegment(
@@ -992,6 +1050,8 @@ class NavigationDemoPlayer(
                 distStartM = 120.0, distEndM = 40.0,
                 speedStartKmh = 35f, speedEndKmh = 25f, speedLimitKmh = 50,
                 cameraDistStartM = 200, cameraDistEndM = 160, cameraLimitKmh = 50,
+                signalState = "red", signalRemainStartSec = 20, signalRemainEndSec = 17, signalLabel = "직진",
+                laneTurns = lanes, roadName = "만수로",
                 voice = null
             ),
             DemoSegment(
@@ -1000,17 +1060,21 @@ class NavigationDemoPlayer(
                 distStartM = 40.0, distEndM = 0.0,
                 speedStartKmh = 25f, speedEndKmh = 25f, speedLimitKmh = 50,
                 cameraDistStartM = 150, cameraDistEndM = 140, cameraLimitKmh = 50,
+                signalState = "red", signalRemainStartSec = 15, signalRemainEndSec = 12, signalLabel = "직진",
+                laneTurns = lanes, roadName = "만수로",
                 // v2.27: 시점 안내 — 사용자가 지정한 "우회전입니다."
                 voice = StepVoiceRules.atTurnText(turnInstruction, "right")
             ),
             DemoSegment(
                 key = "zone_ahead", startMs = 13_000, endMs = 16_000,
-                instruction = "직진 — 어린이보호구역", maneuver = "straight",
+                instruction = "원이시루 터널 진입", maneuver = "straight",
                 distStartM = 80.0, distEndM = 40.0,
                 speedStartKmh = 25f, speedEndKmh = 30f, speedLimitKmh = 30,
                 cameraDistStartM = 140, cameraDistEndM = 120, cameraLimitKmh = 30,
                 schoolZoneDistStartM = 60, schoolZoneDistEndM = 0,
                 schoolZoneName = "효제초등학교",
+                signalState = "yellow", signalRemainStartSec = -1, signalRemainEndSec = -1, signalLabel = "직진",
+                structureKind = "tunnel", structureName = "원이시루 터널", roadName = "만수로",
                 voice = "60미터 앞 어린이보호구역, 서행하세요."
             ),
             DemoSegment(
@@ -1021,6 +1085,8 @@ class NavigationDemoPlayer(
                 cameraDistStartM = 120, cameraDistEndM = 70, cameraLimitKmh = 30,
                 inSchoolZone = true, schoolZoneDistStartM = 0, schoolZoneDistEndM = 0,
                 schoolZoneName = "효제초등학교",
+                signalState = "green", signalRemainStartSec = 30, signalRemainEndSec = 27, signalLabel = "직진",
+                roadName = "만수로",
                 voice = "어린이보호구역입니다. 시속 30킬로미터 이하로 서행하세요."
             ),
             DemoSegment(
@@ -1031,6 +1097,9 @@ class NavigationDemoPlayer(
                 cameraDistStartM = 70, cameraDistEndM = 10, cameraLimitKmh = 30,
                 inSchoolZone = true, schoolZoneDistStartM = 0, schoolZoneDistEndM = 0,
                 schoolZoneName = "효제초등학교",
+                signalState = "red", signalRemainStartSec = 9, signalRemainEndSec = 6, signalLabel = "직진",
+                cautionKind = "accident", cautionText = "사고다발 구간", cautionDistStartM = 600, cautionDistEndM = 300,
+                roadName = "만수로",
                 voice = "전방 50미터 과속 단속 카메라가 있습니다. 제한속도 30킬로미터입니다.",
                 chime = DemoChime.OVERSPEED_WARNING
             ),

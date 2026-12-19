@@ -42,6 +42,9 @@ class UpdateManager(private val context: Context) {
         private const val JSON_LIMIT = 1_000_000
         private const val SHA_LIMIT = 64 * 1024
         private val RELEASE_TTL_MS = 10 * 60_000L
+        /** v5.0: 자동 펌업 경로가 새 APK 를 내려받으려 할 때 보여 주는 문구(비밀번호 원문 없음) */
+        const val PASSWORD_REQUIRED_MESSAGE =
+            "새 APK 내려받기에는 펌업 비밀번호가 필요합니다 — ⚙️ → 🔄 펌업에서 직접 시작하세요"
     }
 
     data class Check(val ok: Boolean, val remote: ReleaseInfo?, val message: String)
@@ -121,10 +124,12 @@ class UpdateManager(private val context: Context) {
     fun downloadAsync(
         assetName: String,
         onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
+        /** v5.0: false 면 새 내려받기를 막고 이미 받아 둔 APK 만 돌려준다(자동 펌업 경로용). */
+        allowNetworkDownload: Boolean = true,
         done: (Download) -> Unit
     ) {
         Thread {
-            val result = downloadBlocking(assetName, onProgress)
+            val result = downloadBlocking(assetName, onProgress, allowNetworkDownload)
             main.post { done(result) }
         }.start()
     }
@@ -132,16 +137,22 @@ class UpdateManager(private val context: Context) {
     /**
      * APK 내려받기 — 해시 확인까지 끝나야 성공이다.
      * 이미 같은 버전을 받아 두었으면 네트워크를 쓰지 않고 그 파일을 돌려준다.
+     * v5.0: [allowNetworkDownload] 가 false 면 새 내려받기를 하지 않는다(이미 받아 둔 APK 만 허용).
      */
     fun downloadBlocking(
         assetName: String,
-        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null
+        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
+        allowNetworkDownload: Boolean = true
     ): Download {
         val release = fetchReleaseBlocking() ?: return Download(false, null, "릴리스 정보를 확인하지 못했습니다")
         val versionCode = release.versionCode
         if (versionCode <= 0) return Download(false, null, "릴리스에 VERSION_CODE 가 없습니다")
         val asset = release.asset(assetName) ?: return Download(false, null, "릴리스에 $assetName 이 없습니다")
         if (asset.downloadUrl.isBlank()) return Download(false, null, "$assetName 주소가 없습니다")
+        // v5.0: 자동 펌업 경로는 이미 내려받은 APK 만 보낸다 — 새 내려받기는 비밀번호 게이트(수동)만.
+        if (!allowNetworkDownload && cachedApk(assetName, versionCode) == null) {
+            return Download(false, null, PASSWORD_REQUIRED_MESSAGE)
+        }
 
         val shaUrl = release.sha256Asset?.downloadUrl
         if (shaUrl.isNullOrBlank()) return Download(false, null, "릴리스에 sha256.txt 가 없습니다")

@@ -302,6 +302,21 @@ class HudStreamingService : Service() {
     @Volatile private var roadSignKind: String = ""
     @Volatile private var roadSignText: String = ""
     @Volatile private var roadSignDistM: Int = -1
+    // ── v5.0: 급커브·사고다발 주의 구간 · 다이내믹 줌 · 실시간 신호등 ──
+    private val cautionTracker = CautionZonePolicy.Tracker()
+    @Volatile private var cautionKind: String = ""
+    @Volatile private var cautionText: String = ""
+    @Volatile private var cautionDistM: Int = -1
+    @Volatile private var routeCautionZones: List<CautionZone> = emptyList()
+    @Volatile private var accidentZonesLoaded: Boolean = false
+    @Volatile private var accidentZones: List<CautionZone> = emptyList()
+    private val dynamicZoomTracker = DynamicZoomPolicy.Tracker()
+    @Volatile private var signalState: String = ""
+    @Volatile private var signalRemainSec: Int = -1
+    @Volatile private var signalLabel: String = ""
+    /** v5.0: 마지막으로 보낸 구조물 종류·이름(터널 아치 포털 표시용) */
+    @Volatile private var lastStructureKind: String = ""
+    @Volatile private var lastStructureName: String = ""
     @Volatile private var indoorParkingActive: Boolean = false
     /** v3.9: 톨게이트 요금 추정에 쓰는 현재 경로 결과(고속도로 거리·TMAP totalFare) */
     @Volatile private var currentRouteResultForToll: RouteResult? = null
@@ -932,6 +947,15 @@ class HudStreamingService : Service() {
         roadSignKind = ""
         roadSignText = ""
         roadSignDistM = -1
+        // v5.0: 급커브·사고다발·다이내믹 줌·신호 배지 상태 초기화
+        cautionTracker.reset()
+        dynamicZoomTracker.reset()
+        cautionKind = ""
+        cautionText = ""
+        cautionDistM = -1
+        signalState = ""
+        signalRemainSec = -1
+        signalLabel = ""
         indoorParkingActive = false
         currentRouteResultForToll = null
         destinationName = ""
@@ -1043,7 +1067,7 @@ class HudStreamingService : Service() {
                     // 경로를 못 구했으면(키 없음·네트워크 오류) 기본 시나리오로라도 체험한다.
                     if (destName.isNotBlank()) {
                         val why = if (mode == TravelMode.TRANSIT) "대중교통 경로를 못 찾아" else "경로를 못 찾아"
-                        sendNotification("가상 테스트", "$why 기본 샘플 시나리오로 진행합니다", null)
+                        sendNotification("모의주행", "$why 기본 샘플 시나리오로 진행합니다", null)
                     }
                     NavigationDemoPlayer(mode, fromLat, fromLng)
                 }
@@ -1245,6 +1269,20 @@ class HudStreamingService : Service() {
             turnOnly = arTurnOnlyOn(),
             instruction = frame.instruction
         )
+        // v5.0: 모의주행 확장 — 신호등 배지 · 자동 확대 · 주의 배지 · 확장 안내 스위치
+        val v5On = v5ExtrasOn()
+        val demoSignalOn = signalDisplayOn()
+        val demoZoomTarget = v5On && demoDriving && DynamicZoomPolicy.isZoomTarget(
+            frame.distToNextStep, frame.maneuver, frame.instruction, frame.structureKind
+        )
+        val demoZoom = if (v5On) {
+            dynamicZoomTracker.update(demoZoomTarget, System.currentTimeMillis())
+        } else {
+            dynamicZoomTracker.reset()
+            0f
+        }
+        lastStructureKind = frame.structureKind
+        lastStructureName = frame.structureName
         return StateMessage(
             latitude = pos.latitude,
             longitude = pos.longitude,
@@ -1283,7 +1321,20 @@ class HudStreamingService : Service() {
             arAnimationEnabled = arAnimationOn(),
             // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치
             arTurnOnlyEnabled = arTurnOnlyOn(),
-            cameraAssistEnabled = cameraAssistOn()
+            cameraAssistEnabled = cameraAssistOn(),
+            // v5.0: 모의주행에서도 신호등 배지 · 자동 확대 · 터널 아치 · 주의 배지 · 차선 분기 그림을 시험한다.
+            signalState = if (demoSignalOn) frame.signalState else "",
+            signalRemainSec = if (demoSignalOn) frame.signalRemainSec else -1,
+            signalLabel = if (demoSignalOn) frame.signalLabel else "",
+            dynamicZoom = demoZoom,
+            cautionKind = frame.cautionKind,
+            cautionText = frame.cautionText,
+            cautionDistM = frame.cautionDistM,
+            v5ExtrasEnabled = v5On,
+            laneTurns = frame.laneTurns,
+            roadName = frame.roadName,
+            structureKind = frame.structureKind,
+            structureName = frame.structureName
         )
     }
 
@@ -1579,11 +1630,14 @@ class HudStreamingService : Service() {
                 if (release == null || code <= 0) {
                     message = "릴리스 정보를 확인하지 못했습니다"
                 } else {
+                    // v5.0: 비밀번호 게이트를 거친 수동 펌업만 새로 내려받는다. 자동 펌업은 이미 받아 둔 APK 만 전송(기존 호환 유지).
                     val download = updateManager.downloadBlocking(
-                        com.rokid.hud.shared.update.ReleaseInfo.GLASSES_ASSET
-                    ) { sent, total ->
-                        setUpdateStatus(com.rokid.hud.shared.update.UpdatePolicy.downloadProgressText(sent, total))
-                    }
+                        com.rokid.hud.shared.update.ReleaseInfo.GLASSES_ASSET,
+                        onProgress = { sent, total ->
+                            setUpdateStatus(com.rokid.hud.shared.update.UpdatePolicy.downloadProgressText(sent, total))
+                        },
+                        allowNetworkDownload = manual
+                    )
                     if (!download.ok || download.file == null) {
                         message = download.message
                     } else {
@@ -1786,6 +1840,13 @@ class HudStreamingService : Service() {
         mode: String = "driving",
         walkRanges: String = ""
     ) {
+        // v5.0: 경로 곡률 기반 급커브 구간 — 경로가 바뀔 때마다 다시 계산하고 단계 예고·자동 확대 기록을 비운다.
+        routeCautionZones = try { CautionZonePolicy.sharpCurvesFromWaypoints(waypoints) } catch (_: Exception) { emptyList() }
+        cautionTracker.reset()
+        dynamicZoomTracker.reset()
+        cautionKind = ""
+        cautionText = ""
+        cautionDistM = -1
         broadcast(ProtocolCodec.encodeRoute(RouteMessage(waypoints, totalDistance, totalDuration, mode, walkRanges)))
     }
 
@@ -2453,6 +2514,123 @@ class HudStreamingService : Service() {
         }
     }
 
+    // ── v5.0: 신호등 정보 · 자동 확대 · 주의 구간 · 2.5D 분기 ───────────────────
+
+    /** v5.0: 신호등 정보 표시 스위치(기본 ON). */
+    fun signalDisplayOn(): Boolean = try { SignalDisplaySetting.load(applicationContext) } catch (_: Exception) { SignalDisplaySetting.DEFAULT_ON }
+
+    /** v5.0: 확장 안내(2.5D 분기·자동 확대·터널 아치) 스위치(기본 ON). */
+    fun v5ExtrasOn(): Boolean = try { V5ExtrasSetting.load(applicationContext) } catch (_: Exception) { V5ExtrasSetting.DEFAULT_ON }
+
+    /** v5.0: 자동 확대 강도(0..1) — 폰 지도가 목표 줌을 정할 때 읽는다. */
+    fun dynamicZoomBoost(): Float = if (v5ExtrasOn()) dynamicZoomTracker.boost else 0f
+
+    /** v5.0: 폰 배너용 신호등 배지 — `[▲ 진행 12s] 직진 · 참고용 · 실제 신호등 확인 필수`. 없으면 null. */
+    fun signalBannerText(): String? {
+        if (!signalDisplayOn()) return null
+        val badge = com.rokid.hud.shared.guide.SignalDisplayPolicy.badgeText(signalState, signalRemainSec)
+        if (badge.isBlank()) return null
+        val label = signalLabel.trim()
+        val caution = com.rokid.hud.shared.guide.SignalDisplayPolicy.CAUTION_TEXT
+        return when {
+            label.isNotEmpty() -> "$badge $label · $caution"
+            else -> "$badge · $caution"
+        }
+    }
+
+    /** v5.0: 터널 아치 포털 그래픽을 띄울 터널 이름 — 확장 안내 ON · 터널 진입 중일 때. 아니면 null. */
+    fun tunnelPortalName(): String? {
+        if (!v5ExtrasOn()) return null
+        if (lastStructureKind != StructureKind.TUNNEL.key) return null
+        return lastStructureName.trim().ifBlank { "터널" }
+    }
+
+    /**
+     * v5.0: 폰 2.5D 차선 분기 다이어그램 모델 — 교차로·IC/JC·진출입로 400m 안, 확장 안내 ON 일 때만 보인다.
+     * 모의주행에서도 같은 규칙으로 동작한다.
+     */
+    fun laneBranchModel(): LaneBranchModel {
+        if (!v5ExtrasOn()) return LaneBranchModel.HIDDEN
+        demoPlayer?.let { player ->
+            if (player.mode != TravelMode.DRIVING) return LaneBranchModel.HIDDEN
+            val elapsed = (System.currentTimeMillis() - demoStartedAtMs).toInt()
+            val frame = player.frameAt(elapsed)
+            return LaneBranchPolicy.build(frame.distToNextStep, frame.maneuver, frame.instruction, frame.laneTurns)
+        }
+        val nav = navigationManager ?: return LaneBranchModel.HIDDEN
+        if (!nav.isNavigating || nav.activeModeKey != TravelMode.DRIVING.key) return LaneBranchModel.HIDDEN
+        val (lat, lng) = getLastLocation()
+        val dist = nav.getDisplayDistanceToNextStep(lat, lng)
+        val step = nav.steps.getOrNull(nav.currentStepIndex) ?: return LaneBranchModel.HIDDEN
+        return LaneBranchPolicy.build(dist, step.maneuver, step.instruction, nav.laneTurnsAt(lat, lng))
+    }
+
+    private data class V5State(
+        val signalState: String, val signalRemainSec: Int, val signalLabel: String,
+        val dynamicZoom: Float,
+        val cautionKind: String, val cautionText: String, val cautionDistM: Int,
+        val v5Extras: Boolean
+    )
+
+    /** v5.0 상태 계산 — 실시간 신호등 배지 · 자동 확대 강도(0..1) · 주의 배지. 주행 중에만 값이 찬다. */
+    private fun computeV5State(
+        driving: Boolean,
+        nowMs: Long,
+        lat: Double,
+        lng: Double,
+        headingDeg: Float,
+        distToNext: Double,
+        structureKind: String?,
+        underpass: String?,
+        highwayEntry: String?
+    ): V5State {
+        val v5On = v5ExtrasOn()
+        val sigOn = driving && signalDisplayOn()
+        val navForV5 = navigationManager
+        if (sigOn) {
+            val step = navForV5?.steps?.getOrNull(navForV5.currentStepIndex)
+            TrafficSignalClient.refresh(applicationContext, lat, lng, headingDeg, step?.maneuver)
+            val reading = TrafficSignalClient.latest()
+            if (reading != null) {
+                signalState = reading.state
+                signalRemainSec = reading.remainSec
+                signalLabel = reading.label
+            } else {
+                signalState = ""
+                signalRemainSec = -1
+                signalLabel = ""
+            }
+        } else {
+            signalState = ""
+            signalRemainSec = -1
+            signalLabel = ""
+        }
+        val nav = navForV5
+        val step = nav?.steps?.getOrNull(nav.currentStepIndex)
+        val target = driving && v5On && DynamicZoomPolicy.isZoomTarget(
+            distToNext,
+            maneuver = step?.maneuver,
+            instruction = step?.instruction,
+            structureKind = structureKind,
+            underpass = underpass,
+            highwayEntry = highwayEntry
+        )
+        val boost = if (v5On) dynamicZoomTracker.update(target, nowMs) else {
+            dynamicZoomTracker.reset()
+            0f
+        }
+        return V5State(
+            signalState = if (sigOn) signalState else "",
+            signalRemainSec = if (sigOn) signalRemainSec else -1,
+            signalLabel = if (sigOn) signalLabel else "",
+            dynamicZoom = boost,
+            cautionKind = if (driving) cautionKind else "",
+            cautionText = if (driving) cautionText else "",
+            cautionDistM = if (driving) cautionDistM else -1,
+            v5Extras = v5On
+        )
+    }
+
     /** 현재 stored 위치·속도·제한속도로 안경 State 메시지를 만든다. 위치를 아직 모르면 null. */
     private fun currentStateMessage(): StateMessage? {
         val nav = navigationManager
@@ -2505,6 +2683,13 @@ class HudStreamingService : Service() {
         val camAssist = if (hasFix) cameraAssistCorrection(lat, lng, driving = driving, walkingAr = walkAr.first) else 0f
         // v4.1: 교차로 통과 후 카메라가 추정한 차선폭 비율·차로 중심 오프셋 (폴백 1.0/0.0)
         val laneGeo = if (hasFix) postCornerLaneGeometry(lat, lng, driving) else LaneGeometry.IDENTITY
+        // v5.0: 신호등 배지 · 자동 확대 · 주의 배지
+        val v5 = computeV5State(
+            driving, System.currentTimeMillis(), lat, lng, bearing, distToNext,
+            structure?.first?.key, entry?.underpass?.key, entry?.highway?.key
+        )
+        lastStructureKind = structure?.first?.key.orEmpty()
+        lastStructureName = structure?.second.orEmpty()
         return StateMessage(
             lat, lng, bearing, lastSpeed, lastAccuracy,
             speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
@@ -2561,7 +2746,16 @@ class HudStreamingService : Service() {
             arAnimationEnabled = arAnimationOn(),
             // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치(안경 카메라 차선 정렬 조건)
             arTurnOnlyEnabled = arTurnOnlyOn(),
-            cameraAssistEnabled = cameraAssistOn()
+            cameraAssistEnabled = cameraAssistOn(),
+            // v5.0: 실시간 신호등 · 자동 확대 · 주의 배지 · 확장 안내 스위치
+            signalState = v5.signalState,
+            signalRemainSec = v5.signalRemainSec,
+            signalLabel = v5.signalLabel,
+            dynamicZoom = v5.dynamicZoom,
+            cautionKind = v5.cautionKind,
+            cautionText = v5.cautionText,
+            cautionDistM = v5.cautionDistM,
+            v5ExtrasEnabled = v5.v5Extras
         )
     }
 
@@ -2838,6 +3032,13 @@ class HudStreamingService : Service() {
         if (driving) RoadFeatureClient.refresh(outLat, outLng)
         // v2.22: 주행 중이면 주변 주유소 가격을 가끔 다시 조회해 안경 지도에 보낸다.
         refreshFuelPricesIfNeeded(loc.latitude, loc.longitude)
+        // v5.0: 신호등 배지 · 자동 확대 · 주의 배지
+        val v5 = computeV5State(
+            driving, System.currentTimeMillis(), outLat, outLng, displayBearing, distToNext,
+            structure?.first?.key, entry?.underpass?.key, entry?.highway?.key
+        )
+        lastStructureKind = structure?.first?.key.orEmpty()
+        lastStructureName = structure?.second.orEmpty()
         broadcast(ProtocolCodec.encodeState(
             StateMessage(outLat, outLng, displayBearing, loc.speed, loc.accuracy,
                 speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
@@ -2891,7 +3092,16 @@ class HudStreamingService : Service() {
                 arAnimationEnabled = arAnimationOn(),
                 // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치(안경 카메라 차선 정렬 조건)
                 arTurnOnlyEnabled = arTurnOnlyOn(),
-                cameraAssistEnabled = cameraAssistOn())
+                cameraAssistEnabled = cameraAssistOn(),
+                // v5.0: 실시간 신호등 · 자동 확대 · 주의 배지 · 확장 안내 스위치
+                signalState = v5.signalState,
+                signalRemainSec = v5.signalRemainSec,
+                signalLabel = v5.signalLabel,
+                dynamicZoom = v5.dynamicZoom,
+                cautionKind = v5.cautionKind,
+                cautionText = v5.cautionText,
+                cautionDistM = v5.cautionDistM,
+                v5ExtrasEnabled = v5.v5Extras)
         )).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }
@@ -2972,6 +3182,11 @@ class HudStreamingService : Service() {
             roadSignText = ""
             roadSignDistM = -1
             roadSignTracker.reset()
+            // v5.0: 주의 구간 상태도 함께 비운다
+            cautionTracker.reset()
+            cautionKind = ""
+            cautionText = ""
+            cautionDistM = -1
             return
         }
         val lat = loc.latitude
@@ -2987,7 +3202,11 @@ class HudStreamingService : Service() {
         }
         val heading = lastHeadingDeg
         val now = System.currentTimeMillis()
-        roadSignTracker.onLocation(lat, lng, heading, features, now)?.let { alert ->
+        // v5.0: 급커브 음성은 CautionZonePolicy(600m/300m/직전 단계)가 맡는다 — 여기서 중복 발화하지 않는다.
+        roadSignTracker.onLocation(
+            lat, lng, heading, features, now,
+            skipKinds = setOf(RoadSignKind.SHARP_CURVE)
+        )?.let { alert ->
             uiCallback?.onGuidanceAnnouncement(alert.speech)
         }
         val nearest = roadSignTracker.nearestAhead(lat, lng, heading, features, RoadSignAlertPolicy.ALERT_RANGE_M)
@@ -3001,6 +3220,33 @@ class HudStreamingService : Service() {
             roadSignText = ""
             roadSignDistM = -1
         }
+        // v5.0: 급커브·사고다발 주의 구간 — 경로 곡률 + OSM sharp_curve + 사고다발 데이터(파일)
+        val zones = ArrayList<CautionZone>()
+        zones.addAll(routeCautionZones)
+        zones.addAll(CautionZonePolicy.fromRoadSignFeatures(features))
+        zones.addAll(accidentZonesNear())
+        for (alert in cautionTracker.onLocation(lat, lng, heading, zones)) {
+            uiCallback?.onGuidanceAnnouncement(alert.speech)
+        }
+        val ahead = CautionZonePolicy.zonesAhead(lat, lng, heading, zones, CautionZonePolicy.ALERT_RANGE_M).firstOrNull()
+        if (ahead != null) {
+            cautionKind = ahead.first.kind.key
+            cautionText = ahead.first.kind.labelKo
+            cautionDistM = CautionZonePolicy.roundDist(ahead.second)
+        } else {
+            cautionKind = ""
+            cautionText = ""
+            cautionDistM = -1
+        }
+    }
+
+    /** v5.0: 공공데이터 사고다발지역 파일(`files/accident_prone.json`)을 한 번만 읽어 둔다. */
+    private fun accidentZonesNear(): List<CautionZone> {
+        if (!accidentZonesLoaded) {
+            accidentZones = CautionZonePolicy.loadAccidentProneFromFile(java.io.File(filesDir, "accident_prone.json"))
+            accidentZonesLoaded = true
+        }
+        return accidentZones
     }
 
     /**
@@ -3097,6 +3343,12 @@ class HudStreamingService : Service() {
     fun roadSignBannerText(): String? {
         if (roadSignKind.isBlank() || roadSignDistM < 0) return null
         return "${roadSignText.ifBlank { RoadSignKind.fromKey(roadSignKind)?.labelKo.orEmpty() }} ${roadSignDistM}m 전"
+    }
+
+    /** v5.0: 폰 상단 배너 — 급커브·사고다발 주의구간(`사고다발 구간 300m 전`). 없으면 null. */
+    fun cautionBannerText(): String? {
+        if (cautionText.isBlank() || cautionDistM < 0) return null
+        return "$cautionText ${cautionDistM}m 전"
     }
 
     /** v3.9: 지금 주차장·건물 안으로 판정 중인지. */

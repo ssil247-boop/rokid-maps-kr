@@ -214,6 +214,18 @@ data class HudState(
     val arTurnOnlyEnabled: Boolean = false,
     /** v4.3: 카메라 보조 AR 스위치(폰 설정, 기본 OFF) — 안경 카메라 차선 정렬 동작 조건 */
     val cameraAssistEnabled: Boolean = false,
+    /** v5.0: 실시간 신호등 — 상태(`green`|`red`|`yellow`), 남은 초, 방향/라벨(예: `직진`). 없으면 빈 문자열·-1 */
+    val signalState: String = "",
+    val signalRemainSec: Int = -1,
+    val signalLabel: String = "",
+    /** v5.0: 교차로·지하차도·IC/JC 300m 이내 자동 확대 강도(0..1) — 오른쪽 미니맵을 더 크게 그린다 */
+    val dynamicZoom: Float = 0f,
+    /** v5.0: 급커브·사고다발 주의 배지 — 종류 키·문구·남은 거리(m). 없으면 빈 문자열·-1 */
+    val cautionKind: String = "",
+    val cautionText: String = "",
+    val cautionDistM: Int = -1,
+    /** v5.0: 확장 안내(2.5D 분기·자동 확대·터널 아치) 스위치 — false 면 v4.6 화면처럼 그린다(기본 true) */
+    val v5ExtrasEnabled: Boolean = true,
     /** v2.24: 안내가 끝난 시각(ms) — 도착·중지로 경로가 지워질 때 채워 "경로 안내를 종료했습니다"를 잠깐 띄운다. */
     val guidanceEndedAtMs: Long = 0L,
     /** 마지막으로 위치 상태를 받은 시각 — 오래되면 GPS 수신불량으로 본다. */

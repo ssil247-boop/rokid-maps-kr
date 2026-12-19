@@ -123,7 +123,9 @@ object RoadSignAlertPolicy {
             headingDeg: Float?,
             features: List<RoadSignFeature>,
             nowMs: Long,
-            speakSchoolZones: Boolean = false
+            speakSchoolZones: Boolean = false,
+            /** v5.0: 이 종류는 다른 정책(급커브 CautionZonePolicy 등)이 음성을 맡으므로 여기서는 읽지 않는다. */
+            skipKinds: Set<RoadSignKind> = emptySet()
         ): Alert? {
             // 주변에서 사라진 표지는 다시 무장한다(다음에 같은 곳을 지날 때 다시 안내)
             val presentKeys = features.map { it.key }.toSet()
@@ -134,6 +136,7 @@ object RoadSignAlertPolicy {
             var bestDist = Double.MAX_VALUE
             for (f in features) {
                 if (f.kind == RoadSignKind.SCHOOL_ZONE && !speakSchoolZones) continue
+                if (f.kind in skipKinds) continue
                 val d = haversineM(lat, lng, f.lat, f.lng)
                 if (d > ALERT_RANGE_M) continue
                 if (!isAhead(lat, lng, headingDeg, f.lat, f.lng, d)) continue
