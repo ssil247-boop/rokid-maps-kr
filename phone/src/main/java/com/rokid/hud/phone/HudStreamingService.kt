@@ -1,4 +1,5 @@
 package com.rokid.hud.phone
+import com.rokid.hud.shared.guide.LaneGuidePolicy
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -314,6 +315,32 @@ class HudStreamingService : Service() {
     @Volatile private var signalState: String = ""
     @Volatile private var signalRemainSec: Int = -1
     @Volatile private var signalLabel: String = ""
+    /** v5.2 (#17): 신호 정보가 계획표(TOD) 추정값인지·출처 */
+    @Volatile private var signalEstimated: Boolean = false
+    @Volatile private var signalSource: String = ""
+
+    /** v5.2 (#13): 음성으로 등록한 도로 알림(공사중·사고·정체 등) 로컬 DB */
+    private val roadAlertStore by lazy { RoadAlertPrefs.get(applicationContext) }
+
+    /** v5.2 (#18): 익명 도로 제보 중계 업로드 전용 백그라운드 실행기 */
+    private val reportExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "road-report-upload").apply { isDaemon = true }
+    }
+
+    /** v5.2 (#16): 정차·신호 대기 중 동일 안내 반복 금지 가드 */
+    private val stationaryGuard = StationaryRepeatGuard()
+
+    private fun currentSpeedForGuard(): Float {
+        demoPlayer?.let { p ->
+            val el = (System.currentTimeMillis() - demoStartedAtMs).toInt()
+            return p.frameAt(el).speedKmh / 3.6f
+        }
+        return lastSpeed
+    }
+
+    /** 같은 종류·같은 문장(숫자 무시)이 정차 중에 반복되면 false. */
+    private fun guardAllows(kind: String, text: String): Boolean =
+        stationaryGuard.shouldAnnounce("$kind:${StationaryRepeatGuard.normalizeKey(text)}", currentSpeedForGuard(), lastLat, lastLng)
     /** v5.0: 마지막으로 보낸 구조물 종류·이름(터널 아치 포털 표시용) */
     @Volatile private var lastStructureKind: String = ""
     @Volatile private var lastStructureName: String = ""
@@ -708,16 +735,21 @@ class HudStreamingService : Service() {
                 sendStep(step)
                 uiCallback?.onStepLandmark(step)
             }
-            /** 전방 과속 단속 카메라 접근(TTS 1회) */
+            /** 전방 과속 단속 카메라 접근(TTS 1회) — v5.2 (#16) 정차 중 같은 카메라 반복 차단 */
             override fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int, isMobile: Boolean) {
+                if (!guardAllows("cam", "limit=${limitKmh} mobile=$isMobile")) return
                 uiCallback?.onSpeedCameraAlert(distanceM, limitKmh, isMobile)
             }
-            /** v4.6: 약 600m 단속구간 사전 예고(TMAP 벤치마킹) */
+            /** v4.6: 약 600m 단속구간 사전 예고(TMAP 벤치마킹) — v5.2 (#16) 반복 차단 */
             override fun onSpeedCameraAdvance(text: String) {
+                if (!guardAllows("camAdvance", text)) return
+                // v5.2 (#10): 600m 예고음은 제한속도 초과 경고음(`띵동~`)과 다른 경쾌한 2음(`띠링~`)
+                playSpeedAdvanceChime()
                 uiCallback?.onSpeedCameraAdvance(text)
             }
-            /** v2.22: 어린이보호구역 진입 전/안내 경고 */
+            /** v2.22: 어린이보호구역 진입 전/안내 경고 — v5.2 (#16) 정차 중 반복 차단 */
             override fun onSchoolZoneAlert(distanceM: Int, name: String, inZone: Boolean) {
+                if (!guardAllows("school", "$name inZone=$inZone")) return
                 uiCallback?.onSchoolZoneAlert(distanceM, name, inZone)
             }
             override fun onRestReminder(text: String) {
@@ -759,6 +791,8 @@ class HudStreamingService : Service() {
              */
             override fun onStepVoiceAnnouncement(text: String) {
                 if (indoorParkingGuard.shouldBlockSpeech(text)) return
+                // v5.2 (#16): 차량 정차·신호 대기 중 같은 안내가 다시 오면 차단(실제로 이동하면 1회 허용)
+                if (!guardAllows("step", text)) return
                 uiCallback?.onStepVoiceAnnouncement(text)
             }
             /** v2.23: 길안내 시작·종료 음성 안내 — "길안내를 시작합니다." / "길안내를 마칩니다." */
@@ -1283,6 +1317,7 @@ class HudStreamingService : Service() {
         }
         lastStructureKind = frame.structureKind
         lastStructureName = frame.structureName
+        val demoAlert = if (demoDriving) roadAlertStore.ahead(pos.latitude, pos.longitude) else null
         return StateMessage(
             latitude = pos.latitude,
             longitude = pos.longitude,
@@ -1334,7 +1369,13 @@ class HudStreamingService : Service() {
             laneTurns = frame.laneTurns,
             roadName = frame.roadName,
             structureKind = frame.structureKind,
-            structureName = frame.structureName
+            structureName = frame.structureName,
+            // v5.2 (#14): 모의주행에서도 교차로 안내 방향 통일 — 3분할 중앙·AR·차선폭이 같은 방향을 본다
+            stateManeuver = if (demoDriving) frame.maneuver else "",
+            // v5.2 (#13): 모의주행 중에도 등록한 도로 알림(공사중 그림) 표출
+            roadAlertKind = if (demoDriving) (demoAlert?.first?.kind.orEmpty()) else "",
+            roadAlertText = if (demoDriving) (demoAlert?.first?.text.orEmpty()) else "",
+            roadAlertDistM = if (demoDriving) (demoAlert?.second ?: -1) else -1
         )
     }
 
@@ -2528,14 +2569,17 @@ class HudStreamingService : Service() {
     /** v5.0: 폰 배너용 신호등 배지 — `[▲ 진행 12s] 직진 · 참고용 · 실제 신호등 확인 필수`. 없으면 null. */
     fun signalBannerText(): String? {
         if (!signalDisplayOn()) return null
-        val badge = com.rokid.hud.shared.guide.SignalDisplayPolicy.badgeText(signalState, signalRemainSec)
+        val badge = com.rokid.hud.shared.guide.SignalDisplayPolicy.badgeText(signalState, signalRemainSec, signalEstimated)
         if (badge.isBlank()) return null
         val label = signalLabel.trim()
+        val source = com.rokid.hud.shared.guide.SignalDisplayPolicy.sourceLabel(signalSource, signalEstimated)
         val caution = com.rokid.hud.shared.guide.SignalDisplayPolicy.CAUTION_TEXT
-        return when {
-            label.isNotEmpty() -> "$badge $label · $caution"
-            else -> "$badge · $caution"
+        val head = buildString {
+            append(badge)
+            if (label.isNotEmpty()) append(" ").append(label)
+            if (source.isNotEmpty()) append(" (").append(source).append(")")
         }
+        return "$head · $caution"
     }
 
     /** v5.0: 터널 아치 포털 그래픽을 띄울 터널 이름 — 확장 안내 ON · 터널 진입 중일 때. 아니면 null. */
@@ -2567,6 +2611,7 @@ class HudStreamingService : Service() {
 
     private data class V5State(
         val signalState: String, val signalRemainSec: Int, val signalLabel: String,
+        val signalEstimated: Boolean = false, val signalSource: String = "",
         val dynamicZoom: Float,
         val cautionKind: String, val cautionText: String, val cautionDistM: Int,
         val v5Extras: Boolean
@@ -2595,15 +2640,21 @@ class HudStreamingService : Service() {
                 signalState = reading.state
                 signalRemainSec = reading.remainSec
                 signalLabel = reading.label
+                signalEstimated = reading.estimated
+                signalSource = reading.source
             } else {
                 signalState = ""
                 signalRemainSec = -1
                 signalLabel = ""
+                signalEstimated = false
+                signalSource = ""
             }
         } else {
             signalState = ""
             signalRemainSec = -1
             signalLabel = ""
+            signalEstimated = false
+            signalSource = ""
         }
         val nav = navForV5
         val step = nav?.steps?.getOrNull(nav.currentStepIndex)
@@ -2623,6 +2674,8 @@ class HudStreamingService : Service() {
             signalState = if (sigOn) signalState else "",
             signalRemainSec = if (sigOn) signalRemainSec else -1,
             signalLabel = if (sigOn) signalLabel else "",
+            signalEstimated = if (sigOn) signalEstimated else false,
+            signalSource = if (sigOn) signalSource else "",
             dynamicZoom = boost,
             cautionKind = if (driving) cautionKind else "",
             cautionText = if (driving) cautionText else "",
@@ -2672,6 +2725,10 @@ class HudStreamingService : Service() {
         // v4.6: 고가·터널·진출·합류 구조물 예고 — 안경 미니맵 강조용
         val structure = if (driving && hasFix) nav?.structureAt(lat, lng) else null
         val laneTurns = if (driving && hasFix) nav?.laneTurnsAt(lat, lng).orEmpty() else ""
+        // v5.2 (#14): 교차로 안내 방향 — 3분할 중앙·AR 화살표·차선폭 보정 통일 기준(AR 과 같은 turn 사용)
+        val stateManeuver = if (driving) (turn?.step?.maneuver ?: nav?.currentManeuver.orEmpty()) else ""
+        // v5.2 (#13): 음성으로 등록한 도로 알림(공사중 그림 아이콘 등) — 가까운 것 하나
+        val roadAlert = if (driving && hasFix) roadAlertStore.ahead(lat, lng) else null
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
         val etaMinutes = if (driving) nav?.remainingEtaMinutes() ?: -1 else -1
         // v3.2: 가까운 다다음 회전 예고 — 현재 회전을 지나 400m 안에 이어지는 회전
@@ -2751,11 +2808,17 @@ class HudStreamingService : Service() {
             signalState = v5.signalState,
             signalRemainSec = v5.signalRemainSec,
             signalLabel = v5.signalLabel,
+            signalEstimated = v5.signalEstimated,
+            signalSource = v5.signalSource,
             dynamicZoom = v5.dynamicZoom,
             cautionKind = v5.cautionKind,
             cautionText = v5.cautionText,
             cautionDistM = v5.cautionDistM,
-            v5ExtrasEnabled = v5.v5Extras
+            v5ExtrasEnabled = v5.v5Extras,
+            stateManeuver = stateManeuver,
+            roadAlertKind = roadAlert?.first?.kind.orEmpty(),
+            roadAlertText = roadAlert?.first?.text.orEmpty(),
+            roadAlertDistM = roadAlert?.second ?: -1
         )
     }
 
@@ -3010,9 +3073,16 @@ class HudStreamingService : Service() {
         //       이어지면 즉시 1회 → 5초 간격으로 울리고, 허용 범위로 내려오면 리셋한다.
         //       폰 '음성 안내' 설정이 OFF 면 무음(게이트도 리셋).
         if (driving && voiceGuidanceEnabled) {
-            if (speedAlertGate.onTick(overNowMs, overSpeed || cameraZoneSpeeding)) playSpeedAlertChime()
+            val overNow = overSpeed || cameraZoneSpeeding
+            if (speedAlertGate.onTick(overNowMs, overNow)) {
+                playSpeedAlertChime()
+            } else if (!overNow) {
+                // v5.2 (#10): 감속해 허용 범위로 내려오면 재생 중인 경고음·오디오 포커스를 즉시 해제
+                try { speedAlertChime.stopNow() } catch (_: Exception) {}
+            }
         } else {
             speedAlertGate.reset()
+            try { speedAlertChime.stopNow() } catch (_: Exception) {}
         }
         if (overSpeed) {
             if (overNowMs - lastOverspeedWarnTime >= OVERSPEED_COOLDOWN_MS) {
@@ -3030,6 +3100,10 @@ class HudStreamingService : Service() {
         // v4.6: 고가도로·터널·진출·합류 구조물 예고(안경 미니맵 강조 연동)
         val structure = if (driving) navigationManager?.structureAt(outLat, outLng) else null
         val laneTurns = if (driving) navigationManager?.laneTurnsAt(outLat, outLng).orEmpty() else ""
+        // v5.2 (#14): 교차로 안내 방향 — 3분할 중앙·AR 화살표·차선폭 보정 통일 기준
+        val stateManeuver = if (driving) (turn?.step?.maneuver ?: navigationManager?.currentManeuver.orEmpty()) else ""
+        // v5.2 (#13): 음성으로 등록한 도로 알림(공사중 그림 아이콘 등)
+        val roadAlert = if (driving) roadAlertStore.ahead(outLat, outLng) else null
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
         val etaMinutes = if (driving) navigationManager?.remainingEtaMinutes() ?: -1 else -1
         // v3.2: 가까운 다다음 회전 예고 — 현재 회전을 지나 400m 안에 이어지는 회전
@@ -3110,11 +3184,17 @@ class HudStreamingService : Service() {
                 signalState = v5.signalState,
                 signalRemainSec = v5.signalRemainSec,
                 signalLabel = v5.signalLabel,
+                signalEstimated = v5.signalEstimated,
+                signalSource = v5.signalSource,
                 dynamicZoom = v5.dynamicZoom,
                 cautionKind = v5.cautionKind,
                 cautionText = v5.cautionText,
                 cautionDistM = v5.cautionDistM,
-                v5ExtrasEnabled = v5.v5Extras)
+                v5ExtrasEnabled = v5.v5Extras,
+                stateManeuver = stateManeuver,
+                roadAlertKind = roadAlert?.first?.kind.orEmpty(),
+                roadAlertText = roadAlert?.first?.text.orEmpty(),
+                roadAlertDistM = roadAlert?.second ?: -1)
         )).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }
@@ -3548,7 +3628,26 @@ class HudStreamingService : Service() {
 
     /** 안경·폰 상단 `[🎤 음성 제보]` 버튼 → 음성 듣기 시작. 사용할 수 없으면 false. */
     fun startVoiceFieldReport(): Boolean {
-        val reporter = voiceFieldReporter ?: return false
+        // v5.2 (#8): 마이크 권한이 없으면 조용히 죽지 않고 안경·폰에 이유를 남긴다(권한은 앱 시작 시 요청).
+        val micOk = try {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        } catch (_: Exception) { true }
+        if (!micOk) {
+            broadcastVoicePrompt("error", "마이크 권한이 필요합니다 — 폰 앱에서 권한을 허용해 주세요")
+            mainHandler.postDelayed({ broadcastVoicePrompt("idle", "") }, 2_500L)
+            return false
+        }
+        // v5.2 (#8): 안경테 1회 터치가 서비스 시작 직후(초기화 전)에 와도 리스너를 지연 초기화한다
+        if (voiceFieldReporter == null) {
+            try { initVoiceFieldReporter() } catch (_: Exception) {}
+        }
+        val reporter = voiceFieldReporter
+        if (reporter == null) {
+            broadcastVoicePrompt("error", "음성 제보를 준비하지 못했습니다")
+            mainHandler.postDelayed({ broadcastVoicePrompt("idle", "") }, 2_000L)
+            return false
+        }
         if (reporter.isListening) {
             cancelVoiceFieldReport()
             return false
@@ -3600,6 +3699,9 @@ class HudStreamingService : Service() {
             val lng = pos?.lng ?: lastLng
             return if (lat == 0.0 && lng == 0.0) null else Pair(lat, lng)
         }
+        fun currentManeuverKey(): String =
+            navigationManager?.currentManeuver?.takeIf { it.isNotBlank() } ?: "straight"
+
         return when (cmd) {
             is FieldReportCommand.CancelNavigation -> {
                 stopNavigation()
@@ -3624,6 +3726,24 @@ class HudStreamingService : Service() {
             is FieldReportCommand.ReportMobileCamera -> {
                 if (reportMobileCameraHere()) "이동식 카메라를 등록했습니다." else "현재 위치를 확인하지 못해 등록하지 못했습니다."
             }
+            is FieldReportCommand.ReportFixedCamera -> {
+                val p = currentPos()
+                if (p == null) {
+                    "현재 위치를 확인하지 못해 고정 단속 카메라를 반영하지 못했습니다."
+                } else if (cmd.add) {
+                    val saved = roadAlertStore.add("fixed_camera", p.first, p.second, text = "고정 단속 카메라")
+                    if (saved != null) {
+                        submitRoadReport("fixed_camera", "add", p.first, p.second)
+                        broadcastStateNow()
+                        "고정 단속 카메라로 등록했습니다."
+                    } else "고정 단속 카메라를 저장하지 못했습니다."
+                } else {
+                    val n = roadAlertStore.removeNear("fixed_camera", p.first, p.second)
+                    submitRoadReport("fixed_camera", "remove", p.first, p.second)
+                    broadcastStateNow()
+                    if (n > 0) "고정 단속 카메라 지정을 해제했습니다." else "해제할 고정 단속 카메라가 없습니다."
+                }
+            }
             is FieldReportCommand.SetSchoolZone -> {
                 val p = currentPos()
                 if (p == null) {
@@ -3640,7 +3760,54 @@ class HudStreamingService : Service() {
                     inSchoolZone = false
                     lastSchoolZoneAtMs = 0L
                     broadcastStateNow()
+                    submitRoadReport("school_zone", if (cmd.add) "add" else "remove", p.first, p.second)
                     if (cmd.add) "여기 어린이보호구역으로 등록했습니다." else "여기 어린이보호구역 지정을 해제했습니다."
+                }
+            }
+            is FieldReportCommand.SetElderlyZone -> {
+                val p = currentPos()
+                if (p == null) {
+                    "현재 위치를 확인하지 못해 노인보호구역 설정을 반영하지 못했습니다."
+                } else if (cmd.add) {
+                    val saved = roadAlertStore.add("elderly_zone", p.first, p.second, text = "노인보호구역")
+                    if (saved != null) {
+                        submitRoadReport("elderly_zone", "add", p.first, p.second)
+                        broadcastStateNow()
+                        "여기 노인보호구역으로 등록했습니다."
+                    } else "노인보호구역을 저장하지 못했습니다."
+                } else {
+                    val n = roadAlertStore.removeNear("elderly_zone", p.first, p.second)
+                    submitRoadReport("elderly_zone", "remove", p.first, p.second)
+                    broadcastStateNow()
+                    if (n > 0) "여기 노인보호구역 지정을 해제했습니다." else "해제할 노인보호구역이 없습니다."
+                }
+            }
+            is FieldReportCommand.SetRoadAlert -> {
+                val kind = RoadAlertStore.normalizeKind(cmd.kind)
+                val label = RoadAlertStore.kindLabel(kind)
+                val p = currentPos()
+                if (kind.isEmpty() || p == null) {
+                    "현재 위치를 확인하지 못해 $label 설정을 반영하지 못했습니다."
+                } else if (kind == "mobile_camera") {
+                    // 이동식 카메라 해제는 따로 저장소가 없으므로 로컬 알림 해제로 처리
+                    val n = roadAlertStore.removeNear("mobile_camera", p.first, p.second)
+                    broadcastStateNow()
+                    if (n > 0) "이동식 카메라 지정을 해제했습니다." else "해제할 이동식 카메라가 없습니다."
+                } else if (kind == "school_zone") {
+                    executeFieldReport(FieldReportCommand.SetSchoolZone(cmd.add))
+                } else if (cmd.add) {
+                    val saved = roadAlertStore.add(kind, p.first, p.second)
+                    if (saved != null) {
+                        submitRoadReport(kind, "add", p.first, p.second)
+                        broadcastStateNow()
+                        if (kind == "construction") "공사중으로 등록했습니다. 안경에 공사 그림을 표시합니다."
+                        else "$label(으)로 등록했습니다."
+                    } else "$label 을(를) 저장하지 못했습니다."
+                } else {
+                    val n = roadAlertStore.removeNear(kind, p.first, p.second)
+                    submitRoadReport(kind, "remove", p.first, p.second)
+                    broadcastStateNow()
+                    if (n > 0) "$label 지정을 해제했습니다." else "해제할 $label 이(가) 없습니다."
                 }
             }
             is FieldReportCommand.CorrectLane -> {
@@ -3655,11 +3822,57 @@ class HudStreamingService : Service() {
                         "차선 표시 보정을 저장하지 못했습니다."
                     } else {
                         broadcastStateNow()
+                        submitRoadReport("lane", LaneGuidePolicy.encode(listOf(cmd.code)), p.first, p.second)
                         "차선 표시 보정을 반영했습니다."
                     }
                 }
             }
+            is FieldReportCommand.CorrectLanePattern -> {
+                val p = currentPos()
+                if (p == null) {
+                    "현재 위치를 확인하지 못해 차선 방향 교정을 반영하지 못했습니다."
+                } else {
+                    val saved = try {
+                        UserLaneOverridePrefs.get(applicationContext)
+                            .addPattern(p.first, p.second, cmd.laneNumbers, cmd.code)
+                    } catch (_: Exception) { null }
+                    if (saved == null) {
+                        "차선 방향 교정을 저장하지 못했습니다."
+                    } else {
+                        broadcastStateNow()
+                        val lanesText = cmd.laneNumbers.joinToString("·") + "차선"
+                        val dirText = when (LaneGuidePolicy.directionKey(cmd.maneuver)) {
+                            "left" -> "좌회전"
+                            "right" -> "우회전"
+                            "uturn" -> "유턴"
+                            else -> "직진"
+                        }
+                        val cells = (1..LaneGuidePolicy.MAX_LANES).map { i ->
+                            if (i in cmd.laneNumbers) cmd.code else "-"
+                        }
+                        submitRoadReport("lane", LaneGuidePolicy.encode(cells), p.first, p.second)
+                        "차선 방향을 ${lanesText} ${dirText}(으)로 교정했습니다."
+                    }
+                }
+            }
             is FieldReportCommand.Unknown -> "음성 제보 내용을 알아듣지 못했습니다. 다시 한 번 말씀해 주세요."
+        }
+    }
+
+    /**
+     * v5.2 (#18): 도로 제보를 익명 큐에 넣고(집·회사 300m 자동 제외) 공유가 켜져 있으면 중계로 보낸다.
+     * 실패·오프라인은 큐에 남아 다음에 재시도된다. 네트워크는 백그라운드 실행기에서 한다.
+     */
+    private fun submitRoadReport(category: String, value: String, lat: Double, lng: Double) {
+        try {
+            val road = currentRoadNameForReport()
+            RoadReportSettings.submit(
+                applicationContext, category, value, lat, lng,
+                roadName = road, appVersion = BuildConfig.VERSION_NAME
+            )
+            RoadReportSettings.flushAsync(applicationContext, reportExecutor)
+        } catch (e: Exception) {
+            Log.w(TAG, "익명 도로 제보 큐 적재 실패: ${e.message}")
         }
     }
 
@@ -3836,6 +4049,8 @@ class HudStreamingService : Service() {
         val roadPart = if (road.isBlank()) "" else " · $road"
         uiCallback?.onSpeedLimitReported("제한속도 ${limitKmh} km/h 로 제보됨$roadPart · 이 위치 150m 안에서 우선 적용", true)
         broadcastStateNow()
+        // v5.2 (#18): 익명 도로 제보 공유
+        submitRoadReport("speed_limit", limitKmh.toString(), lat, lng)
         return true
     }
 
@@ -4091,12 +4306,24 @@ class HudStreamingService : Service() {
         if (!speeding) lastCameraChimeMs = 0L
     }
 
-    /** v4.6: TMAP 벤치마킹 `띵동~` 과속 경고음 — E5→C5 2음 차임(SpeedAlertChimeSynth). */
+    /**
+     * v5.2 (#10): TMAP 스타일 과속 경고음 — 자체 합성 PCM으로 만든 긴박한 반복 `띵동~`(E5→C5 두 번 연속).
+     * (원본 음원을 복제하지 않는다 — [SpeedAlertChimeSynth.urgentDdingDongPcm])
+     */
     private fun playSpeedAlertChime() {
         try {
-            speedAlertChime.playDdingDong()
+            speedAlertChime.playUrgentDdingDong()
         } catch (e: Exception) {
             Log.w(TAG, "띵동~ 과속 경고음 재생 실패: ${e.message}")
+        }
+    }
+
+    /** v5.2 (#10): 600m 단속구간 사전 예고음 — 올라가는 `띠링~` (과속 경고음과 구분). */
+    private fun playSpeedAdvanceChime() {
+        try {
+            speedAlertChime.playAdvanceChime()
+        } catch (e: Exception) {
+            Log.w(TAG, "예고음 재생 실패: ${e.message}")
         }
     }
 

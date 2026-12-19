@@ -226,6 +226,15 @@ data class HudState(
     val cautionDistM: Int = -1,
     /** v5.0: 확장 안내(2.5D 분기·자동 확대·터널 아치) 스위치 — false 면 v4.6 화면처럼 그린다(기본 true) */
     val v5ExtrasEnabled: Boolean = true,
+    /** v5.2 (#14): 교차로 안내 방향(`left`|`right`|`straight`|`uturn`) — 3분할 중앙·AR 화살표·차선폭 보정 통일 기준 */
+    val stateManeuver: String = "",
+    /** v5.2 (#13): 사용자 도로 알림(공사중·사고·정체 등) — 종류 키·문구·남은 거리(m). 없으면 빈 값·-1 */
+    val roadAlertKind: String = "",
+    val roadAlertText: String = "",
+    val roadAlertDistM: Int = -1,
+    /** v5.2 (#17): 신호 정보가 계획표(TOD) 추정값인지·출처(`seoul`|`incheon_tod`) */
+    val signalEstimated: Boolean = false,
+    val signalSource: String = "",
     /** v2.24: 안내가 끝난 시각(ms) — 도착·중지로 경로가 지워질 때 채워 "경로 안내를 종료했습니다"를 잠깐 띄운다. */
     val guidanceEndedAtMs: Long = 0L,
     /** 마지막으로 위치 상태를 받은 시각 — 오래되면 GPS 수신불량으로 본다. */
@@ -247,6 +256,14 @@ data class HudState(
         val updated = (listOf(item) + notifications).take(MAX_NOTIFICATIONS)
         return copy(notifications = updated)
     }
+
+    /**
+     * v5.2 (#14): 3분할 중앙 아이콘·AR 화살표·카메라 차선폭 보정이 함께 쓰는 **교차로 안내 방향**.
+     * 폰이 보낸 [stateManeuver] 가 있으면 그것을, 없으면(구버전 폰·도보) 기존 [maneuver] 를 쓴다.
+     */
+    fun effectiveManeuver(): String =
+        if (travelMode.equals("walking", true)) maneuver
+        else stateManeuver.ifBlank { maneuver }
 
     fun toggleLayout(): HudState = copy(
         layoutMode = when (layoutMode) {

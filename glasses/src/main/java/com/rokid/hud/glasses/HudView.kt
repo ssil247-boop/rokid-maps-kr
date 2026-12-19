@@ -452,6 +452,8 @@ class HudView @JvmOverloads constructor(
         // v2.28: 상단 속도 영역 — 원형 제한속도 표지 + 그 옆 현재 속도(과속이면 진함↔보통 점멸)
         drawSpeedPanel(canvas, w, h, mode)
         drawTurnAlertOverlay(canvas, w, h)
+        // v5.2 (#13): 사용자 도로 알림(공사중 그림 아이콘 등) — 상단 2/3 빈 영역 맨 위 가운데
+        drawRoadAlertChip(canvas, w, h)
         // v2.24: 도착·중지로 안내가 끝났을 때 잠깐 "경로 안내를 종료했습니다"
         drawGuidanceEndedNotice(canvas, w, h)
         state.closingMessage?.let { drawClosingMessage(canvas, w, h, it) }
@@ -614,7 +616,9 @@ class HudView @JvmOverloads constructor(
      * 그래서 폰이 함께 보내 준 **다음 회전**([HudState.nextManeuver])이 있으면 그것을 쓴다.
      */
     private fun activeManeuver(): String =
-        if (isWalking()) HudRenderPolicy.walkingManeuver(state.maneuver, state.nextManeuver) else state.maneuver
+        // v5.2 (#14): 차량은 폰이 보낸 교차로 안내 방향(stateManeuver)을 우선 쓴다 —
+        //   3분할 중앙 아이콘·AR 화살표·카메라 차선폭 보정이 같은 방향을 본다.
+        if (isWalking()) HudRenderPolicy.walkingManeuver(state.maneuver, state.nextManeuver) else state.effectiveManeuver()
 
     /** 도보 화면의 안내 문장 — 다음 회전 문장이 있으면 그것을 쓴다. */
     private fun activeInstruction(): String =
@@ -1266,7 +1270,11 @@ class HudView @JvmOverloads constructor(
         val r = HudRenderPolicy.driveArRect(w, h)
         val rw = r[2] - r[0]
         val rh = r[3] - r[1]
-        val mode = HudRenderPolicy.normalizeDriveArMode(state.driveArMode, state.driveArLaneDir)
+        // v5.2 (#14): 중앙 AR 화살표 방향을 교차로 안내 방향(3분할 중앙 아이콘과 같은 기준)에 맞춘다
+        val mode = HudRenderPolicy.driveArModeAlignedToManeuver(
+            HudRenderPolicy.normalizeDriveArMode(state.driveArMode, state.driveArLaneDir),
+            state.effectiveManeuver()
+        )
         if (mode == HudRenderPolicy.DriveArMode.OFF) {
             resetDriveArSmoothers()
             return
@@ -2901,12 +2909,13 @@ class HudView @JvmOverloads constructor(
         canvas.drawText(wifiLabel, x, y, p)
         x += p.measureText(wifiLabel) + 10f
 
-        if (state.batteryLevel >= 0) {
-            p.color = hudGreen
-            val batLabel = "BAT:${state.batteryLevel}%"
-            canvas.drawText(batLabel, x, y, p)
-            x += p.measureText(batLabel) + 10f
-        }
+        // v5.2 (#9): 안경 배터리 잔량 — 미수신이면 `--%` 로 안전 표시
+        p.color = if (state.batteryLevel in 0..100) hudGreen else hudDimGreen
+        val batLabel = if (state.batteryLevel in 0..100) "${state.batteryLevel}%" else "--%"
+        drawBatteryGlyph(canvas, x, y, p.color, state.batteryLevel)
+        x += 13f
+        canvas.drawText(batLabel, x, y, p)
+        x += p.measureText(batLabel) + 10f
 
         // GPS 수신 상태: 실내에서 위치를 못 잡으면 상태줄에 "GPS:수신불량"을 켜서 보여 준다.
         // (좌표가 남아 있으면 지도는 마지막/네트워크 위치를 그대로 보여 준다)
@@ -3586,7 +3595,7 @@ class HudView @JvmOverloads constructor(
      * 안경은 단색 녹색만 표시하므로 색 대신 아이콘+남은 초로 구분한다(대중교통 도착 줄과 같은 자리).
      */
     private fun drawTripleSignalBadge(canvas: Canvas, w: Float, h: Float) {
-        val text = HudRenderPolicy.tripleSignalBadge(state.signalState, state.signalRemainSec)
+        val text = HudRenderPolicy.tripleSignalBadge(state.signalState, state.signalRemainSec, state.signalEstimated)
         if (text.isBlank()) return
         val r = HudRenderPolicy.tripleTransitArrivalRect(w, h)
         val scale = HudRenderPolicy.tripleCenterScale(h)
@@ -3690,8 +3699,11 @@ class HudView @JvmOverloads constructor(
     private fun drawTripleLaneArrows(canvas: Canvas, w: Float, h: Float) {
         val codes = HudRenderPolicy.tripleLaneCodes(state.laneTurns)
         if (codes.isEmpty()) return
+        // v5.2 (#12): 직진 안내에서는 겸용 차선(`SR`)도 `S` 만 굵게 강조한다 — 우회전 화살표 오강조 방지
+        val maneuverForLanes = state.effectiveManeuver()
+        val emphasis = HudRenderPolicy.laneEmphasisCodes(state.laneTurns, maneuverForLanes)
         // 0) v3.2: 차선 화살표 바로 위 1줄 요약 라벨 — v3.6: 직진 안내면 `모든 차로 직진`/`직진 가능 차로`
-        val label = HudRenderPolicy.tripleLaneSummaryLabel(state.laneTurns, state.maneuver)
+        val label = HudRenderPolicy.tripleLaneSummaryLabel(state.laneTurns, maneuverForLanes)
         if (label.isNotBlank()) {
             val lr = HudRenderPolicy.tripleLaneLabelRect(w, h)
             val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -3710,8 +3722,8 @@ class HudView @JvmOverloads constructor(
             val cell = HudRenderPolicy.tripleLaneCellRect(row, i)
             val ccx = (cell[0] + cell[2]) / 2f
             val ccy = (cell[1] + cell[3]) / 2f
-            val active = HudRenderPolicy.tripleLaneActive(codes[i])
-            val shape = HudRenderPolicy.tripleLaneShape(codes[i])
+            val active = HudRenderPolicy.tripleLaneActiveFor(codes[i], maneuverForLanes)
+            val shape = HudRenderPolicy.tripleLaneShapeFor(codes[i], maneuverForLanes)
             val color = if (active) tripleLaneActiveColor else tripleLaneInactiveColor
             val strokeW = if (active) HudRenderPolicy.TRIPLE_LANE_ACTIVE_STROKE
                 else HudRenderPolicy.TRIPLE_LANE_INACTIVE_STROKE
@@ -3722,7 +3734,7 @@ class HudView @JvmOverloads constructor(
             color = tripleLaneActiveColor
             style = Paint.Style.FILL
         }
-        for (bar in HudRenderPolicy.tripleLaneUnderlineRects(w, h, codes)) {
+        for (bar in HudRenderPolicy.tripleLaneUnderlineRects(w, h, emphasis)) {
             canvas.drawRoundRect(bar[0], bar[1], bar[2], bar[3], 1.5f, 1.5f, barPaint)
         }
     }
@@ -4064,15 +4076,109 @@ class HudView @JvmOverloads constructor(
         val wifi = if (state.wifiConnected) "WiFi:연결" else "WiFi:--"
         canvas.drawText(wifi, x, y, p)
         x += p.measureText(wifi) + 6f
-        if (state.batteryLevel >= 0) {
-            p.color = hudGreen
-            val bat = "BAT:${state.batteryLevel}%"
-            canvas.drawText(bat, x, y, p)
-            x += p.measureText(bat) + 6f
-        }
+        // v5.2 (#9): 안경 배터리 잔량 — 미수신이면 `--%`
+        p.color = if (state.batteryLevel in 0..100) hudGreen else hudDimGreen
+        val bat = if (state.batteryLevel in 0..100) "${state.batteryLevel}%" else "--%"
+        drawBatteryGlyph(canvas, x, y, p.color, state.batteryLevel)
+        x += 11f
+        canvas.drawText(bat, x, y, p)
+        x += p.measureText(bat) + 6f
         val gps = gpsStatusLabel()
         p.color = if (gps == GPS_BAD) hudBrightGreen else hudDimGreen
         canvas.drawText(gps, x, y, p)
     }
 
+
+    // ── v5.2 (#9) 배터리 글리프 · (#13) 공사중 그림 아이콘 알림 칩 ──────────────
+
+    /** v5.2 (#9): 단색 녹색 배터리 아이콘 — [left]는 아이콘 왼쪽, [baselineY]는 글자 기준선. */
+    private fun drawBatteryGlyph(canvas: Canvas, left: Float, baselineY: Float, color: Int, pct: Int) {
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.1f
+            this.color = color
+        }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; this.color = color }
+        val top = baselineY - 8.2f
+        val bottom = baselineY - 0.6f
+        val right = left + 9.4f
+        canvas.drawRoundRect(left, top, right, bottom, 1.2f, 1.2f, stroke)
+        canvas.drawRect(right, top + 2.0f, right + 1.7f, bottom - 2.0f, fill)
+        val level = pct.coerceIn(0, 100) / 100f
+        val innerRight = left + 1.4f + (right - left - 2.8f) * level
+        if (level > 0f) canvas.drawRect(left + 1.4f, top + 1.4f, innerRight, bottom - 1.4f, fill)
+    }
+
+    /**
+     * v5.2 (#13): 공사중 등 사용자 도로 알림 칩 — `#00FF66` 단색.
+     * 공사중이면 글자 앞에 **공사 그림(바리케이드 + 라바콘)을 Canvas 벡터 도형**으로 그린다.
+     */
+    private fun drawRoadAlertChip(canvas: Canvas, w: Float, h: Float) {
+        val kind = state.roadAlertKind.trim()
+        if (kind.isEmpty()) return
+        val text = HudRenderPolicy.roadAlertChipText(kind, state.roadAlertText, state.roadAlertDistM)
+        if (text.isBlank()) return
+        val r = HudRenderPolicy.roadAlertChipRect(w, h)
+        val isConstruction = HudRenderPolicy.roadAlertShowsConstructionIcon(kind)
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 15f
+            textAlign = Paint.Align.LEFT
+        }
+        val iconW = if (isConstruction) 30f else 0f
+        val gap = if (isConstruction) 6f else 0f
+        val fitted = truncateText(text, tp, (r[2] - r[0]) - 16f - iconW - gap)
+        val tw = tp.measureText(fitted)
+        val totalW = iconW + gap + tw
+        val cy = (r[1] + r[3]) / 2f
+        val startX = (r[0] + r[2]) / 2f - totalW / 2f
+        canvas.drawRoundRect(r[0], r[1], r[2], r[3], 5f, 5f, roadBadgePaint)
+        if (isConstruction) drawConstructionIcon(canvas, startX, cy, 28f, 20f)
+        canvas.drawText(fitted, startX + iconW + gap, cy - (tp.descent() + tp.ascent()) / 2f, tp)
+    }
+
+    /**
+     * v5.2 (#13): **공사중 그림 아이콘** — 단색 `#00FF66` Canvas 벡터 도형.
+     *  - 흰 줄무늬 바리케이드(가로 판 + 대각선 빗금 3개 + 두 다리)
+     *  - 앞에 놓인 라바콘(삼각 원뿔 + 밑판 + 가로 띠)
+     */
+    private fun drawConstructionIcon(canvas: Canvas, left: Float, cy: Float, iw: Float, ih: Float) {
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.8f; strokeCap = Paint.Cap.ROUND; color = hudBrightGreen
+        }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = hudBrightGreen }
+        val cut = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.6f; color = Color.BLACK
+        }
+        val top = cy - ih / 2f
+        val barLeft = left + 2f
+        val barRight = left + iw
+        val barTop = top + 2f
+        val barBottom = top + 9f
+        // 바리케이드 판 + 빗금 (검은 대각선으로 줄무늬를 낸다)
+        canvas.drawRect(barLeft, barTop, barRight, barBottom, fill)
+        var sx = barLeft + 3f
+        while (sx < barRight - 1f) {
+            canvas.drawLine(sx, barBottom - 0.8f, sx + 3f, barTop + 0.8f, cut)
+            sx += 6f
+        }
+        // 두 다리
+        canvas.drawLine(barLeft + 3f, barBottom, barLeft + 1f, top + ih, stroke)
+        canvas.drawLine(barRight - 3f, barBottom, barRight - 1f, top + ih, stroke)
+        // 라바콘 (왼쪽 앞) — 삼각 원뿔 + 밑판 + 가로 띠
+        val coneCx = left + 8f
+        val coneTop = cy - 1f
+        val coneBottom = top + ih + 1f
+        val cone = Path().apply {
+            moveTo(coneCx, coneTop)
+            lineTo(coneCx - 5.2f, coneBottom)
+            lineTo(coneCx + 5.2f, coneBottom)
+            close()
+        }
+        canvas.drawPath(cone, fill)
+        canvas.drawLine(coneCx - 3.2f, coneBottom - 4.2f, coneCx + 3.2f, coneBottom - 4.2f, cut)
+        canvas.drawLine(coneCx - 4.6f, coneBottom, coneCx + 4.6f, coneBottom, stroke)
+        canvas.drawLine(coneCx + 4f, coneBottom, coneCx - 3f, coneTop + 3f, cut)
+    }
 }

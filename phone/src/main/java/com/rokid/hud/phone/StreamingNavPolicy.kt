@@ -35,10 +35,14 @@ object StreamingControlPolicy {
 
     fun isOn(state: State): Boolean = state == State.ON
 
+    /**
+     * v5.2 (#4): `스트리밍 ON/OFF` 문구를 **`ROKID 연결`** 로 통일 —
+     * OFF `🔗 ROKID 연결` / 연결 중 `🔗 ROKID 연결 중…` / ON `🔗 ROKID 연결됨`.
+     */
     fun chipLabel(state: State): String = when (state) {
-        State.OFF -> "📡 스트리밍 OFF"
-        State.CONNECTING -> "📡 연결 중…"
-        State.ON -> "📡 스트리밍 ON"
+        State.OFF -> "🔗 ROKID 연결"
+        State.CONNECTING -> "🔗 ROKID 연결 중…"
+        State.ON -> "🔗 ROKID 연결됨"
     }
 
     fun chipBackgroundColor(state: State): Int = when (state) {
@@ -55,16 +59,16 @@ object StreamingControlPolicy {
 
     /** 메인 시트 맨 아래 상태 한 줄. */
     fun statusLine(state: State): String = when (state) {
-        State.ON -> "안경으로 스트리밍 중 — 목적지를 검색하세요"
-        State.CONNECTING -> "안경 연결 중…"
-        State.OFF -> "스트리밍 OFF — 위쪽 📡 버튼을 눌러 켜세요"
+        State.ON -> "ROKID 연결됨 — 목적지를 검색하세요"
+        State.CONNECTING -> "ROKID 연결 중…"
+        State.OFF -> "ROKID 연결 꺼짐 — 위쪽 🔗 ROKID 연결 버튼을 누르세요"
     }
 
     /** 설정 패널(펌업 탭)에 남기는 읽기 전용 상태 문구 — 버튼 중복을 두지 않는다. */
     fun settingsStatusLabel(state: State): String = when (state) {
-        State.ON -> "📡 스트리밍 ON — 메인 화면 위쪽 📡 버튼에서 끌 수 있습니다"
-        State.CONNECTING -> "📡 안경 연결 중… — 잠시만 기다려 주세요"
-        State.OFF -> "📡 스트리밍 OFF — 메인 화면 위쪽 📡 버튼에서 켤 수 있습니다"
+        State.ON -> "🔗 ROKID 연결됨 — 메인 화면 위쪽 🔗 버튼에서 끌 수 있습니다"
+        State.CONNECTING -> "🔗 ROKID 연결 중… — 잠시만 기다려 주세요"
+        State.OFF -> "🔗 ROKID 연결 꺼짐 — 메인 화면 위쪽 🔗 버튼에서 켤 수 있습니다"
     }
 
     /** 설정 패널 안경 상태 줄 — 지금 연결된 상태인지 한눈에 보여 준다. */
@@ -133,10 +137,10 @@ object NavStartPolicy {
 
     /** 안내하지 않는 결정일 때 보여 줄 토스트(사용자가 다음에 할 일을 알 수 있게). */
     fun guardMessage(decision: Decision, streamingRequested: Boolean): String? = when (decision) {
-        Decision.NEEDS_STREAMING -> "먼저 스트리밍을 켜세요 — 화면 위쪽 📡 스트리밍 버튼"
+        Decision.NEEDS_STREAMING -> "먼저 ROKID 연결을 켜세요 — 화면 위쪽 🔗 ROKID 연결 버튼"
         Decision.SERVICE_NOT_READY ->
-            if (streamingRequested) "안경 연결 준비 중입니다 — 잠시 후 다시 눌러 주세요"
-            else "먼저 스트리밍을 켜세요 — 화면 위쪽 📡 스트리밍 버튼"
+            if (streamingRequested) "ROKID 연결 준비 중입니다 — 잠시 후 다시 눌러 주세요"
+            else "먼저 ROKID 연결을 켜세요 — 화면 위쪽 🔗 ROKID 연결 버튼"
         else -> null
     }
 

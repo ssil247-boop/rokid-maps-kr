@@ -37,9 +37,17 @@
         android:backgroundTint="#424242"
         android:layout_marginBottom="8dp" />
 
-    <EditText
-        android:id="@+id/etTmapKey"
+    <LinearLayout
         android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="6dp">
+
+        <EditText
+        android:layout_weight="1"
+        android:id="@+id/etTmapKey"
+        android:layout_width="0dp"
         android:layout_height="42dp"
         android:hint="TMAP appKey (한국 차량·도보·대중교통)"
         android:inputType="text"
@@ -50,9 +58,50 @@
         android:textColorHint="#757575"
         android:layout_marginBottom="6dp" />
 
-    <EditText
-        android:id="@+id/etOdsayKey"
+        <Button
+            android:id="@+id/btnToggle_etTmapKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="👁️ 보기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#B9F6CA"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnCopy_etTmapKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="📋 복사"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FFCC80"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
+
+    <LinearLayout
         android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="6dp">
+
+        <EditText
+        android:layout_weight="1"
+        android:id="@+id/etOdsayKey"
+        android:layout_width="0dp"
         android:layout_height="42dp"
         android:hint="ODsay API 키 (한국 대중교통)"
         android:inputType="text"
@@ -63,9 +112,50 @@
         android:textColorHint="#757575"
         android:layout_marginBottom="6dp" />
 
-    <EditText
-        android:id="@+id/etGoogleKey"
+        <Button
+            android:id="@+id/btnToggle_etOdsayKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="👁️ 보기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#B9F6CA"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnCopy_etOdsayKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="📋 복사"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FFCC80"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
+
+    <LinearLayout
         android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="6dp">
+
+        <EditText
+        android:layout_weight="1"
+        android:id="@+id/etGoogleKey"
+        android:layout_width="0dp"
         android:layout_height="42dp"
         android:hint="Google Directions API 키 (해외 포함 전체)"
         android:inputType="text"
@@ -75,6 +165,39 @@
         android:textColor="#FFFFFF"
         android:textColorHint="#757575"
         android:layout_marginBottom="8dp" />
+
+        <Button
+            android:id="@+id/btnToggle_etGoogleKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="👁️ 보기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#B9F6CA"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnCopy_etGoogleKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="📋 복사"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FFCC80"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
 
     <TextView
         android:layout_width="match_parent"
@@ -86,9 +209,17 @@
         android:layout_marginTop="4dp"
         android:layout_marginBottom="4dp" />
 
-    <EditText
-        android:id="@+id/etNaverId"
+    <LinearLayout
         android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="6dp">
+
+        <EditText
+        android:layout_weight="1"
+        android:id="@+id/etNaverId"
+        android:layout_width="0dp"
         android:layout_height="42dp"
         android:hint="Naver Client ID (x-ncp-apigw-api-key-id)"
         android:inputType="text"
@@ -99,9 +230,50 @@
         android:textColorHint="#757575"
         android:layout_marginBottom="6dp" />
 
-    <EditText
-        android:id="@+id/etNaverSecret"
+        <Button
+            android:id="@+id/btnToggle_etNaverId"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="👁️ 보기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#B9F6CA"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnCopy_etNaverId"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="📋 복사"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FFCC80"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
+
+    <LinearLayout
         android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="6dp">
+
+        <EditText
+        android:layout_weight="1"
+        android:id="@+id/etNaverSecret"
+        android:layout_width="0dp"
         android:layout_height="42dp"
         android:hint="Naver Client Secret (x-ncp-apigw-api-key)"
         android:inputType="textPassword"
@@ -111,6 +283,39 @@
         android:textColor="#FFFFFF"
         android:textColorHint="#757575"
         android:layout_marginBottom="6dp" />
+
+        <Button
+            android:id="@+id/btnToggle_etNaverSecret"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="👁️ 보기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#B9F6CA"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnCopy_etNaverSecret"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="📋 복사"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FFCC80"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
 
     <TextView
         android:layout_width="match_parent"
@@ -122,9 +327,17 @@
         android:layout_marginTop="4dp"
         android:layout_marginBottom="4dp" />
 
-    <EditText
-        android:id="@+id/etDataGoKrKey"
+    <LinearLayout
         android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="6dp">
+
+        <EditText
+        android:layout_weight="1"
+        android:id="@+id/etDataGoKrKey"
+        android:layout_width="0dp"
         android:layout_height="42dp"
         android:hint="공공데이터포털 인증키 (버스 도착, TAGO)"
         android:inputType="text"
@@ -135,9 +348,50 @@
         android:textColorHint="#757575"
         android:layout_marginBottom="6dp" />
 
-    <EditText
-        android:id="@+id/etSeoulSubwayKey"
+        <Button
+            android:id="@+id/btnToggle_etDataGoKrKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="👁️ 보기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#B9F6CA"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnCopy_etDataGoKrKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="📋 복사"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FFCC80"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
+
+    <LinearLayout
         android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="6dp">
+
+        <EditText
+        android:layout_weight="1"
+        android:id="@+id/etSeoulSubwayKey"
+        android:layout_width="0dp"
         android:layout_height="42dp"
         android:hint="서울 열린데이터광장 키 (지하철 도착)"
         android:inputType="text"
@@ -147,6 +401,39 @@
         android:textColor="#FFFFFF"
         android:textColorHint="#757575"
         android:layout_marginBottom="6dp" />
+
+        <Button
+            android:id="@+id/btnToggle_etSeoulSubwayKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="👁️ 보기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#B9F6CA"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnCopy_etSeoulSubwayKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="📋 복사"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FFCC80"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
 
     <!-- v5.0: 서울 T Data · 경찰청 신호 개방 데이터 — 실시간 신호등 정보 -->
     <TextView
@@ -167,9 +454,17 @@
         android:textSize="11sp"
         android:layout_marginBottom="6dp" />
 
-    <EditText
-        android:id="@+id/etSeoulTDataKey"
+    <LinearLayout
         android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="6dp">
+
+        <EditText
+        android:layout_weight="1"
+        android:id="@+id/etSeoulTDataKey"
+        android:layout_width="0dp"
         android:layout_height="42dp"
         android:hint="서울 T Data 신호등 API 키 (t-data.seoul.go.kr)"
         android:inputType="text"
@@ -180,9 +475,50 @@
         android:textColorHint="#757575"
         android:layout_marginBottom="6dp" />
 
-    <EditText
-        android:id="@+id/etSeoulSignalItstId"
+        <Button
+            android:id="@+id/btnToggle_etSeoulTDataKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="👁️ 보기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#B9F6CA"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnCopy_etSeoulTDataKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="📋 복사"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FFCC80"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
+
+    <LinearLayout
         android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="6dp">
+
+        <EditText
+        android:layout_weight="1"
+        android:id="@+id/etSeoulSignalItstId"
+        android:layout_width="0dp"
         android:layout_height="42dp"
         android:hint="서울 신호 교차로 ID (itstId 5자리 · 선택)"
         android:inputType="number"
@@ -193,9 +529,50 @@
         android:textColorHint="#757575"
         android:layout_marginBottom="6dp" />
 
-    <EditText
-        android:id="@+id/etPoliceSignalKey"
+        <Button
+            android:id="@+id/btnToggle_etSeoulSignalItstId"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="👁️ 보기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#B9F6CA"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnCopy_etSeoulSignalItstId"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="📋 복사"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FFCC80"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
+
+    <LinearLayout
         android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="6dp">
+
+        <EditText
+        android:layout_weight="1"
+        android:id="@+id/etPoliceSignalKey"
+        android:layout_width="0dp"
         android:layout_height="42dp"
         android:hint="경찰청 신호 개방 API 키 (공공데이터포털 · 인천)"
         android:inputType="text"
@@ -205,6 +582,39 @@
         android:textColor="#FFFFFF"
         android:textColorHint="#757575"
         android:layout_marginBottom="6dp" />
+
+        <Button
+            android:id="@+id/btnToggle_etPoliceSignalKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="👁️ 보기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#B9F6CA"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnCopy_etPoliceSignalKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="📋 복사"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FFCC80"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
 
     <EditText
         android:id="@+id/etSponsorUrl"

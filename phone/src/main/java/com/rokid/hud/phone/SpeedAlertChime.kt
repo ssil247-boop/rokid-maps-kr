@@ -34,9 +34,15 @@ class SpeedAlertChime(private val context: Context) {
     private var audioTrack: AudioTrack? = null
     private var toneGenerator: ToneGenerator? = null
     private var releaseRunnable: Runnable? = null
+    private var focusRequest: android.media.AudioFocusRequest? = null
+    private val audioManager: AudioManager? =
+        context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     /** 지금 살아 있는 AudioTrack 이 있는지(테스트·디버그용). */
     val hasActiveTrack: Boolean get() = audioTrack != null
+
+    /** 오디오 포커스를 잡고 있는지(테스트·디버그용). */
+    val hasAudioFocus: Boolean get() = focusRequest != null
 
     /** `띵동~` 2음 차임 재생 — 제한속도 초과 시(쿨다운은 [SpeedAlertGate] 가 관리). */
     fun playDdingDong() {
@@ -46,10 +52,80 @@ class SpeedAlertChime(private val context: Context) {
         )
     }
 
+    /** v5.2 (#10): 제한속도 초과 시 긴박감 있는 반복 `띵동~` (두 번 연속). */
+    fun playUrgentDdingDong() {
+        play(
+            SpeedAlertChimeSynth.urgentDdingDongPcm(),
+            SpeedAlertChimeSynth.durationMs(SpeedAlertChimeSynth.urgentDdingDongNotes())
+        )
+    }
+
+    /** v5.2 (#10): 600m 단속구간 사전 예고음 — 올라가는 `띠링~` (과속 `띵동~` 과 구분). */
+    fun playAdvanceChime() {
+        play(
+            SpeedAlertChimeSynth.advancePcm(),
+            SpeedAlertChimeSynth.durationMs(SpeedAlertChimeSynth.advanceNotes())
+        )
+    }
+
+    /** v5.2 (#10): 감속·초과 해제 시 **즉시 정지** — 재생 중이던 차임을 바로 끊고 포커스를 반납한다. */
+    fun stopNow() {
+        releaseTrack()
+        abandonAudioFocus()
+    }
+
+    /** 오디오 포커스(TRANS가 아닌 짧은 duck) 요청 — 실패해도 재생은 계속한다. */
+    private fun requestAudioFocus() {
+        val am = audioManager ?: return
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                if (focusRequest != null) return
+                val req = android.media.AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAcceptsDelayedFocusGain(false)
+                    .setOnAudioFocusChangeListener { /* 짧은 차임 — 포커스 변화는 무시 */ }
+                    .build()
+                if (am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                    focusRequest = req
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                if (am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK) ==
+                    AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                ) {
+                    // 레거시 API — 해제 플래그 대신 null 이 아닌 더미 요청 대신 별도 표시 없이 재생
+                    focusRequest = null
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    /** 오디오 포커스 안전 해제 — 재생이 끝나거나 중지될 때 반드시 부른다. */
+    private fun abandonAudioFocus() {
+        val am = audioManager ?: return
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                focusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+        } catch (_: Exception) {
+        }
+        focusRequest = null
+    }
+
     private fun play(pcm: ShortArray, durationMs: Int) {
         if (pcm.isEmpty()) return
         try {
             releaseTrack()
+            requestAudioFocus()
             val attributes = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -73,7 +149,7 @@ class SpeedAlertChime(private val context: Context) {
             track.write(pcm, 0, pcm.size)
             track.play()
             audioTrack = track
-            val runnable = Runnable { releaseTrack() }
+            val runnable = Runnable { releaseTrack(); abandonAudioFocus() }
             releaseRunnable = runnable
             handler.postDelayed(runnable, durationMs + RELEASE_MARGIN_MS)
             Log.d(TAG, "띵동~ 경고음 재생 ${durationMs}ms (${pcm.size} samples)")
@@ -110,6 +186,7 @@ class SpeedAlertChime(private val context: Context) {
     /** 서비스가 끝날 때·안내가 끝날 때 정리한다. */
     fun release() {
         releaseTrack()
+        abandonAudioFocus()
         try {
             toneGenerator?.release()
         } catch (_: Exception) {}

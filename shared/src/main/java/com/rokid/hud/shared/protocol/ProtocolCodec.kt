@@ -134,6 +134,15 @@ object ProtocolCodec {
         if (msg.cautionDistM >= 0) put(ProtocolConstants.FIELD_CAUTION_DIST, msg.cautionDistM)
         // v5.0: 확장 안내 스위치 — 기본(true)이면 생략한다
         if (!msg.v5ExtrasEnabled) put(ProtocolConstants.FIELD_V5_EXTRAS, false)
+        // v5.2: 교차로 안내 방향(3분할 중앙·AR 화살표·차선폭 통일 기준)
+        if (msg.stateManeuver.isNotEmpty()) put(ProtocolConstants.FIELD_STATE_MANEUVER, msg.stateManeuver)
+        // v5.2: 사용자 도로 알림(공사중·사고·정체 등) — 없으면 생략
+        if (msg.roadAlertKind.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_ALERT_KIND, msg.roadAlertKind)
+        if (msg.roadAlertText.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_ALERT_TEXT, msg.roadAlertText)
+        if (msg.roadAlertDistM >= 0) put(ProtocolConstants.FIELD_ROAD_ALERT_DIST, msg.roadAlertDistM)
+        // v5.2: 신호 정보 추정 여부·출처
+        if (msg.signalEstimated) put(ProtocolConstants.FIELD_SIGNAL_ESTIMATED, true)
+        if (msg.signalSource.isNotEmpty()) put(ProtocolConstants.FIELD_SIGNAL_SOURCE, msg.signalSource)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -512,7 +521,14 @@ object ProtocolCodec {
                         cautionText = json.optString(ProtocolConstants.FIELD_CAUTION_TEXT, ""),
                         cautionDistM = json.optInt(ProtocolConstants.FIELD_CAUTION_DIST, -1),
                         // v5.0: 확장 안내 스위치 — 없으면 기본 true
-                        v5ExtrasEnabled = json.optBoolean(ProtocolConstants.FIELD_V5_EXTRAS, true)
+                        v5ExtrasEnabled = json.optBoolean(ProtocolConstants.FIELD_V5_EXTRAS, true),
+                        // v5.2: 교차로 안내 방향 · 사용자 도로 알림 · 신호 추정 여부/출처
+                        stateManeuver = json.optString(ProtocolConstants.FIELD_STATE_MANEUVER, ""),
+                        roadAlertKind = json.optString(ProtocolConstants.FIELD_ROAD_ALERT_KIND, ""),
+                        roadAlertText = json.optString(ProtocolConstants.FIELD_ROAD_ALERT_TEXT, ""),
+                        roadAlertDistM = json.optInt(ProtocolConstants.FIELD_ROAD_ALERT_DIST, -1),
+                        signalEstimated = json.optBoolean(ProtocolConstants.FIELD_SIGNAL_ESTIMATED, false),
+                        signalSource = json.optString(ProtocolConstants.FIELD_SIGNAL_SOURCE, "")
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {

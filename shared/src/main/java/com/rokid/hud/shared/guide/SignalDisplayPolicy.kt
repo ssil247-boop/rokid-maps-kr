@@ -18,6 +18,8 @@ object SignalDisplayPolicy {
     const val STATE_GREEN = "green"
     const val STATE_RED = "red"
     const val STATE_YELLOW = "yellow"
+    /** v5.2 (#17): 인천 경찰청 TOD 계획표에서 **현시(구간)와 남은 초만** 추정한 값 — 신호 색(진행/정지)은 단정하지 않는다. */
+    const val STATE_TOD = "tod"
 
     /** 설정/안내에 항상 함께 보여 주는 주의 문구 */
     const val CAUTION_TEXT = "참고용 · 실제 신호등 확인 필수"
@@ -30,6 +32,7 @@ object SignalDisplayPolicy {
         STATE_GREEN, "g", "green", "go", "allowed", "protected-movement-allowed", "permissive-movement-allowed" -> STATE_GREEN
         STATE_RED, "r", "red", "stop", "stop-and-remain" -> STATE_RED
         STATE_YELLOW, "y", "yellow", "amber", "caution" -> STATE_YELLOW
+        STATE_TOD -> STATE_TOD
         else -> ""
     }
 
@@ -45,15 +48,37 @@ object SignalDisplayPolicy {
         }
     }
 
-    /** 안경 HUD·폰 배너용 한 줄 배지 — `[▲ 진행 12s]` / `[■ 정지 25s]` / `[● 황색]` / 없으면 빈 문자열. */
-    fun badgeText(state: String?, remainSec: Int = -1): String {
+    /**
+     * 안경 HUD·폰 배너용 한 줄 배지 — `[▲ 진행 12s]` / `[■ 정지 25s]` / `[● 황색]` / 없으면 빈 문자열.
+     *
+     * v5.2 (#17): [estimated]=true(인천 경찰청 신호 개방 데이터 TOD 계획표 기반 **추정**)이면
+     * 뒤에 `·추정` 을 붙인다 — 실제 제어기 실시간 값인 서울 T Data 와 **솔직히 구분**한다.
+     */
+    fun badgeText(state: String?, remainSec: Int = -1, estimated: Boolean = false): String {
         val s = normalizeState(state)
         val r = normalizeRemain(remainSec)
         val sec = if (r >= 0) "${r}s" else ""
-        return when (s) {
+        val base = when (s) {
             STATE_GREEN -> if (sec.isEmpty()) "[▲ 진행]" else "[▲ 진행 $sec]"
             STATE_RED -> if (sec.isEmpty()) "[■ 정지]" else "[■ 정지 $sec]"
             STATE_YELLOW -> "[● 황색]"
+            // v5.2 (#17): 인천 TOD — 색을 단정하지 않고 현시 구간·남은 초만 `추정`으로 표시
+            STATE_TOD -> if (sec.isEmpty()) "[⏱ 신호 추정]" else "[⏱ $sec·추정]"
+            else -> ""
+        }
+        if (base.isEmpty()) return ""
+        // v5.2: TOD 상태는 이미 `·추정` 이 붙어 있으므로 두 번 붙이지 않는다
+        if (s == STATE_TOD) return base
+        return if (estimated) "$base·추정" else base
+    }
+
+    /** v5.2 (#17): 신호 출처 표기 — 폰 배너·설정 설명에 쓴다. */
+    fun sourceLabel(source: String?, estimated: Boolean = false): String {
+        val s = source?.trim()?.lowercase().orEmpty()
+        return when {
+            s == "seoul" -> "서울 T Data 실시간"
+            s == "incheon_tod" -> "인천 경찰청 TOD 계획표 추정"
+            estimated -> "계획표(TOD) 추정"
             else -> ""
         }
     }

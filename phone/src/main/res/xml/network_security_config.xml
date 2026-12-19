@@ -13,5 +13,7 @@
     </base-config>
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">swopenapi.seoul.go.kr</domain>
+        <!-- v5.2 (#17): 경찰청 도시교통정보센터(UTIC) 신호 개방 데이터(인천 TOD)는 공식 명세서상 HTTP 만 제공 -->
+        <domain includeSubdomains="false">tsihub.utic.go.kr</domain>
     </domain-config>
 </network-security-config>

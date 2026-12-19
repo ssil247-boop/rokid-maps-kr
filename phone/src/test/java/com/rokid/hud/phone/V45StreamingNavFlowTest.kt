@@ -58,7 +58,9 @@ class V45StreamingNavFlowTest {
         assertEquals(StreamingControlPolicy.State.OFF, off)
         assertEquals(StreamingControlPolicy.Action.START, StreamingControlPolicy.actionFor(off))
         assertFalse(StreamingControlPolicy.isOn(off))
-        assertTrue(StreamingControlPolicy.chipLabel(off).contains("스트리밍 OFF"))
+        // v5.2 (#4): 스트리밍 ON/OFF 문구를 ROKID 연결 로 통일
+        assertTrue(StreamingControlPolicy.chipLabel(off).contains("ROKID 연결"))
+        assertFalse(StreamingControlPolicy.chipLabel(off).contains("스트리밍"))
 
         // 버튼을 누른 직후(서비스 시작·바인드 대기) — 이미 ON(X) 이 아니라 "연결 중"
         val connecting = StreamingControlPolicy.state(requested = true, bound = false, serviceReady = false)
@@ -78,8 +80,8 @@ class V45StreamingNavFlowTest {
         assertEquals(StreamingControlPolicy.State.ON, on)
         assertEquals(StreamingControlPolicy.Action.STOP, StreamingControlPolicy.actionFor(on))
         assertTrue(StreamingControlPolicy.isOn(on))
-        assertTrue(StreamingControlPolicy.chipLabel(on).contains("스트리밍 ON"))
-        assertTrue(StreamingControlPolicy.statusLine(on).contains("스트리밍 중"))
+        assertTrue(StreamingControlPolicy.chipLabel(on).contains("ROKID 연결됨"))
+        assertTrue(StreamingControlPolicy.statusLine(on).contains("ROKID 연결됨"))
         assertTrue(StreamingControlPolicy.settingsStatusLabel(on).contains("메인 화면 위쪽"))
 
         // 상태별 색·문구가 구분된다
@@ -257,7 +259,7 @@ class V45StreamingNavFlowTest {
         )
         assertTrue(NavStartPolicy.isButtonEnabled(hasDestination = true, pending = false))
         assertNotNull(NavStartPolicy.guardMessage(NavStartPolicy.Decision.NEEDS_STREAMING, streamingRequested = false))
-        assertTrue(NavStartPolicy.guardMessage(NavStartPolicy.Decision.NEEDS_STREAMING, false)!!.contains("📡"))
+        assertTrue(NavStartPolicy.guardMessage(NavStartPolicy.Decision.NEEDS_STREAMING, false)!!.contains("ROKID 연결"))
 
         // 스트림은 켰는데 아직 바인드 전
         assertEquals(
@@ -331,9 +333,10 @@ class V45StreamingNavFlowTest {
         val settingsStart = mainXml.indexOf("@+id/settingsOverlay")
         assertTrue(mainRootStart in 0 until idxStream && idxGear < settingsStart)
 
-        // btnStart 문구·배경은 메인 칩 스타일
+        // btnStart 문구·배경은 메인 칩 스타일 (v5.2 #4: 문구는 🔗 ROKID 연결)
         assertTrue(mainXml.contains("@drawable/bg_stream_chip"))
-        assertTrue(mainXml.contains("📡 스트리밍 OFF"))
+        assertTrue(mainXml.contains("🔗 ROKID 연결"))
+        assertFalse(mainXml.contains("📡 스트리밍 OFF"))
 
         // 설정 패널에서는 버튼을 제거하고 상태 표시만 남긴다
         assertFalse("설정 펌업 탭에 btnStart 중복 버튼이 있으면 안 된다", "btnStart" in updateIds)

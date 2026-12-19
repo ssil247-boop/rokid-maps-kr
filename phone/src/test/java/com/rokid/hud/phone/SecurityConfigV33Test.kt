@@ -96,7 +96,7 @@ class SecurityConfigV33Test {
     // ── 2. network_security_config: 기본 평문 금지 + 한 도메인만 허용 ────
 
     @Test
-    fun `폰 network_security_config - 기본 평문 금지, swopenapi 한 도메인만 허용`() {
+    fun `폰 network_security_config - 기본 평문 금지, swopenapi 와 UTIC 두 도메인만 허용`() {
         val root = parseXml("phone/src/main/res/xml/network_security_config.xml")
         val base = children(root, "base-config")
         assertEquals(1, base.size)
@@ -107,9 +107,11 @@ class SecurityConfigV33Test {
         assertEquals("평문 허용 도메인 설정은 1개만", 1, domains.size)
         assertEquals("true", domains[0].getAttribute("cleartextTrafficPermitted"))
         val domainEls = children(domains[0], "domain")
-        assertEquals(1, domainEls.size)
-        assertEquals("swopenapi.seoul.go.kr", domainEls[0].textContent.trim().lowercase())
-        assertEquals("false", domainEls[0].getAttribute("includeSubdomains"))
+        // v5.2 (#17): 경찰청 UTIC 신호 개방 데이터(HTTP 만 제공) 도메인이 추가됐다
+        assertEquals(2, domainEls.size)
+        val allowed = domainEls.map { it.textContent.trim().lowercase() }.toSet()
+        assertEquals(setOf("swopenapi.seoul.go.kr", "tsihub.utic.go.kr"), allowed)
+        domainEls.forEach { assertEquals("false", it.getAttribute("includeSubdomains")) }
         assertEquals("true", domains[0].getAttribute("cleartextTrafficPermitted"))
     }
 
@@ -123,7 +125,7 @@ class SecurityConfigV33Test {
     }
 
     @Test
-    fun `소스의 http URL 도메인은 서울 열린데이터광장 하나뿐이고 그것만 허용 목록에 있다`() {
+    fun `소스의 http URL 도메인은 서울 열린데이터광장과 UTIC 뿐이고 그것만 허용 목록에 있다`() {
         val hostPattern = Regex("""http://([A-Za-z0-9][A-Za-z0-9.\-]*)""")
         val hosts = mutableSetOf<String>()
         for (module in listOf("phone", "glasses")) {
@@ -136,7 +138,8 @@ class SecurityConfigV33Test {
                 }
             }
         }
-        assertEquals(setOf("swopenapi.seoul.go.kr"), hosts)
+        // v5.2 (#17): UTIC(인천 TOD 신호 계획표)는 공식 명세서상 HTTP 만 제공해 허용 목록에 함께 있다
+        assertEquals(setOf("swopenapi.seoul.go.kr", "tsihub.utic.go.kr"), hosts)
 
         // network_security_config 허용 도메인과 소스의 평문 호출 도메인이 일치한다
         val root = parseXml("phone/src/main/res/xml/network_security_config.xml")
@@ -204,11 +207,11 @@ class SecurityConfigV33Test {
     // ── 4. 버전 ──────────────────────────────────────────────────────────
 
     @Test
-    fun `폰·안경 버전이 5_1 versionCode 49`() {
+    fun `폰·안경 버전이 5_2 versionCode 50`() {
         for (module in listOf("phone", "glasses")) {
             val text = repoFile("$module/build.gradle.kts").readText()
-            assertTrue("$module versionCode = 49", Regex("""versionCode\s*=\s*49\b""").containsMatchIn(text))
-            assertTrue("$module versionName = \"5.1\"", text.contains("versionName = \"5.1\""))
+            assertTrue("$module versionCode = 50", Regex("""versionCode\s*=\s*50\b""").containsMatchIn(text))
+            assertTrue("$module versionName = \"5.2\"", text.contains("versionName = \"5.2\""))
         }
     }
 }

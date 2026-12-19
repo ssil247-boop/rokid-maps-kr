@@ -120,11 +120,14 @@ object LaneGuidePolicy {
         }
         if (straight) {
             // v3.6: 직진 안내 — 직진 가능한 차선을 균형 있게 권장한다.
-            //       겸용 차선(직진+우회전 등)은 복합 코드(`SR` → `↑↱`)로 그대로 보존하고,
-            //       우회전·좌회전 전용 차선은 권장하지 않는다(`-`).
+            // v5.2 (수정 #12): **직진 안내에서는 직진(`S`)만 강조한다.**
+            //   예전에는 직진+우회전 겸용 차선(`through;right` → `SR`)을 복합 코드 그대로 돌려줘
+            //   작은 차선 정보(안경 3분할 가운데·폰 2.5D 분기)에 **우회전 화살표까지 굵고 밝게** 표시됐다.
+            //   직진 중에는 같은 차선의 우회전·좌회전·유턴을 떼어 내 `S` 하나만 남긴다.
+            //   (우회전·좌회전 전용 차선은 여전히 `-` 로 권장하지 않는다.)
             val cells = lanes.map { lane ->
                 val full = codeFromDirections(lane.directions)
-                if (full.contains(CODE_STRAIGHT)) full else CODE_NONE
+                if (full.contains(CODE_STRAIGHT)) CODE_STRAIGHT else CODE_NONE
             }
             if (cells.none { it != CODE_NONE }) return emptyList()
             return trim(cells, CODE_STRAIGHT)
@@ -203,6 +206,53 @@ object LaneGuidePolicy {
                 else -> ""
             }
         }
+    }
+
+    // ── v5.2: 방향 기준 통일 · 직진 강조 정규화 ─────────────────────────────────
+
+    /**
+     * v5.2 (#14): 안내 방향(maneuver)을 네 가지 방향 키로 정리한다 —
+     * `left` | `right` | `uturn` | `straight`. 3분할 중앙 아이콘·중앙 AR 화살표·카메라 차선폭 보정이
+     * 모두 이 키 하나를 기준으로 표출된다.
+     */
+    fun directionKey(maneuver: String?): String {
+        val m = maneuver?.trim()?.lowercase()?.replace('_', ' ')?.replace('-', ' ') ?: return "straight"
+        if (m.isEmpty()) return "straight"
+        if (m.contains("uturn") || m.contains("u turn") || m.contains("roundabout") || m.contains("rotary")) return "uturn"
+        if (m.contains("left")) return "left"
+        if (m.contains("right")) return "right"
+        if (m.contains("ramp") || m.contains("fork") || m.contains("merge")) return "straight"
+        return "straight"
+    }
+
+    /**
+     * v5.2 (#12 회귀 방지): 주어진 안내 방향에서 **이 칸에서 굵게 강조할 코드**만 남긴다.
+     *  - 직진 안내: `S` 만 (겸용 차선 `SR`→`S`, `SL`→`S`, 우회전 전용 `R`→`-`)
+     *  - 좌회전: `L` 을 포함한 칸은 그대로(`SL`→`SL`), 그 밖에는 `-`
+     *  - 우회전: `R` 을 포함한 칸은 그대로(`SR`→`SR`), 그 밖에는 `-`
+     *  - 유턴: `U` 를 포함한 칸은 그대로, 그 밖에는 `-`
+     * 안경 3분할 작은 차선 정보·차선 박스·폰 2.5D 분기가 모두 이 함수를 쓴다.
+     */
+    fun emphasizedCell(code: String?, maneuver: String?): String {
+        val norm = normalizeCell(code)
+        if (norm == CODE_NONE) return CODE_NONE
+        return when (directionKey(maneuver)) {
+            "left" -> if (norm.contains(CODE_LEFT)) norm else CODE_NONE
+            "right" -> if (norm.contains(CODE_RIGHT)) norm else CODE_NONE
+            "uturn" -> if (norm.contains(CODE_UTURN)) norm else CODE_NONE
+            else -> if (norm.contains(CODE_STRAIGHT)) CODE_STRAIGHT else CODE_NONE
+        }
+    }
+
+    /** v5.2 (#12): 칸 목록 전체에 [emphasizedCell] 을 적용한다. */
+    fun emphasizeCells(cells: List<String>, maneuver: String?): List<String> =
+        cells.map { emphasizedCell(it, maneuver) }
+
+    /** v5.2: `L,L,-,-` 같은 차선 코드열을 안내 방향 기준으로 정규화한다(직진이면 `S` 만 남김). */
+    fun normalizeForManeuver(encoded: String?, maneuver: String?): String {
+        val cells = parse(encoded)
+        if (cells.isEmpty()) return ""
+        return encode(emphasizeCells(cells, maneuver))
     }
 
     // ── v3.2: 권장 차선 판별 유틸 (밑줄 바 + 1줄 요약 라벨) ────────────────────

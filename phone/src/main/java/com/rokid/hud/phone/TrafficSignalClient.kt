@@ -42,7 +42,10 @@ data class SignalReading(
     /** 어느 제공원인가 — `seoul` | `incheon_tod` */
     val source: String = ""
 ) {
-    fun badgeText(): String = SignalDisplayPolicy.badgeText(state, remainSec)
+    /** v5.2 (#17): 추정값이면 배지에 `·추정` 이 붙는다. */
+    fun badgeText(): String = SignalDisplayPolicy.badgeText(state, remainSec, estimated)
+    /** v5.2 (#17): 출처 라벨 — `서울 T Data 실시간` / `인천 경찰청 TOD 계획표 추정`. */
+    fun sourceLabel(): String = SignalDisplayPolicy.sourceLabel(source, estimated)
 }
 
 // ── 1) 서울 T Data ───────────────────────────────────────────────────────────
@@ -112,16 +115,36 @@ object SeoulSignalApi {
         return out
     }
 
+    /** v5.2 (#17): 응답 데이터가 이보다 오래되면 표시하지 않는다(통신 지연·정지 데이터 방지). */
+    const val MAX_DATA_AGE_MS = 15_000L
+
+    /**
+     * v5.2 (#17): `trsmUtcTime`(전송 UTC epoch ms)을 꺼낸다 — 지수 표기(`1.79E12`)도 처리.
+     * 없으면 null.
+     */
+    fun trsmUtcTimeMs(row: JSONObject): Long? {
+        val v = optDoubleNullable(row, "trsmUtcTime") ?: return null
+        if (v <= 0.0) return null
+        return v.toLong()
+    }
+
     /**
      * 응답 파싱 — 진행 방위와 회전 방향에 맞는 신호 하나를 고른다.
+     * v5.2 (#17): 여러 행이면 **가장 최신 전송 시각(`trsmUtcTime`)** 행을 고르고,
+     *   [MAX_DATA_AGE_MS] 보다 오래된 데이터는 버리며, 지연된 시간만큼 잔여 초를 깎는다.
      * 상태 이름이 없거나 잔여 시간이 모두 비어 있으면 null(배지를 띄우지 않는다).
      */
-    fun parse(body: String, headingDeg: Float, maneuver: String?): SignalReading? {
+    fun parse(body: String, headingDeg: Float, maneuver: String?, nowMs: Long = System.currentTimeMillis()): SignalReading? {
         val rows = rowsOf(body)
-        val row = rows.lastOrNull { it.optString("itstId", "").isNotBlank() }
-            ?: rows.lastOrNull { it.has("dataId") }
-            ?: rows.lastOrNull()
-            ?: return null
+        if (rows.isEmpty()) return null
+        val candidatesRows = rows.filter { it.optString("itstId", "").isNotBlank() }.ifEmpty { rows }
+        val row = candidatesRows.maxByOrNull { trsmUtcTimeMs(it) ?: Long.MIN_VALUE } ?: return null
+        val sentAt = trsmUtcTimeMs(row)
+        if (sentAt != null) {
+            val age = nowMs - sentAt
+            if (age > MAX_DATA_AGE_MS) return null
+        }
+        val ageSec = if (sentAt != null) ((nowMs - sentAt).coerceAtLeast(0L) / 1000L) else 0L
         val dir = directionPrefix(headingDeg)
         val primary = movementKey(maneuver)
         // 우선 선택한 신호 → 없으면 직진 → 좌회전 순으로 대체
@@ -131,7 +154,9 @@ object SeoulSignalApi {
             val state = SignalDisplayPolicy.stateFromStatusName(stat)
             if (state.isEmpty()) continue
             val cs = optDoubleNullable(row, dir + mov + "RmdrCs")
-            val remain = if (cs != null && cs >= 0.0) (cs / 10.0).roundToInt() else -1
+            val remain = if (cs != null && cs >= 0.0) {
+                ((cs / 10.0).roundToInt() - ageSec.toInt()).coerceAtLeast(0)
+            } else -1
             return SignalReading(
                 state = state,
                 remainSec = remain,
@@ -156,6 +181,51 @@ object SeoulSignalApi {
         } catch (_: Exception) {
             obj.optString(key, "").toDoubleOrNull()
         }
+    }
+}
+
+/**
+ * v5.2 (#17): **서울 T Data 교차로 Map 정보**(data_id=10121) — 현재 위치에서 가장 가까운 교차로의
+ * `itstId`(5자리)를 자동으로 찾는다. 사용자가 itstId 를 몰라도 서울 T Data 실시간 신호가 동작한다.
+ *   요청: `https://t-data.seoul.go.kr/apig/apiman-gateway/tapi/v2xCrossroadMapInformation/1.0`
+ *         `?type=json&pageNo=..&numOfRows=..&apiKey=..`
+ *   출력: itstId · itstNm · mapCtptIntLat(위도) · mapCtptIntLot(경도)
+ */
+object SeoulCrossroadMapApi {
+    const val BASE_URL =
+        "https://t-data.seoul.go.kr/apig/apiman-gateway/tapi/v2xCrossroadMapInformation/1.0"
+
+    data class Crossroad(val itstId: String, val name: String, val lat: Double, val lng: Double)
+
+    fun buildUrl(apiKey: String, pageNo: Int = 1, numOfRows: Int = 1000): String =
+        "$BASE_URL?type=json&pageNo=$pageNo&numOfRows=$numOfRows&apiKey=" +
+            URLEncoder.encode(apiKey, "UTF-8")
+
+    fun parse(body: String): List<Crossroad> {
+        val out = ArrayList<Crossroad>()
+        for (row in SeoulSignalApi.rowsOf(body)) {
+            val id = row.optString("itstId", "").trim()
+            val lat = row.optDouble("mapCtptIntLat", Double.NaN)
+            val lng = row.optDouble("mapCtptIntLot", Double.NaN)
+            if (id.isEmpty() || lat.isNaN() || lng.isNaN()) continue
+            out.add(Crossroad(id, row.optString("itstNm", "").trim(), lat, lng))
+        }
+        return out
+    }
+
+    /** 현재 위치에서 [maxDistM] 안 가장 가까운 교차로 — 없으면 null. */
+    fun nearest(body: String, lat: Double, lng: Double, maxDistM: Double = 200.0): Crossroad? {
+        val list = parse(body)
+        if (list.isEmpty()) return null
+        var best: Crossroad? = null
+        var bestD = Double.MAX_VALUE
+        for (c in list) {
+            val dLat = (c.lat - lat) * 111_320.0
+            val dLng = (c.lng - lng) * 111_320.0 * kotlin.math.cos(Math.toRadians(lat))
+            val d = kotlin.math.sqrt(dLat * dLat + dLng * dLng)
+            if (d < bestD) { bestD = d; best = c }
+        }
+        return if (best != null && bestD <= maxDistM) best else null
     }
 }
 
@@ -398,6 +468,115 @@ object IncheonSignalAdapter {
     }
 }
 
+/**
+ * v5.2 (#17): **인천 경찰청 신호 개방 데이터(공공데이터포털 15159340 · UTIC)** 실제 스펙 연동.
+ *
+ * 도시교통정보센터(UTIC) 공개 명세서(`CrossRoadInfoService.hwp`, `PlanCrossRoadInfoService.hwp`)에서
+ * 확인한 주소만 쓴다:
+ *  - 교차로 기반 정보: `http://tsihub.utic.go.kr/tsi/api/CrossRoadInfoService/download/crossInfo`
+ *  - 교차로 운영계획(TOD): `http://tsihub.utic.go.kr/tsi/api/PlanCrossRoadInfoService/getPlanCROPInfo`
+ *    `?serviceKey=..&type=json&srchCTId=..&srchCRNm=..&pageNo=..&numOfRows=..`
+ *
+ * ★ 이 데이터는 **하루 1회(변경 시) 갱신되는 계획표(TOD)** 이지 실시간 제어기 신호가 아니다.
+ *   그래서 여기서는 계획표의 주기·오프셋으로 **현재 현시 구간과 남은 초만 추정**하고,
+ *   신호 색(진행/정지)은 단정하지 않는다(`state = "tod"`, `estimated = true`).
+ *   서울 T Data(실시간)와 화면에서 `추정` 이라고 솔직히 구분해 표시한다.
+ */
+object IncheonSignalApi {
+    const val BASE = "http://tsihub.utic.go.kr/tsi/api"
+    const val CROSS_INFO_PATH = "/CrossRoadInfoService/download/crossInfo"
+    const val TOD_PLAN_PATH = "/PlanCrossRoadInfoService/getPlanCROPInfo"
+
+    /**
+     * 인천 대략 경계 — 인천 경찰청 데이터는 인천 교차로만 제공.
+     * 서울 경계(37.40~37.72, 126.73~127.22)와 겹치는 동부 지역은 서울 T Data 를 우선하기 위해 제외한다.
+     */
+    fun isIncheonArea(lat: Double, lng: Double): Boolean {
+        if (lat !in 37.20..37.80 || lng !in 126.30..126.95) return false
+        val seoulBox = lat in 37.40..37.72 && lng in 126.73..127.22
+        return !seoulBox
+    }
+
+    fun crossInfoUrl(serviceKey: String): String =
+        "$BASE$CROSS_INFO_PATH?serviceKey=" + URLEncoder.encode(serviceKey, "UTF-8") + "&type=json"
+
+    fun todPlanUrl(serviceKey: String, regionCode: String = "", crName: String = "", pageNo: Int = 1, numOfRows: Int = 40): String {
+        val sb = StringBuilder(BASE).append(TOD_PLAN_PATH)
+        sb.append("?serviceKey=").append(URLEncoder.encode(serviceKey, "UTF-8"))
+        sb.append("&type=json&pageNo=").append(pageNo).append("&numOfRows=").append(numOfRows)
+        if (regionCode.isNotBlank()) sb.append("&srchCTId=").append(URLEncoder.encode(regionCode, "UTF-8"))
+        if (crName.isNotBlank()) sb.append("&srchCRNm=").append(URLEncoder.encode(crName, "UTF-8"))
+        return sb.toString()
+    }
+
+    /** KATEC 좌표가 있는 교차로 중 현재 위치에서 가장 가까운 곳 — 없으면 null. */
+    fun nearestIntersection(
+        intersections: List<IncheonIntersection>,
+        lat: Double,
+        lng: Double,
+        maxDistM: Double = 150.0
+    ): IncheonIntersection? {
+        val me = KatecConverter.toKatec(lat, lng) ?: return null
+        var best: IncheonIntersection? = null
+        var bestD = Double.MAX_VALUE
+        for (it in intersections) {
+            if (it.xCoord == 0.0 || it.yCoord == 0.0) continue
+            val dx = it.xCoord - me.x
+            val dy = it.yCoord - me.y
+            val d = kotlin.math.sqrt(dx * dx + dy * dy)
+            if (d < bestD) { bestD = d; best = it }
+        }
+        return if (best != null && bestD <= maxDistM) best else null
+    }
+
+    /** 현재 시각(hour:minute) 이하에서 가장 늦은 운영계획(TOD)을 고른다 — 없으면 첫 계획. */
+    fun selectPlanForTime(plans: List<IncheonTodPlan>, hour: Int, minute: Int): IncheonTodPlan? {
+        if (plans.isEmpty()) return null
+        val nowMin = hour * 60 + minute
+        val fit = plans.filter { it.hour * 60 + it.minute <= nowMin && it.cycleSec > 0 }
+        return fit.maxByOrNull { it.hour * 60 + it.minute } ?: plans.filter { it.cycleSec > 0 }.minByOrNull { it.hour * 60 + it.minute }
+    }
+
+    /**
+     * TOD 계획표로 현재 **현시 구간(1~8)과 남은 초**를 추정한다(색은 단정하지 않음).
+     * @return (phaseIndex 1~8, remainSec) 또는 null
+     */
+    fun estimatePhaseWindow(plan: IncheonTodPlan, nowMs: Long): Pair<Int, Int>? {
+        val cycle = plan.cycleSec
+        val phases = plan.aRing.take(8)
+        val total = phases.sum()
+        if (cycle <= 0 || total <= 0) return null
+        val secOfDay = ((nowMs / 1000L) % 86400L + 86400L) % 86400L
+        val pos = ((secOfDay + plan.offsetSec) % cycle + cycle) % cycle
+        val lastNonZero = phases.indexOfLast { it > 0 }
+        var acc = 0
+        for (i in phases.indices) {
+            val d = phases[i]
+            if (d <= 0) continue
+            val effective = if (i == lastNonZero && total < cycle) d + (cycle - total) else d
+            if (pos < acc + effective) {
+                val remain = (acc + effective - pos).toInt().coerceAtLeast(0)
+                return Pair(i + 1, remain)
+            }
+            acc += effective
+            if (acc >= cycle) break
+        }
+        return null
+    }
+
+    /** TOD 추정 → [SignalReading] (`state="tod"`, `estimated=true`, `label="n현시"`). */
+    fun readingFromPlan(plan: IncheonTodPlan, nowMs: Long): SignalReading? {
+        val (phase, remain) = estimatePhaseWindow(plan, nowMs) ?: return null
+        return SignalReading(
+            state = SignalDisplayPolicy.STATE_TOD,
+            remainSec = remain,
+            label = "${phase}현시",
+            estimated = true,
+            source = "incheon_tod"
+        )
+    }
+}
+
 // ── 3) 신호 조회 오케스트레이터 — 설정 키로만 조회(키 없으면 조용히 숨김) ─────────
 
 object TrafficSignalClient {
@@ -422,10 +601,11 @@ object TrafficSignalClient {
     fun isSeoulArea(lat: Double, lng: Double): Boolean =
         lat in SEOUL_LAT_MIN..SEOUL_LAT_MAX && lng in SEOUL_LNG_MIN..SEOUL_LNG_MAX
 
-    /** 마지막으로 받은 신호(8초 안) — 없거나 오래되면 null. */
+    /** 마지막으로 받은 신호(실시간 8초 안 · TOD 추정 60초 안) — 없거나 오래되면 null. */
     fun latest(nowMs: Long = System.currentTimeMillis()): SignalReading? {
         val reading = latest ?: return null
-        if (nowMs - latestAtMs > READING_TTL_MS) return null
+        val ttl = if (reading.estimated) 60_000L else READING_TTL_MS
+        if (nowMs - latestAtMs > ttl) return null
         return reading
     }
 
@@ -437,43 +617,142 @@ object TrafficSignalClient {
         inFlight.set(false)
     }
 
+    // v5.2 (#17): 교차로 Map 정보 캐시(서울 itstId 자동 매칭) · 인천 교차로 캐시
+    @Volatile private var seoulCrossroads: List<SeoulCrossroadMapApi.Crossroad> = emptyList()
+    @Volatile private var seoulCrossroadsAtMs = 0L
+    @Volatile private var incheonIntersections: List<IncheonIntersection> = emptyList()
+    @Volatile private var incheonIntersectionsAtMs = 0L
+    @Volatile private var lastIncheonKey: String = ""
+    private const val CROSSROAD_CACHE_MS = 10 * 60 * 1000L
+    private const val CROSSROAD_MIN_INTERVAL_MS = 60_000L
+    @Volatile private var lastCrossroadFetchMs = 0L
+
+    /** 테스트용 — 캐시 초기화 */
+    fun clearCachesForTests() {
+        seoulCrossroads = emptyList(); seoulCrossroadsAtMs = 0L
+        incheonIntersections = emptyList(); incheonIntersectionsAtMs = 0L
+        lastIncheonKey = ""; lastCrossroadFetchMs = 0L
+        clearForTests()
+    }
+
     /**
      * 현재 위치·진행 방위·회전 방향에 맞는 신호를 백그라운드로 갱신한다.
-     * 키가 없거나 서울 교차로 ID(itstId)가 비어 있으면 **아무 것도 하지 않는다**(조용히 숨김).
      *
-     * v5.1: 호출은 위치·상태 틱마다 **메인 스레드**에서 일어난다. 예전에는 여기서 `RouteApiSettings.load`
-     *      (EncryptedSharedPreferences 복호화 10여 회)를 메인 스레드에서 했는데, 이제는 값싼 거리·간격
-     *      확인만 메인에서 하고 키 읽기·네트워크는 백그라운드 실행기에서 한다.
+     * v5.2 (#17):
+     *  - **서울**: T Data 키만 있으면 교차로 Map 정보(data_id=10121)로 현재 위치 근처 `itstId` 를 자동으로 찾아
+     *    실시간 신호(10381)를 조회한다(사용자가 itstId 를 몰라도 동작 — 직접 입력하면 그것을 우선).
+     *  - **인천**: 경찰청 신호 개방 키가 있으면 UTIC 교차로 정보에서 가장 가까운 교차로를 찾고
+     *    운영계획(TOD)으로 **현시 구간·남은 초를 추정**한다(실시간 아님 → `estimated = true`, `state="tod"`).
+     *  - 키가 없으면 조용히 아무 것도 하지 않는다(가짜 데이터 없음).
      */
     fun refresh(context: Context, lat: Double, lng: Double, headingDeg: Float, maneuver: String?) {
         if (lat == 0.0 && lng == 0.0) return
-        if (!isSeoulArea(lat, lng)) return
+        val seoul = isSeoulArea(lat, lng)
+        val incheon = IncheonSignalApi.isIncheonArea(lat, lng)
+        if (!seoul && !incheon) return
         val now = System.currentTimeMillis()
         if (now - lastRequestAtMs < MIN_INTERVAL_MS) return
+        // 인천 TOD 추정은 계획표(하루 1회 갱신)라 30초마다만 다시 본다(불필요한 호출 방지)
+        if (incheon && latest?.source == "incheon_tod" && now - latestAtMs < 30_000L) return
         if (!inFlight.compareAndSet(false, true)) return
         lastRequestAtMs = now
         val appContext = context.applicationContext ?: context
         executor.execute {
             try {
                 val keys = RouteApiSettings.load(appContext)
-                if (!keys.hasSeoulTData) return@execute
-                val itstId = keys.seoulSignalItstId.trim()
-                if (itstId.isBlank()) return@execute
-                val url = SeoulSignalApi.buildUrl(keys.seoulTDataKey, itstId)
-                val body = httpGet(url)
-                if (body != null) {
-                    val reading = SeoulSignalApi.parse(body, headingDeg, maneuver)
-                    if (reading != null) {
-                        latest = reading
-                        latestAtMs = System.currentTimeMillis()
+                if (seoul) {
+                    if (!keys.hasSeoulTData) return@execute
+                    val itstId = keys.seoulSignalItstId.trim().ifBlank {
+                        autoSeoulItstId(keys.seoulTDataKey, lat, lng)
+                    }
+                    if (itstId.isBlank()) return@execute
+                    val url = SeoulSignalApi.buildUrl(keys.seoulTDataKey, itstId)
+                    val body = httpGet(url)
+                    if (body != null) {
+                        val reading = SeoulSignalApi.parse(body, headingDeg, maneuver)
+                        if (reading != null) {
+                            latest = reading
+                            latestAtMs = System.currentTimeMillis()
+                        }
+                    }
+                } else if (incheon) {
+                    if (!keys.hasPoliceSignal) return@execute
+                    val key = keys.policeSignalKey.trim()
+                    val nearest = ensureIncheonIntersections(key)?.let { list ->
+                        IncheonSignalApi.nearestIntersection(list, lat, lng)
+                    } ?: return@execute
+                    val url = IncheonSignalApi.todPlanUrl(key, nearest.regionCd, nearest.name.ifBlank { "" })
+                    val body = httpGet(url)
+                    if (body != null) {
+                        val plans = IncheonSignalAdapter.parseTodPlans(body)
+                        val cal = java.util.Calendar.getInstance()
+                        val plan = IncheonSignalApi.selectPlanForTime(
+                            plans, cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE)
+                        )
+                        val reading = plan?.let { IncheonSignalApi.readingFromPlan(it, System.currentTimeMillis()) }
+                        if (reading != null) {
+                            latest = reading
+                            latestAtMs = System.currentTimeMillis()
+                        }
                     }
                 }
             } catch (e: Exception) {
-                Log.w(TAG, "서울 T Data 신호 조회 실패: ${e.message}")
+                Log.w(TAG, "신호 조회 실패: ${e.message}")
             } finally {
                 inFlight.set(false)
             }
         }
+    }
+
+    /** 서울 교차로 Map 정보로 현재 위치 근처 itstId 자동 매칭(캐시 10분). */
+    private fun autoSeoulItstId(apiKey: String, lat: Double, lng: Double): String {
+        val now = System.currentTimeMillis()
+        var list = seoulCrossroads
+        val stale = list.isEmpty() || now - seoulCrossroadsAtMs > CROSSROAD_CACHE_MS
+        if (stale && now - lastCrossroadFetchMs > CROSSROAD_MIN_INTERVAL_MS) {
+            lastCrossroadFetchMs = now
+            val body = httpGet(SeoulCrossroadMapApi.buildUrl(apiKey))
+            if (body != null) {
+                val parsed = SeoulCrossroadMapApi.parse(body)
+                if (parsed.isNotEmpty()) {
+                    seoulCrossroads = parsed
+                    seoulCrossroadsAtMs = now
+                    list = parsed
+                }
+            }
+        }
+        if (list.isEmpty()) return ""
+        var best = ""
+        var bestD = Double.MAX_VALUE
+        for (c in list) {
+            val dLat = (c.lat - lat) * 111_320.0
+            val dLng = (c.lng - lng) * 111_320.0 * kotlin.math.cos(Math.toRadians(lat))
+            val d = kotlin.math.sqrt(dLat * dLat + dLng * dLng)
+            if (d < bestD) { bestD = d; best = c.itstId }
+        }
+        return if (bestD <= 150.0) best else ""
+    }
+
+    /** 인천 교차로 기반 정보(UTIC crossInfo)를 세션당 한 번 가져와 캐시한다. */
+    private fun ensureIncheonIntersections(serviceKey: String): List<IncheonIntersection>? {
+        val now = System.currentTimeMillis()
+        val cached = incheonIntersections
+        if (cached.isNotEmpty() && now - incheonIntersectionsAtMs < CROSSROAD_CACHE_MS && lastIncheonKey == serviceKey) {
+            return cached
+        }
+        if (now - incheonIntersectionsAtMs < CROSSROAD_MIN_INTERVAL_MS && lastIncheonKey == serviceKey) return cached
+        lastIncheonKey = serviceKey
+        val body = httpGet(IncheonSignalApi.crossInfoUrl(serviceKey))
+        if (body != null) {
+            val parsed = IncheonSignalAdapter.parseIntersections(body)
+            if (parsed.isNotEmpty()) {
+                incheonIntersections = parsed
+                incheonIntersectionsAtMs = now
+                return parsed
+            }
+        }
+        incheonIntersectionsAtMs = now
+        return cached.ifEmpty { null }
     }
 
     private fun httpGet(url: String): String? {
@@ -482,7 +761,7 @@ object TrafficSignalClient {
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS
             setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", "BalniHudMaps/5.0")
+            setRequestProperty("User-Agent", "BalniHudMaps/5.2")
             setRequestProperty("Accept-Encoding", "identity")
         }
         try {

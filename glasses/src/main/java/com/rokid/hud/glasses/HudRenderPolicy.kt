@@ -1113,9 +1113,12 @@ object HudRenderPolicy {
     /** v5.0: 신호등 배지 글자 크기(px) — 가운데 구역 맨 아래(대중교통 도착 줄 자리)에 그린다. */
     const val TRIPLE_SIGNAL_TEXT_SIZE = 13f
 
-    /** v5.0: 안경 HUD 신호 배지 — `[▲ 진행 12s]` / `[■ 정지 25s]` / `[● 황색]`. 없으면 빈 문자열. */
-    fun tripleSignalBadge(signalState: String?, remainSec: Int): String =
-        com.rokid.hud.shared.guide.SignalDisplayPolicy.badgeText(signalState, remainSec)
+    /**
+     * v5.0: 안경 HUD 신호 배지 — `[▲ 진행 12s]` / `[■ 정지 25s]` / `[● 황색]`. 없으면 빈 문자열.
+     * v5.2 (#17): [estimated]=true(계획표 TOD 추정)이면 `·추정` 이 붙어 실시간 값과 구분된다.
+     */
+    fun tripleSignalBadge(signalState: String?, remainSec: Int, estimated: Boolean = false): String =
+        com.rokid.hud.shared.guide.SignalDisplayPolicy.badgeText(signalState, remainSec, estimated)
 
     /** v5.0: 신호 배지를 가운데 구역 맨 아래(대중교통 도착 줄과 같은 자리)에 띄우는가. */
     fun tripleShowsSignalBadge(signalState: String?): Boolean =
@@ -2319,4 +2322,90 @@ object HudRenderPolicy {
         if (!distToTurnM.isFinite() || distToTurnM < 0.0) return false
         return distToTurnM <= TURN_ONLY_RANGE_M
     }
+
+    // ── v5.2: 직진 강조 정규화 · 방향 통일 · 배터리 · 도로 알림 ──────────────────
+
+    /**
+     * v5.2 (#12): 안내 방향 기준으로 **굵게 강조할 차선 코드** 목록을 돌려준다.
+     * 직진 안내에서는 겸용 차선(`SR`)도 `S` 만 남아 우회전(`↱`)이 굵게 표시되지 않는다.
+     */
+    fun laneEmphasisCodes(laneTurns: String?, maneuver: String?): List<String> {
+        val raw = tripleLaneCodes(laneTurns)
+        if (raw.isEmpty()) return emptyList()
+        return raw.map { com.rokid.hud.shared.guide.LaneGuidePolicy.emphasizedCell(it, maneuver) }
+    }
+
+    /** v5.2 (#12): 이 칸이 지금 안내 방향에서 굵게 강조되는가. */
+    fun tripleLaneActiveFor(code: String?, maneuver: String?): Boolean =
+        com.rokid.hud.shared.guide.LaneGuidePolicy.cellChars(
+            com.rokid.hud.shared.guide.LaneGuidePolicy.emphasizedCell(code, maneuver)
+        ).isNotEmpty()
+
+    /** v5.2 (#12): 강조하지 않는 칸(`-`)은 연한 직진(`S`)으로, 강조 칸은 강조 코드로 그린다. */
+    fun tripleLaneShapeFor(code: String?, maneuver: String?): String {
+        val emph = com.rokid.hud.shared.guide.LaneGuidePolicy.emphasizedCell(code, maneuver)
+        return if (emph == com.rokid.hud.shared.guide.LaneGuidePolicy.CODE_NONE) "S" else emph
+    }
+
+    /**
+     * v5.2 (#14): 3분할 중앙 아이콘·AR 화살표·카메라 차선폭 보정이 같은 방향을 쓰도록
+     * 차량 AR 모드를 교차로 안내 방향으로 맞춘다.
+     *  - 좌회전·유턴 → TURN_LEFT, 우회전 → TURN_RIGHT, 직진 → STRAIGHT
+     *  - 차선 변경(LANE_LEFT/RIGHT)은 그대로 둔다(방향 전환 안내가 아닌 차로 이동 유도).
+     */
+    fun driveArModeAlignedToManeuver(mode: DriveArMode, maneuver: String?): DriveArMode {
+        if (mode == DriveArMode.OFF) return mode
+        if (mode == DriveArMode.LANE_LEFT || mode == DriveArMode.LANE_RIGHT) return mode
+        return when (com.rokid.hud.shared.guide.LaneGuidePolicy.directionKey(maneuver)) {
+            "left", "uturn" -> DriveArMode.TURN_LEFT
+            "right" -> DriveArMode.TURN_RIGHT
+            else -> DriveArMode.STRAIGHT
+        }
+    }
+
+    /** v5.2 (#9): 안경 배터리 표시 — `🔋 84%`, 미수신이면 `🔋 --%`. */
+    fun batteryLabel(pct: Int): String = if (pct in 0..100) "🔋 $pct%" else "🔋 --%"
+
+    /** v5.2 (#13): 도로 알림 종류 키 → 사람이 읽는 이름. */
+    fun roadAlertKindLabel(kind: String?): String = when (kind?.trim()?.lowercase()) {
+        "construction", "roadwork" -> "공사중"
+        "accident" -> "사고"
+        "congestion", "traffic" -> "정체"
+        "hazard", "obstacle", "danger" -> "위험물"
+        "closure", "blocked", "closed" -> "차단"
+        "elderly_zone", "elderly" -> "노인보호구역"
+        "school_zone" -> "어린이보호구역"
+        "cam_mobile", "mobile_camera" -> "이동식 단속"
+        "cam_fixed", "fixed_camera" -> "고정 단속"
+        "speed_limit" -> "제한속도"
+        else -> kind?.trim().orEmpty()
+    }
+
+    /** v5.2 (#13): 도로 알림 배지 문구 — `공사중 120m`, 문구가 있으면 함께. */
+    fun roadAlertChipText(kind: String?, text: String?, distM: Int): String {
+        val k = kind?.trim().orEmpty()
+        if (k.isEmpty()) return ""
+        val base = roadAlertKindLabel(k)
+        val t = text?.trim().orEmpty()
+        val label = when {
+            t.isEmpty() -> base
+            t.contains(base) || base.contains(t) -> t
+            else -> "$t $base"
+        }
+        return if (distM >= 0) "$label ${distM}m" else label
+    }
+
+    /** v5.2 (#13): 공사중 그림 아이콘을 그릴 종류인가. */
+    fun roadAlertShowsConstructionIcon(kind: String?): Boolean =
+        kind?.trim()?.lowercase() in setOf("construction", "roadwork")
+
+    /** v5.2 (#13): 상단 알림 칩 사각형 (left, top, right, bottom) — 상단 2/3 빈 영역 맨 위 가운데. */
+    fun roadAlertChipRect(w: Float, h: Float): FloatArray {
+        val chipW = minOf(w - 32f, 300f)
+        return floatArrayOf((w - chipW) / 2f, 10f, (w + chipW) / 2f, 46f)
+    }
+
+    /** v5.2 (#17): 신호 출처 라벨 — `서울 T Data 실시간` / `인천 경찰청 TOD 계획표 추정`. */
+    fun signalSourceLabel(source: String?, estimated: Boolean): String =
+        com.rokid.hud.shared.guide.SignalDisplayPolicy.sourceLabel(source, estimated)
 }

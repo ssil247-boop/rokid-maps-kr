@@ -325,39 +325,7 @@
             android:trackTint="#424242" />
     </LinearLayout>
 
-    <!-- Units toggle (Imperial / Metric) -->
-    <LinearLayout style="@style/ToggleRow">
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="마일·피트 단위"
-                android:textColor="#E0E0E0"
-                android:textSize="15sp" />
-
-            <TextView
-                android:id="@+id/unitsDescription"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="km·m 대신 마일·피트로 표시"
-                android:textColor="#757575"
-                android:textSize="12sp"
-                android:layout_marginTop="2dp" />
-        </LinearLayout>
-
-        <Switch
-            android:id="@+id/switchUnits"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:thumbTint="#FF9800"
-            android:trackTint="#424242" />
-    </LinearLayout>
+    <!-- v5.2 (#5): 단위 설정 삭제 — 항상 km·m 고정 -->
 
     <!-- Mini map on glasses -->
     <LinearLayout style="@style/ToggleRow">
@@ -1386,5 +1354,93 @@
             android:textSize="11sp"
             android:layout_marginTop="6dp"
             android:text="최근 오류 기록 없음" />
+    </LinearLayout>
+
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <!-- v5.2 (#18): 익명 도로 제보 공유 (테슬라 스타일 · Cloudflare Worker → GitHub Issues) -->
+    <!-- ═══════════════════════════════════════════════════════════════ -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/bg_card"
+        android:padding="16dp"
+        android:layout_marginTop="12dp">
+
+        <TextView
+            style="@style/SectionTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="익명 도로 제보 공유" />
+
+        <LinearLayout style="@style/ToggleRow">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="익명 도로 제보 공유 ON/OFF"
+                    android:textColor="#E0E0E0"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:id="@+id/roadReportShareDesc"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="속도·카메라·차선 등 도로 제보만 익명으로 전송됩니다. 집·회사 주변(300m)과 이름·계정·기기 ID는 보내지 않습니다."
+                    android:textColor="#757575"
+                    android:textSize="12sp"
+                    android:layout_marginTop="2dp" />
+            </LinearLayout>
+
+            <Switch
+                android:id="@+id/switchRoadReportShare"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="false"
+                android:thumbTint="#00E676"
+                android:trackTint="#424242" />
+        </LinearLayout>
+
+        <EditText
+            android:id="@+id/etRoadReportRelayUrl"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:hint="중계 서버 URL (선택 · 기본 공란 · https://…workers.dev)"
+            android:inputType="textUri"
+            android:maxLines="1"
+            android:background="@drawable/bg_search"
+            android:paddingHorizontal="12dp"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#757575"
+            android:layout_marginTop="4dp" />
+
+        <Button
+            android:id="@+id/btnSaveRoadReportSettings"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:minWidth="0dp"
+            android:layout_marginTop="6dp"
+            android:text="익명 제보 설정 저장"
+            android:backgroundTint="#33691E"
+            android:textColor="#CCFF90"
+            android:textStyle="bold"
+            android:textSize="13sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <TextView
+            android:id="@+id/roadReportQueueText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#757575"
+            android:textSize="11sp"
+            android:layout_marginTop="6dp"
+            android:text="중계 서버 URL 을 넣고 공유를 켜면 도로 제보가 익명으로 모입니다." />
     </LinearLayout>
 </LinearLayout>

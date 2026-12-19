@@ -112,6 +112,27 @@ class UserLaneOverrideStore(
         return item
     }
 
+    /**
+     * v5.2 (#13): **여러 차선 한 번에 교정** — 예: `"현재 직진안내야 1,2,3차선 직진이 맞아"` → 1·2·3차선 `S`.
+     * @return 저장된 보정 목록(하나도 저장하지 못하면 null)
+     */
+    fun addPattern(
+        lat: Double,
+        lng: Double,
+        laneNumbers: List<Int>,
+        code: String,
+        radiusM: Double = DEFAULT_RADIUS_M,
+        nowMs: Long = clock()
+    ): List<UserLaneOverride>? {
+        val norm = LaneGuidePolicy.normalizeCell(code)
+        if (norm == LaneGuidePolicy.CODE_NONE) return null
+        val saved = ArrayList<UserLaneOverride>()
+        for (n in laneNumbers.distinct().filter { it in 1..LaneGuidePolicy.MAX_LANES }) {
+            add(lat, lng, n, norm, radiusM, nowMs)?.let { saved.add(it) }
+        }
+        return if (saved.isEmpty()) null else saved
+    }
+
     /** 지금 위치에 적용할 보정 목록 — 반경 안에서 가장 가까운 교차로 묶음만 돌려준다. */
     fun find(lat: Double, lng: Double): List<UserLaneOverride> {
         if (lat == 0.0 && lng == 0.0) return emptyList()

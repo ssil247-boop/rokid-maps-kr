@@ -73,12 +73,15 @@ class LaneGuidePolicyV36Test {
             lane("straight", "right")
         )
         val cells = LaneGuidePolicy.laneCells("straight", lanes)
-        assertEquals(listOf("S", "S", "S", "SR"), cells)
+        // v5.2 (#12): 직진 안내에서는 겸용 차선(SR)도 S 만 남긴다 — 우회전 화살표 오강조 방지
+        assertEquals(listOf("S", "S", "S", "S"), cells)
         // 1·2·3·4 모두 직진 가능 → 어느 한 차선만 진하게 강조하지 않는다
         assertEquals(listOf(1, 2, 3, 4), LaneGuidePolicy.recommendedLaneNumbers(cells))
         assertEquals("모든 차로 직진", LaneGuidePolicy.laneSummaryLabel(cells, "straight"))
-        // 겸용 4차선은 여전히 ↑↱ 복합 글리프
-        assertEquals("↑↱", LaneGuidePolicy.glyph(cells[3]))
+        // 겸용 차선의 우회전은 직진 안내에서 강조하지 않는다(강조 코드는 S 하나)
+        assertEquals("↑", LaneGuidePolicy.glyph(cells[3]))
+        // 겸용 차선 SR 은 직진 안내에서 S 만 남는다
+        assertEquals("S", LaneGuidePolicy.emphasizedCell("SR", "straight"))
     }
 
     @Test
@@ -99,9 +102,14 @@ class LaneGuidePolicyV36Test {
             lane("straight", "right")
         )
         val cells4 = LaneGuidePolicy.laneCells("straight", lanes4)
-        assertEquals(listOf("-", "S", "S", "SR"), cells4)
+        // v5.2 (#12): 겸용 4차선도 직진(S)만 강조 — 우회전 화살표는 굵게 그리지 않는다
+        assertEquals(listOf("-", "S", "S", "S"), cells4)
         assertEquals(listOf(2, 3, 4), LaneGuidePolicy.recommendedLaneNumbers(cells4))
         assertEquals("직진 가능 차로", LaneGuidePolicy.laneSummaryLabel(cells4, "straight"))
+        // 우회전 안내일 때는 겸용 차선이 SR 그대로(우회전 강조)
+        assertEquals("SR", LaneGuidePolicy.emphasizedCell("SR", "right"))
+        assertEquals("-", LaneGuidePolicy.emphasizedCell("S", "right"))
+        assertEquals("-", LaneGuidePolicy.emphasizedCell("SR", "left"))
     }
 
     @Test

@@ -89,6 +89,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     @Volatile private var glassesBatteryPct = -1
     /** v2.22: 20% 이하 배터리 부족 음성을 이미 했는지 */
     private var lowBatteryAlerted = false
+    /** v5.2 (#9): 연결 직후 배터리 즉시 전송 판정용 */
+    private var wasBtConnected = false
     private var lastBatterySentPct = -1
     private var lastBatterySentMs = 0L
 
@@ -105,7 +107,7 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     lastBatterySentMs = now
                 }
             }
-            mainHandler.postDelayed(this, 30_000L)
+            mainHandler.postDelayed(this, 15_000L)
         }
     }
 
@@ -143,14 +145,16 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         )
         if (should) {
             // v4.4: 좌·우회전·유턴 완료(스텝 전환·방향 변화·큰 방위각 변화) 직후 5초 부스트 0.6초 스냅샷
+            // v5.2 (#14): 차선폭 카메라 보정도 3분할 중앙·AR 화살표와 같은 방향 기준(effectiveManeuver)을 쓴다
+            val unifiedManeuver = s.effectiveManeuver()
             if (GlassesLaneCameraPolicy.turnExitDetected(
                     lastLaneManeuver, lastLaneStepIndex, lastLaneBearing,
-                    s.maneuver, s.currentStepIndex, s.bearing, s.speed
+                    unifiedManeuver, s.currentStepIndex, s.bearing, s.speed
                 )
             ) {
                 laneTurnExitAtMs = now
             }
-            lastLaneManeuver = s.maneuver
+            lastLaneManeuver = unifiedManeuver
             lastLaneStepIndex = s.currentStepIndex
             lastLaneBearing = s.bearing
         } else {
@@ -230,6 +234,16 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         batteryLevel = hudView.state.batteryLevel,
                         wifiConnected = hudView.state.wifiConnected
                     )
+                    // v5.2 (#9): 연결되면(또는 첫 상태 수신 시) 안경 배터리를 즉시 1회 보낸다
+                    if (newState.btConnected && (!wasBtConnected || lastBatterySentPct < 0)) {
+                        val pct = glassesBatteryPct
+                        if (pct in 0..100) {
+                            btClient.sendBatteryStatus(pct)
+                            lastBatterySentPct = pct
+                            lastBatterySentMs = System.currentTimeMillis()
+                        }
+                    }
+                    wasBtConnected = newState.btConnected
                     // v2.22: 안내가 끝났거나 음성 대화가 시작되면 터치 메뉴를 닫는다.
                     if (hudView.touchMenu.isOpen &&
                         (!isNavigating(displayState) || voicePromptActive(displayState))
@@ -280,7 +294,7 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        mainHandler.postDelayed(batteryReportRunnable, 5_000L)
+        mainHandler.postDelayed(batteryReportRunnable, 1_000L)
         // v4.3: 안경 카메라 차선 추적 상태 갱신 시작(1초 주기 · 스냅샷은 1.8초 간격)
         mainHandler.postDelayed(laneTickRunnable, 1_500L)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -373,7 +387,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun speakInstruction(instruction: String, distance: Double, useImperial: Boolean) {
         if (!ttsReady) return
-        val distText = if (useImperial) {
+        // v5.2 (#5): 마일·피트 설정 삭제 — 항상 km/m 로 읽는다(예전 값이 와도 무시)
+        val distText = if (false && useImperial) {
             val feet = distance * 3.28084
             val miles = distance / 1609.344
             when {

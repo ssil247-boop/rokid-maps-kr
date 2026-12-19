@@ -69,6 +69,47 @@ object SpeedAlertChimeSynth {
     /** `띵동~` PCM(모노·16bit). */
     fun ddingDongPcm(): ShortArray = pcm(ddingDongNotes())
 
+    // ── v5.2 (#10): TMAP 스타일 강화 — 600m 예고음 vs 과속 긴박 반복음 ──────────
+
+    /** 예고음 음높이 — 맑고 경쾌한 올라가는 2음 `띠링~` (G5 → D6). */
+    const val G5 = 783.99
+    const val D6 = 1174.66
+
+    /** 초과 유지 시 더 긴박하게 느껴지도록 약간 높인 시작음(E5 유지 + 몸통 감쇠 강화). */
+    const val URGENT_AMPLITUDE = 0.46
+    const val ADVANCE_AMPLITUDE = 0.32
+
+    /**
+     * v5.2: **600m 단속구간 사전 예고음** — 선명·경쾌한 올라가는 2음 `띠링~`
+     * (G5 110ms → D6 280ms, 15ms 간격). 과속 경고 `띵동~`(내려가는 E5→C5)과 확실히 구분된다.
+     */
+    fun advanceNotes(): List<Note> = listOf(
+        Note(G5, durationMs = 110, gapMs = 15),
+        Note(D6, durationMs = 280, gapMs = 0)
+    )
+
+    /** 600m 예고음 PCM. */
+    fun advancePcm(): ShortArray = pcm(
+        advanceNotes(), amplitude = ADVANCE_AMPLITUDE, attackMs = 8, releaseMs = 70, decayFloor = 0.55
+    )
+
+    /**
+     * v5.2: **제한속도 초과 시 긴박감 있는 반복 `띵동~`** — 같은 2음(E5→C5)을
+     * 더 짧고 촘촘하게 **두 번 연속**(110ms·240ms + 70ms 간격) 울린다.
+     * 초과가 이어지면 [SpeedAlertPolicy.COOLDOWN_MS] 간격으로 다시 반복한다.
+     */
+    fun urgentDdingDongNotes(): List<Note> = listOf(
+        Note(E5, durationMs = 110, gapMs = 15),
+        Note(C5, durationMs = 240, gapMs = 65),
+        Note(E5, durationMs = 110, gapMs = 15),
+        Note(C5, durationMs = 260, gapMs = 0)
+    )
+
+    /** 과속 긴박 반복음 PCM. */
+    fun urgentDdingDongPcm(): ShortArray = pcm(
+        urgentDdingDongNotes(), amplitude = URGENT_AMPLITUDE, attackMs = 6, releaseMs = 70, decayFloor = 0.40
+    )
+
     /**
      * 음 목록 → PCM(모노·16bit).
      *

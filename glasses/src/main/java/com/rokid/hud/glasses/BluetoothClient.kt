@@ -254,6 +254,13 @@ class BluetoothClient(
                     cautionText = parsed.msg.cautionText,
                     cautionDistM = parsed.msg.cautionDistM,
                     v5ExtrasEnabled = parsed.msg.v5ExtrasEnabled,
+                    // v5.2: 교차로 안내 방향 · 사용자 도로 알림 · 신호 추정 여부/출처
+                    stateManeuver = parsed.msg.stateManeuver,
+                    roadAlertKind = parsed.msg.roadAlertKind,
+                    roadAlertText = parsed.msg.roadAlertText,
+                    roadAlertDistM = parsed.msg.roadAlertDistM,
+                    signalEstimated = parsed.msg.signalEstimated,
+                    signalSource = parsed.msg.signalSource,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }
@@ -360,7 +367,8 @@ class BluetoothClient(
                 }
                 currentState = currentState.copy(
                     ttsEnabled = parsed.msg.ttsEnabled,
-                    useImperial = parsed.msg.useImperial,
+                    // v5.2 (#5): 마일·피트 설정 삭제 — 예전 저장값이 와도 항상 km/m 로 처리한다
+                    useImperial = false,
                     layoutMode = layoutMode,
                     streamNotifications = parsed.msg.streamNotifications,
                     showUpcomingSteps = parsed.msg.showUpcomingSteps,
@@ -498,6 +506,10 @@ class BluetoothClient(
 
     /** v2.22: 터치 메뉴·음성 결과 넘기기 등 안경 동작을 폰에 알린다. */
     fun sendHudAction(action: String, value: Int = 0) {
+        // v5.2 (#8): 안경테 1회 터치 음성 제보(`voice_report_trigger`)·취소는 **사용자가 연 음성 세션**이다.
+        //   표시하지 않으면 내비 중 Step 메시지가 올 때마다 shouldClearVoicePrompt() 가
+        //   폰이 막 보낸 "🎤 음성 제보 대기 중..." listening 상태를 지워 버려 반영이 끊겼다.
+        if (action == "voice_report_trigger" || action == "voice_cancel") markUserVoiceTap()
         markUserVoiceTap()
         val w = writer ?: return
         try {

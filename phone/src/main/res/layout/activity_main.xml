@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- v4.4: 심플 메인 — 전면 지도 위에 검색창 · 집/회사 · 이동수단 · 길안내만.
-     v4.5: 안경 스트리밍 버튼을 메인 헤더(⚙️ 왼쪽)로 꺼내 언제든 한눈에 ON/OFF — [📡 스트리밍 OFF/ON].
+     v4.5: 안경 연결 버튼을 메인 헤더(⚙️ 왼쪽)로 꺼내 언제든 한눈에 켜고 끈다. v5.2: 문구를 🔗 ROKID 연결 로 통일.
      설정(API·세부 설정·펌업·후원)은 우측 상단 ⚙️ → 둥근 흰색 드롭다운(4줄) → 설정 패널.
      길안내 중에는 navOverlay(상단 안내 바 + 하단 진행 바)가 지도 위에 뜬다. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -72,13 +72,27 @@
                 android:insetBottom="0dp"
                 android:background="@drawable/bg_stream_chip"
                 android:backgroundTint="#252A2E"
-                android:text="📡 스트리밍 OFF"
+                android:text="🔗 ROKID 연결"
                 android:textColor="#B0BEC5"
                 android:textSize="12sp"
                 android:textStyle="bold"
                 android:singleLine="true"
                 android:maxLines="1"
                 android:contentDescription="@string/desc_stream_toggle" />
+
+            <!-- v5.2 (#9): 안경 배터리 잔량 칩 — 미수신이면 🔋 와 퍼센트 없음 표시 -->
+            <TextView
+                android:id="@+id/headerBatteryText"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:gravity="center_vertical"
+                android:singleLine="true"
+                android:maxLines="1"
+                android:text="🔋 --%"
+                android:textColor="#B9F6CA"
+                android:textSize="12sp"
+                android:textStyle="bold" />
 
             <ImageButton
                 android:id="@+id/btnSettings"
@@ -437,16 +451,22 @@
     android:orientation="horizontal"
     android:layout_marginTop="12dp">
 
+    <!-- v5.2 (#3): 길안내 시작 · 모의주행 버튼 높이·패딩·정렬 통일(48dp · 14sp · 가운데 정렬) -->
     <Button
         android:id="@+id/btnNavigate"
         android:layout_width="0dp"
-        android:layout_height="44dp"
+        android:layout_height="48dp"
         android:layout_weight="4"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
         android:text="길안내 시작"
         android:backgroundTint="#00E676"
         android:textColor="#000000"
         android:textStyle="bold"
         android:textSize="14sp"
+        android:gravity="center"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
         android:insetTop="0dp"
         android:insetBottom="0dp"
         android:layout_marginEnd="6dp" />
@@ -455,14 +475,18 @@
     <Button
         android:id="@+id/btnDemoTest"
         android:layout_width="0dp"
-        android:layout_height="44dp"
+        android:layout_height="48dp"
         android:layout_weight="3"
         android:minWidth="0dp"
+        android:minHeight="0dp"
         android:text="🧪 모의주행"
         android:backgroundTint="#1B3A1B"
         android:textColor="#69F0AE"
         android:textStyle="bold"
-        android:textSize="13sp"
+        android:textSize="14sp"
+        android:gravity="center"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
         android:insetTop="0dp"
         android:insetBottom="0dp"
         android:layout_marginEnd="6dp" />
@@ -916,8 +940,68 @@
     android:layout_margin="10dp"
     android:orientation="vertical"
     android:background="@drawable/bg_nav_bar"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:elevation="8dp"
     android:paddingHorizontal="14dp"
     android:paddingVertical="10dp">
+
+    <!-- v5.2 (#6): 길안내 중 폰 제보 버튼 — 상단 바 맨 위(첫 줄)에 항상 보이게 두고 터치 영역을 44dp 로 키웠다 -->
+    <LinearLayout
+        android:id="@+id/navOverlayReportRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="6dp"
+        android:gravity="end|center_vertical"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnOverlayVoiceReport"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginEnd="6dp"
+            android:paddingHorizontal="10dp"
+            android:text="🎤 음성 제보"
+            android:backgroundTint="#1B5E20"
+            android:textColor="#B9F6CA"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnOverlayReportCamera"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginEnd="6dp"
+            android:paddingHorizontal="10dp"
+            android:text="📷 카메라 제보"
+            android:backgroundTint="#37474F"
+            android:textColor="#FFCC80"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnOverlayReportSpeedLimit"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="10dp"
+            android:text="🚦 속도 제보"
+            android:backgroundTint="#33691E"
+            android:textColor="#CCFF90"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -936,6 +1020,23 @@
             android:textSize="18sp"
             android:textStyle="bold"
             android:lineSpacingExtra="2dp" />
+
+        <!-- v5.2 (#1): 모의주행 중 즉시 멈추는 버튼 — 모의주행 중에만 보인다 -->
+        <Button
+            android:id="@+id/btnOverlayDemoStop"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:minWidth="0dp"
+            android:layout_marginStart="8dp"
+            android:text="■ 모의주행 중지"
+            android:backgroundTint="#FF6D00"
+            android:textColor="#000000"
+            android:textStyle="bold"
+            android:textSize="12sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="10dp"
+            android:visibility="gone" />
 
         <Button
             android:id="@+id/btnNavOverlayStop"
@@ -985,59 +1086,6 @@
         android:layout_marginTop="4dp"
         android:visibility="gone" />
 
-    <!-- v3.9: 전면 지도에서도 바로 탭하는 제보 버튼(기존 다이얼로그·저장 로직 공용) -->
-    <LinearLayout
-        android:id="@+id/navOverlayReportRow"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:gravity="end"
-        android:orientation="horizontal">
-
-        <Button
-            android:id="@+id/btnOverlayVoiceReport"
-            android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:layout_marginEnd="6dp"
-            android:paddingHorizontal="10dp"
-            android:text="🎤 음성 제보"
-            android:backgroundTint="#1B5E20"
-            android:textColor="#B9F6CA"
-            android:textSize="11sp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp" />
-
-        <Button
-            android:id="@+id/btnOverlayReportCamera"
-            android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:layout_marginEnd="6dp"
-            android:paddingHorizontal="10dp"
-            android:text="📷 카메라 제보"
-            android:backgroundTint="#37474F"
-            android:textColor="#FFCC80"
-            android:textSize="11sp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp" />
-
-        <Button
-            android:id="@+id/btnOverlayReportSpeedLimit"
-            android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingHorizontal="10dp"
-            android:text="🚦 속도 제보"
-            android:backgroundTint="#33691E"
-            android:textColor="#CCFF90"
-            android:textSize="11sp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp" />
-    </LinearLayout>
 </LinearLayout>
 
 <!-- v5.0: 경량 2.5D 차선 분기 다이어그램 — 교차로·IC/JC·진출입로 400m 이내에만 보인다 -->

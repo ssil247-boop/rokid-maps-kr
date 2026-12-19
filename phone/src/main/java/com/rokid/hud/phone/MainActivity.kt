@@ -252,7 +252,17 @@ class MainActivity : AppCompatActivity() {
     private var lastTransitProgressInfo: String = ""
 
     // Settings
-    private lateinit var switchUnits: Switch
+    /** v5.2 (#5): 마일·피트 설정 삭제 — 레이아웃에서 뺐으므로 nullable(항상 km/m) */
+    private var switchUnits: Switch? = null
+    /** v5.2 (#9): 헤더 안경 배터리 칩 */
+    private var headerBatteryText: TextView? = null
+    /** v5.2 (#1): 모의주행 중지 버튼(내비 오버레이) */
+    private var btnOverlayDemoStop: Button? = null
+    /** v5.2 (#18): 익명 도로 제보 공유 설정 UI */
+    private var switchRoadReportShare: Switch? = null
+    private var etRoadReportRelayUrl: EditText? = null
+    private var roadReportQueueText: TextView? = null
+    private var btnSaveRoadReportSettings: Button? = null
     private lateinit var switchTts: Switch
     // v2.21: 업데이트 확인 · 안경 자동 펌업
     private lateinit var updateStatusText: TextView
@@ -398,12 +408,15 @@ class MainActivity : AppCompatActivity() {
                 navMapZoom = PhoneNavMapPolicy.stepZoom(navMapZoom, zoomTarget)
                 navMapView.controller.setZoom(navMapZoom)
                 navMapView.controller.setCenter(GeoPoint(lat, lng))
+                // v5.2 (#7): 지도는 항상 북쪽 고정
+                try { navMapView.setMapOrientation(0f) } catch (_: Exception) {}
                 // v3.8: 내 위치를 화면 가운데보다 32% 아래에 둔다 — 앞쪽 진행 경로가 넓게 보인다.
                 val h = if (navMapView.height > 0) navMapView.height else 1200
                 try { navMapView.setMapCenterOffset(0, PhoneNavMapPolicy.userOffsetPx(h)) } catch (_: Exception) {}
                 userMarker?.let { m ->
                     m.position = GeoPoint(lat, lng)
-                    m.rotation = 0f
+                    // v5.2 (#2): 차량 화살표가 진행 방위(bearing/heading)에 맞춰 실시간 회전 — 지도는 북쪽 고정
+                    m.rotation = if (isWalkingGuidanceNow()) 0f else (service?.mapBearingDeg() ?: 0f)
                     m.setVisible(true)
                 }
                 navMapView.invalidate()
@@ -414,17 +427,16 @@ class MainActivity : AppCompatActivity() {
             navMapHandler.postDelayed(this, 200L)
         }
     }
-    /** v3.6: 100ms 마다 지도 회전각을 진행 방위(Heading-Up) 쪽으로 부드럽게 옮긴다. */
+    /**
+     * v5.2 (#7): **폰 지도 방향 항상 북쪽(North-Up) 고정** — 예전에는 이 틱이 지도를 진행 방위(Heading-Up)로
+     * 돌렸다. 이제 지도 회전각은 항상 0° 로 두고, 진행 방향 회전은 **차량 화살표**(userMarker.rotation)만 한다.
+     */
     private val mapHeadingRunnable = object : Runnable {
         override fun run() {
             if (!::navMapView.isInitialized || !::navOverlay.isInitialized || navOverlay.visibility != View.VISIBLE) return
-            val targetBearing = service?.mapBearingDeg() ?: 0f
-            navMapOrientationDeg =
-                com.rokid.hud.shared.guide.HeadingUpPolicy.stepMapRotationDeg(
-                    navMapOrientationDeg, targetBearing.toDouble(), 14.0
-                )
-            try { navMapView.setMapOrientation(navMapOrientationDeg.toFloat()) } catch (_: Exception) {}
-            navMapHandler.postDelayed(this, 100L)
+            navMapOrientationDeg = 0.0
+            try { navMapView.setMapOrientation(0f) } catch (_: Exception) {}
+            navMapHandler.postDelayed(this, 250L)
         }
     }
 
@@ -1141,6 +1153,8 @@ class MainActivity : AppCompatActivity() {
                 btAudioRouter.stopSpeech()
                 demoRunning = true
                 updateDemoButton()
+                btnOverlayDemoStop?.visibility = View.VISIBLE
+                btnNavOverlayStop?.visibility = View.GONE
                 val mode = TravelMode.fromKey(modeKey)
                 travelMode = mode
                 routeDestText.text = "🧪 모의주행 · ${mode.labelKo}"
@@ -1360,7 +1374,11 @@ class MainActivity : AppCompatActivity() {
 
         /** v2.22: 안경 배터리 잔량 보고 */
         override fun onGlassesBattery(batteryPct: Int) {
-            runOnUiThread { glassesBatteryPct = batteryPct; updateGlassesStatus() }
+            runOnUiThread {
+                glassesBatteryPct = batteryPct
+                updateGlassesStatus()
+                headerBatteryText?.text = if (batteryPct in 0..100) "🔋 ${batteryPct}%" else "🔋 --%"
+            }
         }
     }
 
@@ -1474,13 +1492,26 @@ class MainActivity : AppCompatActivity() {
         btnOverlayReportCamera.setOnClickListener { showReportMobileCameraDialog() }
         btnOverlayReportSpeedLimit.setOnClickListener { showReportSpeedLimitDialog() }
         btnOverlayVoiceReport.setOnClickListener { startVoiceFieldReportFromUi() }
+        // v5.2 (#1): 모의주행 중지 버튼 — 모의주행 중에만 보인다
+        btnOverlayDemoStop = findViewById(R.id.btnOverlayDemoStop)
+        btnOverlayDemoStop?.setOnClickListener {
+            try { service?.stopNavigationDemo(announce = true) } catch (_: Exception) {}
+            demoRunning = false
+            updateDemoButton()
+            Toast.makeText(this, "모의주행을 중지했습니다", Toast.LENGTH_SHORT).show()
+        }
         travelModeGroup = findViewById(R.id.travelModeGroup)
         radioModeDriving = findViewById(R.id.radioModeDriving)
         radioModeWalking = findViewById(R.id.radioModeWalking)
         radioModeTransit = findViewById(R.id.radioModeTransit)
         initNavMap()
 
-        switchUnits = findViewById(R.id.switchUnits)
+        // v5.2 (#5): 마일·피트 스위치는 레이아웃에서 삭제됨(항상 km/m)
+        headerBatteryText = findViewById(R.id.headerBatteryText)
+        switchRoadReportShare = findViewById(R.id.switchRoadReportShare)
+        etRoadReportRelayUrl = findViewById(R.id.etRoadReportRelayUrl)
+        roadReportQueueText = findViewById(R.id.roadReportQueueText)
+        btnSaveRoadReportSettings = findViewById(R.id.btnSaveRoadReportSettings)
         switchTts = findViewById(R.id.switchTts)
         updateStatusText = findViewById(R.id.updateStatusText)
         glassesVersionText = findViewById(R.id.glassesVersionText)
@@ -1506,7 +1537,8 @@ class MainActivity : AppCompatActivity() {
         switchStreamNotifications = findViewById(R.id.switchStreamNotifications)
 
         switchTts.isChecked = getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)
-        switchUnits.isChecked = getPreferences(MODE_PRIVATE).getBoolean(PREF_IMPERIAL, false)
+        // v5.2 (#5): 마일·피트 설정 삭제 — 항상 km/m (기존 저장값은 무시)
+        switchUnits?.isChecked = false
         // v3.0: 하단 3분할 AR HUD 가 기본 — 업그레이드 첫 실행에서 한 번만 기본값(하단 모드 + 3분할)으로 맞춘다.
         val miniPrefs = getPreferences(MODE_PRIVATE)
         if (!miniPrefs.getBoolean(PREF_V3_DEFAULT_APPLIED, false)) {
@@ -1774,7 +1806,7 @@ class MainActivity : AppCompatActivity() {
     private fun startVoiceFieldReportFromUi() {
         val svc = service
         if (svc == null) {
-            Toast.makeText(this, "먼저 스트리밍을 시작하세요", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "먼저 ROKID 연결을 켜세요", Toast.LENGTH_SHORT).show()
             return
         }
         if (!svc.startVoiceFieldReport()) {
@@ -1786,16 +1818,34 @@ class MainActivity : AppCompatActivity() {
 
     // ── v3.6: 제한속도 제보 · 이동식 단속 카메라 제보 다이얼로그 ──────────────
 
+    /** v5.2 (#6): 서비스가 없을 때 쓰는 현재 위치 — 서비스 마지막 위치 → 폰의 최근 위치(없으면 0,0). */
+    private fun currentReportLocation(): Pair<Double, Double> {
+        val svcLoc = service?.getLastLocation()
+        if (svcLoc != null && (svcLoc.first != 0.0 || svcLoc.second != 0.0)) return svcLoc
+        val prefs = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+        val savedLat = prefs.getString(KEY_LAST_KNOWN_LAT, null)?.toDoubleOrNull()
+        val savedLng = prefs.getString(KEY_LAST_KNOWN_LNG, null)?.toDoubleOrNull()
+        if (savedLat != null && savedLng != null && (savedLat != 0.0 || savedLng != 0.0)) return Pair(savedLat, savedLng)
+        return try {
+            lastKnownFromLocationManager() ?: Pair(0.0, 0.0)
+        } catch (_: Exception) {
+            Pair(0.0, 0.0)
+        }
+    }
+
+    /** v5.2 (#18): 폴백 경로 익명 제보 업로드용 실행기 */
+    private val reportFlushExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "road-report-flush").apply { isDaemon = true }
+    }
+
     /** v3.6: `[제한속도 제보]` — 빠른 선택 칩(30/50/60/70/80/90/100/110) + 직접 입력. */
     private fun showReportSpeedLimitDialog() {
+        // v5.2 (#6): 서비스가 아직 바인드되지 않았어도(연결 직후·모의주행 등) 제보 버튼이 죽지 않게
+        //   Activity 가 가진 마지막 위치·저장소로 바로 반영한다.
         val svc = service
-        if (svc == null) {
-            Toast.makeText(this, "먼저 스트리밍을 시작하세요", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val currentLimit = svc.currentLimitKmh
-        val road = svc.currentRoadNameForReport()
-        val loc = svc.getLastLocation()
+        val currentLimit = svc?.currentLimitKmh ?: -1
+        val road = svc?.currentRoadNameForReport().orEmpty()
+        val loc = svc?.getLastLocation() ?: currentReportLocation()
         val where = buildString {
             if (road.isNotBlank()) append(road).append(" · ")
             append(String.format(java.util.Locale.US, "%.5f, %.5f", loc.first, loc.second))
@@ -1852,8 +1902,25 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "10~160 사이 숫자를 입력해 주세요", Toast.LENGTH_SHORT).show()
                     return@setPositiveButton
                 }
-                if (svc.reportSpeedLimitHere(kmh)) {
-                    navSpeedLimitText.text = svc.speedLimitStatusLabel()
+                val live = service
+                if (live != null && live.reportSpeedLimitHere(kmh)) {
+                    navSpeedLimitText.text = live.speedLimitStatusLabel()
+                } else {
+                    // v5.2 (#6): 서비스 없이도 저장소에 직접 저장(로컬 교정 유지)
+                    val (lat2, lng2) = currentReportLocation()
+                    if (lat2 != 0.0 || lng2 != 0.0) {
+                        try {
+                            SpeedLimitOverridePrefs.get(applicationContext).add(lat2, lng2, kmh, roadName = road)
+                            RoadReportSettings.submit(applicationContext, "speed_limit", kmh.toString(), lat2, lng2,
+                                roadName = road, appVersion = BuildConfig.VERSION_NAME)
+                            RoadReportSettings.flushAsync(applicationContext, reportFlushExecutor)
+                            Toast.makeText(this, "제한속도 ${kmh} km/h 로 제보했습니다", Toast.LENGTH_SHORT).show()
+                        } catch (_: Exception) {
+                            Toast.makeText(this, "제보를 저장하지 못했습니다", Toast.LENGTH_SHORT).show()
+                        }
+                    } else {
+                        Toast.makeText(this, "현재 위치를 아직 받지 못했습니다", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
             .setNegativeButton("취소", null)
@@ -1862,14 +1929,11 @@ class MainActivity : AppCompatActivity() {
 
     /** v3.6: `[이동식 카메라 제보]` — 현재 GPS·진행 방위·제한속도(기본=현재 제한속도, 선택 가능)를 저장. */
     private fun showReportMobileCameraDialog() {
+        // v5.2 (#6): 서비스가 없어도 Activity 위치·저장소로 제보가 이어지게 한다
         val svc = service
-        if (svc == null) {
-            Toast.makeText(this, "먼저 스트리밍을 시작하세요", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val currentLimit = svc.currentLimitKmh
-        val road = svc.currentRoadNameForReport()
-        val loc = svc.getLastLocation()
+        val currentLimit = svc?.currentLimitKmh ?: -1
+        val road = svc?.currentRoadNameForReport().orEmpty()
+        val loc = svc?.getLastLocation() ?: currentReportLocation()
         val where = buildString {
             if (road.isNotBlank()) append(road).append(" · ")
             append(String.format(java.util.Locale.US, "%.5f, %.5f", loc.first, loc.second))
@@ -1915,8 +1979,28 @@ class MainActivity : AppCompatActivity() {
             .setTitle("이동식 카메라 제보")
             .setView(container)
             .setPositiveButton("등록") { _, _ ->
-                if (!svc.reportMobileCameraHere(selectedLimit)) {
-                    Toast.makeText(this, "현재 위치를 아직 받지 못했습니다", Toast.LENGTH_SHORT).show()
+                val live = service
+                if (live != null) {
+                    if (!live.reportMobileCameraHere(selectedLimit)) {
+                        Toast.makeText(this, "현재 위치를 아직 받지 못했습니다", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    val (lat2, lng2) = currentReportLocation()
+                    if (lat2 == 0.0 && lng2 == 0.0) {
+                        Toast.makeText(this, "현재 위치를 아직 받지 못했습니다", Toast.LENGTH_SHORT).show()
+                    } else {
+                        try {
+                            MobileCameraStore(java.io.File(filesDir, MobileCameraStore.FILE_NAME)).add(
+                                lat2, lng2, headingDeg = -1f, limitKmh = selectedLimit
+                            )
+                            RoadReportSettings.submit(applicationContext, "mobile_camera", selectedLimit.toString(), lat2, lng2,
+                                roadName = road, appVersion = BuildConfig.VERSION_NAME)
+                            RoadReportSettings.flushAsync(applicationContext, reportFlushExecutor)
+                            Toast.makeText(this, "이동식 카메라로 제보했습니다", Toast.LENGTH_SHORT).show()
+                        } catch (_: Exception) {
+                            Toast.makeText(this, "제보를 저장하지 못했습니다", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
                 refreshMobileCameraText()
             }
@@ -1968,7 +2052,7 @@ class MainActivity : AppCompatActivity() {
     private fun showNearbyFuelDialog() {
         val svc = service
         if (svc == null) {
-            Toast.makeText(this, "먼저 스트리밍을 시작하세요", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "먼저 ROKID 연결을 켜세요", Toast.LENGTH_SHORT).show()
             return
         }
         val loc = svc.getLastLocation()
@@ -2117,8 +2201,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        switchUnits.setOnCheckedChangeListener { _, isChecked ->
-            getPreferences(MODE_PRIVATE).edit().putBoolean(PREF_IMPERIAL, isChecked).apply()
+        // v5.2 (#5): 마일·피트 설정 삭제 — 스위치가 없으면 아무 일도 하지 않는다(항상 km/m)
+        switchUnits?.setOnCheckedChangeListener { _, _ ->
+            switchUnits?.isChecked = false
             sendCurrentSettings()
         }
 
@@ -2630,6 +2715,8 @@ class MainActivity : AppCompatActivity() {
         if (::streamingStatusText.isInitialized) {
             streamingStatusText.text = StreamingControlPolicy.settingsStatusLabel(state)
         }
+        // v5.2 (#9): 헤더 안경 배터리 칩 — 미수신이면 🔋 --%
+        headerBatteryText?.text = if (glassesBatteryPct in 0..100) "🔋 ${glassesBatteryPct}%" else "🔋 --%"
         if (updateStatusLine && ::statusText.isInitialized) {
             statusText.text = StreamingControlPolicy.statusLine(state)
         }
@@ -3700,10 +3787,17 @@ class MainActivity : AppCompatActivity() {
             // v4.4: 길안내 중에는 메인 시트(검색 등)를 숨겨 지도 위에 안내 바만 띄운다
             if (::mainRoot.isInitialized) mainRoot.visibility = View.GONE
             if (::settingsOverlay.isInitialized && settingsOverlay.visibility == View.VISIBLE) closeSettings()
+            // v5.2 (#7): 폰 지도는 항상 실제 북쪽(North-Up) 고정 — 회전은 차량 화살표만 한다
+            navMapOrientationDeg = 0.0
+            try { navMapView.setMapOrientation(0f) } catch (_: Exception) {}
             navMapZoom = PhoneNavMapPolicy.targetZoom(isWalkingGuidanceNow())
             navMapView.controller.setZoom(navMapZoom)
             val h = if (navMapView.height > 0) navMapView.height else 1200
             try { navMapView.setMapCenterOffset(0, PhoneNavMapPolicy.userOffsetPx(h)) } catch (_: Exception) {}
+            // v5.2 (#6): 제보 버튼 줄을 맨 위로 올려 항상 탭되게 한다
+            try { findViewById<View>(R.id.navOverlayReportRow)?.bringToFront() } catch (_: Exception) {}
+            btnOverlayDemoStop?.visibility = if (demoRunning) View.VISIBLE else View.GONE
+            btnNavOverlayStop?.visibility = if (demoRunning) View.GONE else View.VISIBLE
         }
         updateNavGuidanceBanner()
         navMapHandler.removeCallbacks(navMapUpdateRunnable)
@@ -3739,9 +3833,13 @@ class MainActivity : AppCompatActivity() {
         if (::navOverlay.isInitialized) navOverlay.visibility = View.GONE
         if (::navBottomBar.isInitialized) navBottomBar.visibility = View.GONE
         if (::mainRoot.isInitialized) mainRoot.visibility = View.VISIBLE
+        btnOverlayDemoStop?.visibility = View.GONE
+        btnNavOverlayStop?.visibility = View.VISIBLE
         idleMapCenteredOnce = false
         if (::navMapView.isInitialized) {
             try { navMapView.setMapCenterOffset(0, 0) } catch (_: Exception) {}
+            // v5.2 (#7): 안내 종료 뒤에도 북쪽 고정
+            try { navMapView.setMapOrientation(0f) } catch (_: Exception) {}
         }
         if (::navGuidanceBanner.isInitialized) {
             navGuidanceBanner.text = ""
@@ -3788,7 +3886,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun speakRouteSummary(result: RouteResult) {
         // v3.6: 경로 요약은 출발(세션)당 딱 1회만 — 재탐색·경유지 재계산·모드 전환 콜백에서는 다시 읽지 않는다.
-        if (service?.navigationManager?.consumeRouteSummaryAnnouncement() != true) return
+        val firstOfSession = service?.navigationManager?.consumeRouteSummaryAnnouncement() == true
+        if (!firstOfSession) return
+        // v5.2 (#11): 출발 시 경로 요약 생략 — 길게 읽지 않고 바로 첫 회전 안내·주행 상태로 들어간다.
+        if (!DepartureSummaryPolicy.shouldSpeakDepartureSummary(result.mode)) return
         if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return
         val pts = result.summaryPoints
         val mode = TravelMode.fromKey(result.mode)
@@ -3866,6 +3967,94 @@ class MainActivity : AppCompatActivity() {
             etSponsorUrl.setText(RouteApiSettings.loadSponsorUrl(this))
             hideKeyboard()
             Toast.makeText(this, "API 키를 저장했습니다", Toast.LENGTH_SHORT).show()
+        }
+        // v5.2: 모든 API 키 입력 칸에 👁️ 보기/숨기기 + 📋 복사 (펌업 비밀번호는 대상 아님)
+        wireApiKeyRevealAndCopy()
+        // v5.2 (#18): 익명 도로 제보 공유 ON/OFF · 중계 URL
+        setupRoadReportSettingsUi()
+    }
+
+    /**
+     * v5.2: API 키 칸을 처음에는 `…` 로 가리고, `👁️ 보기` 로 원문을 펼쳐 보며 `📋 복사` 로 복사한다.
+     * (요청: "Api키가 ...으로 보여 앞으로 내가 볼 때는 ...보기 기능과 복사기능 넣어")
+     */
+    private fun wireApiKeyRevealAndCopy() {
+        val fields = listOf(
+            etTmapKey to "etTmapKey",
+            etOdsayKey to "etOdsayKey",
+            etGoogleKey to "etGoogleKey",
+            etNaverId to "etNaverId",
+            etNaverSecret to "etNaverSecret",
+            etDataGoKrKey to "etDataGoKrKey",
+            etSeoulSubwayKey to "etSeoulSubwayKey",
+            etSeoulTDataKey to "etSeoulTDataKey",
+            etSeoulSignalItstId to "etSeoulSignalItstId",
+            etPoliceSignalKey to "etPoliceSignalKey"
+        )
+        for ((edit, name) in fields) {
+            val toggleId = resources.getIdentifier("btnToggle_$name", "id", packageName)
+            val copyId = resources.getIdentifier("btnCopy_$name", "id", packageName)
+            if (toggleId == 0 || copyId == 0) continue
+            val toggle = findViewById<Button>(toggleId)
+            val copy = findViewById<Button>(copyId)
+            // 처음에는 가림(…) — 보기 버튼으로 원문 표시
+            edit.transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
+            toggle.text = "👁️ 보기"
+            toggle.setOnClickListener {
+                val masked = edit.transformationMethod is android.text.method.PasswordTransformationMethod
+                if (masked) {
+                    edit.transformationMethod = null
+                    toggle.text = "👁️ 숨기기"
+                } else {
+                    edit.transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
+                    toggle.text = "👁️ 보기"
+                }
+                try { edit.setSelection(edit.text.length) } catch (_: Exception) {}
+            }
+            copy.setOnClickListener {
+                val value = edit.text.toString().trim()
+                if (value.isEmpty()) {
+                    Toast.makeText(this, "복사할 값이 없어요", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                copyToClipboard(name, value)
+                Toast.makeText(this, "복사됐어요", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /** v5.2 (#18): 익명 도로 제보 공유 스위치 · 중계 URL 설정 UI */
+    private fun setupRoadReportSettingsUi() {
+        val sw = switchRoadReportShare ?: return
+        sw.isChecked = RoadReportSettings.isShareEnabled(this)
+        etRoadReportRelayUrl?.setText(RoadReportSettings.relayUrl(this))
+        updateRoadReportQueueText()
+        btnSaveRoadReportSettings?.setOnClickListener {
+            val url = etRoadReportRelayUrl?.text?.toString()?.trim().orEmpty()
+            if (url.isNotEmpty() && !RoadReportUploader.isAllowedRelayUrl(url)) {
+                Toast.makeText(this, "중계 서버 URL 은 https:// 로 시작해야 해요", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            RoadReportSettings.setShareEnabled(this, sw.isChecked)
+            RoadReportSettings.setRelayUrl(this, url)
+            Toast.makeText(
+                this,
+                if (sw.isChecked) "익명 도로 제보 공유를 켰어요" else "익명 도로 제보 공유를 껐어요",
+                Toast.LENGTH_SHORT
+            ).show()
+            if (sw.isChecked && url.isNotEmpty()) RoadReportSettings.flushAsync(applicationContext, reportFlushExecutor)
+            updateRoadReportQueueText()
+        }
+    }
+
+    private fun updateRoadReportQueueText() {
+        val q = RoadReportSettings.queue(applicationContext).size()
+        val on = RoadReportSettings.isShareEnabled(this)
+        roadReportQueueText?.text = buildString {
+            append(RoadReportSettings.CONSENT_TEXT)
+            append("\n지금: ").append(if (on) "공유 ON" else "공유 OFF")
+            append(" · 대기 중인 제보 ").append(q).append("건")
+            if (RoadReportSettings.relayUrl(this@MainActivity).isBlank()) append(" · 중계 URL 미설정(로컬 보관만)")
         }
     }
 
@@ -4366,7 +4555,7 @@ class MainActivity : AppCompatActivity() {
         val hudPrefs = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
         service?.sendSettings(
             ttsEnabled = prefs.getBoolean(PREF_TTS, true),
-            useImperial = prefs.getBoolean(PREF_IMPERIAL, false),
+            useImperial = false, // v5.2 (#5): 마일·피트 설정 삭제 — 항상 km/m
             useMiniMap = prefs.getBoolean(PREF_MINI_MAP, true),
             miniMapStyle = prefs.getString(PREF_MINI_MAP_STYLE, MINI_MAP_STYLE_DEFAULT) ?: MINI_MAP_STYLE_DEFAULT,
             streamNotifications = hudPrefs.getBoolean(PREF_STREAM_NOTIFICATIONS, true),
@@ -4419,7 +4608,8 @@ class MainActivity : AppCompatActivity() {
         cacheSizeText.text = String.format("사용량: %.1f MB", mb)
     }
 
-    private fun isImperial(): Boolean = getPreferences(MODE_PRIVATE).getBoolean(PREF_IMPERIAL, false)
+    /** v5.2 (#5): 마일·피트 설정 삭제 — 항상 km·m 고정. */
+    private fun isImperial(): Boolean = false
 
     private fun formatDist(m: Double): String = if (isImperial()) {
         val feet = m * 3.28084

@@ -180,7 +180,24 @@ data class StateMessage(
      * v5.0: 확장 안내(2.5D 분기·자동 확대·터널 아치 포털) 스위치 — 기본 true.
      * false 면 안경이 v4.6 화면처럼 터널 아치·자동 확대를 끄고 그린다(프로토콜 `v5x`, 기본 true 생략).
      */
-    val v5ExtrasEnabled: Boolean = true
+    val v5ExtrasEnabled: Boolean = true,
+    /**
+     * v5.2: 지금 교차로에서 안내할 방향(`left`|`right`|`straight`|`uturn` …) —
+     * 3분할 중앙 아이콘·중앙 AR 화살표·카메라 차선폭 보정이 **같은 방향 기준**으로 표출되게 한다.
+     * 모르면 빈 문자열(프로토콜 `mvS`, 생략).
+     */
+    val stateManeuver: String = "",
+    /**
+     * v5.2: 현재 위치·전방에 표시할 사용자 도로 알림(음성 교정·제보) — 종류 키와 문구, 남은 거리(m).
+     * 예: `construction`(공사중 아이콘), `accident`, `congestion`, `hazard`, `closure`, `elderly_zone`.
+     */
+    val roadAlertKind: String = "",
+    val roadAlertText: String = "",
+    val roadAlertDistM: Int = -1,
+    /** v5.2: 신호 정보가 계획표(TOD) 추정값인지 — true 면 HUD·폰 배지에 `추정`을 함께 표시한다. */
+    val signalEstimated: Boolean = false,
+    /** v5.2: 신호 정보 출처 — `seoul`(서울 T Data 실시간) | `incheon_tod`(인천 경찰청 TOD 추정) */
+    val signalSource: String = ""
 )
 
 data class Waypoint(

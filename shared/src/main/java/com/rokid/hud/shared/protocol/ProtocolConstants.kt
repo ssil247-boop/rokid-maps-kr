@@ -150,6 +150,15 @@ object ProtocolConstants {
     const val FIELD_CAUTION_DIST = "czD"
     /** v5.0: 확장 안내(2.5D 분기·자동 확대·터널 아치) 스위치 — false 일 때만 싣는다(기본 true 생략) */
     const val FIELD_V5_EXTRAS = "v5x"
+    /** v5.2: 현재 교차로 안내 방향(좌회전/우회전/직진/유턴) — 3분할 중앙·AR 화살표·카메라 차선폭 통일 기준. 없으면 생략 */
+    const val FIELD_STATE_MANEUVER = "mvS"
+    /** v5.2: 도로 알림(사용자 제보/교정) — 종류(`construction`|`accident`|`congestion`|`hazard`|`closure`|`elderly_zone`|`school_zone` 등)·문구·남은 거리(m). 없으면 생략 */
+    const val FIELD_ROAD_ALERT_KIND = "raK"
+    const val FIELD_ROAD_ALERT_TEXT = "raT"
+    const val FIELD_ROAD_ALERT_DIST = "raD"
+    /** v5.2: 신호 정보가 계획표(TOD) 추정값인지(추정=참고용으로 구분 표시) 와 출처(`seoul`|`incheon_tod`) */
+    const val FIELD_SIGNAL_ESTIMATED = "sgE"
+    const val FIELD_SIGNAL_SOURCE = "sgSrc"
     /** v4.0: 차량 중앙 AR 안내 스위치(설정) */
     const val FIELD_DRIVE_AR_ARROW = "driveAr"
     /**

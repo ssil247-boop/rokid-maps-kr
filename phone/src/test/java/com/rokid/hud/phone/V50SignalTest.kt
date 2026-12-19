@@ -27,6 +27,9 @@ class V50SignalTest {
         override fun keys(): Set<String> = map.keys.toSet()
     }
 
+    /** v5.2 (#17): 샘플 trsmUtcTime(1.790571447594E12)에서 0.5초 지난 시각 — 신선도 검사 통과 */
+    private val sampleNowMs = 1_790_571_447_594L + 500L
+
     private val sampleSeoul = """
         [{
           "dataId":"SPAT-CIB1132038600-1790554725-86949",
@@ -96,7 +99,7 @@ class V50SignalTest {
 
     @Test
     fun `진행 신호는 진행 상태와 남은 초를 읽는다`() {
-        val r = SeoulSignalApi.parse(sampleSeoul, 315f, "straight")!!
+        val r = SeoulSignalApi.parse(sampleSeoul, 315f, "straight", sampleNowMs)!!
         assertEquals("green", r.state)
         assertEquals(35, r.remainSec) // 354 센티초 = 35.4초 → 반올림 35
         assertEquals("직진", r.label)
@@ -107,17 +110,17 @@ class V50SignalTest {
 
     @Test
     fun `정지 신호와 황색 신호를 읽는다`() {
-        val red = SeoulSignalApi.parse(sampleSeoul, 90f, "straight")!!
+        val red = SeoulSignalApi.parse(sampleSeoul, 90f, "straight", sampleNowMs)!!
         assertEquals("red", red.state)
         assertEquals(12, red.remainSec)
         assertEquals("[■ 정지 12s]", red.badgeText())
 
-        val left = SeoulSignalApi.parse(sampleSeoul, 180f, "left")!!
+        val left = SeoulSignalApi.parse(sampleSeoul, 180f, "left", sampleNowMs)!!
         assertEquals("red", left.state)
         assertEquals(8, left.remainSec)
         assertEquals("좌회전", left.label)
 
-        val yellow = SeoulSignalApi.parse(sampleSeoul, 0f, "straight")!!
+        val yellow = SeoulSignalApi.parse(sampleSeoul, 0f, "straight", sampleNowMs)!!
         assertEquals("yellow", yellow.state)
         assertEquals("[● 황색]", yellow.badgeText())
     }
@@ -125,7 +128,7 @@ class V50SignalTest {
     @Test
     fun `좌회전 신호가 없으면 직진 신호로 대체하고 상태를 모르면 null 이다`() {
         // 90°(et) 좌회전은 null → 직진 신호(stop-And-Remain) 로 대체
-        val fallback = SeoulSignalApi.parse(sampleSeoul, 90f, "left")!!
+        val fallback = SeoulSignalApi.parse(sampleSeoul, 90f, "left", sampleNowMs)!!
         assertEquals("Stsg", if (fallback.label == "직진") "Stsg" else "")
         assertEquals("red", fallback.state)
         // 상태 이름이 전혀 없는 응답

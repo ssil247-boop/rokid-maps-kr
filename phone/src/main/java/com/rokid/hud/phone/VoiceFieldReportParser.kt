@@ -24,11 +24,25 @@ sealed class FieldReportCommand {
     data object ReportMobileCamera : FieldReportCommand()
     /** 어린이보호구역 등록([add]=true) / 해제([add]=false) */
     data class SetSchoolZone(val add: Boolean) : FieldReportCommand()
+    /** v5.2 (#13): 노인보호구역 등록/해제 */
+    data class SetElderlyZone(val add: Boolean) : FieldReportCommand()
     /**
      * 차선 표시 보정 — [laneNumber] 1부터(첫 차선), -1 이면 마지막 차선.
      * [code] 는 [LaneGuidePolicy] 칸 코드(`S`·`L`·`R`·`U` 조합, 예: `SL` = 직좌).
      */
     data class CorrectLane(val laneNumber: Int, val code: String) : FieldReportCommand()
+    /**
+     * v5.2 (#13): **여러 차선 한 번에 교정** — 예: `"현재 직진안내야 차선방향도 1,2,3차선 직진이 맞아"`
+     * → `maneuver="straight"`, `cells=[S,S,S]`. 1~N차선을 [code] 로 덮어쓴다.
+     */
+    data class CorrectLanePattern(val maneuver: String, val laneNumbers: List<Int>, val code: String) : FieldReportCommand()
+    /**
+     * v5.2 (#13): 도로 알림 등록/해제 — 공사중(`construction`), 사고(`accident`), 정체(`congestion`),
+     * 위험물(`hazard`), 차단(`closure`). 공사중은 안경 HUD 에 공사 그림 아이콘으로 표출된다.
+     */
+    data class SetRoadAlert(val kind: String, val add: Boolean) : FieldReportCommand()
+    /** v5.2 (#13): 고정 단속 카메라 등록/해제 */
+    data class ReportFixedCamera(val add: Boolean) : FieldReportCommand()
     /** 안내 취소 — 기존 1터치 음성 `"안내취소"` 호환 */
     data object CancelNavigation : FieldReportCommand()
     data class Unknown(val text: String) : FieldReportCommand()
@@ -44,15 +58,38 @@ object VoiceFieldReportParser {
         // 0) 기존 1터치 음성 호환 — 안내취소
         if (isCancel(text)) return FieldReportCommand.CancelNavigation
 
-        // 1) 어린이보호구역 등록/해제
-        if (isSchoolZoneMention(text)) {
-            val negative = listOf("아냐", "아니", "아닌", "아님", "아닌데", "해제", "빼", "없어", "없음", "지워", "취소")
-            val add = negative.none { text.contains(it) }
-            return FieldReportCommand.SetSchoolZone(add)
+        // 0.5) v5.2 (#13): 차선·회전 방향 교정 — 여러 차선 패턴 포함
+        //      예: "현재 직진안내야 차선방향도 1,2,3차선 직진이 맞아" / "4차선 마지막 차선 직좌 표시로 변경해"
+        if (isLaneMention(text)) {
+            val code = extractLaneCode(text)
+            if (code.isNotBlank()) {
+                val lanes = extractAllLaneNumbers(text)
+                val maneuver = extractManeuverFromText(text)
+                if (lanes.size >= 2) {
+                    return FieldReportCommand.CorrectLanePattern(maneuver, lanes, code)
+                }
+                if (maneuver.isNotEmpty() && text.contains("안내") && lanes.isEmpty()) {
+                    // "현재 직진안내야 차선방향도 직진이 맞아" — 차선 번호가 없으면 1~3차선 전체로 본다
+                    return FieldReportCommand.CorrectLanePattern(maneuver, listOf(1, 2, 3), code)
+                }
+                return FieldReportCommand.CorrectLane(extractLaneNumber(text), code)
+            }
         }
 
-        // 2) 이동식 단속 카메라 제보
-        if (isMobileCameraReport(text)) return FieldReportCommand.ReportMobileCamera
+        // 1) 보호구역 등록/해제 — 어린이 · 노인
+        if (isElderlyZoneMention(text)) return FieldReportCommand.SetElderlyZone(isAffirmative(text))
+        if (isSchoolZoneMention(text)) return FieldReportCommand.SetSchoolZone(isAffirmative(text))
+
+        // 1.5) v5.2 (#13): 도로 알림 전 카테고리 — 공사중 · 사고 · 정체 · 위험물 · 차단
+        roadAlertKindOf(text)?.let { kind -> return FieldReportCommand.SetRoadAlert(kind, isAffirmative(text)) }
+
+        // 2) 단속 카메라 — 고정식 / 이동식
+        if (isFixedCameraMention(text)) return FieldReportCommand.ReportFixedCamera(isAffirmative(text))
+        if (isMobileCameraReport(text)) {
+            // "이동식 카메라 없어졌어" → 해제로 본다
+            if (!isAffirmative(text)) return FieldReportCommand.SetRoadAlert("mobile_camera", false)
+            return FieldReportCommand.ReportMobileCamera
+        }
 
         // 3) 제한속도 질의 (수정보다 먼저 — "제한속도 얼마야"가 숫자 없이도 질의로)
         if (isSpeedQuery(text)) return FieldReportCommand.QuerySpeedLimit
@@ -65,15 +102,6 @@ object VoiceFieldReportParser {
             }
             // 숫자가 없으면 질의로 본다("여기 제한속도" 같은 짧은 말)
             if (kmh == null) return FieldReportCommand.QuerySpeedLimit
-        }
-
-        // 5) 차선 표시 보정
-        if (isLaneMention(text)) {
-            val code = extractLaneCode(text)
-            if (code.isNotBlank()) {
-                val lane = extractLaneNumber(text)
-                return FieldReportCommand.CorrectLane(lane, code)
-            }
         }
 
         return FieldReportCommand.Unknown(raw.trim())
@@ -176,6 +204,73 @@ object VoiceFieldReportParser {
         }
         // 마지막·끝 차선
         return -1
+    }
+
+    // ── v5.2 (#13): 전 카테고리 확장 파서 도우미 ──────────────────────────────
+
+    private val NEGATIVE_WORDS = listOf(
+        "아냐", "아니", "아닌", "아님", "아닌데", "해제", "빼", "없어", "없음", "없어졌", "지워", "취소", "말고", "아니야"
+    )
+
+    /** 부정 표현이 없으면 등록(true), 있으면 해제(false). */
+    fun isAffirmative(text: String): Boolean = NEGATIVE_WORDS.none { text.contains(it) }
+
+    private fun isElderlyZoneMention(t: String): Boolean =
+        listOf("노인보호구역", "노인보호", "노인구역", "실버존", "실버구역", "노인보호구역").any { t.contains(it) }
+
+    private fun isFixedCameraMention(t: String): Boolean {
+        val fixed = t.contains("고정식") || t.contains("고정카메라") || t.contains("고정단속") || t.contains("고정형") ||
+            t.contains("과속카메라") || t.contains("단속카메라")
+        val camera = t.contains("카메라") || t.contains("단속")
+        val mobile = t.contains("이동식") || t.contains("이동카메라") || t.contains("이동단속")
+        return fixed && camera && !mobile
+    }
+
+    /** 문장에서 도로 알림 종류 키를 찾는다 — 공사중·사고·정체·위험물·차단. 없으면 null. */
+    fun roadAlertKindOf(t: String): String? {
+        return when {
+            listOf("공사중", "공사중이야", "공사중으로", "공사중이", "공사하고", "공사구간", "도로공사", "공사").any { t.contains(it) } -> "construction"
+            listOf("위험물", "장애물", "낙하물", "낙석", "위험구간").any { t.contains(it) } -> "hazard"
+            listOf("차단", "통제", "폐쇄", "막혀있", "진입금지").any { t.contains(it) } -> "closure"
+            listOf("사고", "추돌", "접촉사고").any { t.contains(it) } -> "accident"
+            listOf("정체", "막히", "막혀", "차가많", "차가많", "밀림", "서행구간").any { t.contains(it) } -> "congestion"
+            else -> null
+        }
+    }
+
+    /** 문장에 언급된 안내 방향 — `straight` | `left` | `right` | `uturn` | 빈 문자열. */
+    fun extractManeuverFromText(normalized: String): String {
+        return when {
+            normalized.contains("직진안내") || normalized.contains("직진이맞") || normalized.contains("직진중") ||
+                normalized.contains("직진구간") || normalized.contains("현재직진") -> "straight"
+            normalized.contains("좌회전안내") || normalized.contains("좌회전이맞") || normalized.contains("좌회전중") ||
+                normalized.contains("현재좌회전") -> "left"
+            normalized.contains("우회전안내") || normalized.contains("우회전이맞") || normalized.contains("우회전중") ||
+                normalized.contains("현재우회전") -> "right"
+            normalized.contains("유턴안내") || normalized.contains("유턴이맞") || normalized.contains("현재유턴") -> "uturn"
+            else -> ""
+        }
+    }
+
+    /**
+     * 문장에 나온 모든 차선 번호(1부터, 등장 순서, 중복 제거) — `"1,2,3차선"` → `[1,2,3]`,
+     * `"1차선 2차선 3차선"` → `[1,2,3]`, `"4차선"` → `[4]`.
+     */
+    fun extractAllLaneNumbers(normalized: String): List<Int> {
+        val out = LinkedHashSet<Int>()
+        // normalize() 가 쉼표·점·공백을 지우므로 "1,2,3차선" 은 "123차선" 으로 들어온다.
+        // 3자리 이상 숫자덩어리는 차선 번호 목록(1·2·3차선)으로 풀고, 1~2자리는 한 차선 번호로 본다.
+        Regex("""(\d{1,6})(?:차선|차로)""").findAll(normalized).forEach { m ->
+            val digits = m.groupValues[1]
+            val n = digits.toIntOrNull()
+            val asList = digits.length >= 3 || (n != null && n > 5 && digits.all { it in '1'..'5' })
+            if (asList) {
+                digits.forEach { c -> c.digitToInt().takeIf { it in 1..5 }?.let { out.add(it) } }
+            } else {
+                n?.takeIf { it in 1..5 }?.let { out.add(it) }
+            }
+        }
+        return out.toList()
     }
 
     /** 방향 말 → [LaneGuidePolicy] 칸 코드(`S`·`L`·`R`·`U` 조합, 순서 S→L→R→U). */

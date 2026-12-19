@@ -247,11 +247,13 @@ class V46TmapBenchmarkTest {
         val svc = repoFile("phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt").readText()
         // sendSettings 의 ttsEnabled → voiceGuidanceEnabled
         assertTrue(svc.contains("voiceGuidanceEnabled = ttsEnabled"))
-        // 게이트 호출은 voiceGuidanceEnabled 일 때만, OFF 면 reset
+        // 게이트 호출은 voiceGuidanceEnabled 일 때만, OFF 면 reset (v5.2 #10: 감속 시 차임 즉시 정지 포함)
         assertTrue(svc.contains("if (driving && voiceGuidanceEnabled)"))
-        assertTrue(svc.contains("speedAlertGate.onTick(overNowMs, overSpeed || cameraZoneSpeeding)"))
+        assertTrue(svc.contains("val overNow = overSpeed || cameraZoneSpeeding"))
+        assertTrue(svc.contains("speedAlertGate.onTick(overNowMs, overNow)"))
         assertTrue(svc.contains("playSpeedAlertChime()"))
-        assertTrue(svc.contains("else {\n            speedAlertGate.reset()\n        }"))
+        assertTrue(svc.contains("speedAlertChime.stopNow()"))
+        assertTrue(svc.contains("speedAlertGate.reset()"))
         // AudioTrack 해제 — onDestroy · disconnectAndStop · 안내 종료
         assertTrue(svc.contains("private val speedAlertChime by lazy { SpeedAlertChime(applicationContext) }"))
         assertTrue(Regex("""try \{ speedAlertChime\.release\(\) \} catch \(_: Exception\) \{\}""").findAll(svc).count() >= 2)
