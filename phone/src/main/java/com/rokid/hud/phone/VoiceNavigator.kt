@@ -822,6 +822,12 @@ class VoiceNavigator(
     // ── SCO / 오디오 ─────────────────────────────────────────────────────
 
     private fun startScoForRecognition() {
+        // v5.5: 순정 내비 알림 연동 ON 이면 MODE_IN_COMMUNICATION·SCO 를 잡지 않는다 — 오디오 완전 양보
+        if (MirrorNavPolicy.shouldReleaseAudioForMirror(
+                try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false })) {
+            stopScoForSpeech()
+            return
+        }
         val am = audioManager ?: return
         try {
             if (am.isBluetoothScoAvailableOffCall) {
@@ -833,6 +839,9 @@ class VoiceNavigator(
             Log.w(TAG, "SCO 시작 실패: ${e.message}")
         }
     }
+
+    /** v5.5: 오디오 완전 양보 — 잡혀 있던 SCO·통화 모드를 즉시 `MODE_NORMAL` 로 해제한다. */
+    fun yieldAudio() = stopScoForSpeech()
 
     private fun stopScoForSpeech() {
         val am = audioManager ?: return

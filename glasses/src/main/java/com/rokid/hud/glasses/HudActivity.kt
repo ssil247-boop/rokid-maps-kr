@@ -189,6 +189,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_hud)
         goFullscreen()
+        // v5.5 (#15640): Wake-on-Connect — API 27+ setShowWhenLocked/setTurnScreenOn + 구형 폴백 플래그
+        HudWakeController.applyWakeFlags(this)
 
         hudView = findViewById(R.id.hudView)
 
@@ -243,6 +245,15 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             lastBatterySentMs = System.currentTimeMillis()
                         }
                     }
+                    // v5.5 (#15640): 폰의 `ROKID 연결`/`StateMessage` 수신(연결 성립·화면 꺼짐) 시 HUD 깨우기 시도
+                    //   짧은 타임아웃(2.5초 이하) PARTIAL_WAKE_LOCK + 즉시 해제 · 안전 try-catch
+                    try {
+                        HudWakeController.wakeOnConnect(
+                            activity = this@HudActivity,
+                            btConnected = newState.btConnected,
+                            connectionJustEstablished = newState.btConnected && !wasBtConnected
+                        )
+                    } catch (_: Exception) {}
                     wasBtConnected = newState.btConnected
                     // v2.22: 안내가 끝났거나 음성 대화가 시작되면 터치 메뉴를 닫는다.
                     if (hudView.touchMenu.isOpen &&
@@ -319,6 +330,16 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         exitWhenStoppedRunnable?.let { mainHandler.removeCallbacks(it) }
         exitWhenStoppedRunnable = null
         launchingExternalActivity = false
+    }
+
+    /** v5.5 (#15640): 깨우기 서비스가 HUD 를 앞으로 가져올 때(singleTask) — 깨우기 플래그 재적용 + 화면 깨우기 시도. */
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        try {
+            HudWakeController.applyWakeFlags(this)
+            HudWakeController.wakeOnce(this)
+        } catch (_: Exception) {}
     }
 
     override fun onStop() {

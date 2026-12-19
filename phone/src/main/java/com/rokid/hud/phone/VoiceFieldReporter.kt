@@ -176,6 +176,12 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
     }
 
     private fun startSco() {
+        // v5.5: 순정 내비 알림 연동 ON 이면 MODE_IN_COMMUNICATION·SCO 를 잡지 않는다 — 오디오 완전 양보
+        if (MirrorNavPolicy.shouldReleaseAudioForMirror(
+                try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false })) {
+            stopSco()
+            return
+        }
         val am = audioManager ?: return
         try {
             if (am.isBluetoothScoAvailableOffCall) {
@@ -186,6 +192,9 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         } catch (_: Exception) {
         }
     }
+
+    /** v5.5: 오디오 완전 양보 — 잡혀 있던 SCO·통화 모드를 즉시 `MODE_NORMAL` 로 해제한다. */
+    fun yieldAudio() = stopSco()
 
     private fun stopSco() {
         val am = audioManager ?: return

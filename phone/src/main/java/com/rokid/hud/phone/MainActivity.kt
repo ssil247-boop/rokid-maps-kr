@@ -95,6 +95,10 @@ class MainActivity : AppCompatActivity() {
         const val PANEL_API = "api"
         const val PANEL_UPDATE = "update"
         const val PANEL_SUPPORT = "support"
+
+        // v5.5 (#15629): 앱 시작 시 안경 자동 연결 — 프로세스(세션)당 1회만 시도하는 중복 방지 가드
+        @Volatile private var autoConnectAttemptedThisSession = false
+        @Volatile private var autoConnectNoticeShownThisSession = false
     }
 
     private lateinit var btAudioRouter: BluetoothAudioRouter
@@ -401,6 +405,17 @@ class MainActivity : AppCompatActivity() {
     private var suppressMirrorNavListener = false
     /** 권한 안내 다이얼로그에서 설정 화면으로 보낸 뒤 돌아오면 자동으로 ON */
     private var pendingMirrorNavEnable = false
+
+    // ── v5.5: 순정 내비 원스톱 자동 연동 · 오디오 완전 양보 ──────────────
+    /** 기본 연동 순정 앱 선택 칩(네이버지도 · 티맵 · 카카오내비) */
+    private lateinit var mirrorAppGroup: RadioGroup
+    private lateinit var radioMirrorNaver: RadioButton
+    private lateinit var radioMirrorTmap: RadioButton
+    private lateinit var radioMirrorKakao: RadioButton
+    /** 목적지 없이 순정 내비 앱만 바로 열기 버튼(연동 ON 일 때만 보인다) */
+    private lateinit var btnOpenNativeNav: Button
+    /** v5.5 (#15629): 앱 시작 시 안경 자동 연결 ON/OFF 스위치(기본 ON) */
+    private lateinit var switchAutoConnectGlasses: Switch
 
     // Managers
     private lateinit var wifiShareManager: WifiShareManager
@@ -1755,6 +1770,10 @@ class MainActivity : AppCompatActivity() {
         updateLocationStatusUi()
         refreshHomeWorkShortcuts()
         refreshRecentButton()
+        // v5.5: 연동 ON 이면 메인의 `순정 내비 바로 열기` 버튼과 연동 앱 이름을 맞춘다
+        updateMirrorMainUi()
+        // v5.5 (#15629): 앱 실행 시 안경 내비 앱 자동 연결 (세션당 1회 · 설정 ON 기본)
+        maybeAutoConnectGlassesOnStart()
     }
 
     private fun bindViews() {
@@ -1805,6 +1824,9 @@ class MainActivity : AppCompatActivity() {
         transitOptionsTitle = findViewById(R.id.transitOptionsTitle)
         transitOptionsList = findViewById(R.id.transitOptionsList)
         btnNavigate = findViewById(R.id.btnNavigate)
+        btnOpenNativeNav = findViewById(R.id.btnOpenNativeNav)
+        // v5.5 (#15629): 앱 시작 시 안경 자동 연결 ON/OFF 스위치
+        switchAutoConnectGlasses = findViewById(R.id.switchAutoConnectGlasses)
         btnSavePlace = findViewById(R.id.btnSavePlace)
         btnDemoTest = findViewById(R.id.btnDemoTest)
         btnPrefRecommended = findViewById(R.id.btnPrefRecommended)
@@ -1979,10 +2001,31 @@ class MainActivity : AppCompatActivity() {
             sendCurrentSettings()
         }
         // v5.4: 순정 내비 알림 연동 ON/OFF + 보조 차선 힌트 ON/OFF
+        // v5.5: 기본 연동 순정 앱 선택 칩(네이버지도 · 티맵 · 카카오내비)
         switchMirrorNav = findViewById(R.id.switchMirrorNav)
         switchMirrorLaneHint = findViewById(R.id.switchMirrorLaneHint)
         mirrorNavStatusText = findViewById(R.id.mirrorNavStatusText)
         btnMirrorNotifAccess = findViewById(R.id.btnMirrorNotifAccess)
+        mirrorAppGroup = findViewById(R.id.mirrorAppGroup)
+        radioMirrorNaver = findViewById(R.id.radioMirrorNaver)
+        radioMirrorTmap = findViewById(R.id.radioMirrorTmap)
+        radioMirrorKakao = findViewById(R.id.radioMirrorKakao)
+        when (preferredMirrorApp()) {
+            PreferredMirrorApp.TMAP -> radioMirrorTmap.isChecked = true
+            PreferredMirrorApp.KAKAO -> radioMirrorKakao.isChecked = true
+            PreferredMirrorApp.NAVER -> radioMirrorNaver.isChecked = true
+        }
+        mirrorAppGroup.setOnCheckedChangeListener { _, checkedId ->
+            val app = when (checkedId) {
+                R.id.radioMirrorTmap -> PreferredMirrorApp.TMAP
+                R.id.radioMirrorKakao -> PreferredMirrorApp.KAKAO
+                else -> PreferredMirrorApp.NAVER
+            }
+            try { PreferredMirrorAppSetting.save(this, app) } catch (_: Exception) {}
+            updateMirrorMainUi()
+            service?.onExternalNavSettingChanged()
+            Toast.makeText(this, "기본 연동 순정 앱: ${app.labelKo}", Toast.LENGTH_SHORT).show()
+        }
         switchMirrorNav.isChecked = try { MirrorNavSetting.load(this) } catch (_: Exception) { MirrorNavSetting.DEFAULT_ON }
         switchMirrorNav.setOnCheckedChangeListener { _, checked ->
             if (suppressMirrorNavListener) return@setOnCheckedChangeListener
@@ -1996,9 +2039,14 @@ class MainActivity : AppCompatActivity() {
                 return@setOnCheckedChangeListener
             }
             try { MirrorNavSetting.save(this, checked) } catch (_: Exception) {}
+            // v5.5: 연동 ON 전환 즉시 오디오 완전 양보(MODE_NORMAL + abandonAudioFocus)
+            if (checked) releaseAudioForMirrorNow()
             refreshMirrorNavStatus()
+            updateMirrorMainUi()
             service?.onExternalNavSettingChanged()
             sendCurrentSettings()
+            // v5.5: 목적지가 이미 있으면 지금 순정 내비로 넘길지 안내
+            if (checked) maybePromptMirrorRelay()
         }
         switchMirrorLaneHint.isChecked = try { MirrorLaneHintSetting.load(this) } catch (_: Exception) { MirrorLaneHintSetting.DEFAULT_ON }
         switchMirrorLaneHint.setOnCheckedChangeListener { _, checked ->
@@ -2008,6 +2056,12 @@ class MainActivity : AppCompatActivity() {
         }
         btnMirrorNotifAccess.setOnClickListener { openNotificationListenerSettings() }
         refreshMirrorNavStatus()
+        updateMirrorMainUi()
+        // v5.5 (#15629): 앱 시작 시 안경 자동 연결 ON/OFF(기본 ON)
+        switchAutoConnectGlasses.isChecked = try { AutoConnectGlassesSetting.load(this) } catch (_: Exception) { AutoConnectGlassesSetting.DEFAULT_ON }
+        switchAutoConnectGlasses.setOnCheckedChangeListener { _, checked ->
+            try { AutoConnectGlassesSetting.save(this, checked) } catch (_: Exception) {}
+        }
         switchMiniMap.isChecked = miniPrefs.getBoolean(PREF_MINI_MAP, true)
         val savedStyle = miniPrefs.getString(PREF_MINI_MAP_STYLE, MINI_MAP_STYLE_DEFAULT) ?: MINI_MAP_STYLE_DEFAULT
         when (savedStyle) {
@@ -2551,6 +2605,8 @@ class MainActivity : AppCompatActivity() {
         }
         searchResults.setOnItemClickListener { _, _, pos, _ -> onItemSelected(pos) }
         btnNavigate.setOnClickListener { startNavigation() }
+        // v5.5: 연동 ON 일 때만 보이는 `순정 내비 바로 열기` — 목적지 없이 기본 순정 앱만 바로 연다
+        btnOpenNativeNav.setOnClickListener { openNativeNavApp() }
         btnSavePlace.setOnClickListener { saveCurrentPlace() }
         btnDemoTest.setOnClickListener { onDemoTestClicked() }
         btnStopNav.setOnClickListener { stopNavigation() }
@@ -3022,6 +3078,11 @@ class MainActivity : AppCompatActivity() {
         updateNotifStatus()
         maybeCompleteMirrorNavEnable()
         refreshMirrorNavStatus()
+        // v5.5: 연동 ON 이면 앱을 다시 열 때도 오디오를 완전히 양보하고 메인 UI 를 연동 상태로 맞춘다
+        updateMirrorMainUi()
+        if (isMirrorNavOn()) releaseAudioForMirrorNow()
+        // v5.5 (#15629): onResume 에서도 자동 연결을 확인한다 — 세션당 1회 가드로 중복 호출 0건
+        maybeAutoConnectGlassesOnStart()
         refreshHomeWorkShortcuts()
         startLocationStatusTicker()
         if (bound) service?.uiCallback = navCallback
@@ -3583,6 +3644,11 @@ class MainActivity : AppCompatActivity() {
         refreshNavStartButtonEnabled()
         btnSavePlace.text = "저장"
         btnSavePlace.isEnabled = true
+        // v5.5: 순정 내비 연동 ON 이면 스트리밍 여부와 상관없이 원스톱으로 순정 내비에 목적지를 넘긴다
+        if (MirrorNavPolicy.shouldHandOffToNative(isMirrorNavOn(), hasDestination = true)) {
+            startMirrorOneStop(dest)
+            return
+        }
         if (!bound || service == null) {
             routeInfoText.text = "이동 수단: ${travelMode.labelKo} — 위쪽 📡 스트리밍 버튼을 누르면 이 목적지로 안내합니다"
             Toast.makeText(this, "먼저 스트리밍을 켜세요 — 켜면 바로 안내합니다", Toast.LENGTH_LONG).show()
@@ -4136,6 +4202,13 @@ class MainActivity : AppCompatActivity() {
     // ── Navigation ─────────────────────────────────────────────────────────
 
     private fun startNavigation() {
+        // v5.5: 순정 내비 알림 연동 ON + 목적지 → 원스톱 자동 연동
+        //   (ROKID 연결 자동 시작 → 오디오 완전 양보 → 공식 딥링크로 순정 내비 앱 실행)
+        val mirrorDest = selectedDest
+        if (mirrorDest != null && MirrorNavPolicy.shouldHandOffToNative(isMirrorNavOn(), hasDestination = true)) {
+            startMirrorOneStop(mirrorDest)
+            return
+        }
         // v4.5: 먼저 서비스 생존 여부를 동기화한다(화면 재생성·복귀 직후에도 바로 눌릴 수 있게).
         syncStreamingStateOnResume()
         val dest = selectedDest
@@ -5120,9 +5193,13 @@ class MainActivity : AppCompatActivity() {
         switchMirrorNav.isChecked = true
         suppressMirrorNavListener = false
         try { MirrorNavSetting.save(this, true) } catch (_: Exception) {}
+        // v5.5: 자동 ON 직후에도 오디오 완전 양보 · 메인 UI 갱신 · 목적지가 있으면 지금 넘길지 안내
+        releaseAudioForMirrorNow()
+        updateMirrorMainUi()
         service?.onExternalNavSettingChanged()
         sendCurrentSettings()
         Toast.makeText(this, "순정 내비 알림 연동을 켰습니다", Toast.LENGTH_SHORT).show()
+        maybePromptMirrorRelay()
     }
 
     /** v5.4: 연동 모드 ON 이면 자체 음성·경고음을 음소거한다(소리 중복 0건). */
@@ -5133,6 +5210,182 @@ class MainActivity : AppCompatActivity() {
         val cn = ComponentName(this, HudNotificationListenerService::class.java)
         val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
         return flat?.contains(cn.flattenToString()) == true
+    }
+
+    // ── v5.5: 순정 내비 원스톱 자동 연동 · 오디오 완전 양보 ──────────────────
+
+    /** v5.5: 순정 내비 알림 연동 ON 인가. */
+    private fun isMirrorNavOn(): Boolean = try { MirrorNavSetting.loadCached(this) } catch (_: Exception) { false }
+
+    /** v5.5: 지금 고른 기본 연동 순정 앱(네이버지도 · 티맵 · 카카오내비). */
+    private fun preferredMirrorApp(): PreferredMirrorApp =
+        try { PreferredMirrorAppSetting.loadCached(this) } catch (_: Exception) { PreferredMirrorAppSetting.DEFAULT }
+
+    /** v5.5: 메인 화면을 연동 상태에 맞춘다 — `순정 내비 바로 열기` 버튼 표시 · `길안내 시작` 버튼 이름. */
+    private fun updateMirrorMainUi() {
+        if (!::btnNavigate.isInitialized) return
+        val on = isMirrorNavOn()
+        val app = preferredMirrorApp()
+        btnNavigate.text = if (on) "🧭 ${MirrorNavPolicy.appNameWithRo(app)} 길안내" else "길안내 시작"
+        if (::btnOpenNativeNav.isInitialized) {
+            btnOpenNativeNav.visibility = if (on) View.VISIBLE else View.GONE
+            btnOpenNativeNav.text = "🧭 순정 내비 바로 열기 · ${app.labelKo}"
+        }
+    }
+
+    /**
+     * v5.5: **오디오 완전 양보** — Balni 내비가 잡고 있던 통화 모드·오디오 포커스·TTS·차임을 모두 해제한다.
+     * 연동 ON 전환 즉시와 앱 시작(ON 상태) 때 부른다.
+     */
+    private fun releaseAudioForMirrorNow() {
+        try { btAudioRouter.releaseForMirror() } catch (_: Exception) {}
+        try { service?.releaseAudioForMirror() } catch (_: Exception) {}
+    }
+
+    private fun hasStreamingPermissions(): Boolean {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return false
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) return false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
+        return true
+    }
+
+    /**
+     * v5.5: 원스톱 1단계 — `ROKID 연결`(안경 스트리밍)이 꺼져 있으면 자동 시작을 시도한다.
+     * 권한이 없으면 권한 요청을 띄우고, 시작에 실패하면 토스트로 안내한다.
+     */
+    private fun ensureStreamingForMirror() {
+        if (streaming) return
+        val ready = hasStreamingPermissions()
+        Toast.makeText(
+            this,
+            if (ready) "ROKID 연결을 자동으로 시작합니다" else "ROKID 연결 권한을 허용하면 안경도 함께 연결됩니다",
+            Toast.LENGTH_SHORT
+        ).show()
+        try {
+            checkPermissionsAndStart()
+        } catch (e: Exception) {
+            Log.w(TAG, "ROKID 연결 자동 시작 실패: ${e.message}")
+            Toast.makeText(this, "ROKID 연결을 자동으로 시작하지 못했습니다 — 위쪽 🔗 ROKID 연결을 눌러 주세요", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /**
+     * v5.5: **`길안내 시작` 원스톱 자동 연동** — ① ROKID 연결 자동 시작 → ② 오디오 완전 양보 →
+     * ③ 공식 딥링크로 목적지·이동수단을 채워 순정 내비 앱 자동 실행.
+     */
+    private fun startMirrorOneStop(dest: SearchResult) {
+        val destName = dest.displayName.substringBefore(",").trim()
+        val app = preferredMirrorApp()
+        // ① 안경 스트리밍(ROKID 연결) 자동 시작
+        ensureStreamingForMirror()
+        // ② Balni 내비 오디오 포커스·MODE_IN_COMMUNICATION 완전 해제
+        releaseAudioForMirrorNow()
+        // ③ 순정 내비 공식 딥링크 실행
+        val result = ExternalNavAppLauncher.launchRoute(this, dest.lat, dest.lng, destName, travelMode, app)
+        when {
+            result.launched -> {
+                val msg = MirrorNavPolicy.oneStopToast(app, destName)
+                routeInfoText.text = msg
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+            result.notInstalled -> {
+                val msg = MirrorNavPolicy.notInstalledMessage(app)
+                routeInfoText.text = msg
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+            else -> {
+                val msg = "${MirrorNavPolicy.appNameWithObject(app)} 열지 못했습니다 (${result.message})"
+                routeInfoText.text = msg
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** v5.5: 목적지 없이 기본 순정 내비 앱만 바로 연다(`순정 내비 바로 열기` 버튼). */
+    private fun openNativeNavApp() {
+        releaseAudioForMirrorNow()
+        val app = preferredMirrorApp()
+        val result = ExternalNavAppLauncher.openApp(this, app)
+        if (!result.launched) {
+            val msg = if (result.notInstalled) MirrorNavPolicy.notInstalledMessage(app)
+            else "${MirrorNavPolicy.appNameWithObject(app)} 열지 못했습니다 (${result.message})"
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** v5.5: 연동 ON 을 켠 직후 목적지가 이미 선택되어 있으면 지금 순정 내비로 넘길지 묻는다. */
+    private fun maybePromptMirrorRelay() {
+        val dest = selectedDest ?: return
+        if (!MirrorNavPolicy.shouldAskRelayOnEnable(true, hasDestination = true)) return
+        val app = preferredMirrorApp()
+        val name = dest.displayName.substringBefore(",").trim()
+        AlertDialog.Builder(this)
+            .setTitle("선택한 목적지를 바로 넘길까요?")
+            .setMessage(MirrorNavPolicy.relayPromptMessage(app, name))
+            .setPositiveButton("지금 넘기기") { _, _ -> startMirrorOneStop(dest) }
+            .setNegativeButton("나중에", null)
+            .show()
+    }
+
+    // ── v5.5 (#15629): 앱 시작 시 안경 내비 앱 자동 연결 ──────────────────────
+
+    /**
+     * v5.5 (#15629): **앱 실행 시 안경 자동 연결** — 세션(프로세스)당 1회만 시도한다.
+     *
+     * 설정 ON · 아직 스트리밍 중 아님 · 권한 허용 · 블루투스 ON 일 때만 `ROKID 연결`
+     * (안경 스트리밍 시작 + 안경 HUD 깨우기)을 자동으로 시작한다. 그 밖에는 크래시 없이
+     * 조용히 넘어가거나 1회 안내 토스트만 띄운다.
+     */
+    private fun maybeAutoConnectGlassesOnStart() {
+        val settingOn = try { AutoConnectGlassesSetting.loadCached(this) } catch (_: Exception) { AutoConnectGlassesSetting.DEFAULT_ON }
+        val decision = AutoConnectPolicy.decide(
+            settingOn = settingOn,
+            streaming = streaming,
+            alreadyAttemptedThisSession = autoConnectAttemptedThisSession,
+            permissionsGranted = hasStreamingPermissions(),
+            bluetoothOn = isBluetoothOnForAutoConnect()
+        )
+        val hasPaired = !getSharedPreferences(PREFS_GLASSES, MODE_PRIVATE).getString("glasses_address", null).isNullOrBlank()
+        val notice = AutoConnectPolicy.noticeFor(decision, hasPaired, autoConnectNoticeShownThisSession)
+        when (decision) {
+            AutoConnectPolicy.Decision.ATTEMPT -> {
+                autoConnectAttemptedThisSession = true
+                if (notice != null) Toast.makeText(this, notice, Toast.LENGTH_SHORT).show()
+                if (!hasPaired) {
+                    autoConnectNoticeShownThisSession = true
+                    return
+                }
+                try {
+                    // ROKID 연결 = 안경 스트리밍 시작 + 안경 HUD 깨우기 (ROKID 연결 버튼과 같은 경로)
+                    checkPermissionsAndStart()
+                } catch (e: Exception) {
+                    Log.w(TAG, "안경 자동 연결 실패: ${e.message}")
+                    Toast.makeText(this, AutoConnectPolicy.TOAST_ATTEMPT_FAILED, Toast.LENGTH_LONG).show()
+                }
+            }
+            AutoConnectPolicy.Decision.SKIP_NO_PERMISSION, AutoConnectPolicy.Decision.SKIP_BLUETOOTH_OFF -> {
+                autoConnectAttemptedThisSession = true
+                if (notice != null) {
+                    Toast.makeText(this, notice, Toast.LENGTH_SHORT).show()
+                    autoConnectNoticeShownThisSession = true
+                }
+            }
+            else -> { /* 설정 OFF · 이미 스트리밍 중 · 이미 시도 — 조용히 무시 */ }
+        }
+    }
+
+    /** v5.5 (#15629): 블루투스 어댑터가 켜져 있는지 — 권한·하드웨어 예외는 false 로 안전하게 처리. */
+    private fun isBluetoothOnForAutoConnect(): Boolean = try {
+        val bm = getSystemService(Context.BLUETOOTH_SERVICE) as? android.bluetooth.BluetoothManager
+        bm?.adapter?.isEnabled == true
+    } catch (_: Exception) {
+        false
     }
 
     private fun hideKeyboard() {

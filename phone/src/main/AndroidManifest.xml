@@ -35,6 +35,28 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+
+        <!-- v5.5: 순정 내비 원스톱 자동 연동 — 공식 딥링크로 실행할 패키지·스킴 (Android 11+ 패키지 가시성) -->
+        <package android:name="com.nhn.android.nmap" />
+        <package android:name="com.skt.tmap.ku" />
+        <package android:name="com.locnall.KimGiSa" />
+        <package android:name="net.daum.android.map" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="nmap" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="tmap" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="kakaonavi" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="kakaomap" />
+        </intent>
     </queries>
 
     <application

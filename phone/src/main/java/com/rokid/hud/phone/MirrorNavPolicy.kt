@@ -29,6 +29,62 @@ object MirrorNavPolicy {
     /** 연동 모드 ON 일 때 자체 TTS·경고음을 음소거하는가 — 소리 중복 0건 보장. */
     fun muteSelfVoiceInMirrorMode(mirrorModeOn: Boolean): Boolean = mirrorModeOn
 
+    /**
+     * v5.5: **오디오 완전 양보** — 순정 내비 알림 연동 ON 인 동안 Balni 내비는
+     * `MODE_IN_COMMUNICATION`·`requestAudioFocus` 를 어디에서도 잡지 않고, 이미 잡혀 있던 것은
+     * 연동 ON 전환 즉시 해제한다([BluetoothAudioRouter], [VoiceNavigator], [VoiceFieldReporter],
+     * [SpeedAlertChime]). → 진짜 순정 내비 음성·과속 경고음이 안경 블루투스/폰 스피커로 100% 깨끗하게 출력.
+     */
+    fun shouldReleaseAudioForMirror(mirrorOn: Boolean): Boolean = mirrorOn
+
+    /** v5.5: `길안내 시작` 을 눌렀을 때 순정 내비로 원스톱 자동 연동할지 — 연동 ON + 목적지 있음. */
+    fun shouldHandOffToNative(mirrorOn: Boolean, hasDestination: Boolean): Boolean = mirrorOn && hasDestination
+
+    /** v5.5: 연동 ON 스위치를 켠 직후 목적지가 이미 있으면 지금 넘길지 물어본다. */
+    fun shouldAskRelayOnEnable(mirrorOnJustEnabled: Boolean, hasDestination: Boolean): Boolean =
+        mirrorOnJustEnabled && hasDestination
+
+    /** v5.5: 원스톱 자동 연동 3단계(화면·문서·테스트용). */
+    val ONE_STOP_STEPS: List<String> = listOf(
+        "ROKID 연결 자동 시작",
+        "오디오 완전 양보 (MODE_NORMAL + abandonAudioFocus)",
+        "공식 딥링크로 순정 내비 실행"
+    )
+
+    /** 받침이 있는지 — 조사 `로/으로`, `이/가`, `을/를` 선택용. */
+    private fun hasBatchim(word: String): Boolean {
+        val c = word.trim().lastOrNull() ?: return false
+        return c in '가'..'힣' && ((c.code - 0xAC00) % 28) != 0
+    }
+
+    /** `티맵으로` · `네이버지도로` */
+    fun appNameWithRo(app: PreferredMirrorApp): String =
+        app.labelKo + if (hasBatchim(app.labelKo)) "으로" else "로"
+
+    /** `티맵이` · `네이버지도가` */
+    fun appNameWithIga(app: PreferredMirrorApp): String =
+        app.labelKo + if (hasBatchim(app.labelKo)) "이" else "가"
+
+    /** `티맵을` · `네이버지도를` */
+    fun appNameWithObject(app: PreferredMirrorApp): String =
+        app.labelKo + if (hasBatchim(app.labelKo)) "을" else "를"
+
+    /** v5.5: 원스톱으로 목적지를 넘겼을 때 안내 문구. */
+    fun oneStopToast(app: PreferredMirrorApp, destName: String): String {
+        val name = destName.trim().ifEmpty { "목적지" }
+        return "${appNameWithRo(app)} '$name' 길안내를 전달했습니다"
+    }
+
+    /** v5.5: 순정 내비 앱이 설치되어 있지 않을 때 안내 문구. */
+    fun notInstalledMessage(app: PreferredMirrorApp): String =
+        "${appNameWithIga(app)} 설치되어 있지 않습니다 — 플레이 스토어에서 설치한 뒤 다시 시도해 주세요"
+
+    /** v5.5: 연동 ON 스위치를 켜자마자 목적지가 있을 때 띄우는 안내. */
+    fun relayPromptMessage(app: PreferredMirrorApp, destName: String): String {
+        val name = destName.trim().ifEmpty { "선택한 목적지" }
+        return "이미 고른 목적지 '$name' ${appNameWithIga(app)} 있습니다.\n지금 ${appNameWithRo(app)} 길안내를 넘길까요?"
+    }
+
     /** 마지막 순정 알림 시각이 아직 유효한가. */
     fun isFresh(notifiedAtMs: Long, nowMs: Long, ttlMs: Long = MIRROR_STALE_MS): Boolean =
         notifiedAtMs > 0L && nowMs >= notifiedAtMs && nowMs - notifiedAtMs <= ttlMs

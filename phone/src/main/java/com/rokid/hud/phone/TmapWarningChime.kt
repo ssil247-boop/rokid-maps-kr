@@ -44,8 +44,14 @@ class TmapWarningChime(private val context: Context) {
         play(WarningChimeSynth.overspeedNoticePcm(), WarningChimeSynth.durationMs(WarningChimeSynth.overspeedNoticeNotes()))
     }
 
+    /** v5.5: 순정 내비 알림 연동 ON 이면 경고음을 울리지 않는다(오디오 완전 양보). */
+    private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror(
+        try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false }
+    )
+
     private fun play(pcm: ShortArray, durationMs: Int) {
         if (pcm.isEmpty()) return
+        if (mirrorAudioYielded()) return
         try {
             releaseTrack()
             val attributes = AudioAttributes.Builder()
@@ -83,6 +89,7 @@ class TmapWarningChime(private val context: Context) {
 
     /** v2.23까지 쓰던 단조 벨 — AudioTrack 을 못 쓸 때만. */
     private fun playFallback() {
+        if (mirrorAudioYielded()) return
         try {
             val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_MUSIC, 100).also { toneGenerator = it }
             tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 160)

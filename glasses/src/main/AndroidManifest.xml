@@ -20,6 +20,8 @@
     <!-- v4.3: 안경 자체 전방 카메라로 실제 차선 라인에 차량 AR 사다리꼴 레일 정렬 -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- v5.5 (#15640): Wake-on-Connect — 짧은 타임아웃(2.5초 이하)의 PARTIAL_WAKE_LOCK 만 사용 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:allowBackup="false"
@@ -43,6 +45,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- v5.5 (#15640): Wake-on-Connect — 폰의 ROKID 연결·StateMessage 수신 시 HUD 를 깨우는 백그라운드 서비스 -->
+        <service
+            android:name=".HudWakeService"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

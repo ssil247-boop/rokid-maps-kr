@@ -44,6 +44,11 @@ class SpeedAlertChime(private val context: Context) {
     /** 오디오 포커스를 잡고 있는지(테스트·디버그용). */
     val hasAudioFocus: Boolean get() = focusRequest != null
 
+    /** v5.5: 순정 내비 알림 연동 ON 이면 경고음·오디오 포커스를 모두 양보한다. */
+    private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror(
+        try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false }
+    )
+
     /** `띵동~` 2음 차임 재생 — 제한속도 초과 시(쿨다운은 [SpeedAlertGate] 가 관리). */
     fun playDdingDong() {
         play(
@@ -76,6 +81,8 @@ class SpeedAlertChime(private val context: Context) {
 
     /** 오디오 포커스(TRANS가 아닌 짧은 duck) 요청 — 실패해도 재생은 계속한다. */
     private fun requestAudioFocus() {
+        // v5.5: 연동 ON 이면 오디오 포커스를 절대 잡지 않는다 — 순정 내비 음성 100% 양보
+        if (mirrorAudioYielded()) return
         val am = audioManager ?: return
         try {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
@@ -123,6 +130,8 @@ class SpeedAlertChime(private val context: Context) {
 
     private fun play(pcm: ShortArray, durationMs: Int) {
         if (pcm.isEmpty()) return
+        // v5.5: 연동 ON 이면 합성 경고음도 울리지 않는다(소리 중복 0건 · 오디오 완전 양보)
+        if (mirrorAudioYielded()) return
         try {
             releaseTrack()
             requestAudioFocus()
@@ -161,6 +170,7 @@ class SpeedAlertChime(private val context: Context) {
 
     /** AudioTrack 을 못 쓸 때만 — 짧은 단조 벨 한 번. */
     private fun playFallback() {
+        if (mirrorAudioYielded()) return
         try {
             val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_MUSIC, 100).also { toneGenerator = it }
             tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 180)

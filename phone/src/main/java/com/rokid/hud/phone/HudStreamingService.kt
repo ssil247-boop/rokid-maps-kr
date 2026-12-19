@@ -4450,10 +4450,25 @@ class HudStreamingService : Service() {
 
     /** v5.4: 연동 설정이 바뀌면 즉시 안경 상태를 갱신하고 보조 차선 조회를 예약한다. */
     fun onExternalNavSettingChanged() {
+        // v5.5: 연동 ON 으로 바뀌면 잡혀 있던 통화 모드·오디오 포커스·TTS·경고음을 즉시 해제한다
+        if (MirrorNavPolicy.shouldReleaseAudioForMirror(MirrorNavSetting.loadCached(applicationContext))) {
+            releaseAudioForMirror()
+        }
         mainHandler.post {
             broadcastStateNow()
             maybeQueryMirrorLaneHint()
         }
+    }
+
+    /**
+     * v5.5: **오디오 완전 양보** — 연동 ON 전환 즉시·앱 시작 시 호출한다.
+     * 자체 TTS·음성 인식 SCO·합성 차임·과속 경고음을 모두 멈추고 통화 모드를 `MODE_NORMAL` 로 되돌린다.
+     */
+    fun releaseAudioForMirror() {
+        try { voiceNavigator?.yieldAudio() } catch (_: Exception) {}
+        try { voiceFieldReporter?.yieldAudio() } catch (_: Exception) {}
+        try { speedAlertChime.stopNow() } catch (_: Exception) {}
+        try { warningChime.release() } catch (_: Exception) {}
     }
 
     /** v5.4: 지금 연동 HUD 가 유효한가 — 설정 ON + 최근 순정 알림(90초 안). */

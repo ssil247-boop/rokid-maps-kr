@@ -304,6 +304,25 @@
     android:paddingBottom="2dp"
     android:visibility="gone" />
 
+<!-- v5.5: 순정 내비 연동 ON 일 때만 보인다 — 목적지 없이 기본 순정 내비 앱을 바로 연다 -->
+<Button
+    android:id="@+id/btnOpenNativeNav"
+    android:layout_width="match_parent"
+    android:layout_height="42dp"
+    android:layout_marginTop="4dp"
+    android:layout_marginBottom="4dp"
+    android:minWidth="0dp"
+    android:minHeight="0dp"
+    android:insetTop="0dp"
+    android:insetBottom="0dp"
+    android:text="🧭 순정 내비 바로 열기 · 네이버지도"
+    android:backgroundTint="#13261B"
+    android:textColor="#69F0AE"
+    android:textSize="13sp"
+    android:textStyle="bold"
+    android:gravity="center"
+    android:visibility="gone" />
+
 <!-- Search status: 검색 중... / 검색 결과 N개 / 검색 결과가 없습니다 -->
 <TextView
     android:id="@+id/searchStatusText"
