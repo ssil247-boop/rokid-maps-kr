@@ -1989,7 +1989,82 @@ object HudRenderPolicy {
         return CHEVRON_END_SIZE_SCALE + (1f - CHEVRON_END_SIZE_SCALE) * a
     }
 
-    /** v4.3: '필요할 때만 차량 AR 켜기'가 켜졌을 때 차량 AR 을 활성으로 볼 회전 접근 거리(m) */
+    // ── v4.4: 안경 카메라 차선 정렬 — 실제 차선폭과 픽셀 단위로 일치하도록 기하 보정 ─────────────
+    //  v4.3 은 검출기의 topHalfWidthFrac(소실점+22% 깊이)·bottomHalfWidthFrac(프레임 95% 행)을
+    //  HUD 레일의 상단(y 285~307)·하단(y 415) 반폭으로 그대로 써서, 레일이 실제 차선보다
+    //  위는 약 4.6배·아래는 약 3.8배 넓고 상단 y 도 소실점보다 위로 올라가는 오차가 있었다
+    //  (v4.3 시뮬레이션은 선 피팅에서 레일 높이의 폭을 직접 계산해 맞췄는데 앱 정책과 달랐다).
+    //  v4.4 는 선 피팅의 기울기(halfWidthSlopeFrac)로 HUD 레일의 실제 상·하단 y 에서
+    //  반폭 = w · slope · (y/h − 소실점) 을 계산해 차선선과 일치시킨다.
+
+    /** v4.4: 레일 상단을 소실점에서 레일 하단까지 깊이의 이 비율 지점에 둔다 (v4.3 시뮬과 동일 0.22) */
+    const val CAMERA_LANE_TOP_DEPTH_FRAC = 0.22f
+    /** v4.4: 레일 높이가 차량 AR 영역 높이의 이 비율보다 작아지지 않게 한다 */
+    const val CAMERA_LANE_MIN_RAIL_H_FRAC = 0.25f
+    /** v4.4: 반폭이 화면 폭의 이 비율을 넘지 않게 한다(양옆 2px 여유) */
+    const val CAMERA_LANE_MAX_HALF_FRAC = 0.48f
+
+    /** v4.4: 검출 차선의 '높이 비율 1당 반폭 비율'(프레임 폭 대비) — 직선 피팅 기울기. */
+    fun cameraLaneSlope(hz: Float, bottomHalfWidthFrac: Float, bottomSampleRowFrac: Float = 0.95f): Float {
+        val h0 = if (hz.isFinite()) hz.coerceIn(0f, 0.99f) else CAMERA_LANE_TOP_NOMINAL_HORIZON
+        val d = (bottomSampleRowFrac - h0).coerceAtLeast(0.02f)
+        val f = if (bottomHalfWidthFrac.isFinite()) bottomHalfWidthFrac.coerceIn(0f, 0.5f) else 0f
+        return (f / d).coerceIn(0f, 4f)
+    }
+
+    /**
+     * v4.4: 카메라 차선에 맞춘 레일 상단 y — 소실점(hz·h)에서 레일 하단까지 깊이의 22% 지점.
+     * 소실점이 화면 아래에 있어도 레일 상단이 소실점보다 위(작은 y)로 올라가지 않고,
+     * 차량 AR 영역 [상단, 하단 − 최소높이] 안에 머문다.
+     */
+    fun cameraRailTopY(w: Float, h: Float, horizonYFrac: Float): Float {
+        val r = driveArRect(w, h)
+        val rh = r[3] - r[1]
+        val hz = if (horizonYFrac.isFinite()) horizonYFrac.coerceIn(0f, 1f) else CAMERA_LANE_TOP_NOMINAL_HORIZON
+        val yV = hz * h
+        val top = yV + CAMERA_LANE_TOP_DEPTH_FRAC * (r[3] - yV)
+        return top.coerceIn(r[1], r[3] - rh * CAMERA_LANE_MIN_RAIL_H_FRAC)
+    }
+
+    /** v4.4: 높이 [yPx] 에서의 차선 반폭(px) — 반폭 = 폭 · 기울기 · (y/h − 소실점). */
+    fun cameraRailHalfWidthAt(
+        w: Float,
+        h: Float,
+        horizonYFrac: Float,
+        slopeFrac: Float,
+        yPx: Float
+    ): Float {
+        val hz = if (horizonYFrac.isFinite()) horizonYFrac.coerceIn(0f, 1f) else CAMERA_LANE_TOP_NOMINAL_HORIZON
+        val s = if (slopeFrac.isFinite()) slopeFrac.coerceIn(0f, 4f) else 0f
+        val dy = (yPx / h) - hz
+        return (w * s * dy.coerceAtLeast(0f)).coerceIn(0f, w * CAMERA_LANE_MAX_HALF_FRAC)
+    }
+
+    /**
+     * v4.4: 높이 [yPx] 에서 차로 중심의 화면 중심 대비 이동량(px, 오른쪽 +).
+     * [centerOffsetAtSample] 은 [GlassesLaneDetector.BOTTOM_SAMPLE_ROW_FRAC] 행에서 잰 오프셋(-1..1)이므로
+     * 소실점 기준 비율로 환산해 [yPx] 높이에서 다시 계산한다(선형 원근).
+     */
+    fun cameraRailCenterShiftAt(
+        w: Float,
+        h: Float,
+        horizonYFrac: Float,
+        centerOffsetAtSample: Float,
+        bottomSampleRowFrac: Float = 0.95f,
+        yPx: Float = driveArRect(w, h)[3],
+        vanishingXOffset: Float = 0f
+    ): Float {
+        val hz = if (horizonYFrac.isFinite()) horizonYFrac.coerceIn(0f, 1f) else CAMERA_LANE_TOP_NOMINAL_HORIZON
+        val d = (bottomSampleRowFrac - hz).coerceAtLeast(0.02f)
+        val off = if (centerOffsetAtSample.isFinite()) centerOffsetAtSample.coerceIn(-1f, 1f) else 0f
+        val vx = if (vanishingXOffset.isFinite()) vanishingXOffset.coerceIn(-1f, 1f) else 0f
+        val t = (((yPx / h) - hz) / d).coerceIn(0f, 8f)
+        // v4.4: 차로 중심선은 소실점(vx)에서 표본 행의 중심(off)까지 곧게 뻗는다
+        val offAtY = vx + (off - vx) * t
+        return offAtY.coerceIn(-1f, 1f) * (w / 2f)
+    }
+
+    /** v4.4: '필요할 때만 차량 AR 켜기'가 켜졌을 때 차량 AR 을 활성으로 볼 회전 접근 거리(m) */
     const val TURN_ONLY_RANGE_M = 250.0
 
     /** v4.3: 방향 표기가 회전·차선변경 계열인가(직진·도착·출발·시작은 아니다). */

@@ -425,8 +425,13 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
             if (audioManager.isBluetoothScoOn) {
                 audioManager.isBluetoothScoOn = false
                 audioManager.stopBluetoothSco()
-                audioManager.mode = AudioManager.MODE_NORMAL
                 Log.i(TAG, "SCO stopped")
+            }
+            // v4.4: SCO 플래그가 이미 꺼져 있어도 남아 있는 통화 모드(MODE_IN_COMMUNICATION)를
+            //       반드시 되돌린다 — 재부팅이 필요했던 미디어 서버 꼬임 재발 방지.
+            if (audioManager.mode != AudioManager.MODE_NORMAL) {
+                audioManager.mode = AudioManager.MODE_NORMAL
+                Log.i(TAG, "Audio mode restored to NORMAL")
             }
         } catch (e: Exception) {
             Log.w(TAG, "SCO stop failed: ${e.message}")

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v4.4: 후원하기 패널 (⚙️ 드롭다운 → ☕ 후원하기) -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/bg_card"
+        android:padding="16dp"
+        android:layout_marginBottom="12dp">
+
+        <TextView
+            style="@style/SectionTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="후원하기" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Balni 내비는 개인이 무료로 개발하고 있습니다. 버튼을 누르면 후원 링크(⚙️ → 🔑 API 입력 맨 아래 '후원 링크'에 넣은 카카오페이·토스 송금 링크)를 엽니다."
+            android:textColor="#9E9E9E"
+            android:textSize="12sp"
+            android:layout_marginBottom="10dp" />
+
+<Button
+    android:id="@+id/btnBuyMeACoffee"
+    android:layout_width="match_parent"
+    android:layout_height="48dp"
+    android:text="커피 한 잔 후원하기"
+    android:backgroundTint="#FFDD00"
+    android:textColor="#000000"
+    android:textSize="15sp"
+    android:textStyle="bold"
+    android:insetTop="0dp"
+    android:insetBottom="0dp"
+    android:layout_marginTop="8dp" />
+    </LinearLayout>
+</LinearLayout>

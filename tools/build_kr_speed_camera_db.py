@@ -21,6 +21,11 @@
   record(20): latE7 i32, lngE7 i32, limitKmh u16, typeMask u8, sectionPos u8,
               sectionLenM u16, directionCode u8, flags u8, roadNameHash u32
   flags: bit0 어린이보호구역, bit1 노인보호구역
+      ※ v4.4 수정: 원천 `보호구역구분(PRTCAREA_TYPE)` 은 **2=어린이보호구역, 1=노인보호구역**이다
+        (2026-12-19 원천 44,933행 확인 — 값 2 행의 4,130곳이 ITLPC 에 '어린이보호구역',
+         값 1 행 99곳이 '노인보호구역'). v4.3 이전 빌드는 1/2 가 뒤바뀌어 있었기에 바로잡는다.
+      ※ v4.4: 단속구분 99(기타)인데 구간단속위치구분이 비어 있으면 ITLPC 문구의
+        '구간단속 시점'/'구간단속 종점' 으로 위치구분(1/2)을 보완한다(2곳).
   전체를 gzip 으로 압축해 저장한다.
 """
 import gzip
@@ -155,10 +160,20 @@ def main():
         drc_i = int(drc) if drc.isdigit() else 0
         if drc_i not in (0, 1, 2, 3):
             drc_i = 0
+        # v4.4 수정: 원천 보호구역구분 2=어린이, 1=노인 → 내부 코드(1=어린이, 2=노인)로 바꿔 저장
         prt = norm_code(r.get("PRTCAREA_TYPE"))
-        prt_i = int(prt) if prt.isdigit() else 0
-        if prt_i not in (1, 2):
-            prt_i = 0
+        prt_src = int(prt) if prt.isdigit() else 0
+        prt_i = {1: 2, 2: 1}.get(prt_src, 0)
+        # v4.4: 구간단속 시점/종점이 위치구분 칸에 빠졌으면 안내 문구에서 보완
+        if pos == 0 and "99" in toks:
+            it = str(r.get("ITLPC") or "")
+            if "구간단속" in it or "구간" in it:
+                if "종점" in it:
+                    pos = 2
+                elif "시점" in it:
+                    pos = 1
+                if pos in (1, 2):
+                    mask |= 4
         road_hash = fnv1a(r.get("ROAD_ROUTE_NM") or "")
         key = (round(lat, 6), round(lng, 6))
         c = by.get(key)

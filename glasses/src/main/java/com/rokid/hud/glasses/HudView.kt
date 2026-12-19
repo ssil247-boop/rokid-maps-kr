@@ -1212,10 +1212,17 @@ class HudView @JvmOverloads constructor(
         val baseBottomHalf = HudRenderPolicy.driveRailHalfWidth(rwScaled, 1f)
         val fit = cameraLaneFit
         val useFit = fit != null && HudRenderPolicy.cameraLaneFitUsable(fit.confidence)
-        val targetTopY = if (useFit) HudRenderPolicy.cameraLaneTopY(w, h, fit!!.horizonYFrac) else r[1]
-        val targetTopHalf = if (useFit) HudRenderPolicy.cameraLaneTopHalfWidth(w, fit!!.topHalfWidthFrac) else baseTopHalf
-        val targetBottomHalf = if (useFit) HudRenderPolicy.cameraLaneBottomHalfWidth(w, fit!!.bottomHalfWidthFrac) else baseBottomHalf
-        val targetCenterShift = if (useFit) HudRenderPolicy.cameraLaneCenterShiftX(w, fit!!.centerOffset) else centerShiftX
+        // v4.4: 선 피팅 기울기로 HUD 레일의 실제 상·하단 y 에서 차선폭을 계산해 픽셀 단위로 일치시킨다
+        val camSlope = if (useFit) HudRenderPolicy.cameraLaneSlope(
+            fit!!.horizonYFrac, fit.bottomHalfWidthFrac, GlassesLaneDetector.BOTTOM_SAMPLE_ROW_FRAC
+        ) else 0f
+        val targetTopY = if (useFit) HudRenderPolicy.cameraRailTopY(w, h, fit!!.horizonYFrac) else r[1]
+        val targetTopHalf = if (useFit) HudRenderPolicy.cameraRailHalfWidthAt(w, h, fit!!.horizonYFrac, camSlope, targetTopY) else baseTopHalf
+        val targetBottomHalf = if (useFit) HudRenderPolicy.cameraRailHalfWidthAt(w, h, fit!!.horizonYFrac, camSlope, r[3]) else baseBottomHalf
+        val targetCenterShift = if (useFit) HudRenderPolicy.cameraRailCenterShiftAt(
+            w, h, fit!!.horizonYFrac, fit.centerOffset, GlassesLaneDetector.BOTTOM_SAMPLE_ROW_FRAC, r[3],
+            fit.vanishingXOffset
+        ) else centerShiftX
         val railTopY = smoothAr(driveArRailTopSmoother, targetTopY, now)
         val railBottomY = r[3]
         val railBottomHalf = smoothAr(driveArRailBottomHalfSmoother, targetBottomHalf, now).coerceAtLeast(8f)
@@ -1224,7 +1231,8 @@ class HudView @JvmOverloads constructor(
         val railShift = smoothAr(driveArRailCenterSmoother, targetCenterShift, now)
         val railCx = HudRenderPolicy.clampCameraRailCenterX(w, railBottomHalf, baseCx + railShift)
         val railW = railBottomHalf / HudRenderPolicy.DRIVE_RAIL_BOTTOM_HALF_FRAC
-        val railWidthRatio = (railBottomHalf / baseBottomHalf.coerceAtLeast(1f)).coerceIn(0.5f, 2.4f)
+        // v4.4: 카메라 차선폭이 기본 레일보다 크게 좁을 수 있으므로 하한을 0.2 로 넓힌다
+        val railWidthRatio = (railBottomHalf / baseBottomHalf.coerceAtLeast(1f)).coerceIn(0.2f, 2.4f)
 
         // v4.2/v4.3: 차선폭 사다리꼴 주행 레일(╱   ╲) — 카메라 차선 정렬 반영
         drawDriveArRail(canvas, railCx, railTopY, railBottomY, railTopHalf, railBottomHalf)

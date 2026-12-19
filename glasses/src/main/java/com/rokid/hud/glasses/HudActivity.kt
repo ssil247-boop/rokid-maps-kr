@@ -54,6 +54,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var laneCameraTracker: GlassesLaneCameraTracker
     /** v4.3: 차선 추적 상태 갱신 주기(ms) — 스냅샷 자체는 정책이 1.8초 간격으로 제한한다 */
     private val laneTickMs = 1000L
+    /** v4.4: 회전 직후 부스트(0.6초 스냅샷) 동안은 틱을 300ms 로 줄여 제때 스냅샷을 찍는다 */
+    private val laneTickBoostMs = 300L
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -115,13 +117,22 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private val laneTickRunnable = object : Runnable {
         override fun run() {
             updateGlassesLaneFit()
-            mainHandler.postDelayed(this, laneTickMs)
+            val now = System.currentTimeMillis()
+            val boost = laneTurnExitAtMs > 0L && GlassesLaneCameraPolicy.boostActive(laneTurnExitAtMs, now)
+            mainHandler.postDelayed(this, if (boost) laneTickBoostMs else laneTickMs)
         }
     }
+
+    /** v4.4: 회전 직후 부스트 판정용 — 직전 틱의 방향·스텝·방위와 회전 종료 시각 */
+    private var lastLaneManeuver: String = ""
+    private var lastLaneStepIndex: Int = -1
+    private var lastLaneBearing: Float = Float.NaN
+    private var laneTurnExitAtMs: Long = 0L
 
     private fun updateGlassesLaneFit() {
         if (!::laneCameraTracker.isInitialized) return
         val s = hudView.state
+        val now = System.currentTimeMillis()
         val driving = isDrivingForLane(s)
         val should = GlassesLaneCameraPolicy.shouldScan(
             cameraAssistOn = s.cameraAssistEnabled,
@@ -130,7 +141,25 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             hasCameraPermission = laneCameraTracker.hasPermission(),
             hasCamera = laneCameraTracker.hasCamera()
         )
-        val fit = laneCameraTracker.update(System.currentTimeMillis(), should)
+        if (should) {
+            // v4.4: 좌·우회전·유턴 완료(스텝 전환·방향 변화·큰 방위각 변화) 직후 5초 부스트 0.6초 스냅샷
+            if (GlassesLaneCameraPolicy.turnExitDetected(
+                    lastLaneManeuver, lastLaneStepIndex, lastLaneBearing,
+                    s.maneuver, s.currentStepIndex, s.bearing, s.speed
+                )
+            ) {
+                laneTurnExitAtMs = now
+            }
+            lastLaneManeuver = s.maneuver
+            lastLaneStepIndex = s.currentStepIndex
+            lastLaneBearing = s.bearing
+        } else {
+            lastLaneManeuver = ""
+            lastLaneStepIndex = -1
+            lastLaneBearing = Float.NaN
+            laneTurnExitAtMs = 0L
+        }
+        val fit = laneCameraTracker.update(now, should, laneTurnExitAtMs)
         if (hudView.cameraLaneFit != fit) hudView.cameraLaneFit = fit
     }
 

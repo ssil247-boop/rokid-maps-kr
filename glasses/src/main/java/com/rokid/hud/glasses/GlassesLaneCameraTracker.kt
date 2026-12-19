@@ -32,6 +32,63 @@ object GlassesLaneCameraPolicy {
     const val RELEASE_HOLD_MS = 8000L
     /** 카메라 열기·캡처 실패 뒤 재시도까지 기다리는 시간(ms) */
     const val RETRY_AFTER_FAILURE_MS = 30_000L
+    /** v4.4: 좌·우회전·유턴 완료 직후 부스트 지속 시간(ms) — 이 동안만 0.6초 간격으로 자주 찍는다 */
+    const val TURN_EXIT_BOOST_WINDOW_MS = 5000L
+    /** v4.4: 회전 직후 부스트 스냅샷 간격(ms) — 1.8초 → 0.6초 */
+    const val TURN_EXIT_SNAPSHOT_INTERVAL_MS = 600L
+    /** v4.4: 큰 방위각 변화 감지 기준(도) — 1초 틱 사이 진행 방위가 이만큼 꺾이면 회전 완료로 본다 */
+    const val TURN_DETECT_HEADING_DELTA_DEG = 40f
+    /** v4.4: 방위각 변화 감지 최소 속도(m/s) — 정지·서행 중 나침반 흔들림으로 오탐하지 않는다 */
+    const val TURN_DETECT_MIN_SPEED_MPS = 2.0f
+
+    /** v4.4: 지금 스냅샷 간격 — 회전 직후 부스트(5초) 동안 0.6초, 평상시 1.8초. */
+    fun snapshotIntervalMs(turnExitBoost: Boolean): Long =
+        if (turnExitBoost) TURN_EXIT_SNAPSHOT_INTERVAL_MS else SNAPSHOT_INTERVAL_MS
+
+    /** v4.4: 회전 종료 시각([turnExitAtMs])로부터 [TURN_EXIT_BOOST_WINDOW_MS] 5초 안인가. */
+    fun boostActive(turnExitAtMs: Long, nowMs: Long): Boolean {
+        if (turnExitAtMs <= 0L) return false
+        if (nowMs < turnExitAtMs) return false
+        return nowMs - turnExitAtMs < TURN_EXIT_BOOST_WINDOW_MS
+    }
+
+    /** v4.4: 방향 표기가 좌·우회전·유턴인가(직진·출발·도착·차선유지는 아니다). */
+    fun isTurnManeuver(maneuver: String?): Boolean {
+        val m = maneuver?.trim()?.lowercase()?.replace('_', ' ')?.replace('-', ' ') ?: return false
+        if (m.isEmpty()) return false
+        if (m.contains("straight") || m.contains("depart") || m.contains("arrive") ||
+            m.contains("start") || m.contains("continue") || m.contains("merge") || m.contains("keep")
+        ) return false
+        return m.contains("left") || m.contains("right") || m.contains("uturn") || m.contains("u turn") || m.contains("sharp")
+    }
+
+    /**
+     * v4.4: 회전 완료(직후) 감지 — 다음 중 하나면 true.
+     *  ① 직전 스텝이 좌·우회전·유턴이었는데 스텝이 바뀌거나 방향이 회전이 아니게 됨(교차로 통과)
+     *  ② 주행 중(≥2m/s) 진행 방위가 1초 틱 사이 40° 이상 꺾임(큰 회전)
+     */
+    fun turnExitDetected(
+        prevManeuver: String?,
+        prevStepIndex: Int,
+        prevBearingDeg: Float,
+        maneuver: String?,
+        stepIndex: Int,
+        bearingDeg: Float,
+        speedMps: Float
+    ): Boolean {
+        val prevTurn = isTurnManeuver(prevManeuver)
+        if (prevTurn) {
+            if (stepIndex != prevStepIndex) return true
+            if (!isTurnManeuver(maneuver)) return true
+        }
+        if (speedMps.isFinite() && speedMps >= TURN_DETECT_MIN_SPEED_MPS &&
+            prevBearingDeg.isFinite() && bearingDeg.isFinite()
+        ) {
+            val delta = kotlin.math.abs(ArMotionSmoother.wrapDeg(bearingDeg - prevBearingDeg))
+            if (delta >= TURN_DETECT_HEADING_DELTA_DEG) return true
+        }
+        return false
+    }
 
     /** 안경 카메라 차선 추적이 필요한가 — 카메라 보조 AR ON · 차량 주행 중 · 실내 아님 · 권한·카메라 있음. */
     fun shouldScan(
@@ -142,7 +199,7 @@ class GlassesLaneCameraTracker(private val context: Context) {
      * @param shouldScan 이번 틱에서 차선 추적이 필요한가(카메라 보조 AR ON · 차량 주행 중 · 권한·카메라 있음)
      * @return 지금 적용할 유효한 [LaneFitResult] — 없으면 null(폴백).
      */
-    fun update(nowMs: Long, shouldScan: Boolean): LaneFitResult? {
+    fun update(nowMs: Long, shouldScan: Boolean, turnExitAtMs: Long = 0L): LaneFitResult? {
         synchronized(lock) {
             if (!shouldScan) {
                 if (GlassesLaneCameraPolicy.shouldRelease(lastScanAtMs, nowMs)) {
@@ -159,7 +216,10 @@ class GlassesLaneCameraTracker(private val context: Context) {
             }
             if (failed) failed = false
             ensureOpenLocked()
-            if (GlassesLaneCameraPolicy.dueForSnapshot(lastSnapshotMs, nowMs)) {
+            // v4.4: 좌·우회전·유턴 직후 5초 동안은 0.6초 간격으로 부스트(평소 1.8초)
+            val boost = GlassesLaneCameraPolicy.boostActive(turnExitAtMs, nowMs)
+            val interval = GlassesLaneCameraPolicy.snapshotIntervalMs(boost)
+            if (GlassesLaneCameraPolicy.dueForSnapshot(lastSnapshotMs, nowMs, interval)) {
                 lastSnapshotMs = nowMs
                 requestCaptureLocked()
             }

@@ -1,0 +1,1312 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v4.4: 세부 설정 패널 (⚙️ 드롭다운 → 세부 설정) — v4.3 "안경 설정" 카드 전체 + 경로 방식·집/회사·기록 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="@drawable/bg_card"
+    android:padding="16dp"
+    android:layout_marginBottom="12dp">
+
+    <TextView
+        style="@style/SectionTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="안경 설정" />
+
+    <!-- Voice directions toggle -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="음성 안내"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="회전 안내를 음성으로 읽어 줍니다"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchTts"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- v3.9: 도보 중앙 3D AR 화살표 스위치 -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="도보 중앙 AR 화살표"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="도보 3분할 HUD 발앞 보도에 두꺼운 입체 5중 셰브론을 띄웁니다 (목적지 80m 이내면 원형 타겟·핀 표시 · 고개를 돌리면 그 방향으로 회전)"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchWalkArArrow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- v4.0: 차량 중앙 AR 안내 스위치 (기본 ON) -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="차량 중앙 AR 안내"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="차량 주행 중 노면에 차선폭 사다리꼴 레일과 직진 셰브론, 교차로 좌·우회전 가로 연속 셰브론(&lt;&lt;&lt;&lt;&lt; / &gt;&gt;&gt;&gt;&gt;), 차선변경 유도 화살표를 띄웁니다 — 카메라 보조 AR을 켜면 안경 카메라로 실제 차선에 맞춥니다"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchDriveArArrow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- v4.0: 카메라 보조 AR (코너 보정·실험) 스위치 — 기본 OFF -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="카메라 보조 AR (코너 보정·실험)"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="회전·코너 50m 전방 소실점 보정에 더해 교차로 통과 직후 10초 안에 차선폭·중심을 보정하고, 안경 자체 카메라로 전방 차선을 1.8초마다 읽어 사다리꼴 레일을 실제 차선에 맞춥니다 (기본 OFF · 카메라 권한 필요)"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchCameraArAssist"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="false"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- v4.3: 필요할 때만 차량 AR 켜기 스위치 — 기본 OFF, 직진 평상시 숨김으로 눈 피로 방지 -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="필요할 때만 차량 AR 켜기"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="켜면 평상시 직진 구간에서는 차량 AR을 숨겨 눈 피로를 줄이고, 교차로 회전(좌·우회전·유턴 250m 이내)·차선 변경·나들목/분기점/IC/JC 진입 때만 자동으로 켭니다 (기본 OFF · 도보 AR은 그대로)"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchArTurnOnly"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="false"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- v4.2: AR 애니메이션(스르륵) 스위치 — 기본 ON, OFF 면 정적 고정 표시 -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="AR 애니메이션 (스르륵)"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="켜면 흐르는 셰브론 펄스와 회전·차선 보간이 3.0초 주기로 스르륵 움직이고, 끄면 움직임 없이 고정 표시합니다 (기본 ON)"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchArAnimation"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <!-- Units toggle (Imperial / Metric) -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="마일·피트 단위"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/unitsDescription"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="km·m 대신 마일·피트로 표시"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchUnits"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:thumbTint="#FF9800"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <!-- Mini map on glasses -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="안경 컴팩트 HUD"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="전체 지도 대신 화면 하단 1/3만 사용 (3분할 AR HUD)"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchMiniMap"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <!-- Mini map style picker (shown when compact HUD is on) -->
+    <RadioGroup
+        android:id="@+id/miniMapStyleGroup"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="16dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="8dp"
+        android:visibility="gone">
+
+        <RadioButton
+            android:id="@+id/radioStrip"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="스트립 — 하단 전체 지도, 그 아래 안내"
+            android:textColor="#BDBDBD"
+            android:textSize="13sp"
+            android:buttonTint="#00E676"
+            android:checked="true" />
+
+        <RadioButton
+            android:id="@+id/radioSplit"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="스플릿 — 왼쪽 지도, 오른쪽 안내"
+            android:textColor="#BDBDBD"
+            android:textSize="13sp"
+            android:buttonTint="#00E676" />
+
+        <!-- v3.0: 하단 1/3 3분할 AR HUD (기본) — 속도/도착 · 차선/회전/도로명 · 초미니 경로 지도 -->
+        <RadioButton
+            android:id="@+id/radioTriple"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="3분할 AR HUD — 속도·안내·초미니 지도 (기본)"
+            android:textColor="#BDBDBD"
+            android:textSize="13sp"
+            android:buttonTint="#00E676" />
+    </RadioGroup>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- v2.20: 지도 표시 방식 — 도로 단선 지도 / 순수 경로선 HUD -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingVertical="12dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="지도 표시 방식"
+            android:textColor="#E0E0E0"
+            android:textSize="15sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="순수 경로선 HUD는 지도 타일 없이 검정 바탕에 경로선만 그려 운전 시야를 가리지 않습니다"
+            android:textColor="#757575"
+            android:textSize="12sp"
+            android:layout_marginTop="2dp" />
+
+        <RadioGroup
+            android:id="@+id/mapStyleGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginTop="6dp">
+
+            <RadioButton
+                android:id="@+id/radioMapRoad"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="도로 단선 지도 — 도로만 1px 선으로 표시 (기본)"
+                android:textColor="#BDBDBD"
+                android:textSize="13sp"
+                android:buttonTint="#00E676"
+                android:checked="true" />
+
+            <RadioButton
+                android:id="@+id/radioMapRouteHud"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="순수 경로선 HUD — 지도 없이 경로선만 (BMW·Garmin HUD 방식)"
+                android:textColor="#BDBDBD"
+                android:textSize="13sp"
+                android:buttonTint="#00E676" />
+        </RadioGroup>
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- Wi-Fi internet sharing toggle -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Wi-Fi 다이렉트 (로컬 연결)"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/wifiShareStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="P2P 핫스팟 — 인터넷 없음. 지도 타일은 아래 모바일 핫스팟을 사용하세요."
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchWifiShare"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:thumbTint="#448AFF"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <!-- Wi-Fi info (shown when active) -->
+    <LinearLayout
+        android:id="@+id/wifiInfoCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/bg_card_blue"
+        android:padding="12dp"
+        android:layout_marginTop="8dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="안경을 이 네트워크에 연결하세요:"
+            android:textColor="#90CAF9"
+            android:textSize="12sp"
+            android:layout_marginBottom="6dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="SSID  "
+                android:textColor="#64B5F6"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/wifiSsidText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:fontFamily="monospace" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="2dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Pass  "
+                android:textColor="#64B5F6"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/wifiPassText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:textColor="#BBDEFB"
+                android:textSize="14sp"
+                android:fontFamily="monospace" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/wifiClientsText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#546E7A"
+            android:textSize="11sp"
+            android:layout_marginTop="8dp" />
+    </LinearLayout>
+
+    <!-- Share internet: Mobile Hotspot (glasses get real internet) -->
+    <LinearLayout
+        android:id="@+id/hotspotCard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/bg_card_accent"
+        android:padding="12dp"
+        android:layout_marginTop="10dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="인터넷 공유 (모바일 핫스팟)"
+            android:textColor="#FFB74D"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="휴대폰 설정 → 네트워크 → 핫스팟에서 모바일 핫스팟을 켠 뒤, 이름과 비밀번호를 입력하면 안경이 지도 타일을 불러옵니다."
+            android:textColor="#BCAAA4"
+            android:textSize="11sp"
+            android:layout_marginTop="4dp" />
+
+        <EditText
+            android:id="@+id/hotspotSsidInput"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:hint="핫스팟 이름 (SSID)"
+            android:inputType="text"
+            android:maxLines="1"
+            android:background="@drawable/bg_search"
+            android:paddingHorizontal="12dp"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#757575"
+            android:layout_marginTop="8dp" />
+        <EditText
+            android:id="@+id/hotspotPassInput"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:hint="핫스팟 비밀번호"
+            android:inputType="textPassword"
+            android:maxLines="1"
+            android:background="@drawable/bg_search"
+            android:paddingHorizontal="12dp"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#757575"
+            android:layout_marginTop="6dp" />
+        <Button
+            android:id="@+id/btnSendHotspotToGlasses"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:text="안경으로 보내 인터넷 연결"
+            android:backgroundTint="#FF9800"
+            android:textColor="#000000"
+            android:textSize="13sp"
+            android:layout_marginTop="8dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A"
+        android:layout_marginTop="12dp" />
+
+    <!-- Notification forwarding -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="알림 전달"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/notifStatusText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="휴대폰 알림을 안경에 표시"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnNotifAccess"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:minWidth="0dp"
+            android:text="허용"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#00E676"
+            android:textSize="12sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="16dp" />
+    </LinearLayout>
+
+    <!-- Stream notifications to glasses (enable/disable sending) -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="안경으로 알림 보내기"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="새 알림이 오면 안경으로 전달합니다"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchStreamNotifications"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- Turn alert overlay on glasses -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="안경 회전 알림"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="회전 지점에 가까워지면 큰 회전 안내를 표시"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchTurnAlert"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:thumbTint="#FF9800"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- Show speed on glasses -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="안경에 속도 표시"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="현재 속도를 표시합니다 (단위 설정에 따라 km/h 또는 mph)"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchShowSpeed"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- Show speed limit on glasses -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="안경에 제한속도 표시"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="도로 제한속도를 자동으로 표시하고, 초과하면 과속 경고를 띄웁니다"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchShowSpeedLimit"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- Overspeed voice warning (phone TTS) -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="과속 음성 경고"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="제한속도를 초과하면 휴대폰으로 &quot;제한속도 초과입니다&quot; 음성 경고 (12초 간격)"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchOverspeedAlert"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:thumbTint="#FF5252"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- v2.14: overspeed chime only (no detailed TTS) -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="과속 시 경고음만 (띠링띠링)"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="켜면 &quot;제한속도 몇 km 구간입니다&quot; 같은 상세 음성 안내 없이 띠링띠링 경고음만 울립니다"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchOverspeedChimeOnly"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:thumbTint="#FFD54F"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- v3.9: 내 차종 — 톨게이트 통행료 차종 구분(전기차 등 친환경차 ↔ 내연기관차) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingVertical="12dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="내 차종 (톨게이트 통행료)"
+            android:textColor="#E0E0E0"
+            android:textSize="15sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="톨게이트 전방 안내와 예상 통행료에 씁니다. 친환경차(전기·수소)는 2026년 30%, 경차는 50% 감면, 내연기관차는 감면이 없습니다. 기본값은 모델 Y 전기차(친환경차)입니다."
+            android:textColor="#757575"
+            android:textSize="12sp"
+            android:layout_marginTop="2dp" />
+
+        <Spinner
+            android:id="@+id/spinnerVehicleClass"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_search" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- v2.22: 과속 경고 허용 속도 (+0 / +10 / +15 / +20 km/h) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingVertical="12dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="과속 경고 허용 속도"
+            android:textColor="#E0E0E0"
+            android:textSize="15sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="제한속도에서 얼마나 더 달려야 과속으로 볼지 정합니다. 단속 여유를 고려하면 +10~+15가 일반적입니다."
+            android:textColor="#757575"
+            android:textSize="12sp"
+            android:layout_marginTop="2dp" />
+
+        <Spinner
+            android:id="@+id/spinnerOverspeedTolerance"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_search" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- v2.22: 안경 HUD 좌우 위치 조정 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingVertical="12dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="안경 화면 좌우 위치 조정"
+            android:textColor="#E0E0E0"
+            android:textSize="15sp" />
+
+        <TextView
+            android:id="@+id/hudOffsetText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="지금: 0 (가운데)"
+            android:textColor="#757575"
+            android:textSize="12sp"
+            android:layout_marginTop="2dp" />
+
+        <SeekBar
+            android:id="@+id/seekHudOffset"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:max="240"
+            android:progress="120" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- v2.22: 주유소·충전소 (유종·오피넷 키·지도 가격) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingVertical="12dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="⛽ 주유소 최저가 · LPG · 전기차 충전소"
+            android:textColor="#E0E0E0"
+            android:textSize="15sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="유종을 고르고 오피넷 인증키(선택)를 넣으면 주변 5km 최저가 주유소와 가격을 보고, 안경 지도에도 가격이 표시됩니다. 키가 없으면 TMAP 공식 POI 검색으로 주변 주유소·LPG·전기차 충전소를 찾습니다."
+            android:textColor="#757575"
+            android:textSize="12sp"
+            android:layout_marginTop="2dp" />
+
+        <Spinner
+            android:id="@+id/spinnerFuelKind"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_search" />
+
+        <EditText
+            android:id="@+id/etOpinetKey"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:hint="오피넷 인증키 (선택 — 없으면 가격 미표시)"
+            android:inputType="text"
+            android:maxLines="1"
+            android:background="@drawable/bg_search"
+            android:paddingHorizontal="12dp"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#757575"
+            android:textSize="13sp"
+            android:layout_marginTop="6dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="8dp">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="안경 지도에 주유소 가격 표시"
+                android:textColor="#E0E0E0"
+                android:textSize="13sp" />
+
+            <Switch
+                android:id="@+id/switchShowFuelPrices"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:thumbTint="#00E676"
+                android:trackTint="#424242" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnSaveFuelSettings"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:minWidth="0dp"
+            android:text="유종·오피넷 키 저장"
+            android:backgroundTint="#1B5E20"
+            android:textColor="#C8E6C9"
+            android:textSize="12sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:layout_marginTop="8dp" />
+
+        <TextView
+            android:id="@+id/fuelStatusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text=""
+            android:textColor="#9E9E9E"
+            android:textSize="11sp"
+            android:layout_marginTop="4dp" />
+
+        <TextView
+            android:id="@+id/mobileCameraText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text=""
+            android:textColor="#9E9E9E"
+            android:textSize="11sp"
+            android:layout_marginTop="2dp" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A" />
+
+    <!-- Map tile cache settings -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingVertical="12dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="지도 타일 캐시"
+            android:textColor="#E0E0E0"
+            android:textSize="15sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="지도 타일을 저장해 빠르게 불러옵니다"
+            android:textColor="#757575"
+            android:textSize="12sp"
+            android:layout_marginTop="2dp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="8dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="최대 크기: "
+                android:textColor="#BDBDBD"
+                android:textSize="13sp" />
+
+            <Spinner
+                android:id="@+id/spinnerCacheSize"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:backgroundTint="#424242" />
+
+            <TextView
+                android:id="@+id/cacheSizeText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:gravity="end"
+                android:text="사용량: --" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnClearCache"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:text="지도 캐시 지우기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FF8A80"
+            android:textSize="13sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:layout_marginTop="8dp" />
+    </LinearLayout>
+</LinearLayout>
+
+    <!-- v4.4: 집/회사 저장 편집 · 경로 방식 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/bg_card"
+        android:padding="16dp"
+        android:layout_marginBottom="12dp">
+
+        <TextView
+            style="@style/SectionTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="집 · 회사 · 경로" />
+
+        <Button
+            android:id="@+id/btnEditHomeWork"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:text="🏠 집 · 🏢 회사 저장 편집"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#B9F6CA"
+            android:textSize="13sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="선택한 목적지를 집/회사로 저장"
+            android:textColor="#9E9E9E"
+            android:textSize="12sp"
+            android:layout_marginTop="10dp"
+            android:layout_marginBottom="2dp" />
+
+<!-- v3.6: 지금 고른 목적지를 집/회사로 바로 저장 -->
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:layout_marginTop="8dp">
+
+    <Button
+        android:id="@+id/btnSaveHome"
+        android:layout_width="0dp"
+        android:layout_height="34dp"
+        android:layout_weight="1"
+        android:minWidth="0dp"
+        android:text="🏠 집으로 저장"
+        android:backgroundTint="#2A2A2A"
+        android:textColor="#B9F6CA"
+        android:textSize="12sp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:layout_marginEnd="6dp" />
+
+    <Button
+        android:id="@+id/btnSaveWork"
+        android:layout_width="0dp"
+        android:layout_height="34dp"
+        android:layout_weight="1"
+        android:minWidth="0dp"
+        android:text="🏢 회사로 저장"
+        android:backgroundTint="#2A2A2A"
+        android:textColor="#B9F6CA"
+        android:textSize="12sp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp" />
+</LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="경로 방식 (추천 도로 ↔ 자주 가는 경로)"
+            android:textColor="#9E9E9E"
+            android:textSize="12sp"
+            android:layout_marginTop="10dp"
+            android:layout_marginBottom="2dp" />
+
+<!-- v3.6: 경로 방식 — 추천 도로(기본) ↔ 자주 가는 경로(내 주행 이력 기반) -->
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:layout_marginTop="10dp">
+
+    <Button
+        android:id="@+id/btnPrefRecommended"
+        android:layout_width="0dp"
+        android:layout_height="38dp"
+        android:layout_weight="1"
+        android:minWidth="0dp"
+        android:text="추천 도로"
+        android:backgroundTint="#00E676"
+        android:textColor="#000000"
+        android:textStyle="bold"
+        android:textSize="12sp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp"
+        android:layout_marginEnd="6dp" />
+
+    <Button
+        android:id="@+id/btnPrefFrequent"
+        android:layout_width="0dp"
+        android:layout_height="38dp"
+        android:layout_weight="1"
+        android:minWidth="0dp"
+        android:text="자주 가는 경로"
+        android:backgroundTint="#2A2A2A"
+        android:textColor="#B0BEC5"
+        android:textSize="12sp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp" />
+</LinearLayout>
+    </LinearLayout>
+
+    <!-- v4.4: 제보 내역 · 자체 크래시 기록 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/bg_card"
+        android:padding="16dp"
+        android:layout_marginBottom="12dp">
+
+        <TextView
+            style="@style/SectionTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="내 제보 · 진단 기록" />
+
+        <Button
+            android:id="@+id/btnReportHistory"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:text="📋 내 제보 내역 보기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#B9F6CA"
+            android:textSize="13sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnCrashLog"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:text="🛠 자체 크래시 기록 보기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FFCC80"
+            android:textSize="13sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:layout_marginTop="6dp" />
+
+        <TextView
+            android:id="@+id/crashSummaryText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="#757575"
+            android:textSize="11sp"
+            android:layout_marginTop="6dp"
+            android:text="최근 오류 기록 없음" />
+    </LinearLayout>
+</LinearLayout>

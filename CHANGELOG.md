@@ -19,6 +19,7 @@
 
 | 버전 | versionCode | 날짜 | 핵심 변경 | 주요 오류·수정 |
 | --- | --- | --- | --- | --- |
+| v4.4 | 45 | 2026-12-19 | **심플 메인 UI · ⚙️ 드롭다운 설정 · AR 차선폭/중심 픽셀 일치 · 회전 직후 0.6초 스냅샷 부스트 · 경찰청 DB 보호구역 코드 수정 · 안전장치** — ① 메인 화면은 전면 지도 + 검색창 + 집/회사 + 차량·대중교통·도보 + 길안내 시작/가상 테스트만 남기고, API 입력·안경 연결/펌업·세부설정·후원은 우측 상단 ⚙️ 카카오톡 스타일 둥근 흰색 팝업 4줄(부동산 v1.17 과 동일)로 이동. ② 안경 카메라 차선 정렬이 반폭 비율을 그대로 쓰던 v4.3 어긋남(레일 위 2.9배·아래 2.3배·중심 이동 21.2px vs 48.0px)을 **선 피팅 기울기+소실점 가로 오프셋**으로 수정, 검출기 서브픽셀 중심 보정. ③ 회전 직후 5초 동안 스냅샷 간격 1.8초→0.6초 부스트. ④ 무인교통단속카메라 보호구역구분(원천 2=어린이·1=노인) 반전 버그 수정·DB 재빌드(31,073곳), 어린이보호구역 DB 중복 9쌍 정리(12,413곳). ⑤ osmdroid 6.1.20, `onTimeout` 안전 종료, `START_NOT_STICKY`, 오디오 모드 복원, `CrashRecorder` 자체 크래시 기록·제보 내역 보기. 단위 테스트 787개 통과 | 보호구역 코드 반전, AR 레일 폭·중심 오차, 포그라운드 타임아웃·SCO 종료 처리, 버전 테스트 45/"4.4" 갱신 |
 | v4.3 | 44 | 2026-12-19 | **안경 카메라 차선 정렬 · 3.0초 Ease-In-Out 스르륵 · 필요할 때만 차량 AR(눈 피로 방지)** — ① **안경 자체 카메라 차선 정렬**: `:glasses`에 `CAMERA` 권한·`GlassesLaneDetector`(합성 차선 단위 테스트) · `GlassesLaneCameraTracker`(Camera2 1.8초 저주기 스냅샷, 카메라 보조 AR ON + 차량 주행 중일 때만, 6초 스테일/8초 릴리즈) · `HudActivity` 권한 확인·요청(없으면 폰 보정/기본 레일 폴백). `LaneFitResult(horizonYFrac, topHalfWidthFrac, bottomHalfWidthFrac, centerOffset, confidence)` 신뢰도 ≥ 0.40이면 `HudView`가 사다리꼴 레일 **상단 y(소실점 부근, 차량 AR 영역 285~307 클램프 · 하단 3분할 경계 준수) · 상/하단 반폭 · 중심 오프셋**을 `ArMotionSmoother`(τ 450/480ms)로 부드럽게 보간해 실제 차선 라인에 맞춤. ② **스르륵 3.0초 + Ease-In-Out**: `AR_WALK_PULSE_PERIOD_MS = 3000L` · `AR_DRIVE_PULSE_PERIOD_MS = 3000L` · `AR_SMOOTH_TAU_MS = 450f` · `AR_SLIDE_TAU_MS = 480f` · `ArMotionSmoother.easeInOutFade()` 사인 페이드 인·아웃 + `chevronSizeFade()`(양 끝 0.55×→가운데 1.0×)를 도보 입체 셰브론·직진 5중 셰브론·교차로 가로 셰브론에 적용. ③ **눈 피로 방지 — `'필요할 때만 차량 AR 켜기'`**(폰 `activity_main.xml` `switchArTurnOnly`, 기본 OFF, `ArTurnOnlySetting`/EncryptedSharedPreferences `ar_turn_only`): ON 이면 `DriveArArrowPolicy`·`HudRenderPolicy.driveArTurnOnlyNeeded`가 직진 평상시 숨김, 교차로 회전(좌·우회전·유턴 250m 이내)·차선 변경(`lane_left`/`lane_right`)·나들목/분기점/IC/JC 진입 때만 자동 ON(도보 AR 무관). 프로토콜 `StateMessage.arTurnOnlyEnabled`(`arTurnOnly`, false 생략)·`SettingsMessage` + `cameraAssistEnabled`(`camArOn`). ④ versionCode 44/"4.3" · 단위 테스트 **765개 전수 통과** · 예상화면 `preview_glasses_v4_3.png`·`preview_phone_v4_3.png` | v4.1/v4.2 속도 상수 테스트를 v4.3 값(3.0초·τ 450/480ms)으로 갱신, `HudV42Test` 배선 기대값(v4.3 레일 호출 시그니처·반복 주기) 갱신, `SecurityConfigV33Test` 버전 검사 44/"4.3" 갱신, `GlassesLaneDetector` 소실점 방향(화면 좌표 aL<0·aR>0)과 소실점 부근 좁은 행 필터(12% 폭) 보정 |
 | v4.2 | 43 | 2026-12-18 | **도보 입체(이중 테두리 띠) 5중 셰브론 · 도보 목적지 원형 타겟 링+핀 · 차량 차선폭 사다리꼴 주행 레일 · 교차로 가로 연속 셰브론(<<<<< / >>>>>)** — ① 도보 AR을 두꺼운 입체(이중 테두리 띠) 원근 5중 셰브론으로 개선 — 가까운 발앞은 두껍고 선명(띠 두께 6.5%·밝기 1.0), 먼 곳은 얇고 은은(2.2%·0.55), 2.0초 주기 흐름, ② 목적지 80m 이내(`remainingDestDistM`)면 5중 셰브론 끝 원근 지점에 원형 타겟 링+핀 아이콘(상단 34% 핀 영역, 겹침 0), ③ 차량 AR 노면(y 285~415, `laneWidthScale`·`laneCenterOffset` 반영) 양쪽 경계에 얇은 사다리꼴 가이드 레일(위 반폭 0.345·아래 0.55×폭) — 직진은 레일 안 흐르는 5중 셰브론, ④ 교차로 `turn_left`/`turn_right`는 가로 연속 셰브론 `<<<<<`/`>>>>>` 5개(가까운 쪽 1.0 → 먼 쪽 0.55 원근 배율)가 스르륵 흐르고 레일 안에 회전 아이콘+남은 거리 표시, ⑤ 차선변경 `lane_left`/`lane_right`는 기존 슬라이드·기울기 유도 화살표 유지. ⑥ 폰 설정 `AR 애니메이션 (스르륵)` 스위치(기본 ON — OFF 면 `StateMessage.arAnimationEnabled=false`, `arAnim=false`로 안경이 펄스 위상을 0.10 고정·보간 즉시 스냅해 정적 고정 표시, 60fps 루프 정지). 단위 테스트 746개 통과 | v4.1 회전 곡선 셰브론을 가로 연속 셰브론으로 대체, `HudV41Test` 배선 기대값 v4.2 갱신, `HudV42Test` 5개 추가, 버전 테스트 43/"4.2" 갱신, 도보 띠 두께·그림자를 조정해 근접 셰브론 간격 확보 |
 | v4.1 | 42 | 2026-12-18 | **AR 5중 셰브론 · 노면 위치 낮춤 · 느긋한 속도 · 교차로 직/좌/우회전 AR · 교차로 후 차선폭·중심 보정** — ① 도보 AR y 275~405(발앞 보도) · 차량 AR y 285~415(주행 노면, 하단 3분할 426.7 위 · 겹침 0) + 차량 AR 폭 축소(실제 차선폭 0.40·130~220px), ② 펄스 주기 도보 2000ms·차량 1900ms · 보간 τ 340ms · 슬라이드 380ms, ③ `DriveArArrowPolicy`에 `turn_left`/`turn_right` 추가 — 교차로 직진(`straight`)·좌회전·우회전에서 5중 셰브론이 회전 곡선/각도로 스르륵 휘어짐(차선변경 `lane_left`/`lane_right` 유지), ④ `AR_CHEVRON_COUNT = 5`(도보·차량 공통), ⑤ `RoadVanishingEstimator.estimateLane`(차선폭 비율 0.75~1.25 · 차로 중심 오프셋 -1~1) + `CornerCameraAssist.updatePostCorner`(교차로 통과 후 10초 창 · 스냅샷 최대 2회) → `StateMessage.laneWidthScale`/`laneCenterOffset`(`lnWSc`/`lnCOff`) → 안경 AR 폭·수평 위치 보정 (카메라 OFF·권한 없음·신뢰도 낮음은 1.0/0.0 폴백) | v4.0 속도 상수(260/300ms·1.5/1.4초·3중)를 v4.1 값으로 갱신, `SecurityConfigV33Test` 버전 검사 4.1/42 갱신, 카메라 스위치 설명·토스트에 교차로 후 차선 보정 반영 |
@@ -619,6 +620,42 @@
 - dex 문자열 확인: 폰 `route_hud`·`mapStyle`, 안경 `HudRenderPolicy`·`AUTO_ZOOM`·`route_hud`·`mapStyle`; 폰 APK 리소스에 `지도 표시 방식`·`순수 경로선 HUD`·`도로 단선 지도` 문구 포함.
 - sha256 — phone `861da7ade40e5674b7a9307dfcb43f23e2d05e4b35a86396496677e5d91fdc2d`, glasses `593845c84c52961e24a6cb652ae4b224331c5b24fdf52c1df6faf980781d4e79`.
 - **실기기 확인 필요**: ① 폰 설정 `지도 표시 방식`을 `순수 경로선 HUD`로 바꿨을 때 안경에 타일 없이 경로선·화살표·주요 지점·상단 안내만 뜨는지 ② 교차로 250m 안에서 지도·경로선이 한 단계 확대되고 지나면 원래 줌으로 돌아오는지 ③ 정중앙 40% 구간에 안내 글자·회전 화살표가 없는지 ④ 상단 띠에서 안내 문구가 잘리지 않는지. 작업 환경에는 폰·안경 실기기가 없어 실제 화면 동작은 직접 확인하지 못했습니다.
+
+## v4.4 — 심플 메인 UI · ⚙️ 드롭다운 설정 · AR 차선폭 픽셀 일치 · 회전 직후 스냅샷 부스트 · DB 최신화 (versionCode 45, 2026-12-19)
+
+### 사용자 요청(2026-12-19)
+> "내비앱도 단순화해봐. 앱시작화면은 지도 검색후 검색과에 따른 차량, 대중교통,도보 선택 지도 길안내등 설정창 api,세부설정,후원하기, 펌업등 옮기기. 그리고 증강현실부분 시뮬레이션통해 오류없는지 차선폭과 일치하는지 확인. 지도 최신버전등 확인, 과속카메라 틀린부분 db확인등 전반적으로 최적화 및 db최신화"
+> 추가 지시: "교차로 좌·우회전 직후 5초 동안만 안경 카메라 차선 스냅샷 간격을 1.8초 → 0.6초로 단축하는 회전 직후 부스트도 함께 넣어 주세요."
+
+### 추가·수정
+- **① 심플 메인 UI + ⚙️ 드롭다운 설정 (`activity_main.xml` · `settings_panel_detail/api/update/support.xml` 신규 · `popup_settings_menu.xml` · `MainActivity.kt` · 테마·문자열·drawable)**
+  - 메인: 헤더 `Balni 내비` + 우측 상단 `⚙️` 버튼 · 검색창 · 우리집/회사 원터치 카드 · 이동수단(차량·대중교통·도보 상시 노출) · 선택 목적지 경로 카드 + `길안내 시작`·`가상 테스트`·`저장` · 상태 한 줄. `navMapView` 를 루트로 옮겨 메인·내비 공용 전면 지도, 길안내 중에는 기존 오버레이(`navTopBar`/`navBottomBar`·제보 버튼) 유지.
+  - 설정을 `settingsOverlay` + 탭 4개(`세부 설정`/`API 입력`/`펌업`/`후원`) 패널로 분리 — API 키 입력, 안경 연결/자동 펌업/버전 업데이트, AR 스위치·차종·과속 허용·유종·캐시·음성, 집/회사 저장 편집·경로 방식, `내 제보 내역 보기`·`자체 크래시 기록 보기`·후원하기.
+  - `⚙️` 클릭 → 카카오톡 스타일 둥근 흰색 `PopupWindow` 4줄 (`⚙️ 세부 설정` · `🔑 API 입력` · `🔄 펌업 (업데이트)` · `☕ 후원하기`) — 부동산 급매 v1.17 과 같은 220dp 폭·radius 16·50dp 줄·elevation 12dp·버튼 오른쪽 끝 아래 6dp. 뒤로 가기로 설정 닫기.
+  - 기존 ID 전부 보존, 기존 API 키(`EncryptedSharedPreferences` `rokid_route_api_prefs_secure`)·제보 저장소·집/회사·자주 가는 경로 데이터 키 변경 없음.
+- **② AR 차선폭·중심 픽셀 일치 (`GlassesLaneDetector.kt` · `HudRenderPolicy.kt` · `HudView.kt`)**
+  - v4.3 은 검출기의 `topHalfWidthFrac`(소실점+22% 깊이)·`bottomHalfWidthFrac`(95% 행)을 HUD 레일 상·하단에 그대로 써서 레일이 실제 차선보다 위 2.9배·아래 2.3배 넓고(38.4→143.2px vs 실제 13.2→62.0px) 상단 y 가 소실점 위로 올라갈 수 있었다 → `LaneFitResult.halfWidthSlopeFrac`(아래표본 반폭 / (0.95 − 소실점 높이))·`vanishingXOffset` 추가, `HudRenderPolicy.cameraLaneSlope`/`cameraRailTopY`/`cameraRailHalfWidthAt`/`cameraRailCenterShiftAt` 로 레일의 실제 y(상단 yV+0.22·(415−yV), 하단 415)에서 반폭·중심 계산.
+  - 검출기 좌/우 라인 중심에 서브픽셀 밝기 무게중심(±3px) 추가 — 96px 양자화에서 HUD 480px 로 옮길 때 생기던 약 7px 중심 편향 제거.
+  - 검증 `GlassesLaneSimulationV44Test` 9개(직선·치우침·야간 5시드·빗길/저신뢰 폴백·0.40 경계·커브 ±6/±10°·교차로 직전/직후+`ArMotionSmoother` 수렴·3.0초 Ease-In-Out·레일 내 셰브론). 실측: 직선 상단 13.6 vs 13.2 · 하단 62.0 vs 62.0 · 중심 −0.0 vs 0.0 · 치우침 이동 47.7 vs 48.0px (v4.3 21.2px).
+  - 예상화면 `screenshots/preview_glasses_v4_4.png`(4장면) · 5.00초 검증 영상 `downloads/balni_navi_v4_4_ar_verify_5s.mp4`(1280×720·30fps·150프레임·정확히 5.000000초).
+- **③ 회전 직후 스냅샷 부스트 (`GlassesLaneCameraTracker.kt` · `HudActivity.kt`)**
+  - `TURN_EXIT_BOOST_WINDOW_MS = 5000L` · `TURN_EXIT_SNAPSHOT_INTERVAL_MS = 600L` (평상시 `SNAPSHOT_INTERVAL_MS = 1800L` 유지). `snapshotIntervalMs(boost)` · `boostActive(turnExitAtMs, nowMs)` · `turnExitDetected(...)` — 좌·우회전·유턴 스텝이 끝나거나(스텝 전환·방향 변화) 주행 중(≥2m/s) 방위각이 1초 틱 사이 40° 이상 꺾이면 회전 종료로 보고 5초 동안 0.6초 간격(틱 1000→300ms)으로 스냅샷. `update(nowMs, shouldScan, turnExitAtMs = 0L)` 기본값이라 기존 호출 호환. 저신뢰(<0.40)·스테일 폴백 유지.
+  - `GlassesLaneBoostV44Test` 6개(상수·진입/만료/평상시 복귀·스케줄·회전 완료 감지·저신뢰 폴백·배선).
+- **④ 지도·과속카메라 DB 점검/최신화 (`tools/build_kr_speed_camera_db.py` · `build_kr_school_zone_db.py` · `KoreaSpeedCameraDb.kt` · `KoreaTrafficCameraApiClient.kt` · assets)**
+  - 공공데이터포털 표준데이터 최신 확인: 무인교통단속카메라 수정일 2026-12-09(44,933행)·어린이보호구역 2026-09-22(14,613행) — 모두 현재 최신.
+  - **보호구역구분 코드 반전 버그 수정**: 원천 `PRTCAREA_TYPE` 2=어린이보호구역·1=노인보호구역(원천 문구로 확인)인데 v4.3 빌드 스크립트·API 파서가 반대로 매핑 → `protectedZoneFromSourceCode()` 로 수정, DB 재빌드(31,073곳 · 어린이 13,746 · 노인 482 · 구간단속 위치 2곳 ITLPC 문구로 보완).
+  - 어린이보호구역 DB: 정수 E7 기반 1e-6 격자로 중복 정리 → 12,413곳(정확히 같은 좌표 중복 0쌍).
+  - 지도 라이브러리: osmdroid 6.1.18 → 최신 안정 **6.1.20**. 타일(OSM·CARTO)·TMAP·ODsay·네이버·Google·OSRM·Nominatim·Overpass·Opinet·공공데이터 엔드포인트는 현행 유지(유료 전환·키 필요 변경 없음).
+- **⑤ 최적화·안정장치 (`HudStreamingService.kt` · `BluetoothAudioRouter.kt` · `CrashRecorder.kt` 신규 · `HudApplication.kt` · `MainActivity.kt`)**
+  - `HudStreamingService.onTimeout(startId, fgsType)` → `disconnectAndStop()` 안전 종료, 루트 서비스 `START_STICKY`→`START_NOT_STICKY`, `startForegroundService`/`bindService` try/catch.
+  - `BluetoothAudioRouter.stopSco()` 가 `isBluetoothScoOn` 이 false 여도 남은 `MODE_IN_COMMUNICATION` 을 `MODE_NORMAL` 로 복원(미디어 서버 꼬임 재발 방지).
+  - `CrashRecorder`: 미처리 예외를 `filesDir/crash_log.txt` 에 시각·스레드·스택으로 기록(96KB 링, 최신 우선), 세부 설정에서 최근 기록 보기·복사·지우기 + 내 제보 내역 보기.
+- **⑥ 버전·테스트·예상화면**: `versionCode 45`, `versionName "4.4"`. `tools/phone_preview_v244.py`→`preview_phone_v4_4_main.png`(심플 메인+⚙️ 드롭다운 4줄)·`preview_phone_v4_4_settings.png`(세부 설정 패널), `tools/hud_preview_v244.py`→`preview_glasses_v4_4.png`.
+
+### 검증
+- 단위 테스트 전수 통과: shared 78 · glasses 207 · phone 502 = **787개 통과(실패 0)**. 신규 `GlassesLaneSimulationV44Test`(9) · `GlassesLaneBoostV44Test`(6) · `V44SimpleUiAndDbTest`(7). 기존 레이아웃 내용 검사 테스트 5건은 설정 패널 파일을 읽도록 갱신, 버전 테스트 45/"4.4".
+- 5.00초 시뮬레이션 영상 `verify_v44.py`: duration 5.000000 · nb_frames 150 · 레일 변 vs 측정 차선 평균|Δ| 하단 좌 2.73·우 4.00 · 상단 좌 2.95·우 4.85px · 가로 셰브론 방향 +6.8px(>) · 오디오 0.9초 시작.
+- **실기기 확인 필요**: 폰·로키드 안경 실기기가 없어 실제 ⚙️ 팝업 터치·설정 패널 전환, 안경 카메라 실제 노면에서의 픽셀 일치·회전 직후 0.6초 부스트 체감·발열, 크래시 기록 동작은 직접 확인하지 못했습니다.
 
 ## v4.3 — 안경 카메라 차선 정렬 · 3.0초 Ease-In-Out 스르륵 · 필요할 때만 차량 AR (versionCode 44, 2026-12-19)
 

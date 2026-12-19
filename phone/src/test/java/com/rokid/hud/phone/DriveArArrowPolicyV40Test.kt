@@ -151,7 +151,7 @@ class DriveArArrowPolicyV40Test {
 
     @Test
     fun `폰 설정 화면에 v4_0 AR 스위치 2개가 추가되고 서비스가 스위치대로 상태를 보낸다`() {
-        val xml = repoFile("phone/src/main/res/layout/activity_main.xml").readText()
+        val xml = repoFile("phone/src/main/res/layout/settings_panel_detail.xml").readText()
         val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = false }
         val root = factory.newDocumentBuilder().parse(InputSource(StringReader(xml))).documentElement
         val list = root.getElementsByTagName("Switch")

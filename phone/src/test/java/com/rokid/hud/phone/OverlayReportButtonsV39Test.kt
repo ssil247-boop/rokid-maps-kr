@@ -99,7 +99,7 @@ class OverlayReportButtonsV39Test {
 
     @Test
     fun `설정 화면에 내 차종 선택 spinner 와 차종 라벨 안내가 있다`() {
-        val root = parseXml("phone/src/main/res/layout/activity_main.xml")
+        val root = parseXml("phone/src/main/res/layout/settings_panel_detail.xml")
         val spinners = allById(root, "spinnerVehicleClass")
         assertEquals("내 차종 Spinner", 1, spinners.size)
         val src = repoFile("phone/src/main/java/com/rokid/hud/phone/MainActivity.kt").readText()

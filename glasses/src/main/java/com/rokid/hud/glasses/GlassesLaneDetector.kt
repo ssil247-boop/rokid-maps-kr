@@ -11,15 +11,23 @@ import kotlin.math.min
  * - [horizonYFrac] 소실점(좌·우 차선이 만나는 점)의 세로 위치 — 0(화면 위) ~ 1(화면 아래).
  * - [topHalfWidthFrac] 레일 상단(먼 쪽) 반폭 / 프레임 폭 — 소실점 바로 아래에서 잰 차선 반폭.
  * - [bottomHalfWidthFrac] 레일 하단(가까운 쪽) 반폭 / 프레임 폭.
- * - [centerOffset] 차로 중심 오프셋 -1..1 (오른쪽 +, 화면 중심 기준).
+ * - [centerOffset] 차로 중심 오프셋 -1..1 (오른쪽 +, 화면 중심 기준, [GlassesLaneDetector.BOTTOM_SAMPLE_ROW_FRAC] 행 기준).
  * - [confidence] 0..1 — [GlassesLaneDetector.MIN_CONFIDENCE] (0.40) 이상이면 유효.
+ * - [halfWidthSlopeFrac] v4.4: 소실점 아래로 1(프레임 높이 비율) 내려갈 때 차선 반폭이 늘어나는 비율
+ *   (프레임 폭 대비). 직선 피팅에서 구한 값이라 **어느 높이 y 에서든** 반폭 = `slope · (y/h − horizonYFrac)`
+ *   로 정확히 계산할 수 있다 — HUD 레일의 실제 상·하단 y 에서 차선폭과 일치시키는 데 쓴다.
+ * - [vanishingXOffset] v4.4: 소실점의 가로 위치가 화면 중심에서 벗어난 정도(-1..1, 오른쪽 +).
+ *   차로 중심선은 이 소실점에서 표본 행의 중심([centerOffset])까지 뻗으므로, 어느 높이의 중심도
+ *   `vx + (centerOffset − vx)·(y/h − 소실점)/(표본행 − 소실점)` 로 정확히 구한다.
  */
 data class LaneFitResult(
     val horizonYFrac: Float = 0.45f,
     val topHalfWidthFrac: Float = 0f,
     val bottomHalfWidthFrac: Float = 0f,
     val centerOffset: Float = 0f,
-    val confidence: Float = 0f
+    val confidence: Float = 0f,
+    val halfWidthSlopeFrac: Float = 0f,
+    val vanishingXOffset: Float = 0f
 ) {
     companion object {
         val NONE = LaneFitResult(0.45f, 0f, 0f, 0f, 0f)
@@ -120,8 +128,10 @@ object GlassesLaneDetector {
             if (lx < 0 || rx < 0 || rx <= lx) continue
             if (rx - lx < w * MIN_LANE_WIDTH_FRAC) continue
             ys[n] = y.toFloat()
-            lxs[n] = lx.toFloat()
-            rxs[n] = rx.toFloat()
+            // v4.4: 픽셀 정수 에지 대신 그 주변 밝은 차선 화소의 무게중심(서브픽셀)을 쓴다 —
+            //       96px 샘플에서 1px 양자화 오차가 HUD 480px 에서 7px 중심 편향으로 커지던 문제 수정
+            lxs[n] = subpixelLineCenter(lum, off, w, lx, 1, half - 1)
+            rxs[n] = subpixelLineCenter(lum, off, w, rx, half, w - 2)
             ws[n] = min(lv, rv).toFloat()
             n++
         }
@@ -199,12 +209,20 @@ object GlassesLaneDetector {
         if (!widthOk) return LaneFitResult.NONE
         val confidence = (coverage * (0.40f + 0.60f * strength) * (0.45f + 0.55f * fitQ)).coerceIn(0f, 1f)
         if (confidence < 0.01f) return LaneFitResult.NONE
+        // v4.4: 직선 기울기로 '높이 비율 1당 반폭 비율'을 구한다 — 어느 y 에서든 반폭을 정확히 계산
+        val rbFrac = (rBottom / h).toFloat()
+        val slopeFrac = if (rbFrac > hz + 1e-3f) (bottomHalf / (rbFrac - hz)).coerceIn(0f, 4f) else 0f
+        // v4.4: 소실점 가로 위치 — 벗어난 화면/차로에서도 어느 높이의 차로 중심을 정확히 구한다
+        val xV = aL * yV + bL
+        val vxOff = ((xV - centerX) / (w / 2.0)).toFloat().coerceIn(-1f, 1f)
         return LaneFitResult(
             horizonYFrac = hz.coerceIn(0f, 1f),
             topHalfWidthFrac = topHalf,
             bottomHalfWidthFrac = bottomHalf,
             centerOffset = centerOffset,
-            confidence = confidence
+            confidence = confidence,
+            halfWidthSlopeFrac = slopeFrac,
+            vanishingXOffset = vxOff
         )
     }
 
@@ -218,12 +236,21 @@ object GlassesLaneDetector {
         val top = r.topHalfWidthFrac.coerceIn(0f, MAX_HALF_WIDTH_FRAC)
         val bottom = r.bottomHalfWidthFrac.coerceIn(0f, MAX_HALF_WIDTH_FRAC)
         if (bottom <= 0f || top <= 0f || top > bottom) return LaneFitResult.NONE
+        val hz = r.horizonYFrac.coerceIn(0f, 1f)
+        val slope = if (r.halfWidthSlopeFrac.isFinite() && r.halfWidthSlopeFrac > 0f) {
+            r.halfWidthSlopeFrac.coerceIn(0f, 4f)
+        } else {
+            // v4.4: 예전 결과(slope 없음)는 아래 표본의 반폭에서 기울기를 복원한다
+            (bottom / (BOTTOM_SAMPLE_ROW_FRAC - hz).coerceAtLeast(0.02f)).coerceIn(0f, 4f)
+        }
         return LaneFitResult(
-            horizonYFrac = r.horizonYFrac.coerceIn(0f, 1f),
+            horizonYFrac = hz,
             topHalfWidthFrac = top,
             bottomHalfWidthFrac = bottom,
             centerOffset = r.centerOffset.coerceIn(-1f, 1f),
-            confidence = r.confidence.coerceIn(0f, 1f)
+            confidence = r.confidence.coerceIn(0f, 1f),
+            halfWidthSlopeFrac = slope,
+            vanishingXOffset = if (r.vanishingXOffset.isFinite()) r.vanishingXOffset.coerceIn(-1f, 1f) else 0f
         )
     }
 
@@ -244,6 +271,35 @@ object GlassesLaneDetector {
         }
         return out
     }
+
+    /**
+     * v4.4: 에지 피크 [peakX] 주변 ±[SUB_WINDOW] 화소에서 밝은 차선 화소의 무게중심(서브픽셀)을 구한다.
+     * 창 안의 가장 어두운 값을 바탕(노면)으로 보고, 그보다 밝은 만큼을 가중치로 쓴다.
+     * 창에 밝은 화소가 없으면(에지가 약하면) [peakX] 그대로.
+     */
+    private fun subpixelLineCenter(lum: IntArray, off: Int, w: Int, peakX: Int, lo: Int, hi: Int): Float {
+        val a = max(lo, peakX - SUB_WINDOW)
+        val b = min(hi, peakX + SUB_WINDOW)
+        if (b < a) return peakX.toFloat()
+        var base = 255
+        for (x in a..b) {
+            val v = lum[off + x]
+            if (v < base) base = v
+        }
+        var sw = 0f
+        var sx = 0f
+        for (x in a..b) {
+            val wgt = (lum[off + x] - base).coerceAtLeast(0).toFloat()
+            if (wgt <= 0f) continue
+            sw += wgt
+            sx += wgt * x
+        }
+        if (sw <= 0f) return peakX.toFloat()
+        return sx / sw
+    }
+
+    /** v4.4: 서브픽셀 무게중심을 재는 창 반경(샘플 화소) */
+    const val SUB_WINDOW = 3
 
     /** 가중 최소제곱 직선 `x = a·y + b` → [a, b]. 표본이 부족하거나 퇴화하면 null. */
     private fun weightedFit(ys: FloatArray, xs: FloatArray, ws: FloatArray, count: Int): FloatArray? {

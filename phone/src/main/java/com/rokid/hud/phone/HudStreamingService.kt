@@ -421,7 +421,23 @@ class HudStreamingService : Service() {
             Log.i(TAG, "좌표 없음 — 위치 수신 재등록")
             restartLocationUpdates()
         }
-        return START_STICKY
+        // v4.4: 시스템이 서비스를 죽였을 때 상태를 잃은 채 자동 재시작하지 않는다(START_NOT_STICKY).
+        // 사용자가 다시 '스트리밍 시작'을 누르면 onStartCommand 가 처음부터 초기화한다.
+        return START_NOT_STICKY
+    }
+
+    /**
+     * v4.4: 포그라운드 서비스 시간 초과(onTimeout) — Android 15+ 에서 시스템이 정리를 요청하면
+     * 예외 없이 안전하게 종료한다(소켓·위치·WakeLock·전경 알림 반납).
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "포그라운드 서비스 onTimeout(startId=$startId, type=$fgsType) — 안전 종료")
+        try {
+            disconnectAndStop()
+        } catch (e: Exception) {
+            Log.w(TAG, "onTimeout 정리 실패: ${e.message}")
+            try { stopSelf() } catch (_: Exception) {}
+        }
     }
 
     /**

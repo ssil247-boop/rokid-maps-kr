@@ -14,7 +14,9 @@
   - 어린이보호구역지정여부(CHLD_PRTN_ZON_YN)가 N(미지정)인 곳만 제외. 이 표준데이터 자체가
     보호구역 목록이라 결측('')은 지정된 구역으로 본다(2026-12-17 확인: 결측 13,597 · Y 1,009 · N 7).
   - 위도·경도가 대한민국 범위(33~39.5, 124~132.5) 밖이거나 결측이면 제외
-  - 같은 좌표(1e-6도) 중복은 하나로 병합(이름은 더 긴 쪽, 시설종류는 우선순위 유지)
+  - 같은 좌표 중복은 하나로 병합(이름은 더 긴 쪽, 시설종류는 우선순위 유지)
+    ※ v4.4: 1e-6 반올림 키가 부동소수점 경계(…65)에서 갈라져 남던 5쌍(약 1m 이내 같은 시설)을
+      합치도록 1e-6도 정수 키(round(lat*1e6))로 병합한다.
 
 출력 형식 KSZ1 (little-endian):
   header: "KSZ1"(4) + version u8(1) + reserved u8(1) + count u32
@@ -120,10 +122,14 @@ def main():
             skipped["coord"] += 1
             continue
         kind = kind_code(r.get("FCLTY_KND"))
-        key = (round(lat, 6), round(lng, 6))
+        # v4.4: 부동소수점 round 경계에서 갈라지던 같은 좌표 중복을 합치도록
+        #        저장 좌표(E7 정수) 기준 1e-6도(약 0.11m) 격자 키를 쓴다.
+        lat_e7 = int(round(lat * 1e7))
+        lng_e7 = int(round(lng * 1e7))
+        key = (lat_e7 // 10, lng_e7 // 10)
         cur = by.get(key)
         if cur is None:
-            by[key] = {"lat": lat, "lng": lng, "kind": kind, "name": name}
+            by[key] = {"lat": lat_e7 / 1e7, "lng": lng_e7 / 1e7, "kind": kind, "name": name}
         else:
             if len(name) > len(cur["name"]):
                 cur["name"] = name

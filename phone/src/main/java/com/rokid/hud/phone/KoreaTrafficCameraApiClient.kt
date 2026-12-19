@@ -145,11 +145,8 @@ object KoreaTrafficCameraApiClient {
             lat = lat, lng = lng, maxspeedKmh = limit,
             typeMask = mask, sectionPos = pos, sectionLenM = sectionLen,
             directionCode = if (drc in 0..3) drc else 0,
-            protectedZone = when (prt) {
-                1 -> SpeedCamera.PROTECTED_CHILD
-                2 -> SpeedCamera.PROTECTED_ELDERLY
-                else -> SpeedCamera.PROTECTED_NONE
-            },
+            // v4.4 수정: 원천 보호구역구분(prtcareaType)은 2=어린이보호구역, 1=노인보호구역이다
+            protectedZone = KoreaSpeedCameraDb.protectedZoneFromSourceCode(prt),
             roadNameHash = KoreaSpeedCameraDb.roadNameHash(o.optString("roadRouteNm", ""))
         )
     }

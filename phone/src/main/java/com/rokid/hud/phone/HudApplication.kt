@@ -16,6 +16,8 @@ class HudApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // v4.4: 자체 크래시 기록기 — 예외로 죽기 전에 원인을 filesDir/crash_log.txt 에 남긴다
+        CrashRecorder.install(this)
         Configuration.getInstance().load(this, getSharedPreferences("osmdroid", MODE_PRIVATE))
         createNotificationChannel()
         initRokidCxrSdk()

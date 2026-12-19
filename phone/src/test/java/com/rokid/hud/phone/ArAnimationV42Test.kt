@@ -45,7 +45,7 @@ class ArAnimationV42Test {
 
     @Test
     fun `설정 화면에 switchArAnimation 스위치가 있고 MainActivity 가 저장소에 연결한다`() {
-        val xml = repoFile("phone/src/main/res/layout/activity_main.xml").readText()
+        val xml = repoFile("phone/src/main/res/layout/settings_panel_detail.xml").readText()
         val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = false }
         val root = factory.newDocumentBuilder().parse(InputSource(StringReader(xml))).documentElement
         val list = root.getElementsByTagName("Switch")

@@ -12,6 +12,9 @@ import android.os.PowerManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
@@ -43,6 +46,7 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Overlay
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
+import java.io.File
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
@@ -82,11 +86,39 @@ class MainActivity : AppCompatActivity() {
         const val PREF_ROUTE_PREFERENCE = "route_preference_mode"
         const val ROUTE_PREF_RECOMMENDED = "recommended"
         const val ROUTE_PREF_FREQUENT = "frequent"
+
+        // v4.4: ⚙️ 드롭다운 → 설정 패널 4개
+        const val PANEL_DETAIL = "detail"
+        const val PANEL_API = "api"
+        const val PANEL_UPDATE = "update"
+        const val PANEL_SUPPORT = "support"
     }
 
     private lateinit var btAudioRouter: BluetoothAudioRouter
     /** v2.24: 목적지 도착으로 안내가 자동 종료되는 중인지 — 대중교통 목록 재표시를 막는다. */
     private var arrivedCleanupPending = false
+
+    // v4.4: 심플 메인 ⚙️ 드롭다운 + 설정 패널
+    private lateinit var mainRoot: LinearLayout
+    private lateinit var btnSettings: ImageButton
+    private lateinit var settingsOverlay: LinearLayout
+    private lateinit var settingsScroll: ScrollView
+    private lateinit var btnSettingsBack: ImageButton
+    private lateinit var panelDetail: LinearLayout
+    private lateinit var panelApi: LinearLayout
+    private lateinit var panelUpdate: LinearLayout
+    private lateinit var panelSupport: LinearLayout
+    private lateinit var tabDetail: Button
+    private lateinit var tabApi: Button
+    private lateinit var tabUpdate: Button
+    private lateinit var tabSupport: Button
+    private var settingsPopup: PopupWindow? = null
+    private lateinit var btnEditHomeWork: Button
+    private lateinit var btnReportHistory: Button
+    private lateinit var btnCrashLog: Button
+    private lateinit var crashSummaryText: TextView
+    /** v4.4: 메인 지도를 현재 위치로 한 번 맞췄는지 */
+    private var idleMapCenteredOnce = false
 
     // Header & status
     private lateinit var btnStart: Button
@@ -421,8 +453,32 @@ class MainActivity : AppCompatActivity() {
     private val locationStatusRunnable = object : Runnable {
         override fun run() {
             if (::locationStatusText.isInitialized) updateLocationStatusUi()
+            // v4.4: 길안내 중이 아니면 메인 전면 지도를 현재 위치로 따라가게 한다
+            if (::navMapView.isInitialized && ::navOverlay.isInitialized && navOverlay.visibility != View.VISIBLE) {
+                centerIdleMap()
+            }
             locationStatusHandler.postDelayed(this, 2000L)
         }
+    }
+
+    /** v4.4: 메인 화면의 전면 지도 — 현재 위치로 확대·중심을 맞추고 내 위치 마커를 옮긴다. */
+    private fun centerIdleMap() {
+        val (lat, lng) = service?.getLastLocation() ?: return
+        if (lat == 0.0 && lng == 0.0) return
+        val target = GeoPoint(lat, lng)
+        if (!idleMapCenteredOnce) {
+            navMapZoom = PhoneNavMapPolicy.targetZoom(false)
+            navMapView.controller.setZoom(navMapZoom)
+            try { navMapView.setMapCenterOffset(0, 0) } catch (_: Exception) {}
+            try { navMapView.setMapOrientation(0f) } catch (_: Exception) {}
+            idleMapCenteredOnce = true
+        }
+        navMapView.controller.setCenter(target)
+        userMarker?.let { m ->
+            m.position = target
+            m.rotation = 0f
+        }
+        navMapView.invalidate()
     }
 
     private fun startLocationStatusTicker() {
@@ -1127,6 +1183,7 @@ class MainActivity : AppCompatActivity() {
         setupWifiManager()
         setupListeners()
         updateGlassesStatus()
+        updateCrashSummary()
         updateNotifStatus()
         updateLocationStatusUi()
         refreshHomeWorkShortcuts()
@@ -1134,6 +1191,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        mainRoot = findViewById(R.id.mainRoot)
+        btnSettings = findViewById(R.id.btnSettings)
+        settingsOverlay = findViewById(R.id.settingsOverlay)
+        settingsScroll = findViewById(R.id.settingsScroll)
+        btnSettingsBack = findViewById(R.id.btnSettingsBack)
+        panelDetail = findViewById(R.id.panelDetail)
+        panelApi = findViewById(R.id.panelApi)
+        panelUpdate = findViewById(R.id.panelUpdate)
+        panelSupport = findViewById(R.id.panelSupport)
+        tabDetail = findViewById(R.id.tabDetail)
+        tabApi = findViewById(R.id.tabApi)
+        tabUpdate = findViewById(R.id.tabUpdate)
+        tabSupport = findViewById(R.id.tabSupport)
+        btnEditHomeWork = findViewById(R.id.btnEditHomeWork)
+        btnReportHistory = findViewById(R.id.btnReportHistory)
+        btnCrashLog = findViewById(R.id.btnCrashLog)
+        crashSummaryText = findViewById(R.id.crashSummaryText)
         btnStart = findViewById(R.id.btnStart)
         locationStatusDot = findViewById(R.id.locationStatusDot)
         locationStatusText = findViewById(R.id.locationStatusText)
@@ -1732,6 +1806,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupListeners() {
+        // v4.4: 우측 상단 ⚙️ → 카카오톡 스타일 둥근 흰색 드롭다운(4줄) → 설정 패널
+        btnSettings.setOnClickListener { showSettingsPopup() }
+        btnSettingsBack.setOnClickListener { closeSettings() }
+        tabDetail.setOnClickListener { selectSettingsPanel(PANEL_DETAIL) }
+        tabApi.setOnClickListener { selectSettingsPanel(PANEL_API) }
+        tabUpdate.setOnClickListener { selectSettingsPanel(PANEL_UPDATE) }
+        tabSupport.setOnClickListener { selectSettingsPanel(PANEL_SUPPORT) }
+        btnEditHomeWork.setOnClickListener { showHomeWorkEditMenu() }
+        btnReportHistory.setOnClickListener { showReportHistoryDialog() }
+        btnCrashLog.setOnClickListener { showCrashLogDialog() }
         // v2.17: 스트리밍 중에는 같은 버튼이 "연결 끊기"로 바뀌어 폰에서 안경 연결을 끊는다.
         btnStart.setOnClickListener {
             if (streaming) stopStreamingAndDisconnect() else checkPermissionsAndStart()
@@ -1902,6 +1986,182 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ── v4.4: ⚙️ 드롭다운 · 설정 패널 ────────────────────────────────────
+
+    /**
+     * v4.4: 우측 상단 ⚙️ 버튼을 누르면 별도 화면이 아니라 그 바로 아래에
+     * 카카오톡 스타일 **둥근 흰색 드롭다운 팝업**(부동산 급매 v1.17 과 동일)을 띄운다.
+     * 4줄: ⚙️ 세부 설정 · 🔑 API 입력 · 🔄 펌업 (업데이트) · ☕ 후원하기
+     */
+    private fun showSettingsPopup() {
+        if (!::btnSettings.isInitialized) return
+        settingsPopup?.dismiss()
+        val content = LayoutInflater.from(this).inflate(R.layout.popup_settings_menu, null)
+        val density = resources.displayMetrics.density
+        val popupWidth = (220 * density).toInt()
+        val popup = PopupWindow(
+            content,
+            popupWidth,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            true
+        )
+        popup.isOutsideTouchable = true
+        popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        popup.elevation = 12f * density
+        content.findViewById<View>(R.id.menuDetail).setOnClickListener {
+            popup.dismiss()
+            openSettingsPanel(PANEL_DETAIL)
+        }
+        content.findViewById<View>(R.id.menuApi).setOnClickListener {
+            popup.dismiss()
+            openSettingsPanel(PANEL_API)
+        }
+        content.findViewById<View>(R.id.menuUpdate).setOnClickListener {
+            popup.dismiss()
+            openSettingsPanel(PANEL_UPDATE)
+        }
+        content.findViewById<View>(R.id.menuSupport).setOnClickListener {
+            popup.dismiss()
+            openSettingsPanel(PANEL_SUPPORT)
+        }
+        popup.setOnDismissListener { settingsPopup = null }
+        settingsPopup = popup
+        // ⚙️ 버튼 오른쪽 끝에 맞춰 그 바로 아래(6dp)에 띄운다
+        val xOffset = btnSettings.width - popupWidth
+        popup.showAsDropDown(btnSettings, xOffset, (6 * density).toInt())
+    }
+
+    /** ⚙️ 드롭다운에서 고른 설정 패널을 연다. */
+    private fun openSettingsPanel(panel: String) {
+        if (!::settingsOverlay.isInitialized) return
+        settingsOverlay.visibility = View.VISIBLE
+        selectSettingsPanel(panel)
+        updateCrashSummary()
+        hideKeyboard()
+    }
+
+    /** 설정 패널 하나만 보이게 하고 탭 색을 맞춘다. */
+    private fun selectSettingsPanel(panel: String) {
+        if (!::panelDetail.isInitialized) return
+        panelDetail.visibility = if (panel == PANEL_DETAIL) View.VISIBLE else View.GONE
+        panelApi.visibility = if (panel == PANEL_API) View.VISIBLE else View.GONE
+        panelUpdate.visibility = if (panel == PANEL_UPDATE) View.VISIBLE else View.GONE
+        panelSupport.visibility = if (panel == PANEL_SUPPORT) View.VISIBLE else View.GONE
+        styleSettingsTab(tabDetail, panel == PANEL_DETAIL)
+        styleSettingsTab(tabApi, panel == PANEL_API)
+        styleSettingsTab(tabUpdate, panel == PANEL_UPDATE)
+        styleSettingsTab(tabSupport, panel == PANEL_SUPPORT)
+        try { settingsScroll.scrollTo(0, 0) } catch (_: Exception) {}
+    }
+
+    private fun styleSettingsTab(tab: Button, selected: Boolean) {
+        tab.setBackgroundResource(if (selected) R.drawable.bg_tab_on else R.drawable.bg_tab_off)
+        tab.setTextColor(if (selected) 0xFF000000.toInt() else 0xFFE0E0E0.toInt())
+    }
+
+    private fun closeSettings() {
+        if (::settingsOverlay.isInitialized) settingsOverlay.visibility = View.GONE
+    }
+
+    override fun onBackPressed() {
+        if (::settingsOverlay.isInitialized && settingsOverlay.visibility == View.VISIBLE) {
+            closeSettings()
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
+    }
+
+    /** v4.4: 세부 설정 → 집·회사 저장 편집 (집/회사 각각 위치 변경·삭제 시트를 연다). */
+    private fun showHomeWorkEditMenu() {
+        val items = arrayOf(
+            "${HomeWorkSlot.HOME.emoji} ${HomeWorkSlot.HOME.defaultLabel} 위치 변경·삭제",
+            "${HomeWorkSlot.WORK.emoji} ${HomeWorkSlot.WORK.defaultLabel} 위치 변경·삭제"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("집 · 회사 저장 편집")
+            .setItems(items) { _, which ->
+                pendingHomeWorkSave = null
+                showHomeWorkSheet(if (which == 0) HomeWorkSlot.HOME else HomeWorkSlot.WORK)
+            }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    /** v4.4: 세부 설정 → 내 제보 내역 보기 — 이동식 카메라·제한속도·어린이보호구역·차선 보정 제보. */
+    private fun showReportHistoryDialog() {
+        val sb = StringBuilder()
+        val mobile = try { MobileCameraStore(File(filesDir, MobileCameraStore.FILE_NAME)).active() } catch (_: Exception) { emptyList() }
+        sb.append("📷 이동식 카메라 제보 ${mobile.size}건 (30일 유지)\n")
+        mobile.take(30).forEach { r ->
+            val whenText = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.KOREA).format(java.util.Date(r.reportedAtMs))
+            sb.append("  · ${whenText}  ${String.format(java.util.Locale.US, "%.5f, %.5f", r.lat, r.lng)}")
+            if (r.limitKmh > 0) sb.append("  제한 ${r.limitKmh}km/h")
+            sb.append("\n")
+        }
+        val speedLimits = try { SpeedLimitOverridePrefs.get(this).all() } catch (_: Exception) { emptyList() }
+        sb.append("\n🚦 제한속도 제보 ${speedLimits.size}건\n")
+        speedLimits.take(30).forEach { o ->
+            sb.append("  · ${String.format(java.util.Locale.US, "%.5f, %.5f", o.lat, o.lng)} → ${o.limitKmh}km/h")
+            if (o.roadName.isNotBlank()) sb.append("  ${o.roadName}")
+            sb.append("\n")
+        }
+        val school = try { UserSchoolZoneOverridePrefs.get(this).all() } catch (_: Exception) { emptyList() }
+        sb.append("\n🚸 어린이보호구역 제보 ${school.size}건\n")
+        school.take(30).forEach { o ->
+            sb.append("  · ${String.format(java.util.Locale.US, "%.5f, %.5f", o.lat, o.lng)}  ${if (o.add) "등록" else "해제"}\n")
+        }
+        val lanes = try { UserLaneOverridePrefs.get(this).all() } catch (_: Exception) { emptyList() }
+        sb.append("\n↱ 차선 보정 제보 ${lanes.size}건\n")
+        lanes.take(30).forEach { o ->
+            sb.append("  · ${String.format(java.util.Locale.US, "%.5f, %.5f", o.lat, o.lng)}  ${o.laneNumber}차로 ${o.code}\n")
+        }
+        if (mobile.isEmpty() && speedLimits.isEmpty() && school.isEmpty() && lanes.isEmpty()) {
+            sb.append("\n아직 제보한 내역이 없습니다. 길안내 중 [📷 카메라 제보]·[🚦 속도 제보]·음성 제보로 등록한 내역이 여기에 표시됩니다.")
+        }
+        val text = sb.toString().trimEnd()
+        AlertDialog.Builder(this)
+            .setTitle("📋 내 제보 내역")
+            .setMessage(text)
+            .setPositiveButton("복사") { _, _ -> copyToClipboard("Balni 내비 제보 내역", text); Toast.makeText(this, "제보 내역을 복사했습니다", Toast.LENGTH_SHORT).show() }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    /** v4.4: 세부 설정 → 자체 크래시 기록 보기 (최근 기록 · 복사 · 지우기). */
+    private fun showCrashLogDialog() {
+        val text = CrashRecorder.read(this)
+        val body = if (text.isBlank()) "최근 오류 기록이 없습니다." else text.takeLast(12_000)
+        val builder = AlertDialog.Builder(this)
+            .setTitle("🛠 자체 크래시 기록")
+            .setMessage(body)
+            .setNegativeButton("닫기", null)
+        if (text.isNotBlank()) {
+            builder.setPositiveButton("복사") { _, _ ->
+                copyToClipboard("Balni 내비 크래시 기록", text)
+                Toast.makeText(this, "크래시 기록을 복사했습니다", Toast.LENGTH_SHORT).show()
+            }
+            builder.setNeutralButton("지우기") { _, _ ->
+                CrashRecorder.clear(this)
+                updateCrashSummary()
+                Toast.makeText(this, "크래시 기록을 지웠습니다", Toast.LENGTH_SHORT).show()
+            }
+        }
+        builder.show()
+    }
+
+    private fun updateCrashSummary() {
+        if (!::crashSummaryText.isInitialized) return
+        crashSummaryText.text = try { CrashRecorder.summary(this) } catch (_: Exception) { "최근 오류 기록 없음" }
+    }
+
+    private fun copyToClipboard(label: String, text: String) {
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+            cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        } catch (_: Exception) {}
+    }
+
     // ── 후원 ──────────────────────────────────────────────────────────
 
     /** 후원 버튼: 카카오페이 송금 링크(기본값, `경로 API 설정`에서 변경 가능)를 바로 연다. */
@@ -2043,6 +2303,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         navMapView.onResume()
         updateGlassesStatus()
+        updateCrashSummary()
         updateNotifStatus()
         refreshHomeWorkShortcuts()
         startLocationStatusTicker()
@@ -3093,6 +3354,8 @@ class MainActivity : AppCompatActivity() {
         navStatus.visibility = View.GONE
         if (::navOverlay.isInitialized) navOverlay.visibility = View.GONE
         if (::navBottomBar.isInitialized) navBottomBar.visibility = View.GONE
+        if (::mainRoot.isInitialized) mainRoot.visibility = View.VISIBLE
+        idleMapCenteredOnce = false
     }
 
     private fun showNavStatus() {
@@ -3105,6 +3368,9 @@ class MainActivity : AppCompatActivity() {
         // v3.8: 지도가 화면 대부분을 차지하는 전면 지도 모드 — 지금 이동 수단에 맞는 줌으로 바로 시작
         if (::navOverlay.isInitialized) {
             navOverlay.visibility = View.VISIBLE
+            // v4.4: 길안내 중에는 메인 시트(검색 등)를 숨겨 지도 위에 안내 바만 띄운다
+            if (::mainRoot.isInitialized) mainRoot.visibility = View.GONE
+            if (::settingsOverlay.isInitialized && settingsOverlay.visibility == View.VISIBLE) closeSettings()
             navMapZoom = PhoneNavMapPolicy.targetZoom(isWalkingGuidanceNow())
             navMapView.controller.setZoom(navMapZoom)
             val h = if (navMapView.height > 0) navMapView.height else 1200
@@ -3142,6 +3408,11 @@ class MainActivity : AppCompatActivity() {
         // v3.8: 전면 지도 오버레이·경로선 오버레이 정리
         if (::navOverlay.isInitialized) navOverlay.visibility = View.GONE
         if (::navBottomBar.isInitialized) navBottomBar.visibility = View.GONE
+        if (::mainRoot.isInitialized) mainRoot.visibility = View.VISIBLE
+        idleMapCenteredOnce = false
+        if (::navMapView.isInitialized) {
+            try { navMapView.setMapCenterOffset(0, 0) } catch (_: Exception) {}
+        }
         if (::navGuidanceBanner.isInitialized) {
             navGuidanceBanner.text = ""
             navGuidanceBanner.visibility = View.GONE
@@ -3563,8 +3834,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun startStreaming() {
         val intent = Intent(this, HudStreamingService::class.java)
-        ContextCompat.startForegroundService(this, intent)
-        bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        // v4.4: 백그라운드 서비스 시작 제한(ForegroundServiceStartNotAllowedException) 등 예외 방어
+        try {
+            ContextCompat.startForegroundService(this, intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "foreground service 시작 실패: ${e.message}")
+            Toast.makeText(this, "서비스를 시작하지 못했습니다 — 잠시 후 다시 시도하세요: ${e.message}", Toast.LENGTH_LONG).show()
+            streaming = false
+            updateStreamingUi()
+            return
+        }
+        try {
+            bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        } catch (e: Exception) {
+            Log.w(TAG, "서비스 바인드 실패: ${e.message}")
+        }
         streaming = true
         updateStreamingUi()
         statusText.text = "스트리밍 시작됨 — 목적지를 검색하세요"

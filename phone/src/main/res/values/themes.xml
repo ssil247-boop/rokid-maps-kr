@@ -60,4 +60,36 @@
         <item name="android:paddingBottom">12dp</item>
     </style>
 
+    <!-- v4.4: ⚙️ 드롭다운 팝업 항목 — 부동산 v1.17 과 동일(50dp·20dp 여백·둥근 흰색 위 짙은 글자) -->
+    <style name="PopupMenuItem">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">50dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:paddingLeft">20dp</item>
+        <item name="android:paddingRight">20dp</item>
+        <item name="android:textColor">#FF1B1D21</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:background">?android:attr/selectableItemBackground</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+    </style>
+
+    <!-- v4.4: 설정 화면 탭 버튼 -->
+    <style name="SettingsTab">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">38dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:minHeight">0dp</item>
+        <item name="android:paddingLeft">2dp</item>
+        <item name="android:paddingRight">2dp</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">#E0E0E0</item>
+        <item name="android:background">@drawable/bg_tab_off</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:layout_marginLeft">3dp</item>
+        <item name="android:layout_marginRight">3dp</item>
+    </style>
+
 </resources>

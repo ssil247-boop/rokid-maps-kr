@@ -24,7 +24,8 @@ import kotlin.math.sqrt
  * - [sectionPos]  : 단속구간위치구분 `regltSctnLcSe` (0 없음, 1 시점, 2 종점)
  * - [sectionLenM] : 과속단속구간길이 `ovrspdRegltSctnLt` 를 m 로 정규화한 값 (0 = 미기재)
  * - [directionCode]: 도로노선방향 `roadRouteDrc` 원본 코드 (0 = 미기재)
- * - [protectedZone]: 보호구역구분 `prtcareaType` (0 해당없음, 1 어린이, 2 노인)
+ * - [protectedZone]: 보호구역구분 — 앱 내부 코드(0 해당없음, 1 어린이, 2 노인).
+ *   ※ v4.4: 원천 `prtcareaType` 은 **2=어린이, 1=노인** 이라 [protectedZoneFromSourceCode] 로 변환한다.
  * - [roadNameHash] : 도로노선명 `roadRouteNm` FNV-1a 해시 (0 = 미기재) — 현재 도로명과 비교용
  */
 data class SpeedCamera(
@@ -312,6 +313,17 @@ class KoreaSpeedCameraDb private constructor(initial: List<SpeedCamera>) {
             if ("2" in toks) mask = mask or SpeedCamera.TYPE_SIGNAL
             if ("99" in toks) mask = mask or SpeedCamera.TYPE_OTHER
             return mask
+        }
+
+        /**
+         * v4.4: 원천 보호구역구분 `prtcareaType` 코드 → [SpeedCamera.protectedZone].
+         * 원천: 1=노인보호구역, 2=어린이보호구역(그 밖의 값·빈 값은 0).
+         * (v4.3 이전에는 1/2 를 반대로 읽어 어린이/노인 보호구역이 뒤바뀌어 있었다)
+         */
+        fun protectedZoneFromSourceCode(sourceCode: Int): Int = when (sourceCode) {
+            2 -> SpeedCamera.PROTECTED_CHILD
+            1 -> SpeedCamera.PROTECTED_ELDERLY
+            else -> SpeedCamera.PROTECTED_NONE
         }
 
         /** 단속구간위치구분 `regltSctnLcSe` → 1 시점, 2 종점, 0 없음. */
