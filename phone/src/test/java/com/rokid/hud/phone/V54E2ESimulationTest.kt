@@ -126,9 +126,9 @@ class V54E2ESimulationTest {
         assertEquals("camera_noti", s.mirrorChipKind)
         assertEquals(50, s.speedLimitKmh)
         assertTrue("56km/h > 50km/h → 과속", s.overSpeed)
-        // 250m 우회전 — 카카오 조회 결과가 없으면 안전한 폴백 힌트
+        // 250m 우회전 — 카카오 조회 결과가 없으면 안전한 폴백 힌트 (v5.7: 차선 수 미확인 → 칸 코드 없음)
         assertEquals("우회전 → 우측 차선", s.mirrorLaneHint)
-        assertEquals("S,S,S,R", s.mirrorLaneCodes)
+        assertEquals("", s.mirrorLaneCodes)
         assertEquals("driving", s.travelMode)
         assertEquals("driving", s.iconMode)
 
@@ -207,10 +207,10 @@ class V54E2ESimulationTest {
         assertEquals("", far.mirrorLaneHint)
         assertEquals(0, far.mirrorLaneCodes.length)
 
-        // 300m — 경계 포함: 폴백 단순 방향 힌트
+        // 300m — 경계 포함: 폴백 단순 방향 힌트 (v5.7: 차선 수 미확인 → 칸 코드 없음)
         val edge = feedNotification(pkg, "T map", "300m 앞 우회전", "300m 앞 우회전 · 만수사거리")
         assertEquals("우회전 → 우측 차선", edge.mirrorLaneHint)
-        assertEquals("S,S,S,R", edge.mirrorLaneCodes)
+        assertEquals("", edge.mirrorLaneCodes)
 
         // 301m — 경계 밖: 다시 비움
         val over = feedNotification(pkg, "T map", "301m 앞 우회전", "301m 앞 우회전 · 만수사거리")
@@ -231,7 +231,7 @@ class V54E2ESimulationTest {
         // 좌회전 150m — 좌측 차선
         val left = feedNotification(pkg, "T map", "150m 앞 좌회전", "150m 앞 좌회전 · 만수로")
         assertEquals("좌회전 → 좌측 차선", left.mirrorLaneHint)
-        assertEquals("L,S,S,S", left.mirrorLaneCodes)
+        assertEquals("", left.mirrorLaneCodes)
 
         // 설정 OFF — 회전 300m 이내여도 비움
         val hintOff = feedNotification(pkg, "T map", "250m 앞 우회전", "250m 앞 우회전 · 만수사거리", laneHintEnabled = false)

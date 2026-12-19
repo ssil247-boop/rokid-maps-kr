@@ -90,14 +90,15 @@ class OverpassSpeedLimitClient {
         val cell = bestSpeedCell(lat, lng, now)
         val movedFar = lastQueryLat == 0.0 && lastQueryLng == 0.0 ||
             haversineM(lat, lng, lastQueryLat, lastQueryLng) > QUERY_DISTANCE_M
-        if (!querying && now - lastQueryTime > QUERY_INTERVAL_MS && (cell == null || movedFar || cell.limitKmh <= 0)) {
+        // v5.7: 캐시 후보의 거리는 조회했던 옛 위치 기준이 아니라 **지금 위치에서 선분까지의 거리**로 다시 계산한다.
+        val chosen = chooseBestWay(cell?.candidates ?: emptyList(), headingDeg, lat, lng)
+        if (!querying && now - lastQueryTime > QUERY_INTERVAL_MS && (cell == null || movedFar || chosen == null)) {
             querying = true
             lastQueryTime = now
             lastQueryLat = lat
             lastQueryLng = lng
             executor.execute { querySpeedLimit(lat, lng) }
         }
-        val chosen = chooseBestWay(cell?.candidates ?: emptyList(), headingDeg)
         return chosen?.speedKmh ?: -1
     }
 
@@ -244,8 +245,6 @@ class OverpassSpeedLimitClient {
             val speedKmh = parseMaxspeed(rawSpeed)
             if (speedKmh <= 0) continue
             val geometry = el.optJSONArray("geometry") ?: continue
-            var minDist = Double.MAX_VALUE
-            var nearestIdx = -1
             val pts = ArrayList<Pair<Double, Double>>(geometry.length())
             for (g in 0 until geometry.length()) {
                 val pt = geometry.optJSONObject(g) ?: continue
@@ -253,14 +252,13 @@ class OverpassSpeedLimitClient {
                 val pLng = pt.optDouble("lon", Double.NaN)
                 if (pLat.isNaN() || pLng.isNaN()) continue
                 pts.add(Pair(pLat, pLng))
-                val d = haversineM(lat, lng, pLat, pLng)
-                if (d < minDist) {
-                    minDist = d
-                    nearestIdx = pts.size - 1
-                }
             }
+            if (pts.isEmpty()) continue
+            // v5.7: 꼭짓점(node) 거리가 아니라 **각 선분까지의 수선거리 최소값**과 그 선분 방위를 쓴다.
+            //   노드 간격이 100m 안팎인 도로를 노드 중간에서 달려도 후보가 탈락하지 않는다.
+            val (minDist, segBearing) = nearestOnGeometry(lat, lng, pts)
             if (minDist > WAY_QUERY_RADIUS_M) continue
-            candidates.add(WaySpeedCandidate(minDist, highway, speedKmh, segmentBearingDeg(pts, nearestIdx)))
+            candidates.add(WaySpeedCandidate(minDist, highway, speedKmh, segBearing, pts))
         }
         return candidates
     }
@@ -277,12 +275,62 @@ internal fun segmentBearingDeg(points: List<Pair<Double, Double>>, idx: Int): Do
     return bearingDeg(a.first, a.second, b.first, b.second)
 }
 
-/** Overpass 도로 후보 한 개. [wayBearingDeg] 는 이 도로 선분의 방위(모르면 NaN). */
+/**
+ * 점 (lat,lng) 에서 선분 a-b 까지의 최단 거리(m) — 주변 수백 m 안의 등장방형 근사.
+ * (v5.7: OSM 도로 꼭짓점 거리만 보던 문제를 선분 수선거리로 해결한다.)
+ */
+internal fun pointToSegmentDistM(
+    lat: Double, lng: Double,
+    aLat: Double, aLng: Double,
+    bLat: Double, bLng: Double
+): Double {
+    val mPerDegLat = 110_540.0
+    val mPerDegLng = 111_320.0 * cos(Math.toRadians(lat))
+    val bx = (bLng - aLng) * mPerDegLng
+    val by = (bLat - aLat) * mPerDegLat
+    val px = (lng - aLng) * mPerDegLng
+    val py = (lat - aLat) * mPerDegLat
+    val len2 = bx * bx + by * by
+    val t = if (len2 <= 0.0) 0.0 else ((px * bx + py * by) / len2).coerceIn(0.0, 1.0)
+    val cLat = aLat + t * (bLat - aLat)
+    val cLng = aLng + t * (bLng - aLng)
+    return haversineM(lat, lng, cLat, cLng)
+}
+
+/**
+ * 도로 geometry(점 목록)에서 현재 위치까지 가장 가까운 선분까지의 거리(m)와 그 선분의 방위(도).
+ * 점이 하나뿐이면 점 거리와 NaN 방위를 돌려준다.
+ */
+internal fun nearestOnGeometry(lat: Double, lng: Double, geometry: List<Pair<Double, Double>>): Pair<Double, Double> {
+    if (geometry.isEmpty()) return Double.MAX_VALUE to Double.NaN
+    if (geometry.size == 1) {
+        val p = geometry[0]
+        return haversineM(lat, lng, p.first, p.second) to Double.NaN
+    }
+    var best = Double.MAX_VALUE
+    var bearing = Double.NaN
+    for (i in 0 until geometry.size - 1) {
+        val a = geometry[i]
+        val b = geometry[i + 1]
+        val d = pointToSegmentDistM(lat, lng, a.first, a.second, b.first, b.second)
+        if (d < best) {
+            best = d
+            bearing = bearingDeg(a.first, a.second, b.first, b.second)
+        }
+    }
+    return best to bearing
+}
+
+/**
+ * Overpass 도로 후보 한 개. [wayBearingDeg] 는 이 도로 선분의 방위(모르면 NaN).
+ * v5.7: [geometry] 를 함께 담아 현재 위치가 바뀌어도 **선분 거리를 다시 계산**할 수 있다.
+ */
 internal data class WaySpeedCandidate(
     val distanceM: Double,
     val highway: String,
     val speedKmh: Int,
-    val wayBearingDeg: Double = Double.NaN
+    val wayBearingDeg: Double = Double.NaN,
+    val geometry: List<Pair<Double, Double>> = emptyList()
 )
 
 /** 운전에 쓰는 도로 등급인지(보도·자전거도로·계단 등 제외). */
@@ -321,14 +369,36 @@ internal const val HEADING_MISALIGNED_PENALTY_M = 45.0
 /**
  * 후보 중 `거리 + 도로 등급 가중치 + 진행 방위 페널티` 가 가장 낮은 도로를 고른다.
  *
+ * v5.7: [lat]·[lng] 를 넘기면 후보에 담긴 도로 선분(geometry)까지의 거리와 방위를 **현재 위치 기준으로
+ * 다시 계산**한다 — 200m 전 격자 셀의 옛 후보라도 지금 도로가 아니면 거리 필터(40m)에서 빠진다.
+ *
  * @param headingDeg 지금 진행 방위(도). null 이면 거리·등급만 본다.
+ * @param lat 현재 위도(모르면 NaN → 후보의 조회 당시 거리 사용)
+ * @param lng 현재 경도(모르면 NaN)
  */
-internal fun chooseBestWay(candidates: List<WaySpeedCandidate>, headingDeg: Double? = null): WaySpeedCandidate? {
+internal fun chooseBestWay(
+    candidates: List<WaySpeedCandidate>,
+    headingDeg: Double? = null,
+    lat: Double = Double.NaN,
+    lng: Double = Double.NaN
+): WaySpeedCandidate? {
+    if (candidates.isEmpty()) return null
+    val hasCurrent = !lat.isNaN() && !lng.isNaN()
+    data class Scored(val candidate: WaySpeedCandidate, val distanceM: Double, val bearingDeg: Double)
     return candidates
-        .filter { it.distanceM <= 40.0 && it.speedKmh > 0 && highwayPenalty(it.highway) < 100.0 }
-        .minByOrNull {
-            it.distanceM + highwayPenalty(it.highway) + headingPenalty(it.wayBearingDeg, headingDeg)
+        .map { c ->
+            if (hasCurrent && c.geometry.isNotEmpty()) {
+                val (d, b) = nearestOnGeometry(lat, lng, c.geometry)
+                Scored(c, d, if (b.isNaN()) c.wayBearingDeg else b)
+            } else {
+                Scored(c, c.distanceM, c.wayBearingDeg)
+            }
         }
+        .filter { it.distanceM <= 40.0 && it.candidate.speedKmh > 0 && highwayPenalty(it.candidate.highway) < 100.0 }
+        .minByOrNull {
+            it.distanceM + highwayPenalty(it.candidate.highway) + headingPenalty(it.bearingDeg, headingDeg)
+        }
+        ?.candidate
 }
 
 /**

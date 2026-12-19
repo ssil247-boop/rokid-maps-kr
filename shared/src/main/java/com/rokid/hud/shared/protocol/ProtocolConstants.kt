@@ -138,6 +138,8 @@ object ProtocolConstants {
     const val FIELD_AR_TURN_ONLY = "arTurnOnly"
     /** v4.3: 카메라 보조 AR 스위치 상태 — 안경 카메라 차선 정렬 동작 조건(StateMessage 기본 false 생략) */
     const val FIELD_CAMERA_ASSIST_ENABLED = "camArOn"
+    /** v5.7: 안경 상시 대기 ON/OFF (SettingsMessage, 기본 true) — 안경 BootReceiver·BtStandbyService 연동 */
+    const val FIELD_GLASSES_STANDBY = "gsb"
     /** v5.0: 실시간 신호등 — 상태(`green`|`red`|`yellow`)·남은 초·방향/라벨(예: `직진`). 없으면 생략 */
     const val FIELD_SIGNAL_STATE = "sgS"
     const val FIELD_SIGNAL_REMAIN = "sgR"

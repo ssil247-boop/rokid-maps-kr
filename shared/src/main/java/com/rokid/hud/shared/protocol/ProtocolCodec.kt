@@ -298,6 +298,8 @@ object ProtocolCodec {
         // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치
         put(ProtocolConstants.FIELD_AR_TURN_ONLY, msg.arTurnOnlyEnabled)
         put(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, msg.cameraAssistEnabled)
+        // v5.7: 안경 상시 대기 ON/OFF
+        put(ProtocolConstants.FIELD_GLASSES_STANDBY, msg.glassesStandby)
     }.toString()
 
     fun encodeWifiCreds(msg: WifiCredsMessage): String = JSONObject().apply {
@@ -649,7 +651,8 @@ object ProtocolCodec {
                         walkArArrow = json.optBoolean(ProtocolConstants.FIELD_WALK_AR_ARROW, true),
                         driveArArrow = json.optBoolean(ProtocolConstants.FIELD_DRIVE_AR_ARROW, true),
                         arTurnOnlyEnabled = json.optBoolean(ProtocolConstants.FIELD_AR_TURN_ONLY, false),
-                        cameraAssistEnabled = json.optBoolean(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, false)
+                        cameraAssistEnabled = json.optBoolean(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, false),
+                        glassesStandby = json.optBoolean(ProtocolConstants.FIELD_GLASSES_STANDBY, true)
                     )
                 )
                 ProtocolConstants.MessageType.WIFI_CREDS -> ParsedMessage.WifiCreds(

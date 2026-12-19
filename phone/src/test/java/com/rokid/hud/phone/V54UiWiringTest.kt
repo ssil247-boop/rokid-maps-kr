@@ -217,11 +217,11 @@ class V54UiWiringTest {
         assertTrue(main.contains("V53PlaceFlowPolicy"))
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/RoutingEngine.kt").readText().contains("KakaoDirectionsClient"))
         assertTrue(hudView.contains("drawTripleLaneArrows"))
-        // 버전 (v5.6 으로 상향 — v5.4 기능은 그대로)
-        assertTrue(phoneGradle.contains("versionCode = 54"))
-        assertTrue(phoneGradle.contains("versionName = \"5.6\""))
-        assertTrue(glassesGradle.contains("versionCode = 54"))
-        assertTrue(glassesGradle.contains("versionName = \"5.6\""))
+        // 버전 (v5.7 으로 상향 — v5.4 기능은 그대로)
+        assertTrue(phoneGradle.contains("versionCode = 55"))
+        assertTrue(phoneGradle.contains("versionName = \"5.7\""))
+        assertTrue(glassesGradle.contains("versionCode = 55"))
+        assertTrue(glassesGradle.contains("versionName = \"5.7\""))
     }
 
     @Test

@@ -260,11 +260,13 @@ object CautionZonePolicy {
             headingDeg: Float?,
             zones: List<CautionZone>
         ): List<Alert> {
-            // 가까운 순으로 700m 안 구간만 남긴다(멀어진 구간은 기록 해제 → 재접근 시 재안내).
-            val ahead = zonesAhead(lat, lng, headingDeg, zones, REARM_RANGE_M)
-            val keep = ahead.map { it.first.id }.toSet()
+            // v5.7: 기록 유지(keep)는 전방 ±80° 방위가 아니라 **거리 ≤ REARM_RANGE_M(700m)** 기준이다.
+            //   방위가 잠깐 흔들려 600m 앞 구간이 시야각 밖으로 나갔다 돌아와도 같은 예고를 다시 읽지 않는다.
+            val withinRearm = zones.filter { haversineM(lat, lng, it.lat, it.lng) <= REARM_RANGE_M }
+            val keep = withinRearm.map { it.id }.toSet()
             spoken.retainAll { entry -> keep.any { entry.startsWith("$it|") } }
             present.retainAll(keep)
+            val ahead = zonesAhead(lat, lng, headingDeg, zones, REARM_RANGE_M)
 
             val out = ArrayList<Alert>()
             for ((zone, dist) in ahead) {

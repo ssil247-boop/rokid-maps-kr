@@ -116,10 +116,11 @@ class SpeedLimitResolver {
         const val SCHOOL_ZONE_LIMIT_KMH = 30
         /** 전방 단속카메라 제한속도를 제한속도로 채택하는 거리(m) */
         const val CAMERA_AHEAD_RANGE_M = 300.0
-        /** 전방 판정 반각(도) */
-        const val CAMERA_AHEAD_HALF_ANGLE_DEG = 45f
-        /** 좌우 허용 폭(m) — 옆 도로 카메라를 같은 도로로 오해하지 않게 */
+        /** 전방 판정 반각(도) — v5.7: 45° → 30° (옆 도로·교차로 카메라를 같은 도로로 오해하지 않게) */
+        const val CAMERA_AHEAD_HALF_ANGLE_DEG = 30f
+        /** 좌우 허용 폭(m) — v5.7: 거리에 따라 넓어지던 기울기(0.28)를 없애고 18m 고정으로 쓴다 */
         const val CAMERA_LATERAL_BASE_M = 18.0
+        /** v4 연기: 예전 거리 비례 측방 허용(300m 앞 102m) — v5.7 부터는 쓰지 않는다 */
         const val CAMERA_LATERAL_SLOPE = 0.28
         /** OSM 과 TMAP 이 이만큼 어긋나면 OSM(진행 방위 일치)을 채택한다. */
         const val OSM_TMAP_DISAGREE_KMH = 20
@@ -179,7 +180,7 @@ class SpeedLimitResolver {
                 val forward = d * cos(Math.toRadians(angle.toDouble()))
                 val lateral = d * sin(Math.toRadians(angle.toDouble()))
                 val ahead = angle <= CAMERA_AHEAD_HALF_ANGLE_DEG && forward > 0.0 &&
-                    lateral <= CAMERA_LATERAL_BASE_M + forward * CAMERA_LATERAL_SLOPE
+                    lateral <= CAMERA_LATERAL_BASE_M
                 if (!ahead) continue
             }
             bestDist = d

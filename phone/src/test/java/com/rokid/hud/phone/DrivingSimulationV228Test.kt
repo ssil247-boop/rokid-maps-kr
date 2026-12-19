@@ -185,7 +185,8 @@ class DrivingSimulationV228Test {
 
     @Test
     fun `차선 자료가 없으면 한국 표준 기본값을 쓴다`() {
-        assertEquals(listOf("L", "L", "-", "-"), LaneGuidePolicy.laneCells("left", emptyList()))
+        // v5.7: 차선 자료가 없을 때 좌회전은 1칸만 강조한다
+        assertEquals(listOf("L", "-", "-", "-"), LaneGuidePolicy.laneCells("left", emptyList()))
         assertEquals(listOf("-", "-", "-", "R"), LaneGuidePolicy.laneCells("right", emptyList()))
         assertEquals(listOf("U", "-", "-", "-"), LaneGuidePolicy.laneCells("uturn", emptyList()))
         // 직진·분기는 차선 박스를 띄우지 않는다
@@ -220,9 +221,9 @@ class DrivingSimulationV228Test {
     @Test
     fun `차선 코드는 프로토콜 문자열로 오간다`() {
         val cells = LaneGuidePolicy.laneCells("left", emptyList())
-        assertEquals("L,L,-,-", LaneGuidePolicy.encode(cells))
-        assertEquals(cells, LaneGuidePolicy.parse("L,L,-,-"))
-        assertEquals(cells, LaneGuidePolicy.parse(" l , l , x , - "))
+        assertEquals("L,-,-,-", LaneGuidePolicy.encode(cells))
+        assertEquals(cells, LaneGuidePolicy.parse("L,-,-,-"))
+        assertEquals(cells, LaneGuidePolicy.parse(" l , - , x , - "))
         assertTrue(LaneGuidePolicy.parse("").isEmpty())
         // 최대 5칸까지만
         assertEquals(5, LaneGuidePolicy.parse("L,L,L,L,L,L").size)

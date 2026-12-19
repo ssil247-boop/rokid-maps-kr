@@ -356,6 +356,40 @@
             android:trackTint="#424242" />
     </LinearLayout>
 
+    <!-- v5.7: 안경 상시 대기 ON/OFF (기본 ON · 안경 부팅 시 가벼운 BT 대기 → 폰 ROKID 연결 시 HUD 자동 실행) -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="안경 상시 대기 ON/OFF"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="켜면 안경 전원이 켜져 있을 때 가벼운 Bluetooth 대기만 열어 두고, 폰에서 ROKID 연결을 누르면 안경 Balni 내비 HUD 가 저절로 뜹니다. 대기 중 GPS·카메라·화면·WakeLock 을 쓰지 않습니다. 운전하지 않는 날은 꺼서 안경 배터리를 아끼세요 (기본 ON · 안경 실기기 최초 1회 배터리 최적화 제외·다른 앱 위에 표시 권장)"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchGlassesStandby"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
     <!-- Voice directions toggle -->
     <LinearLayout style="@style/ToggleRow">
 

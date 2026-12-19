@@ -189,20 +189,23 @@ object MirrorJunctionBoxPolicy {
         }
     }
 
-    /** 고속도로 박스 권장 차선 — 방향(좌/우)을 정하고 4칸 코드와 문구를 만든다. */
+    /**
+     * 고속도로 박스 권장 차선 — 방향 힌트 문구만 만든다.
+     * v5.7: 차선 수를 모르는데 4칸(`S,S,S,R`·`L,L,S,S`)을 지어내지 않는다(칸 코드 빈 문자열).
+     */
     private fun highwayLane(noti: MirrorNavState, variant: String): Pair<String, String> {
         val m = MirrorNavPolicy.normalizeManeuver(noti.maneuver)
         val text = noti.rawText
         val leftTurn = m.contains("left") || text.contains("좌회전") || text.contains("왼쪽")
         val rightTurn = m.contains("right") || text.contains("우회전") || text.contains("오른쪽")
         return when (variant) {
-            VARIANT_HIGHWAY_ENTER -> "S,S,S,R" to "우측 진입로 합류"
-            VARIANT_IC_EXIT -> if (leftTurn && !rightTurn) "L,L,S,S" to "좌측 차선으로 진출"
-                else "S,S,R,R" to "우측 차선으로 진출"
-            VARIANT_JC, VARIANT_FORK -> if (leftTurn && !rightTurn) "L,L,S,S" to "좌측 차선으로 분기"
-                else "S,S,R,R" to "우측 차선으로 분기"
-            VARIANT_TOLL -> "S,S,S,S" to "요금소 차선 유지"
-            else -> "S,S,R,R" to "우측 차선 유지"
+            VARIANT_HIGHWAY_ENTER -> "" to "우측 진입로 합류"
+            VARIANT_IC_EXIT -> if (leftTurn && !rightTurn) "" to "좌측 차선으로 진출"
+                else "" to "우측 차선으로 진출"
+            VARIANT_JC, VARIANT_FORK -> if (leftTurn && !rightTurn) "" to "좌측 차선으로 분기"
+                else "" to "우측 차선으로 분기"
+            VARIANT_TOLL -> "" to "요금소 차선 유지"
+            else -> "" to "우측 차선 유지"
         }
     }
 
@@ -252,9 +255,7 @@ object MirrorJunctionBoxPolicy {
         if (laneHintEnabled) {
             if (laneHint != null && laneHint.label.isNotBlank()) {
                 hint = laneHint.label
-                codes = laneHint.codes.ifBlank {
-                    MirrorNavPolicy.kakaoLaneHint(dirManeuver).codes
-                }
+                codes = laneHint.codes
             } else {
                 val fb = MirrorNavPolicy.fallbackLaneHint(dirManeuver)
                 hint = fb.label

@@ -329,6 +329,11 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             registerReceiver(doubleBackReceiver, IntentFilter(ROKID_DOUBLE_BACK_ACTION))
         }
         requestPermissionsAndStartBt()
+        // v5.7: 앱을 직접 열었을 때도 상시 대기 서비스가 꺼져 있고 설정 ON 이면 함께 올려 둔다.
+        try {
+            if (StandbySetting.isEnabled(this) && !BtStandbyService.isRunning()) BtStandbyService.start(this)
+        } catch (_: Exception) {
+        }
     }
 
     private val doubleBackReceiver = object : BroadcastReceiver() {

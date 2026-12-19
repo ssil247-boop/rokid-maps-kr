@@ -403,6 +403,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchMirrorJunctionBox: Switch
     /** v5.6: 도착 시 자동 종료 ON/OFF 스위치(기본 ON) */
     private lateinit var switchAutoExitOnArrival: Switch
+    /** v5.7: 안경 상시 대기 ON/OFF (기본 ON) */
+    private lateinit var switchGlassesStandby: Switch
     /** v5.6: 도착 후 자동 종료 5초 카운트다운 배너(다이얼로그) */
     private var autoExitDialog: android.app.AlertDialog? = null
     /** 알림 접근 권한 상태 문구 */
@@ -2127,6 +2129,13 @@ class MainActivity : AppCompatActivity() {
         switchAutoExitOnArrival.isChecked = try { AutoExitOnArrivalSetting.load(this) } catch (_: Exception) { AutoExitOnArrivalSetting.DEFAULT_ON }
         switchAutoExitOnArrival.setOnCheckedChangeListener { _, checked ->
             try { AutoExitOnArrivalSetting.save(this, checked) } catch (_: Exception) {}
+        }
+        // v5.7: 안경 상시 대기 ON/OFF(기본 ON) — 안경 부팅 시 BtStandbyService 시작 여부 + 폰의 대기 깨우기 연결
+        switchGlassesStandby = findViewById(R.id.switchGlassesStandby)
+        switchGlassesStandby.isChecked = try { GlassesStandbySetting.load(this) } catch (_: Exception) { GlassesStandbySetting.DEFAULT_ON }
+        switchGlassesStandby.setOnCheckedChangeListener { _, checked ->
+            try { GlassesStandbySetting.save(this, checked) } catch (_: Exception) {}
+            sendCurrentSettings()
         }
         switchMiniMap.isChecked = miniPrefs.getBoolean(PREF_MINI_MAP, true)
         val savedStyle = miniPrefs.getString(PREF_MINI_MAP_STYLE, MINI_MAP_STYLE_DEFAULT) ?: MINI_MAP_STYLE_DEFAULT
@@ -5605,7 +5614,9 @@ class MainActivity : AppCompatActivity() {
             driveArArrow = try { DriveArArrowSetting.load(this) } catch (_: Exception) { true },
             // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치
             arTurnOnlyEnabled = try { ArTurnOnlySetting.load(this) } catch (_: Exception) { ArTurnOnlySetting.DEFAULT_ON },
-            cameraAssistEnabled = try { CameraAssistSetting.load(this) } catch (_: Exception) { CameraAssistSetting.DEFAULT_ON }
+            cameraAssistEnabled = try { CameraAssistSetting.load(this) } catch (_: Exception) { CameraAssistSetting.DEFAULT_ON },
+            // v5.7: 안경 상시 대기 ON/OFF
+            glassesStandby = try { GlassesStandbySetting.load(this) } catch (_: Exception) { GlassesStandbySetting.DEFAULT_ON }
         )
     }
 

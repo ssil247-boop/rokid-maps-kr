@@ -106,15 +106,18 @@ object MirrorLaneHintClient {
         return null
     }
 
-    /** 응답 roads[] 에 혹시 차선 수(`lanes` 배열 길이·`laneCount`)가 있으면 쓰고, 없으면 기본 4차선 참고값. */
+    /**
+     * 응답 roads[] 에 차선 수(`lanes` 배열 길이·`laneCount`)가 있으면 쓰고, 없으면 **-1(미확인)**.
+     * v5.7: 미확인을 4차선으로 꾸며 내지 않는다 — 호출부가 단순 방향 힌트만 보여 준다.
+     */
     internal fun laneCountOf(section: JSONObject?, roadIndex: Int): Int {
-        val roads = section?.optJSONArray("roads") ?: return MirrorNavPolicy.DEFAULT_LANE_COUNT
+        val roads = section?.optJSONArray("roads") ?: return -1
         val road = if (roadIndex in 0 until roads.length()) roads.optJSONObject(roadIndex) else null
-            ?: roads.optJSONObject(0) ?: return MirrorNavPolicy.DEFAULT_LANE_COUNT
+            ?: roads.optJSONObject(0) ?: return -1
         road.optJSONArray("lanes")?.let { if (it.length() >= 2) return it.length() }
         val direct = road.optInt("laneCount", road.optInt("lanes_count", 0))
         if (direct in 2..5) return direct
-        return MirrorNavPolicy.DEFAULT_LANE_COUNT
+        return -1
     }
 
     /**

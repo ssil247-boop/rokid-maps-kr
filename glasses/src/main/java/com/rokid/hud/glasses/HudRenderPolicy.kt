@@ -1251,9 +1251,15 @@ object HudRenderPolicy {
         return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_LANE_LABEL_H * s)
     }
 
-    /** v3.2: 차선 요약 라벨 문구 — `오른쪽 1개 차로` · `왼쪽 2개 차로` · `오른쪽 2개 차로` … 없으면 빈 문자열. */
-    fun tripleLaneSummaryLabel(laneTurns: String?, maneuver: String = ""): String =
-        com.rokid.hud.shared.guide.LaneGuidePolicy.laneSummaryLabel(tripleLaneCodes(laneTurns), maneuver)
+    /**
+     * v3.2: 차선 요약 라벨 문구 — `오른쪽 1개 차로` · `왼쪽 2개 차로` · `오른쪽 2개 차로` … 없으면 빈 문자열.
+     * v5.7: 안내 방향(maneuver)이 있으면 **강조 후 셀**([laneEmphasisCodes]) 기준으로 계산한다 —
+     *   화살표는 강조 후 기준으로 그리는데 라벨만 원본 셀 기준이라 서로 맞지 않던 문제를 고친다.
+     */
+    fun tripleLaneSummaryLabel(laneTurns: String?, maneuver: String = ""): String {
+        val cells = if (maneuver.isBlank()) tripleLaneCodes(laneTurns) else laneEmphasisCodes(laneTurns, maneuver)
+        return com.rokid.hud.shared.guide.LaneGuidePolicy.laneSummaryLabel(cells, maneuver)
+    }
 
     /** v3.2: 권장 차선이 이어진 구간(칸 인덱스 범위) — 구간마다 밑줄 바를 하나씩 그린다. */
     fun tripleLaneUnderlineRuns(codes: List<String>): List<IntRange> =

@@ -86,24 +86,25 @@ class V46TmapBenchmarkTest {
     }
 
     @Test
-    fun `600m 예고는 카메라당 한 번, 640m 안에서만, 멀어지면 초기화 후 재안내한다`() {
-        val tracker = SpeedCameraAdvanceTracker(cooldownMs = 20_000L)
+    fun `600m 예고는 카메라당 한 번 접근 1회 래치, 640m 안에서만, 멀어지면 초기화 후 재안내한다`() {
+        val tracker = SpeedCameraAdvanceTracker()
         // 640m 밖은 안내하지 않는다
         assertFalse(tracker.shouldAnnounce("camA", 645.0, 1_000L))
         assertFalse(tracker.shouldAnnounce("camA", 641.0, 1_000L))
         // 640m 안으로 들어오면 1회
         assertTrue(tracker.shouldAnnounce("camA", 639.0, 2_000L))
-        // 쿨다운 안 재호출은 무시(중복 방지)
+        // v5.7: 쿨다운 래치 — 20초가 지나도 같은 카메라는 다시 안내하지 않는다
         assertFalse(tracker.shouldAnnounce("camA", 600.0, 3_000L))
         assertFalse(tracker.shouldAnnounce("camA", 580.0, 2_000L + 19_999L))
+        assertFalse(tracker.shouldAnnounce("camA", 560.0, 2_000L + 20_000L))
+        assertFalse(tracker.shouldAnnounce("camA", 400.0, 2_000L + 120_000L))
         // 다른 카메라는 별개로 안내
         assertTrue(tracker.shouldAnnounce("camB", 500.0, 3_500L))
-        // 쿨다운이 지나면 다시 안내
-        assertTrue(tracker.shouldAnnounce("camA", 560.0, 2_000L + 20_000L))
         // 반경 밖으로 멀어져 retain 에서 빠지면 → 재접근 시 곧바로 다시 안내
         tracker.retain(setOf("camB"))
         assertEquals(1, tracker.size)
         assertTrue(tracker.shouldAnnounce("camA", 620.0, 2_000L + 20_001L))
+        assertFalse(tracker.shouldAnnounce("camA", 600.0, 2_000L + 200_000L))
         // reset
         tracker.reset()
         assertEquals(0, tracker.size)

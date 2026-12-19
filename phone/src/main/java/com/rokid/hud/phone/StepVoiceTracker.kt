@@ -268,6 +268,22 @@ internal object DistancePhrase {
 }
 
 /**
+ * v5.7: **재탐색 시 스텝 음성 이관 규칙** — 경로가 새로 계산돼 `stepVoice.reset()` 된 뒤에도
+ * 직전에 말한 스텝과 **같은 (instruction, maneuver)** 스텝이 새 경로 첫머리에 있으면 그 발화 이력을 옮겨
+ * 같은 회전 안내를 다시 읽지 않게 한다.
+ */
+object StepVoiceCarry {
+    /** 새 경로 스텝 목록에서 직전에 말한 스텝과 같은 (instruction, maneuver) 스텝의 첫 인덱스 — 없으면 -1. */
+    fun findSameStep(steps: List<NavigationStep>, instruction: String, maneuver: String): Int {
+        if (instruction.isBlank()) return -1
+        return steps.indexOfFirst { it.instruction == instruction && it.maneuver == maneuver }
+    }
+
+    /** 옮길 발화 이력이 있는지(비어 있으면 이관할 것 없음). */
+    fun canCarry(spokenKeys: Set<String>): Boolean = spokenKeys.isNotEmpty()
+}
+
+/**
  * v2.27 방향전환 2단계 발화 상태 기계.
  *
  * - 스텝([announce] 의 `index`)이 바뀌면 발화 이력을 지운다 → 연속으로 같은 안내문구인 두 회전도 각각 안내된다.

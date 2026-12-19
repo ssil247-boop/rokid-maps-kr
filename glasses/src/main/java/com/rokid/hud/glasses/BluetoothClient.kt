@@ -414,6 +414,17 @@ class BluetoothClient(
                     arTurnOnlyEnabled = parsed.msg.arTurnOnlyEnabled,
                     cameraAssistEnabled = parsed.msg.cameraAssistEnabled
                 )
+                // v5.7: 폰의 `안경 상시 대기 ON/OFF` 를 안경 설정에 반영하고 대기 서비스를 켜거나 끈다.
+                try {
+                    val ctx = context.applicationContext
+                    val want = parsed.msg.glassesStandby
+                    if (StandbySetting.isEnabled(ctx) != want) {
+                        StandbySetting.apply(ctx, want)
+                    } else if (want && !BtStandbyService.isRunning()) {
+                        BtStandbyService.start(ctx)
+                    }
+                } catch (_: Exception) {
+                }
             }
             is ParsedMessage.StepsList -> {
                 currentState = currentState.copy(

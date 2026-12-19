@@ -88,9 +88,11 @@ class LaneGuidePolicyV32Test {
         assertEquals("오른쪽 1개 차로", LaneGuidePolicy.laneSummaryLabel(right))
         assertEquals(listOf(3..3), LaneGuidePolicy.recommendedRuns(right))
 
+        // v5.7: 차선 자료가 없으면 좌회전을 1칸(L,-,-,-)만 강조한다
         val left = LaneGuidePolicy.laneCells("left", emptyList())
-        assertEquals("왼쪽 2개 차로", LaneGuidePolicy.laneSummaryLabel(left))
-        assertEquals(listOf(0..1), LaneGuidePolicy.recommendedRuns(left))
+        assertEquals(listOf("L", "-", "-", "-"), left)
+        assertEquals("왼쪽 1개 차로", LaneGuidePolicy.laneSummaryLabel(left))
+        assertEquals(listOf(0..0), LaneGuidePolicy.recommendedRuns(left))
 
         // OSM 차선 자료 — 오른쪽 끝 두 칸이 우회전
         val lanes = listOf(

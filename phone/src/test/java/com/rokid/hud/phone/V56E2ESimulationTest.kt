@@ -133,8 +133,9 @@ class V56E2ESimulationTest {
         assertEquals("right", junction.mirrorBoxVariant)
         assertEquals("만수사거리", junction.mirrorBoxTitle)
         assertEquals("우회전", junction.mirrorBoxSubtitle)
-        assertEquals("우회전 3·4차선 (보조 참고)", junction.mirrorBoxLaneHint)
-        assertEquals("S,S,R,R", junction.mirrorBoxLaneCodes)
+        // v5.7: 차선 수 미확인(기본값)이면 4칸을 지어내지 않고 단순 방향 힌트만
+        assertEquals("우회전 → 우측 차선", junction.mirrorBoxLaneHint)
+        assertEquals("", junction.mirrorBoxLaneCodes)
         assertEquals(300, junction.mirrorBoxDistM)
         assertTrue(junction.mirrorMiniMap)
         assertTrue(GlassesSim.boxVisible(true, junction.mirrorBoxKind, junction.mirrorBoxDistM))
@@ -149,7 +150,8 @@ class V56E2ESimulationTest {
         assertEquals("경인고속도로 진입", highway.mirrorBoxTitle)
         assertEquals("서인천IC · 서울 방면", highway.mirrorBoxSubtitle)
         assertEquals("우측 진입로 합류", highway.mirrorBoxLaneHint)
-        assertEquals("S,S,S,R", highway.mirrorBoxLaneCodes)
+        // v5.7: 고속도로 박스도 차선 수 미확인 시 4칸을 지어내지 않는다
+        assertEquals("", highway.mirrorBoxLaneCodes)
         assertEquals(600, highway.mirrorBoxDistM)
         assertTrue(GlassesSim.boxVisible(true, highway.mirrorBoxKind, highway.mirrorBoxDistM))
 
@@ -188,7 +190,7 @@ class V56E2ESimulationTest {
         val noBox = pipeline(r, boxOn = false)
         assertEquals("", noBox.mirrorBoxKind)
         assertFalse(GlassesSim.boxVisible(true, noBox.mirrorBoxKind, noBox.mirrorBoxDistM))
-        assertEquals("우회전 3·4차선 (보조 참고)", noBox.mirrorLaneHint)
+        assertEquals("우회전 → 우측 차선", noBox.mirrorLaneHint)
         assertTrue(GlassesSim.legacyLaneHintVisible(true, false, noBox.stateManeuver, 300, noBox.mirrorLaneHint))
         // 분기 박스 ON + 보조 차선 힌트 OFF — 박스는 뜨고 차선 4칸만 비움
         val noLane = pipeline(noti(maneuver = "left", distanceM = 200, roadName = "만수사거리",
@@ -380,7 +382,8 @@ class V56E2ESimulationTest {
             rawText = "만수사거리 · 우회전 · 250m")
         val over = MirrorNavPolicy.overlay(r, MirrorNavPolicy.DbFallback(), laneHintEnabled = true)
         assertEquals("우회전 → 우측 차선", over.mirrorLaneHint)
-        assertEquals("S,S,S,R", over.mirrorLaneCodes)
+        // v5.7: 차선 수 미확인 폴백은 4칸을 지어내지 않는다
+        assertEquals("", over.mirrorLaneCodes)
         assertEquals("도착 19:12", over.mirrorEtaText)
         assertEquals("남은 38분 · 24.5km", over.mirrorRemainText)
         assertTrue("라운드 $round", over.mirrorMiniMap)

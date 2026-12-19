@@ -14,9 +14,21 @@ import kotlin.math.*
 /** 회전 지점에서 확인된 주변 정보(대표 상점/건물 + 차선 안내). */
 data class TurnPointInfo(
     val landmark: String = "",
-    val lanes: List<LaneInfo> = emptyList()
+    val lanes: List<LaneInfo> = emptyList(),
+    /** v5.7: 차선을 way 그려진 방향 기준으로 읽었을 때의 도로 진행 방위(도). 이미 진행 방위에 맞춰 정렬했으면 NaN. */
+    val wayBearingDeg: Double = Double.NaN
 ) {
     val isEmpty: Boolean get() = landmark.isBlank() && lanes.isEmpty()
+
+    /**
+     * v5.7: 차량 진행 방위에 맞춰 차선 순서를 돌려준다.
+     * OSM `turn:lanes` 는 way 를 그린 방향의 좌→우다 — way 와 반대 방향으로 달리면(각도 차 ≥ 60°) 좌우를 뒤집는다.
+     */
+    fun lanesForHeading(headingDeg: Double?): List<LaneInfo> {
+        if (lanes.isEmpty()) return lanes
+        if (headingDeg == null || !headingDeg.isFinite() || wayBearingDeg.isNaN()) return lanes
+        return if (TurnLandmarkClient.shouldReverseLaneOrder(wayBearingDeg, headingDeg)) lanes.reversed() else lanes
+    }
 }
 
 /**
@@ -63,28 +75,46 @@ object TurnLandmarkClient {
 
     /** 회전 스텝들의 좌표를 미리 조회해 둔다(경로 계산 직후 호출). v3.6: 직진 차선 안내용 스텝도 미리 조회한다. */
     fun prefetch(context: Context, steps: List<NavigationStep>) {
-        val all = steps.asSequence()
-            .filter { isLaneStep(it) }
-            .map { Triple(it.locationLat, it.locationLng, it.maneuver) }
-            .filter { it.first != 0.0 || it.second != 0.0 }
-            .filter { cache[key(it.first, it.second)] == null }
-            .distinct()
+        data class Target(val lat: Double, val lon: Double, val maneuver: String, val headingDeg: Double)
+        val all = steps.mapIndexedNotNull { i, s ->
+            if (!isLaneStep(s)) return@mapIndexedNotNull null
+            if (s.locationLat == 0.0 && s.locationLng == 0.0) return@mapIndexedNotNull null
+            Target(s.locationLat, s.locationLng, s.maneuver, approachHeading(steps, i))
+        }.filter { cache[key(it.lat, it.lon)] == null }
         // 회전 스텝을 먼저, 그 다음 직진 스텝을 조회한다(직진이 많아 회전 조회를 굶기지 않게).
-        val turns = all.filter { isTurnManeuver(it.third) }.take(MAX_PREFETCH).toList()
-        val straights = all.filter { !isTurnManeuver(it.third) }.take(3).toList()
-        val targets = (turns + straights).distinct()
+        val turns = all.filter { isTurnManeuver(it.maneuver) }.distinctBy { it.lat to it.lon }.take(MAX_PREFETCH)
+        val straights = all.filter { !isTurnManeuver(it.maneuver) }.distinctBy { it.lat to it.lon }.take(3)
+        val targets = (turns + straights).distinctBy { it.lat to it.lon }
         if (targets.isEmpty()) return
         val appContext = context.applicationContext
         executor.execute {
-            for ((lat, lon, maneuver) in targets) {
+            for (t in targets) {
                 try {
-                    lookupBlocking(appContext, lat, lon, maneuver)
+                    lookupBlocking(appContext, t.lat, t.lon, t.maneuver, t.headingDeg)
                 } catch (e: Exception) {
-                    Log.w(TAG, "prefetch 실패 ${key(lat, lon)}: ${e.message}")
+                    Log.w(TAG, "prefetch 실패 ${key(t.lat, t.lon)}: ${e.message}")
                 }
                 try { Thread.sleep(QUERY_GAP_MS) } catch (_: InterruptedException) { return@execute }
             }
         }
+    }
+
+    /** v5.7: 앞 스텝 좌표 → 이 스텝 좌표 방향(접근 방위). 알 수 없으면 NaN. */
+    internal fun approachHeading(steps: List<NavigationStep>, index: Int): Double {
+        val cur = steps.getOrNull(index) ?: return Double.NaN
+        for (j in index - 1 downTo 0) {
+            val p = steps.getOrNull(j) ?: continue
+            if (p.locationLat == 0.0 && p.locationLng == 0.0) continue
+            if (p.locationLat == cur.locationLat && p.locationLng == cur.locationLng) continue
+            return bearingDeg(p.locationLat, p.locationLng, cur.locationLat, cur.locationLng)
+        }
+        return Double.NaN
+    }
+
+    /** v5.7: way 방향과 차량 방위가 60° 이상 어긋나면 칸 순서를 뒤집어야 한다. */
+    internal fun shouldReverseLaneOrder(wayBearingDeg: Double, headingDeg: Double): Boolean {
+        if (wayBearingDeg.isNaN() || !headingDeg.isFinite()) return false
+        return angleDelta(wayBearingDeg.toFloat(), headingDeg.toFloat()) >= 60f
     }
 
     /** v3.6: 차선 안내 자료를 조회할 스텝인지 — 회전 + 명시적 직진(출발·도착·계속 직진 제외). */
@@ -108,7 +138,9 @@ object TurnLandmarkClient {
         context: Context,
         lat: Double,
         lon: Double,
-        maneuver: String = ""
+        maneuver: String = "",
+        /** v5.7: 차량 진행 방위(도) — way 와 방향이 어긋나면 차선 순서를 뒤집고 후보 정렬에 쓴다. 모르면 NaN. */
+        headingDeg: Double = Double.NaN
     ): TurnPointInfo {
         val k = key(lat, lon)
         cache[k]?.let { return it }
@@ -118,13 +150,13 @@ object TurnLandmarkClient {
             naverBuildingName(lat, lon, keys.naverClientId, keys.naverClientSecret)
         } else null
 
-        val osm = overpassInfo(lat, lon, maneuver)
+        val osm = overpassInfo(lat, lon, maneuver, headingDeg)
         val landmark = when {
             osm.landmark.isNotBlank() -> osm.landmark
             naverBuilding != null -> naverBuilding
             else -> ""
         }
-        val info = TurnPointInfo(landmark, osm.lanes)
+        val info = TurnPointInfo(landmark, osm.lanes, osm.wayBearingDeg)
         cache[k] = info
         if (!info.isEmpty) Log.i(TAG, "회전 지점 $k → ${info.landmark} / ${info.lanes.size}차선")
         return info
@@ -175,7 +207,7 @@ object TurnLandmarkClient {
 
     // ── OpenStreetMap Overpass (주변 상점·건물 + turn:lanes) ──────────────
 
-    private fun overpassInfo(lat: Double, lng: Double, maneuver: String): TurnPointInfo {
+    private fun overpassInfo(lat: Double, lng: Double, maneuver: String, headingDeg: Double = Double.NaN): TurnPointInfo {
         if (System.currentTimeMillis() < backoffUntil) return TurnPointInfo()
         val r = SEARCH_RADIUS_M
         val lr = LANE_SEARCH_RADIUS_M
@@ -187,15 +219,19 @@ object TurnLandmarkClient {
             }
             append("way(around:$lr,$lat,$lng)[\"turn:lanes\"];")
             append("way(around:$lr,$lat,$lng)[\"turn:lanes:forward\"];")
-            append(");out center 80;")
+            append("way(around:$lr,$lat,$lng)[\"turn:lanes:backward\"];")
+            // v5.7: 중심(center) 대신 도로 geometry 를 받아 차량 위치 주변 선분 거리·방위로 고른다.
+            append(");out geom 80;")
         }
         for (endpoint in OVERPASS_URLS) {
             val body = postOverpass(endpoint, query) ?: continue
             return try {
                 val json = JSONObject(body)
+                val pick = pickLanes(json, lat, lng, maneuver, headingDeg)
                 TurnPointInfo(
                     landmark = pickBestName(json, lat, lng) ?: "",
-                    lanes = pickLanes(json, lat, lng, maneuver)
+                    lanes = pick.lanes,
+                    wayBearingDeg = pick.wayBearingDeg
                 )
             } catch (e: Exception) {
                 Log.d(TAG, "Overpass 응답 해석 실패: ${e.message}")
@@ -268,37 +304,66 @@ object TurnLandmarkClient {
         return candidates.sortedWith(compareBy({ it.priority }, { it.distance })).first().name
     }
 
+    private data class LanePick(val lanes: List<LaneInfo> = emptyList(), val wayBearingDeg: Double = Double.NaN)
+
     /**
      * 회전 지점에 붙은 도로의 `turn:lanes` 를 차선 목록으로 바꾼다.
-     * 회전 방향과 맞지 않는 도로(교차로의 다른 길)의 값은 믿지 않고 버린다.
+     *
+     * v5.7 수정:
+     *  - 후보 정렬: way 중심 거리가 아니라 **차량 위치 주변 선분 거리 + 진행 방위 정렬** 점수.
+     *  - way 진행 방향이 차량 방위와 60° 이상 어긋나면 `turn:lanes:backward` 를 우선 쓰거나 칸 순서를 뒤집는다.
+     *  - `valid` 는 항상 true — 방향 판정은 [com.rokid.hud.shared.guide.LaneGuidePolicy.laneCells] 가 한다.
      */
-    private fun pickLanes(json: JSONObject, lat: Double, lng: Double, maneuver: String): List<LaneInfo> {
-        val elements = json.optJSONArray("elements") ?: return emptyList()
+    private fun pickLanes(
+        json: JSONObject,
+        lat: Double,
+        lng: Double,
+        maneuver: String,
+        headingDeg: Double = Double.NaN
+    ): LanePick {
+        val elements = json.optJSONArray("elements") ?: return LanePick()
         val wanted = expectedDirections(maneuver)
-        data class LaneCandidate(val lanes: List<LaneInfo>, val distance: Double)
+        data class Candidate(val lanes: List<LaneInfo>, val score: Double, val wayBearingDeg: Double)
 
-        val candidates = ArrayList<LaneCandidate>()
+        val candidates = ArrayList<Candidate>()
         for (i in 0 until elements.length()) {
             val el = elements.getJSONObject(i)
             val tags = el.optJSONObject("tags") ?: continue
-            val raw = tags.optString("turn:lanes", "")
-                .ifBlank { tags.optString("turn:lanes:forward", "") }
-                .trim()
-            if (raw.isBlank()) continue
-            val (elLat, elLng) = centerOf(el) ?: continue
-            var lanes = parseTurnLanes(raw)
-            if (lanes.isEmpty()) continue
-            if (wanted.isNotEmpty()) {
-                // 이번 회전에 쓸 수 있는 차선만 valid 로 표시한다 (안경은 진입 차선을 밝은 녹색으로 그린다).
-                lanes = lanes.map { lane ->
-                    lane.copy(valid = lane.directions.any { it in wanted })
-                }
-                if (lanes.none { it.valid }) continue
+            val forwardRaw = tags.optString("turn:lanes", "").ifBlank { tags.optString("turn:lanes:forward", "") }.trim()
+            val backwardRaw = tags.optString("turn:lanes:backward", "").trim()
+            if (forwardRaw.isBlank() && backwardRaw.isBlank()) continue
+            val geometry = geometryOf(el)
+            val (segDist, segBearing) = if (geometry.size >= 2) {
+                nearestOnGeometry(lat, lng, geometry)
+            } else {
+                val (elLat, elLng) = centerOf(el) ?: continue
+                haversineM(lat, lng, elLat, elLng) to Double.NaN
             }
-            candidates.add(LaneCandidate(lanes, haversineM(lat, lng, elLat, elLng)))
+            val reverse = headingDeg.isFinite() && !segBearing.isNaN() &&
+                shouldReverseLaneOrder(segBearing, headingDeg)
+            var lanes: List<LaneInfo>
+            var orientedDeg: Double
+            if (reverse) {
+                lanes = if (backwardRaw.isNotBlank()) parseTurnLanes(backwardRaw)
+                    else parseTurnLanes(forwardRaw).reversed()
+                orientedDeg = Double.NaN
+            } else {
+                lanes = if (forwardRaw.isNotBlank()) parseTurnLanes(forwardRaw)
+                    else parseTurnLanes(backwardRaw).reversed()
+                orientedDeg = if (headingDeg.isFinite() && !segBearing.isNaN()) Double.NaN else segBearing
+            }
+            if (lanes.isEmpty()) continue
+            // v5.7: valid 는 항상 true — 방향 판정은 LaneGuidePolicy.laneCells 가 한다.
+            lanes = lanes.map { it.copy(valid = true) }
+            val directionPenalty = if (wanted.isEmpty()) 0.0 else if (lanes.any { lane ->
+                    lane.directions.any { it in wanted }
+                }) 0.0 else 35.0
+            val score = segDist + headingPenalty(segBearing, if (headingDeg.isFinite()) headingDeg else null) + directionPenalty
+            candidates.add(Candidate(lanes, score, orientedDeg))
         }
-        if (candidates.isEmpty()) return emptyList()
-        return candidates.sortedBy { it.distance }.first().lanes
+        if (candidates.isEmpty()) return LanePick()
+        val best = candidates.minByOrNull { it.score } ?: return LanePick()
+        return LanePick(best.lanes, best.wayBearingDeg)
     }
 
     /** "left|through|through;right" → 차선 3개(LaneInfo). ';' 와 ':' 모두 값 구분자로 본다. */
@@ -310,8 +375,11 @@ object TurnLandmarkClient {
                 val d = OsrmClient.normalizeLaneDirection(token)
                 if (d.isNotBlank() && d !in dirs) dirs.add(d)
             }
-            if (dirs.isNotEmpty()) lanes.add(LaneInfo(dirs, true))
+            // v5.7: 빈 칸(`a||b|c`)을 버리지 않고 그대로 한 칸으로 유지한다 — 뒤 칸 번호가 밀리지 않게.
+            lanes.add(LaneInfo(dirs, true))
         }
+        // 칸이 모두 비어 있으면 차선 정보 없음으로 본다.
+        if (lanes.all { it.directions.isEmpty() }) return emptyList()
         return lanes
     }
 
@@ -336,8 +404,24 @@ object TurnLandmarkClient {
         val center = el.optJSONObject("center")
         val lat = el.optDouble("lat", center?.optDouble("lat", Double.NaN) ?: Double.NaN)
         val lng = el.optDouble("lon", center?.optDouble("lon", Double.NaN) ?: Double.NaN)
-        if (lat.isNaN() || lng.isNaN()) return null
-        return lat to lng
+        if (!lat.isNaN() && !lng.isNaN()) return lat to lng
+        // v5.7: `out geom` 응답은 way 에 geometry 만 있다 — 그 가운데 점을 중심으로 본다.
+        val g = geometryOf(el)
+        if (g.isEmpty()) return null
+        return g[g.size / 2]
+    }
+
+    /** v5.7: Overpass way geometry → (lat,lng) 목록. */
+    private fun geometryOf(el: JSONObject): List<Pair<Double, Double>> {
+        val arr = el.optJSONArray("geometry") ?: return emptyList()
+        val out = ArrayList<Pair<Double, Double>>(arr.length())
+        for (i in 0 until arr.length()) {
+            val p = arr.optJSONObject(i) ?: continue
+            val pLat = p.optDouble("lat", Double.NaN)
+            val pLng = p.optDouble("lon", Double.NaN)
+            if (!pLat.isNaN() && !pLng.isNaN()) out.add(pLat to pLng)
+        }
+        return out
     }
 
     private fun haversineM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {

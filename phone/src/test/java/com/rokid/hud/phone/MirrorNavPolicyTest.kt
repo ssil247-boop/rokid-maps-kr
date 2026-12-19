@@ -62,15 +62,16 @@ class MirrorNavPolicyTest {
 
     @Test
     fun `키 없음·실패·불일치 폴백은 안전한 단순 방향 힌트다`() {
+        // v5.7: 차선 수 미확인 폴백은 칸 코드 없이 단순 방향 힌트만
         val right = MirrorNavPolicy.fallbackLaneHint("right")
-        assertEquals("S,S,S,R", right.codes)
+        assertEquals("", right.codes)
         assertEquals("우회전 → 우측 차선", right.label)
         assertFalse(right.fromKakao)
         val left = MirrorNavPolicy.fallbackLaneHint("left")
-        assertEquals("L,S,S,S", left.codes)
+        assertEquals("", left.codes)
         assertEquals("좌회전 → 좌측 차선", left.label)
         val uturn = MirrorNavPolicy.fallbackLaneHint("uturn")
-        assertEquals("U,S,S,S", uturn.codes)
+        assertEquals("", uturn.codes)
         assertEquals("유턴 → 좌측 차선", uturn.label)
         assertEquals("", MirrorNavPolicy.fallbackLaneHint("straight").label)
     }
@@ -178,7 +179,8 @@ class MirrorNavPolicyTest {
     fun `카카오 결과가 없으면 폴백 힌트를 쓰고 직진이면 가운데를 비운다`() {
         val fallback = MirrorNavPolicy.overlay(naverRight, dbEmpty, laneHintEnabled = true, laneHint = null)
         assertEquals("우회전 → 우측 차선", fallback.mirrorLaneHint)
-        assertEquals("S,S,S,R", fallback.mirrorLaneCodes)
+        // v5.7: 차선 수 미확인 폴백은 4칸을 지어내지 않는다
+        assertEquals("", fallback.mirrorLaneCodes)
         val hidden = MirrorNavPolicy.overlay(naverRight.copy(maneuver = "straight"), dbEmpty, laneHintEnabled = true)
         assertEquals("", hidden.mirrorLaneHint)
         assertEquals("", hidden.mirrorLaneCodes)
@@ -283,16 +285,17 @@ class MirrorNavPolicyTest {
           }]
         }
         """.trimIndent()
-        // 우회전 120m → 102m 우회전과 일치 (오차 18m ≤ 150m)
+        // 우회전 120m → 102m 우회전과 일치 (오차 18m ≤ 150m). v5.7: 응답에 차선 수가 없으면 숫자 4칸 없이 단순 힌트만.
         val right = MirrorLaneHintClient.parseHint(body, "right", 120)
         assertNotNull(right)
-        assertEquals("S,S,R,R", right!!.codes)
-        assertTrue(right.label.contains("보조 참고"))
-        assertTrue(MirrorLaneHintClient.parseHint(body, "right", 120)!!.fromKakao)
+        assertEquals("", right!!.codes)
+        assertEquals("우회전 → 우측 차선", right.label)
+        assertFalse(right.fromKakao)
         // 좌회전 450m → 401m 좌회전과 일치 (오차 49m ≤ 225m)
         val left = MirrorLaneHintClient.parseHint(body, "left", 450)
         assertNotNull(left)
-        assertEquals("L,L,S,S", left!!.codes)
+        assertEquals("", left!!.codes)
+        assertEquals("좌회전 → 좌측 차선", left.label)
         // 우회전 900m → 맞는 회전 없음 → null (호출부가 단순 방향 힌트로 폴백)
         assertNull(MirrorLaneHintClient.parseHint(body, "right", 900))
         // 유턴은 응답에 없음 → null

@@ -121,6 +121,32 @@ object HudWakeController {
         }
     }
 
+    /**
+     * v5.7: 서비스(안경 상시 대기 [BtStandbyService])에서 연결이 들어온 순간 호출 —
+     * 2.5초 타임아웃의 `PARTIAL_WAKE_LOCK` 을 잡았다가 `finally` 에서 즉시 해제한다.
+     * 대기 중에는 절대 잡지 않고, 이 순간에만 잡는다(배터리 광탈 방지).
+     */
+    @Suppress("DEPRECATION")
+    fun wakeBrieflyForService(context: Context, tag: String = "BalniNavi:StandbyWake"): Boolean {
+        var partial: PowerManager.WakeLock? = null
+        return try {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+            partial = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, tag).apply { setReferenceCounted(false) }
+            partial.acquire(WakeOnConnectPolicy.WAKE_LOCK_TIMEOUT_MS)
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "짧은 WakeLock 실패(무시): ${e.message}")
+            false
+        } finally {
+            try {
+                if (partial != null && WakeOnConnectPolicy.shouldRelease(partial != null, partial!!.isHeld)) {
+                    partial!!.release()
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     /** 테스트·재연결용 초기화. */
     fun resetForTest() {
         lastAttemptAtMs = 0L

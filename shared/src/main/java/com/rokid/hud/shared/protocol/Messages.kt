@@ -353,7 +353,9 @@ data class SettingsMessage(
     /** v4.3: 필요할 때만 차량 AR 켜기(폰 설정, 기본 OFF) */
     val arTurnOnlyEnabled: Boolean = false,
     /** v4.3: 카메라 보조 AR 스위치(폰 설정, 기본 OFF) — 안경 카메라 차선 정렬 동작 조건 */
-    val cameraAssistEnabled: Boolean = false
+    val cameraAssistEnabled: Boolean = false,
+    /** v5.7: 안경 상시 대기 ON/OFF(폰 설정, 기본 ON) — 안경 부팅 시 BtStandbyService 시작 여부 */
+    val glassesStandby: Boolean = true
 )
 
 data class WifiCredsMessage(

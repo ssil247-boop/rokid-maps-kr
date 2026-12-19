@@ -497,6 +497,10 @@ class NavigationManager(
         return Pair(kind, name)
     }
 
+    /** v5.7: 마지막으로 stepVoice.announce 를 부른 스텝의 안내문구·방향 — 재탐색 시 발화 이력 이관용. */
+    @Volatile private var lastVoiceInstruction: String = ""
+    @Volatile private var lastVoiceManeuver: String = ""
+
     /**
      * v2.28: 안경 차선 박스용 — 지금 안내 중인 회전의 차선 칸 코드(`L,L,-,-`).
      * 회전 지점 조회([TurnLandmarkClient])로 모은 OSM `turn:lanes` 가 있으면 그것을 쓰고,
@@ -510,7 +514,11 @@ class NavigationManager(
         //   길안내 시작 버튼을 누르자마자 첫 GPS fix 에서 앱이 즉사했다.
         //   (v3.0~v3.5 는 currentGuidanceTurn 이 steps.isEmpty 를 걸러 안전했다.)
         val stepList = steps
-        val idx = StepIndexGuard.indexOrNull(currentStepIndex, stepList.size) ?: return ""
+        // v5.7: 차선은 currentStepIndex(회전 150m 전에 미리 넘어간 스텝)가 아니라
+        //   **지금 안내 중인 회전(currentGuidanceTurn)** 의 스텝 기준이다 — 회전을 지난 뒤에도 다음 스텝 차선이
+        //   이전 스텝 차선으로 엇갈리던 문제를 고친다.
+        val idx = currentGuidanceTurn(lat, lng)?.index
+            ?: StepIndexGuard.indexOrNull(currentStepIndex, stepList.size) ?: return ""
         val step = stepList.getOrNull(idx) ?: return ""
         val lanes = step.lanes.ifEmpty { turnPoints[idx]?.lanes.orEmpty() }
         val baseCells = LaneGuidePolicy.laneCells(step.maneuver, lanes)
@@ -1125,14 +1133,17 @@ class NavigationManager(
         val step = steps.getOrNull(index) ?: return NavigationStep("", "", 0.0, 0.0, 0.0, 0.0)
         var info = turnPoints[index] ?: TurnLandmarkClient.cached(step.locationLat, step.locationLng)
         if (info != null) turnPoints[index] = info
+        // v5.7: 차량 진행 방위에 맞춰 차선 좌우를 정렬한다(way 와 반대 방향이면 뒤집음).
+        val headingNow = lastFix?.bearingDeg
 
         if (info == null && TurnLandmarkClient.isLaneStep(step) && turnPointRequested.add(index)) {
             val stepLat = step.locationLat
             val stepLng = step.locationLng
             val maneuver = step.maneuver
+            val headingForLookup = headingNow ?: Double.NaN
             Thread {
                 val found = try {
-                    TurnLandmarkClient.lookupBlocking(context, stepLat, stepLng, maneuver)
+                    TurnLandmarkClient.lookupBlocking(context, stepLat, stepLng, maneuver, headingForLookup)
                 } catch (e: Exception) {
                     Log.d(TAG, "회전 지점 조회 실패: ${e.message}")
                     null
@@ -1144,7 +1155,7 @@ class NavigationManager(
                     val updateLandmark = TurnLandmarkClient.isTurnStep(current)
                     val updated = current.copy(
                         landmark = if (updateLandmark) found.landmark.ifBlank { current.landmark } else current.landmark,
-                        lanes = current.lanes.ifEmpty { found.lanes }
+                        lanes = current.lanes.ifEmpty { found.lanesForHeading(lastFix?.bearingDeg ?: headingForLookup) }
                     )
                     steps = steps.toMutableList().also { if (index < it.size) it[index] = updated }
                     mainHandler.post {
@@ -1158,7 +1169,7 @@ class NavigationManager(
         val useLandmark = TurnLandmarkClient.isTurnStep(step)
         return step.copy(
             landmark = if (useLandmark) info.landmark.ifBlank { step.landmark } else step.landmark,
-            lanes = step.lanes.ifEmpty { info.lanes }
+            lanes = step.lanes.ifEmpty { info.lanesForHeading(headingNow) }
         )
     }
 
@@ -1230,7 +1241,15 @@ class NavigationManager(
         turnPoints.clear()
         turnPointRequested.clear()
         // v2.27: 경로가 새로 계산되면 거리 구간 발화 이력을 비워 새 경로의 스텝부터 다시 안내한다.
+        // v5.7: 재탐색 직후 같은 (instruction, maneuver) 스텝이 다시 나오면 직전 스텝에서 이미 읽은 단계는 이관한다.
+        val carryInstruction = lastVoiceInstruction
+        val carryManeuver = lastVoiceManeuver
+        val carryKeys = stepVoice.spokenKeys()
         stepVoice.reset()
+        if (StepVoiceCarry.canCarry(carryKeys) && carryInstruction.isNotBlank()) {
+            val sameIdx = StepVoiceCarry.findSameStep(result.steps, carryInstruction, carryManeuver)
+            if (sameIdx >= 0) stepVoice.markSpoken(sameIdx, *carryKeys.toTypedArray())
+        }
         resetGuidanceTurn()
         // v3.6: 경로 재계산(재탐색·경유지)은 출발이 아니다 — 이동 검증 상태는 그대로 둔다.
         // (새 출발에서만 startNavigation/startNavigationWithResult 가 게이트를 초기화한다.)
@@ -2144,6 +2163,9 @@ class NavigationManager(
             // v3.4: 출발 직후 정지 상태(실내)에서는 임박 회전 "좌회전입니다"를 보울한다.
             atTurnAllowed = moving
         )
+        // v5.7: 재탐색 시 같은 스텝의 발화 이력을 이관할 수 있게 마지막 안내 스텝을 기억한다.
+        lastVoiceInstruction = target.instruction
+        lastVoiceManeuver = target.maneuver
         if (text != null) {
             mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(text) }
             return

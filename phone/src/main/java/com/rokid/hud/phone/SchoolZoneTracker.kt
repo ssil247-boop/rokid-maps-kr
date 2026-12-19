@@ -12,6 +12,11 @@ package com.rokid.hud.phone
  */
 class SchoolZoneTracker(private val warnDistM: Int = 300) {
 
+    companion object {
+        /** v5.7: 같은 보호구역을 다시 안내할 수 있게 기록을 지우는 거리(m) — 요청 반경+여유(1000m). */
+        const val REARM_RANGE_M = 1000.0
+    }
+
     data class State(
         val zone: SchoolZone,
         val distanceM: Int,
@@ -73,9 +78,10 @@ class SchoolZoneTracker(private val warnDistM: Int = 300) {
         if (target == null) {
             currentKey = ""
             // 1km 넘게 멀어지면 같은 구역을 다시 지날 때 또 경고할 수 있게 기록을 지운다.
+            // v5.7: 목록에 없는 키는 즉시 지우지 않는다 — 조회 반경(1000m) 밖인지 알 수 없기 때문이다.
             warnedKeys.removeAll { key ->
-                val zone = zones.firstOrNull { it.key == key } ?: return@removeAll true
-                AheadGeometry.haversineM(lat, lng, zone.lat, zone.lng) > 1000.0
+                val zone = zones.firstOrNull { it.key == key } ?: return@removeAll false
+                AheadGeometry.haversineM(lat, lng, zone.lat, zone.lng) > REARM_RANGE_M
             }
             return null
         }

@@ -120,20 +120,22 @@ class V52ChimeGuardTest {
     }
 
     @Test
-    fun `정차 반복 금지 - 신호 대기 중 다른 안내 종류는 허용하고 움직이면 재무장한다`() {
+    fun `정차 반복 금지 - 신호 대기 중 다른 안내 종류는 허용하고 30m 이상 움직이면 재무장한다`() {
         val g = StationaryRepeatGuard()
         assertTrue(g.shouldAnnounce("전방 카메라 limit=50 mobile=false", 0f, 37.4560, 126.7050, 1000))
         // 정차 중 같은 카메라 → 차단
         assertFalse(g.shouldAnnounce("전방 카메라 limit=50 mobile=false", 0f, 37.4560, 126.7050, 2000))
         // 종류가 바뀌면(key 변경) 허용
         assertTrue(g.shouldAnnounce("어린이보호구역 name=효제초 inZone=false", 0f, 37.4560, 126.7050, 3000))
-        // 주행 재개(속도 8m/s) → 같은 안내도 허용하고 기준점 갱신
-        assertTrue(g.shouldAnnounce("어린이보호구역 name=효제초 inZone=false", 8f, 37.4562, 126.7050, 4000))
+        // v5.7: 22m(30m 미만) 이동은 속도와 무관하게 아직 차단 — 서행·정체 중 반복 방지
+        assertFalse(g.shouldAnnounce("어린이보호구역 name=효제초 inZone=false", 8f, 37.4562, 126.7050, 4000))
+        // 30m 이상(44m) 이동하면 주행 중 같은 안내도 허용하고 기준점 갱신
+        assertTrue(g.shouldAnnounce("어린이보호구역 name=효제초 inZone=false", 8f, 37.4564, 126.7050, 4500))
         // 다시 정차 후 아주 조금(5m) 이동은 아직 차단
-        assertFalse(g.shouldAnnounce("어린이보호구역 name=효제초 inZone=false", 0f, 37.45625, 126.7050, 5000))
+        assertFalse(g.shouldAnnounce("어린이보호구역 name=효제초 inZone=false", 0f, 37.45645, 126.7050, 5000))
         // reset 후에는 다시 허용
         g.reset()
-        assertTrue(g.shouldAnnounce("어린이보호구역 name=효제초 inZone=false", 0f, 37.45625, 126.7050, 6000))
+        assertTrue(g.shouldAnnounce("어린이보호구역 name=효제초 inZone=false", 0f, 37.45645, 126.7050, 6000))
     }
 
     @Test

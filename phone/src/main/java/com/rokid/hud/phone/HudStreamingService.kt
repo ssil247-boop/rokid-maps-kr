@@ -1586,14 +1586,16 @@ class HudStreamingService : Service() {
         /** v4.3: 필요할 때만 차량 AR 켜기 */
         arTurnOnlyEnabled: Boolean = false,
         /** v4.3: 카메라 보조 AR 스위치(안경 카메라 차선 정렬 조건) */
-        cameraAssistEnabled: Boolean = false
+        cameraAssistEnabled: Boolean = false,
+        /** v5.7: 안경 상시 대기 ON/OFF */
+        glassesStandby: Boolean = true
     ) {
         val msg = SettingsMessage(
             ttsEnabled, useImperial, useMiniMap, miniMapStyle, streamNotifications,
             showUpcomingSteps, showTurnAlert, tileCacheSizeMb, showSpeed, showSpeedLimit,
             travelMode, overspeedAlert, overspeedChimeOnly, mapStyle,
             overspeedToleranceKmh, hudOffsetX, walkArArrow, driveArArrow,
-            arTurnOnlyEnabled, cameraAssistEnabled
+            arTurnOnlyEnabled, cameraAssistEnabled, glassesStandby
         )
         cachedSettings = msg
         // v4.6: 띵동~ 과속 경고음·음성 사전 예고는 폰 '음성 안내' 설정 OFF 일 때 무음
@@ -2354,6 +2356,10 @@ class HudStreamingService : Service() {
                         val client: BluetoothSocket = socket.accept()
                         val addr = try { client.remoteDevice.address } catch (_: Exception) { "unknown" }
                         Log.i(TAG, "$label client connected: $addr")
+                        // v5.7: 안경 MAC 을 기억해 두었다가 다음 `ROKID 연결` 때 상시 대기 깨우기 연결에 쓴다.
+                        if (addr != "unknown") {
+                            try { GlassesStandbySetting.saveGlassesMac(applicationContext, addr) } catch (_: Exception) {}
+                        }
                         val writer = BufferedWriter(OutputStreamWriter(client.outputStream, Charsets.UTF_8))
                         val session = ClientSession(client, writer)
                         clientSessions.add(session)
@@ -2386,6 +2392,59 @@ class HudStreamingService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "Secure server failed (insecure already running): ${e.message}")
         }
+
+        // v5.7: 안경이 부팅 후 조용히 Bluetooth 대기 중이면, 폰에서 `ROKID 연결` 을 누른 지금 순간
+        //   짧은 연결을 걸어 안경 HUD 를 자동으로 깨운다(최대 8회 · 안경이 접속해 오면 중단).
+        scheduleStandbyWakeAttempts()
+    }
+
+    /**
+     * v5.7: **안경 상시 대기 깨우기** — 안경의 `BtStandbyService` 가 `accept()` 로 기다리는 소켓으로
+     * 짧은 연결을 [GlassesWakePolicy.MAX_ATTEMPTS] 회만 걸어 본다(무한 재연결 루프 아님).
+     * 안경 HUD 가 뜨자마자 안경의 BluetoothClient 가 폰 서버로 접속해 오면(`clientSessions` 비어 있지 않음)
+     * 즉시 중단한다.
+     */
+    private fun scheduleStandbyWakeAttempts() {
+        try {
+            if (!GlassesStandbySetting.loadCached(applicationContext)) return
+            val mac = GlassesStandbySetting.loadGlassesMac(applicationContext)
+            if (!GlassesWakePolicy.hasGlassesMac(mac)) return
+            Thread({
+                for (attempt in 0 until GlassesWakePolicy.MAX_ATTEMPTS) {
+                    try { Thread.sleep(GlassesWakePolicy.delayBeforeAttempt(attempt)) } catch (_: InterruptedException) { return@Thread }
+                    if (!GlassesWakePolicy.shouldAttempt(attempt, true, clientSessions.isNotEmpty(), running)) break
+                    if (tryWakeGlassesOnce(mac)) {
+                        Log.i(TAG, "안경 상시 대기 깨우기 연결 성공(시도 ${attempt + 1}) — HUD 자동 실행 대기")
+                    }
+                }
+            }, "glasses-standby-wake").apply { isDaemon = true }.start()
+        } catch (e: Exception) {
+            Log.w(TAG, "안경 상시 대기 깨우기 예약 실패: ${e.message}")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun tryWakeGlassesOnce(mac: String): Boolean {
+        val adapter = (getSystemService(BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter ?: return false
+        if (!adapter.isEnabled) return false
+        val device = try { adapter.getRemoteDevice(mac) } catch (_: Exception) { return false }
+        val makers = listOf<() -> BluetoothSocket>(
+            { device.createInsecureRfcommSocketToServiceRecord(SPP_UUID) },
+            { device.createRfcommSocketToServiceRecord(SPP_UUID) }
+        )
+        for (make in makers) {
+            var s: BluetoothSocket? = null
+            try {
+                s = make()
+                s.connect()
+                return true
+            } catch (_: Exception) {
+                // 연결 실패 — 읽기가 깨진 소켓은 닫고 다음 방식 시도
+            } finally {
+                try { s?.close() } catch (_: Exception) {}
+            }
+        }
+        return false
     }
 
     /**
@@ -3312,7 +3371,8 @@ class HudStreamingService : Service() {
             schoolZoneTracker.clear()
             return
         }
-        val zones = effectiveSchoolZonesNear(loc.latitude, loc.longitude, 320.0)
+        // v5.7: warnedKeys 재무장을 1000m 거리 기준으로 판정할 수 있게 요청 반경을 재무장 거리보다 조금 크게(1200m) 넓혔다.
+        val zones = effectiveSchoolZonesNear(loc.latitude, loc.longitude, SchoolZoneTracker.REARM_RANGE_M + 200.0)
         if (zones.isEmpty()) {
             schoolZoneDistM = -1
             schoolZoneName = ""
@@ -4360,9 +4420,11 @@ class HudStreamingService : Service() {
             return
         }
         // v2.24: 전방 300m 안 제한속도 있는 카메라를 도로 제한속도 판정에도 넣는다(실제 단속 기준).
-        cameraAheadLimitKmh = speedLimitResolver.cameraAheadLimit(
+        // v5.7: 본 판정에서 도로명 비교까지 통과한 best 카메라가 300m 안이고 제한속도를 알면 그 값을 우선 사용한다.
+        val cameraAhead = speedLimitResolver.cameraAheadLimit(
             allCameras, lat, lng, heading, CAMERA_LIMIT_RANGE_M
         )
+        cameraAheadLimitKmh = if (bestDist <= CAMERA_LIMIT_RANGE_M && best.maxspeedKmh > 0) best.maxspeedKmh else cameraAhead
         val limit = when {
             best.maxspeedKmh > 0 -> best.maxspeedKmh
             sectionRemainingM >= 0 && sectionLimitKmh > 0 -> sectionLimitKmh

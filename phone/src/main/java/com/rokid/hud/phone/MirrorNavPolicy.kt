@@ -124,12 +124,15 @@ object MirrorNavPolicy {
         return distanceM in 0..LANE_HINT_RANGE_M
     }
 
-    /** 키 없음·실패·불일치 시 폴백 — 안전한 단순 방향 힌트. */
+    /**
+     * 키 없음·실패·불일치·차선 수 미확인 시 폴백 — 안전한 단순 방향 힌트만.
+     * v5.7: 차선 수를 모르는데 4칸(`S,S,S,R`·`L,S,S,S`)을 지어내지 않는다 — 칸 코드는 빈 문자열.
+     */
     fun fallbackLaneHint(maneuver: String?): MirrorLaneHintResult {
         return when (directionFamily(maneuver)) {
-            "left" -> MirrorLaneHintResult("L,S,S,S", "좌회전 → 좌측 차선")
-            "right" -> MirrorLaneHintResult("S,S,S,R", "우회전 → 우측 차선")
-            "uturn" -> MirrorLaneHintResult("U,S,S,S", "유턴 → 좌측 차선")
+            "left" -> MirrorLaneHintResult("", "좌회전 → 좌측 차선")
+            "right" -> MirrorLaneHintResult("", "우회전 → 우측 차선")
+            "uturn" -> MirrorLaneHintResult("", "유턴 → 좌측 차선")
             else -> MirrorLaneHintResult()
         }
     }
@@ -137,12 +140,14 @@ object MirrorNavPolicy {
     /**
      * 카카오 보조 조회 성공 시 힌트 — 초단순 4칸 + `우회전 3·4차선 (보조 참고)`.
      *
-     * 카카오모빌리티 길찾기 응답에는 차선 수 필드가 없어(2026-12-19 실측 확인) [laneCount] 는
-     * 기본 4차선 참고값을 쓴다 — 화면에도 항상 `(보조 참고)` 를 붙여 실제 차선 표지와 다를 수 있음을 밝힌다.
+     * v5.7: [laneCount] 가 2~5 범위의 **실제 차선 수**일 때만 숫자 4칸을 만들고,
+     *   미확인(기본값 -1)이면 [fallbackLaneHint] 의 단순 방향 힌트(`우회전 → 우측 차선`)를 돌려준다.
+     *   (카카오모빌리티 길찾기 응답에는 차선 수 필드가 없다 — 2026-12-19 실측.)
      */
-    fun kakaoLaneHint(maneuver: String?, laneCount: Int = DEFAULT_LANE_COUNT): MirrorLaneHintResult {
+    fun kakaoLaneHint(maneuver: String?, laneCount: Int = -1): MirrorLaneHintResult {
         val family = directionFamily(maneuver)
         if (family.isEmpty()) return MirrorLaneHintResult()
+        if (laneCount !in 2..5) return fallbackLaneHint(maneuver)
         val n = laneCount.coerceIn(2, 5)
         val highlight = if (n <= 2) 1 else 2
         val cells = MutableList(MIRROR_LANE_CELLS) { "S" }

@@ -212,11 +212,11 @@ class V56UiWiringTest {
     }
 
     @Test
-    fun `버전이 5_6 versionCode 54 이고 v5_5 보존 항목이 남아 있다`() {
-        assertTrue(phoneGradle.contains("versionCode = 54"))
-        assertTrue(phoneGradle.contains("versionName = \"5.6\""))
-        assertTrue(glassesGradle.contains("versionCode = 54"))
-        assertTrue(glassesGradle.contains("versionName = \"5.6\""))
+    fun `버전이 5_7 versionCode 55 이고 v5_6 보존 항목이 남아 있다`() {
+        assertTrue(phoneGradle.contains("versionCode = 55"))
+        assertTrue(phoneGradle.contains("versionName = \"5.7\""))
+        assertTrue(glassesGradle.contains("versionCode = 55"))
+        assertTrue(glassesGradle.contains("versionName = \"5.7\""))
         // v5.5 회귀 0건 — 원스톱·오디오 양보·자동 연결·Wake-on-Connect 그대로
         assertTrue(svc.contains("shouldReleaseAudioForMirror"))
         assertTrue(main.contains("startMirrorOneStop("))

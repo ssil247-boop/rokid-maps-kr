@@ -22,6 +22,10 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- v5.5 (#15640): Wake-on-Connect — 짧은 타임아웃(2.5초 이하)의 PARTIAL_WAKE_LOCK 만 사용 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- v5.7: 안경 상시 Bluetooth 대기 — 부팅 시 connectedDevice 전경 서비스 시작 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:allowBackup="false"
@@ -49,6 +53,24 @@
         <service
             android:name=".HudWakeService"
             android:exported="false" />
+
+        <!-- v5.7: 안경 상시 Bluetooth 대기 — 부팅 시 설정 ON 일 때만 시작(연결 순간에만 2.5초 WakeLock) -->
+        <service
+            android:name=".BtStandbyService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <!-- v5.7: 안경 부팅 자동 시작(BOOT_COMPLETED) · 앱 업데이트 직후(MY_PACKAGE_REPLACED) -->
+        <receiver
+            android:name=".BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

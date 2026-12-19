@@ -151,11 +151,13 @@ object LaneGuidePolicy {
 
     /**
      * 차선 자료가 없을 때의 한국 도로 표준 기본값.
-     * 좌회전·유턴은 1~2차로, 우회전은 끝차로다.
+     * v5.7: 좌회전을 `L,L,-,-` 2칸으로 강조하던 고정 가정을 없애고 1칸(`L,-,-,-`)만 강조한다 —
+     *   편도 2차선 도로에서도 "2차선도 좌회전"으로 과강조되던 문제를 줄인다.
+     *   우회전은 끝차로, 유턴은 첫차로.
      */
     fun defaultCells(code: String): List<String> = when (code) {
         CODE_UTURN -> listOf(CODE_UTURN, CODE_NONE, CODE_NONE, CODE_NONE)
-        CODE_LEFT -> listOf(CODE_LEFT, CODE_LEFT, CODE_NONE, CODE_NONE)
+        CODE_LEFT -> listOf(CODE_LEFT, CODE_NONE, CODE_NONE, CODE_NONE)
         CODE_RIGHT -> listOf(CODE_NONE, CODE_NONE, CODE_NONE, CODE_RIGHT)
         else -> emptyList()
     }

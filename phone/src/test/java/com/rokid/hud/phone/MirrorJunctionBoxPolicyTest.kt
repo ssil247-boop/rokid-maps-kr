@@ -88,29 +88,35 @@ class MirrorJunctionBoxPolicyTest {
     // ── 2. 교차로 분기 박스 ────────────────────────────────────────────────
 
     @Test
-    fun `교차로 우회전 300m — 만수사거리 + 보조 차선 4칸 + 카카오 힌트 결합`() {
+    fun `교차로 우회전 300m — 만수사거리 + 차선 수 미확인 단순 방향 힌트 (v5_7)`() {
         val r = noti(maneuver = "right", distanceM = 300, roadName = "만수사거리",
             rawText = "만수사거리 · 우회전 · 300m")
+        // v5.7: 차선 수 미확인(기본값)이면 4칸을 지어내지 않고 단순 방향 힌트만
         val kakao = MirrorNavPolicy.kakaoLaneHint("right")
         val box = MirrorJunctionBoxPolicy.build(r, laneHint = kakao, boxEnabled = true, laneHintEnabled = true)!!
         assertEquals("junction", box.kind)
         assertEquals("right", box.variant)
         assertEquals("만수사거리", box.title)
         assertEquals("우회전", box.subtitle)
-        assertEquals("우회전 3·4차선 (보조 참고)", box.laneHint)
-        assertEquals("S,S,R,R", box.laneCodes)
+        assertEquals("우회전 → 우측 차선", box.laneHint)
+        assertEquals("", box.laneCodes)
         assertEquals(300, box.distM)
+        // 실제 차선 수가 확인된 경우에만 숫자 4칸을 쓴다
+        val known = MirrorNavPolicy.kakaoLaneHint("right", 4)
+        val boxKnown = MirrorJunctionBoxPolicy.build(r, laneHint = known, boxEnabled = true, laneHintEnabled = true)!!
+        assertEquals("우회전 3·4차선 (보조 참고)", boxKnown.laneHint)
+        assertEquals("S,S,R,R", boxKnown.laneCodes)
     }
 
     @Test
-    fun `카카오 힌트가 없으면 폴백 방향 힌트로 4칸을 채운다`() {
+    fun `카카오 힌트가 없으면 폴백 방향 힌트만 쓰고 4칸을 지어내지 않는다`() {
         val r = noti(maneuver = "left", distanceM = 150, roadName = "만수사거리",
             rawText = "만수사거리 좌회전 150m")
         val box = MirrorJunctionBoxPolicy.build(r, laneHint = null)!!
         assertEquals("left", box.variant)
         assertEquals("좌회전", box.subtitle)
         assertEquals("좌회전 → 좌측 차선", box.laneHint)
-        assertEquals("L,S,S,S", box.laneCodes)
+        assertEquals("", box.laneCodes)
     }
 
     @Test
@@ -119,8 +125,8 @@ class MirrorJunctionBoxPolicyTest {
         val box = MirrorJunctionBoxPolicy.build(u)!!
         assertEquals("uturn", box.variant)
         assertEquals("유턴", box.subtitle)
-        assertEquals("U,S,S,S", box.laneCodes)
-        // 보조 차선 힌트 OFF — 박스는 뜨지만 차선 4칸은 비운다
+        assertEquals("", box.laneCodes)
+        // 보조 차선 힌트 OFF — 박스는 뜨지만 차선 칸은 비운다
         val noLane = MirrorJunctionBoxPolicy.build(u, laneHintEnabled = false)!!
         assertEquals("", noLane.laneHint)
         assertEquals("", noLane.laneCodes)
@@ -152,7 +158,8 @@ class MirrorJunctionBoxPolicyTest {
         assertEquals("경인고속도로 진입", box.title)
         assertEquals("서인천IC · 서울 방면", box.subtitle)
         assertEquals("우측 진입로 합류", box.laneHint)
-        assertEquals("S,S,S,R", box.laneCodes)
+        // v5.7: 고속도로 박스도 차선 수 미확인 시 4칸을 지어내지 않는다
+        assertEquals("", box.laneCodes)
         assertEquals(600, box.distM)
     }
 
@@ -165,7 +172,7 @@ class MirrorJunctionBoxPolicyTest {
         assertEquals("서인천IC 진출", exitBox.title)
         assertTrue(exitBox.subtitle.contains("서울 방면"))
         assertEquals("우측 차선으로 진출", exitBox.laneHint)
-        assertEquals("S,S,R,R", exitBox.laneCodes)
+        assertEquals("", exitBox.laneCodes)
 
         val jc = noti(distanceM = 500, rawText = "부천JC 분기 · 인천 방면 · 500m")
         val jcBox = MirrorJunctionBoxPolicy.build(jc)!!
@@ -219,8 +226,8 @@ class MirrorJunctionBoxPolicyTest {
         assertEquals("junction", on.mirrorBoxKind)
         assertEquals("right", on.mirrorBoxVariant)
         assertEquals("만수사거리", on.mirrorBoxTitle)
-        // 카카오 힌트가 없을 때 overlay 는 폴백 방향 힌트(우측 끝 1칸)를 싣는다
-        assertEquals("S,S,S,R", on.mirrorBoxLaneCodes)
+        // v5.7: 카카오 힌트가 없을 때 overlay 는 단순 방향 힌트만 싣고 4칸을 지어내지 않는다
+        assertEquals("", on.mirrorBoxLaneCodes)
         assertEquals(300, on.mirrorBoxDistM)
         // 미니맵 OFF · 박스 OFF 조합
         val off = MirrorNavPolicy.overlay(r, db, laneHintEnabled = true, miniMapEnabled = false, junctionBoxEnabled = false)

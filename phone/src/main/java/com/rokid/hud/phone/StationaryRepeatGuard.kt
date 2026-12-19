@@ -16,7 +16,8 @@ import kotlin.math.sqrt
  *   다음 안내를 1회 허용한다.
  * - 정지 임계값은 [stopSpeedMps](≈ 1.4 m/s ≈ 5 km/h).
  *
- * 안드로이드에 의존하지 않는다 — JVM 단위 테스트(`V52StationaryGuardTest`, `V52E2ESimulationTest`).
+ * v5.7: **속도와 무관하게** 같은 키는 기준점에서 [rearmDistanceM](30m) 이상 이동하기 전까지 차단한다 —
+ * 예전에는 5km/h 이상이면 무조건 허용해서 서행·정체 중 반복을 막지 못했다.
  */
 class StationaryRepeatGuard(
     private val stopSpeedMps: Float = 1.4f,
@@ -59,28 +60,20 @@ class StationaryRepeatGuard(
     /**
      * 이 안내를 지금 내보내도 되는가.
      *  - 처음 보는 안내(다른 키) → 허용하고 이 지점을 기준점으로 기억
-     *  - 같은 안내 + 주행 중 → 허용하고 기준점 갱신
-     *  - 같은 안내 + 정차 중 + 기준점에서 [rearmDistanceM] 미만 이동 → **차단**
-     *  - 같은 안내 + 정차 중 + [rearmDistanceM] 이상 이동 → 허용하고 기준점 갱신
+     *  - 같은 안내 + 기준점에서 [rearmDistanceM] 미만 이동 → 속도와 무관하게 **차단** (v5.7: 서행·정체 포함)
+     *  - 같은 안내 + [rearmDistanceM] 이상 이동 → 허용하고 기준점 갱신
      */
     fun shouldAnnounce(
         key: String,
-        speedMps: Float,
+        @Suppress("unused") speedMps: Float,
         lat: Double,
         lng: Double,
         nowMs: Long = System.currentTimeMillis()
     ): Boolean {
         val k = normalizeKey(key)
         if (k.isEmpty()) return false
-        val stationary = speedMps.isFinite() && speedMps >= 0f && speedMps < stopSpeedMps
         if (k != this.key) {
             this.key = k
-            anchorLat = lat
-            anchorLng = lng
-            anchorAtMs = nowMs
-            return true
-        }
-        if (!stationary) {
             anchorLat = lat
             anchorLng = lng
             anchorAtMs = nowMs

@@ -95,7 +95,12 @@ object ExternalNavNotificationParser {
 
     // 단속 / 제한속도
     private val LIMIT_BEFORE_UNIT = Regex("(?:제한속도?|단속)\\s*(\\d{1,3})\\s*(?:km|킬로)")
-    private val LIMIT_UNIT_BEFORE_WORD = Regex("(\\d{1,3})\\s*(?:km|킬로미터)(?:/h)?\\s*(?:단속|제한|구간|이하|초과)")
+    // v5.7: `50km/h` · `60 km/h` · `50킬로미터/시` 형식 (예: `단속 250m (50km/h)`, `속도제한 60km/h`)
+    private val LIMIT_KMH = Regex("(\\d{1,3})\\s*(?:km\\s*/\\s*h|킬로미터\\s*/\\s*시|kph)", RegexOption.IGNORE_CASE)
+    // v5.7: `시속 50km` · `시속 60킬로미터` 형식 (예: `단속카메라 300m (시속 50km)`)
+    private val LIMIT_SI_SPEED = Regex("시속\\s*(\\d{1,3})\\s*(?:km|킬로미터|킬로)")
+    // v5.7: `구간` 을 뺐다 — `고속도로 100km 구간` 같은 거리 문구를 제한속도로 오탐하지 않는다.
+    private val LIMIT_UNIT_BEFORE_WORD = Regex("(\\d{1,3})\\s*(?:km|킬로미터)(?:/h)?\\s*(?:단속|제한|이하|초과)")
     private val CAMERA_DIST = Regex("단속\\s*(?:까지\\s*)?${NUM}\\s*(km|m|킬로미터|미터)")
     private val CAMERA_MENTION = Regex("(?:과속\\s*)?단속\\s*카메라|단속\\s*구간|카메라\\s*단속")
 
@@ -295,7 +300,10 @@ object ExternalNavNotificationParser {
     private data class CameraInfo(val limitKmh: Int = -1, val distM: Int = -1, val text: String = "")
 
     private fun parseCamera(text: String): CameraInfo {
-        val limit = (LIMIT_BEFORE_UNIT.find(text) ?: LIMIT_UNIT_BEFORE_WORD.find(text))
+        val limit = (LIMIT_BEFORE_UNIT.find(text)
+            ?: LIMIT_KMH.find(text)
+            ?: LIMIT_SI_SPEED.find(text)
+            ?: LIMIT_UNIT_BEFORE_WORD.find(text))
             ?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 10..160 } ?: -1
         var dist = CAMERA_DIST.find(text)?.let { m ->
             val v = m.groupValues[1].toDoubleOrNull() ?: return@let null

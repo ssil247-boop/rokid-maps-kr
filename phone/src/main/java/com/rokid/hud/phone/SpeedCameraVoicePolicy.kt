@@ -17,6 +17,7 @@ import kotlin.math.roundToInt
  *  - 제한속도를 모르면: `약 600미터 앞에 과속 단속 구간입니다.` 처럼 시속 부분을 뺀다.
  *
  * 중복 방지: [SpeedCameraAdvanceTracker] 가 카메라 키별로 600m 예고를 **한 번만** 내보낸다.
+ * v5.7: 쿨다운(20초마다 재허용)을 없애고 접근 1회 래치로 바꿨다.
  * 카메라가 2km 밖으로 멀어져 목록에서 빠지면 기록을 지워, 같은 곳을 다시 지날 때 또 안내한다.
  */
 object SpeedCameraVoicePolicy {
@@ -81,19 +82,21 @@ object SpeedCameraVoicePolicy {
     fun isAdvanceRange(distM: Double): Boolean =
         !distM.isNaN() && distM >= 0.0 && distM <= SpeedAlertPolicy.ADVANCE_RADIUS_M
 
-    /** 600m 예고를 다시 말하기 전 최소 간격(ms) — 같은 카메라가 순간적으로 멀어졌다 가까워져도 중복 없음. */
+    /**
+     * v5.7: 600m 예고를 **접근 1회**로 제한한다. 예전에는 20초 쿨다운이어서 천천히 가면 20초마다 반복됐다.
+     *   기록은 카메라가 반경 밖으로 멀어져 [SpeedCameraAdvanceTracker.retain] 에서 빠지거나 [reset] 때까지 유지된다.
+     */
     const val RE_ANNOUNCE_COOLDOWN_MS = 20_000L
 }
 
 /**
  * 카메라 키별 600m 사전 예고 1회 기록.
  *
- * - [shouldAnnounce] 가 true 를 돌려준 뒤 같은 키는 [RE_ANNOUNCE_COOLDOWN_MS] 동안 다시 울리지 않는다.
- * - 카메라가 반경 밖으로 멀어져 [retain] 에서 빠지면 기록을 지운다 → 다시 접근하면 또 안내.
- * - 리라우팅·안내 종료 시 [reset].
+ * v5.7: [shouldAnnounce] 는 쿨다운이 아니라 **래치**다 — 같은 카메라 키는 한 번 안내하면
+ * 카메라가 반경 밖으로 멀어져 [retain] 에서 빠지거나 [reset] 될 때까지 다시 울리지 않는다.
  */
 class SpeedCameraAdvanceTracker(
-    private val cooldownMs: Long = SpeedCameraVoicePolicy.RE_ANNOUNCE_COOLDOWN_MS
+    @Suppress("unused") private val cooldownMs: Long = SpeedCameraVoicePolicy.RE_ANNOUNCE_COOLDOWN_MS
 ) {
     private val announcedAt = HashMap<String, Long>()
 
@@ -103,8 +106,8 @@ class SpeedCameraAdvanceTracker(
     fun shouldAnnounce(key: String, distM: Double, nowMs: Long): Boolean {
         if (key.isEmpty()) return false
         if (!SpeedCameraVoicePolicy.isAdvanceRange(distM)) return false
-        val prev = announcedAt[key]
-        if (prev != null && nowMs - prev < cooldownMs) return false
+        // v5.7: 접근 1회 래치 — 이미 안내한 카메라는 시간이 지나도 다시 안내하지 않는다.
+        if (announcedAt[key] != null) return false
         announcedAt[key] = nowMs
         return true
     }
