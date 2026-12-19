@@ -197,6 +197,26 @@ data class HudState(
     val mirrorChipText: String = "",
     /** v5.4: 상단 칩 종류 — `camera_noti` | `camera_db` | `mobile` | `construction` | `school` | `section` | `caution` */
     val mirrorChipKind: String = "",
+    /** v5.6: 연동 모드 Heading-Up 미니맵 ON/OFF — false 면 오른쪽에 v5.4 도착 시각·남은 시간·나침반 */
+    val mirrorMiniMap: Boolean = true,
+    /** v5.6: 교차로/고속도로 분기 상세 박스 종류 — `junction` | `highway` | ""(숨김) */
+    val mirrorBoxKind: String = "",
+    /** v5.6: 분기 박스 모식도 — `left`|`right`|`uturn`|`highway_enter`|`ic_exit`|`jc`|`fork`|`toll` */
+    val mirrorBoxVariant: String = "",
+    /** v5.6: 분기 박스 제목 — `만수사거리` / `경인고속도로 진입` / `서인천IC 진출` */
+    val mirrorBoxTitle: String = "",
+    /** v5.6: 분기 박스 보조 줄 — `우회전` / `서인천IC · 서울 방면` */
+    val mirrorBoxSubtitle: String = "",
+    /** v5.6: 분기 박스 차선 안내 — `우회전 3·4차선 (보조 참고)` / `우측 차선으로 진출` */
+    val mirrorBoxLaneHint: String = "",
+    /** v5.6: 분기 박스 보조 차선 4칸 코드 — `S,S,R,R` */
+    val mirrorBoxLaneCodes: String = "",
+    /** v5.6: 분기 박스 남은 거리(m) — 없으면 -1 */
+    val mirrorBoxDistM: Int = -1,
+    /** v5.6: 도착 후 자동 종료 5초 카운트다운 배너 문구 — `도착했습니다 — 5초 후 자동 종료 (취소 가능)` */
+    val autoExitText: String = "",
+    /** v5.6: 도착 후 자동 종료 신호 — true 면 안경 HUD 앱을 깔끔히 종료(finishAndRemoveTask) */
+    val autoExitNow: Boolean = false,
     /** v3.9: 전방 톨게이트 — 이름(`인천톨게이트`), 차종별 예상 통행료(원), 남은 거리(m) */
     val tollName: String = "",
     val tollFareWon: Int = -1,

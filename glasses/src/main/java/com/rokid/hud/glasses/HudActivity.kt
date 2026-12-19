@@ -167,6 +167,16 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (hudView.cameraLaneFit != fit) hudView.cameraLaneFit = fit
     }
 
+    /** v5.6: 도착 후 자동 종료 — 폰의 종료 신호(`autoExitNow`)를 받으면 HUD 앱을 깔끔히 종료한다. */
+    private fun finishFromAutoExit() {
+        try { hudView.touchMenu.close() } catch (_: Exception) {}
+        try {
+            finishAndRemoveTask()
+        } catch (_: Exception) {
+            try { finish() } catch (_: Exception) {}
+        }
+    }
+
     /** v4.3: 차량 주행 안내 중인가(도보·대중교통·도착·주차장/건물 내 제외). */
     private fun isDrivingForLane(s: HudState): Boolean {
         if (s.waypoints.isEmpty()) return false
@@ -220,6 +230,11 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             context = this,
             onStateUpdate = { newState ->
                 runOnUiThread {
+                    // v5.6: 도착 후 자동 종료 신호 — 폰이 5초 유예 뒤 보낸다. 안경 HUD 앱을 깔끔히 종료한다.
+                    if (newState.autoExitNow) {
+                        finishFromAutoExit()
+                        return@runOnUiThread
+                    }
                     // v2.12: 시작 시 자동으로 "목적지를 말씀하세요"를 묻지 않는다. 안전운전 모드로 조용히 시작하고,
                     // 음성 검색은 사용자가 안경을 한 번 탭했을 때(handleSingleTap)만 시작한다.
                     // (폰에서 경로·안내가 도착한 뒤 남아 있는 자동 질문 오버레이만 방어적으로 치운다)

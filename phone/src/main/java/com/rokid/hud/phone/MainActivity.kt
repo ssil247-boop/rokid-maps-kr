@@ -397,6 +397,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchMirrorNav: Switch
     /** 보조 차선 힌트 ON/OFF 스위치(기본 ON) */
     private lateinit var switchMirrorLaneHint: Switch
+    /** v5.6: 연동 모드 미니맵 ON/OFF 스위치(기본 ON) */
+    private lateinit var switchMirrorMiniMap: Switch
+    /** v5.6: 연동 모드 분기 박스 ON/OFF 스위치(기본 ON) */
+    private lateinit var switchMirrorJunctionBox: Switch
+    /** v5.6: 도착 시 자동 종료 ON/OFF 스위치(기본 ON) */
+    private lateinit var switchAutoExitOnArrival: Switch
+    /** v5.6: 도착 후 자동 종료 5초 카운트다운 배너(다이얼로그) */
+    private var autoExitDialog: android.app.AlertDialog? = null
     /** 알림 접근 권한 상태 문구 */
     private lateinit var mirrorNavStatusText: TextView
     /** 알림 접근 권한 설정 화면 바로가기 버튼 */
@@ -1629,6 +1637,43 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        // ── v5.6: 도착 후 자동 종료 — 5초 유예 카운트다운 배너(토스트·다이얼로그) → 폰 앱 종료 ──
+        override fun onAutoExitCountdown(message: String) {
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                try { Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show() } catch (_: Exception) {}
+                showAutoExitCountdownDialog(message)
+            }
+        }
+
+        override fun onAutoExitTick(remainingSec: Int) {
+            if (remainingSec <= 0) return
+            runOnUiThread {
+                try {
+                    autoExitDialog?.setMessage(AutoExitOnArrivalPolicy.bannerText(remainingSec))
+                } catch (_: Exception) {}
+            }
+        }
+
+        override fun onAutoExitCancelled() {
+            runOnUiThread {
+                try { autoExitDialog?.dismiss() } catch (_: Exception) {}
+                autoExitDialog = null
+                try { Toast.makeText(this@MainActivity, "자동 종료를 취소했습니다", Toast.LENGTH_SHORT).show() } catch (_: Exception) {}
+            }
+        }
+
+        override fun onAutoExitFinished() {
+            runOnUiThread {
+                try { autoExitDialog?.dismiss() } catch (_: Exception) {}
+                autoExitDialog = null
+                try { Toast.makeText(this@MainActivity, "도착 후 자동 종료했습니다", Toast.LENGTH_SHORT).show() } catch (_: Exception) {}
+                try { releaseAudioForMirrorNow() } catch (_: Exception) {}
+                try { btAudioRouter.release() } catch (_: Exception) {}
+                try { finishAndRemoveTask() } catch (_: Exception) { finish() }
+            }
+        }
+
         /** 음성 "경로 취소" 등으로 서비스 쪽 내비게이션이 중단됨 — 폰 화면도 초기화한다. */
         override fun onNavigationStopped() {
             runOnUiThread {
@@ -2004,6 +2049,8 @@ class MainActivity : AppCompatActivity() {
         // v5.5: 기본 연동 순정 앱 선택 칩(네이버지도 · 티맵 · 카카오내비)
         switchMirrorNav = findViewById(R.id.switchMirrorNav)
         switchMirrorLaneHint = findViewById(R.id.switchMirrorLaneHint)
+        switchMirrorMiniMap = findViewById(R.id.switchMirrorMiniMap)
+        switchMirrorJunctionBox = findViewById(R.id.switchMirrorJunctionBox)
         mirrorNavStatusText = findViewById(R.id.mirrorNavStatusText)
         btnMirrorNotifAccess = findViewById(R.id.btnMirrorNotifAccess)
         mirrorAppGroup = findViewById(R.id.mirrorAppGroup)
@@ -2054,6 +2101,19 @@ class MainActivity : AppCompatActivity() {
             service?.onExternalNavSettingChanged()
             sendCurrentSettings()
         }
+        // v5.6: 연동 모드 미니맵 ON/OFF · 분기 박스 ON/OFF (기본 ON)
+        switchMirrorMiniMap.isChecked = try { MirrorMiniMapSetting.load(this) } catch (_: Exception) { MirrorMiniMapSetting.DEFAULT_ON }
+        switchMirrorMiniMap.setOnCheckedChangeListener { _, checked ->
+            try { MirrorMiniMapSetting.save(this, checked) } catch (_: Exception) {}
+            service?.onExternalNavSettingChanged()
+            sendCurrentSettings()
+        }
+        switchMirrorJunctionBox.isChecked = try { MirrorJunctionBoxSetting.load(this) } catch (_: Exception) { MirrorJunctionBoxSetting.DEFAULT_ON }
+        switchMirrorJunctionBox.setOnCheckedChangeListener { _, checked ->
+            try { MirrorJunctionBoxSetting.save(this, checked) } catch (_: Exception) {}
+            service?.onExternalNavSettingChanged()
+            sendCurrentSettings()
+        }
         btnMirrorNotifAccess.setOnClickListener { openNotificationListenerSettings() }
         refreshMirrorNavStatus()
         updateMirrorMainUi()
@@ -2061,6 +2121,12 @@ class MainActivity : AppCompatActivity() {
         switchAutoConnectGlasses.isChecked = try { AutoConnectGlassesSetting.load(this) } catch (_: Exception) { AutoConnectGlassesSetting.DEFAULT_ON }
         switchAutoConnectGlasses.setOnCheckedChangeListener { _, checked ->
             try { AutoConnectGlassesSetting.save(this, checked) } catch (_: Exception) {}
+        }
+        // v5.6: 도착 시 자동 종료 ON/OFF(기본 ON) — 5초 유예 카운트다운 후 폰·안경 앱 종료
+        switchAutoExitOnArrival = findViewById(R.id.switchAutoExitOnArrival)
+        switchAutoExitOnArrival.isChecked = try { AutoExitOnArrivalSetting.load(this) } catch (_: Exception) { AutoExitOnArrivalSetting.DEFAULT_ON }
+        switchAutoExitOnArrival.setOnCheckedChangeListener { _, checked ->
+            try { AutoExitOnArrivalSetting.save(this, checked) } catch (_: Exception) {}
         }
         switchMiniMap.isChecked = miniPrefs.getBoolean(PREF_MINI_MAP, true)
         val savedStyle = miniPrefs.getString(PREF_MINI_MAP_STYLE, MINI_MAP_STYLE_DEFAULT) ?: MINI_MAP_STYLE_DEFAULT
@@ -5273,6 +5339,28 @@ class MainActivity : AppCompatActivity() {
             Log.w(TAG, "ROKID 연결 자동 시작 실패: ${e.message}")
             Toast.makeText(this, "ROKID 연결을 자동으로 시작하지 못했습니다 — 위쪽 🔗 ROKID 연결을 눌러 주세요", Toast.LENGTH_LONG).show()
         }
+    }
+
+    /**
+     * v5.6: 도착 후 자동 종료 5초 유예 카운트다운 배너 — 메시지·남은 초를 갱신하며 `취소` 버튼을 제공한다.
+     * 취소하지 않으면 서비스가 안경에 종료 신호를 보내고 스트리밍·GPS·오디오·WakeLock 정리 후 폰 앱을 닫는다.
+     */
+    private fun showAutoExitCountdownDialog(message: String) {
+        try { autoExitDialog?.dismiss() } catch (_: Exception) {}
+        try {
+            autoExitDialog = android.app.AlertDialog.Builder(this)
+                .setTitle("목적지 도착")
+                .setMessage(message)
+                .setCancelable(true)
+                .setNegativeButton("취소") { d, _ ->
+                    d.dismiss()
+                    try { service?.cancelAutoExit() } catch (_: Exception) {}
+                }
+                .setOnCancelListener {
+                    try { service?.cancelAutoExit() } catch (_: Exception) {}
+                }
+                .show()
+        } catch (_: Exception) {}
     }
 
     /**

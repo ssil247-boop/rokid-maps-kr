@@ -294,13 +294,24 @@ object MirrorNavPolicy {
         val iconMode: String,
         val transitText: String,
         val speedLimitKmh: Int,
-        val overSpeed: Boolean
+        val overSpeed: Boolean,
+        // v5.6: 연동 모드 Heading-Up 미니맵 ON/OFF · 교차로/고속도로 분기 상세 박스
+        val mirrorMiniMap: Boolean = true,
+        val mirrorBoxKind: String = "",
+        val mirrorBoxVariant: String = "",
+        val mirrorBoxTitle: String = "",
+        val mirrorBoxSubtitle: String = "",
+        val mirrorBoxLaneHint: String = "",
+        val mirrorBoxLaneCodes: String = "",
+        val mirrorBoxDistM: Int = -1
     )
 
     /**
      * 순정 알림 + GPS 속도 + 자체 DB 보완값을 합쳐 안경 연동 HUD 값을 만든다.
      *
      * @param laneHint 카카오 보조 조회 결과(있으면). null·빈 라벨이면 폴백 힌트.
+     * @param miniMapEnabled v5.6: 연동 모드 미니맵 ON/OFF(기본 ON) — 안경 오른쪽 Heading-Up 미니맵.
+     * @param junctionBoxEnabled v5.6: 연동 모드 분기 박스 ON/OFF(기본 ON) — 가운데 상세 분기 박스.
      */
     fun overlay(
         noti: MirrorNavState,
@@ -308,7 +319,9 @@ object MirrorNavPolicy {
         laneHintEnabled: Boolean,
         laneHint: MirrorLaneHintResult? = null,
         speedMps: Float = 0f,
-        toleranceKmh: Int = 3
+        toleranceKmh: Int = 3,
+        miniMapEnabled: Boolean = true,
+        junctionBoxEnabled: Boolean = true
     ): HudOverlay {
         val speedLimit = if (noti.speedLimitKmh > 0) noti.speedLimitKmh else db.speedLimitKmh
         val speedKmh = speedMps.coerceAtLeast(0f) * 3.6f
@@ -316,6 +329,12 @@ object MirrorNavPolicy {
         val hint = if (needsLaneHint(noti.maneuver, noti.distanceM, laneHintEnabled)) {
             if (laneHint != null && laneHint.label.isNotBlank()) laneHint else fallbackLaneHint(noti.maneuver)
         } else MirrorLaneHintResult()
+        val box = MirrorJunctionBoxPolicy.build(
+            noti = noti,
+            laneHint = laneHint,
+            boxEnabled = junctionBoxEnabled,
+            laneHintEnabled = laneHintEnabled
+        )
         val chip = topChip(noti, db)
         val mode = noti.mode.ifBlank { "driving" }
         val icon = when (mode) {
@@ -342,7 +361,15 @@ object MirrorNavPolicy {
             iconMode = icon,
             transitText = noti.transitText,
             speedLimitKmh = speedLimit,
-            overSpeed = over
+            overSpeed = over,
+            mirrorMiniMap = miniMapEnabled,
+            mirrorBoxKind = box?.kind.orEmpty(),
+            mirrorBoxVariant = box?.variant.orEmpty(),
+            mirrorBoxTitle = box?.title.orEmpty(),
+            mirrorBoxSubtitle = box?.subtitle.orEmpty(),
+            mirrorBoxLaneHint = box?.laneHint.orEmpty(),
+            mirrorBoxLaneCodes = box?.laneCodes.orEmpty(),
+            mirrorBoxDistM = box?.distM ?: -1
         )
     }
 }

@@ -156,6 +156,18 @@ object ProtocolCodec {
         if (msg.mirrorLaneCodes.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_LANE_CODES, msg.mirrorLaneCodes)
         if (msg.mirrorChipText.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_CHIP_TEXT, msg.mirrorChipText)
         if (msg.mirrorChipKind.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_CHIP_KIND, msg.mirrorChipKind)
+        // v5.6: 연동 모드 미니맵(기본 true 생략) · 분기 상세 박스
+        if (!msg.mirrorMiniMap) put(ProtocolConstants.FIELD_MIRROR_MINI_MAP, false)
+        if (msg.mirrorBoxKind.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_BOX_KIND, msg.mirrorBoxKind)
+        if (msg.mirrorBoxVariant.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_BOX_VARIANT, msg.mirrorBoxVariant)
+        if (msg.mirrorBoxTitle.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_BOX_TITLE, msg.mirrorBoxTitle)
+        if (msg.mirrorBoxSubtitle.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_BOX_SUBTITLE, msg.mirrorBoxSubtitle)
+        if (msg.mirrorBoxLaneHint.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_BOX_LANE_HINT, msg.mirrorBoxLaneHint)
+        if (msg.mirrorBoxLaneCodes.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_BOX_LANE_CODES, msg.mirrorBoxLaneCodes)
+        if (msg.mirrorBoxDistM >= 0) put(ProtocolConstants.FIELD_MIRROR_BOX_DIST, msg.mirrorBoxDistM)
+        // v5.6: 도착 후 자동 종료 카운트다운 배너 · 종료 신호
+        if (msg.autoExitText.isNotEmpty()) put(ProtocolConstants.FIELD_AUTO_EXIT_TEXT, msg.autoExitText)
+        if (msg.autoExitNow) put(ProtocolConstants.FIELD_AUTO_EXIT_NOW, true)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -554,7 +566,17 @@ object ProtocolCodec {
                         mirrorLaneHint = json.optString(ProtocolConstants.FIELD_MIRROR_LANE_HINT, ""),
                         mirrorLaneCodes = json.optString(ProtocolConstants.FIELD_MIRROR_LANE_CODES, ""),
                         mirrorChipText = json.optString(ProtocolConstants.FIELD_MIRROR_CHIP_TEXT, ""),
-                        mirrorChipKind = json.optString(ProtocolConstants.FIELD_MIRROR_CHIP_KIND, "")
+                        mirrorChipKind = json.optString(ProtocolConstants.FIELD_MIRROR_CHIP_KIND, ""),
+                        mirrorMiniMap = json.optBoolean(ProtocolConstants.FIELD_MIRROR_MINI_MAP, true),
+                        mirrorBoxKind = json.optString(ProtocolConstants.FIELD_MIRROR_BOX_KIND, ""),
+                        mirrorBoxVariant = json.optString(ProtocolConstants.FIELD_MIRROR_BOX_VARIANT, ""),
+                        mirrorBoxTitle = json.optString(ProtocolConstants.FIELD_MIRROR_BOX_TITLE, ""),
+                        mirrorBoxSubtitle = json.optString(ProtocolConstants.FIELD_MIRROR_BOX_SUBTITLE, ""),
+                        mirrorBoxLaneHint = json.optString(ProtocolConstants.FIELD_MIRROR_BOX_LANE_HINT, ""),
+                        mirrorBoxLaneCodes = json.optString(ProtocolConstants.FIELD_MIRROR_BOX_LANE_CODES, ""),
+                        mirrorBoxDistM = json.optInt(ProtocolConstants.FIELD_MIRROR_BOX_DIST, -1),
+                        autoExitText = json.optString(ProtocolConstants.FIELD_AUTO_EXIT_TEXT, ""),
+                        autoExitNow = json.optBoolean(ProtocolConstants.FIELD_AUTO_EXIT_NOW, false)
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {

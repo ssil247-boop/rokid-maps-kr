@@ -462,10 +462,38 @@ class HudView @JvmOverloads constructor(
         }
         // v2.24: 도착·중지로 안내가 끝났을 때 잠깐 "경로 안내를 종료했습니다"
         drawGuidanceEndedNotice(canvas, w, h)
+        // v5.6: 도착 후 자동 종료 5초 카운트다운 배너 (취소 가능)
+        drawAutoExitBanner(canvas, w, h)
         state.closingMessage?.let { drawClosingMessage(canvas, w, h, it) }
         drawVoiceOverlay(canvas, w, h)
         drawTouchMenu(canvas, w, h)
         if (shifted) canvas.restore()
+    }
+
+    /**
+     * v5.6: **도착 후 자동 종료 5초 카운트다운 배너** — `#00FF66` 테두리 카드에
+     * `도착했습니다 — 5초 후 자동 종료 (취소 가능)` 를 그린다. 폰이 보낸 [HudState.autoExitText] 가 있을 때만.
+     */
+    private fun drawAutoExitBanner(canvas: Canvas, w: Float, h: Float) {
+        val msg = state.autoExitText.trim()
+        if (msg.isEmpty()) return
+        val r = HudRenderPolicy.autoExitBannerRect(w, h)
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 230 }
+        canvas.drawRoundRect(r[0], r[1], r[2], r[3], 8f, 8f, fill)
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.8f; color = hudBrightGreen
+        }
+        canvas.drawRoundRect(r[0], r[1], r[2], r[3], 8f, 8f, border)
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 14f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(
+            truncateText(msg, tp, r[2] - r[0] - 16f), (r[0] + r[2]) / 2f,
+            (r[1] + r[3]) / 2f - (tp.descent() + tp.ascent()) / 2f, tp
+        )
     }
 
     // ── 차량 내비 하단 화살표 박스 (v2.14) ───────────────────────────────────
@@ -3175,9 +3203,10 @@ class HudView @JvmOverloads constructor(
     //  네이버지도·티맵·카카오내비·카카오맵의 진행 중 알림을 폰이 해석해 보낸 상태를
     //  `#00FF66` 단색으로 그린다. 상단 2/3 는 직진 중이면 **완전 비움**(시야 확보 100%).
 
-    /** 연동 HUD 전체 — 상단 배터리·단속/공사 칩 · 가운데 60%(회전 300m 이내에만 보조 차선) · 하단 3분할. */
+    /** 연동 HUD 전체 — 상단 배터리·단속/공사 칩 · 가운데 60%(분기 박스 / v5.4 보조 차선) · 하단 3분할. */
     private fun drawMirrorLayout(canvas: Canvas, w: Float, h: Float) {
         drawMirrorTopArea(canvas, w, h)
+        drawMirrorJunctionBoxIfNeeded(canvas, w, h)
         drawMirrorLaneHintIfNeeded(canvas, w, h)
         drawMirrorLeftZone(canvas, w, h)
         drawMirrorCenterZone(canvas, w, h)
@@ -3286,6 +3315,8 @@ class HudView @JvmOverloads constructor(
      * 카카오 보조 차선 4칸(`↑ ↑ ↱ ↱` + `우회전 3·4차선 (보조 참고)`)을 띄운다.
      */
     private fun drawMirrorLaneHintIfNeeded(canvas: Canvas, w: Float, h: Float) {
+        // v5.6: 상세 분기 박스가 떠 있으면 v5.4 보조 차선 힌트는 겹치지 않게 그리지 않는다.
+        if (HudRenderPolicy.mirrorJunctionBoxVisible(state.mirrorMode, state.mirrorBoxKind, state.mirrorBoxDistM)) return
         val maneuver = state.stateManeuver.ifBlank { state.maneuver }
         val distM = if (state.distToNextStep < 0) -1 else state.distToNextStep.toInt()
         if (!HudRenderPolicy.mirrorCenterLaneVisible(state.mirrorMode, maneuver, distM, state.mirrorLaneHint)) return
@@ -3348,6 +3379,277 @@ class HudView @JvmOverloads constructor(
             textAlign = Paint.Align.CENTER
         }
         canvas.drawText(truncateText(hint, lp, r[2] - r[0] - 8f), cx, labelY, lp)
+    }
+
+    /**
+     * v5.6: 가운데 작은 **상세 분기 박스** — 교차로(좌·우회전·유턴 300m 이내) /
+     * 고속도로·IC/JC·요금소(1km 이내). `#00FF66` 단색 테두리 카드 안에 모식도·제목·거리·
+     * 보조 차선 4칸·차선 안내를 그린다. 조건 밖이면 아무것도 그리지 않는다(가운데 60% 완전 비움).
+     */
+    private fun drawMirrorJunctionBoxIfNeeded(canvas: Canvas, w: Float, h: Float) {
+        val kind = state.mirrorBoxKind.trim().lowercase()
+        val distM = state.mirrorBoxDistM
+        if (!HudRenderPolicy.mirrorJunctionBoxVisible(state.mirrorMode, kind, distM)) return
+        val title = state.mirrorBoxTitle.trim()
+        if (title.isEmpty()) return
+        val r = HudRenderPolicy.mirrorJunctionBoxRect(w, h)
+        // 1) 카드 바탕(검정)·#00FF66 테두리
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 228 }
+        canvas.drawRoundRect(r[0], r[1], r[2], r[3], 10f, 10f, fill)
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.8f; color = hudBrightGreen
+        }
+        canvas.drawRoundRect(r[0], r[1], r[2], r[3], 10f, 10f, border)
+        val divider = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1f; color = hudDimGreen
+        }
+        canvas.drawLine(r[0] + 14f, r[1] + 55f, r[2] - 14f, r[1] + 55f, divider)
+
+        // 2) 제목 (`만수사거리` / `경인고속도로 진입` / `서인천IC 진출`) + 거리 배지 (`300m` / `600m`)
+        val tr = HudRenderPolicy.mirrorBoxTitleRect(w, h)
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 17f
+            textAlign = Paint.Align.LEFT
+        }
+        canvas.drawText(
+            truncateText(title, titlePaint, tr[2] - tr[0]), tr[0],
+            (tr[1] + tr[3]) / 2f - (titlePaint.descent() + titlePaint.ascent()) / 2f, titlePaint
+        )
+        val distText = HudRenderPolicy.mirrorDistanceText(distM)
+        if (distText.isNotBlank()) {
+            val dr = HudRenderPolicy.mirrorBoxDistRect(w, h)
+            val dp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudBrightGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = 15f
+                textAlign = Paint.Align.RIGHT
+            }
+            canvas.drawText(distText, dr[2], (dr[1] + dr[3]) / 2f - (dp.descent() + dp.ascent()) / 2f, dp)
+        }
+
+        // 3) 보조 줄 (`우회전` / `서인천IC · 서울 방면`)
+        val subtitle = state.mirrorBoxSubtitle.trim()
+        if (subtitle.isNotEmpty()) {
+            val sr = HudRenderPolicy.mirrorBoxSubtitleRect(w, h)
+            val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = 13f
+                textAlign = Paint.Align.LEFT
+            }
+            canvas.drawText(
+                truncateText(subtitle, sp, sr[2] - sr[0]), sr[0],
+                (sr[1] + sr[3]) / 2f - (sp.descent() + sp.ascent()) / 2f, sp
+            )
+        }
+
+        // 4) 모식도 — 교차로 꺾임 / 고속도로 본선·진출입로 2.5D
+        val diag = HudRenderPolicy.mirrorBoxDiagramRect(w, h)
+        val variant = HudRenderPolicy.mirrorJunctionBoxVariant(state.mirrorBoxVariant)
+        val dimStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.8f; color = hudDimGreen
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        val roadStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 7f; color = hudGreen
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        val roadCore = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 3.2f; color = hudBrightGreen
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        if (kind == "highway") {
+            drawMirrorBoxHighwayDiagram(canvas, diag, variant, roadStroke, roadCore, dimStroke)
+        } else {
+            drawMirrorBoxJunctionDiagram(canvas, diag, variant, roadStroke, roadCore, dimStroke)
+        }
+
+        // 5) 보조 차선 4칸 (`↑ ↑ ↱ ↱`) — 폰이 보낸 코드가 있을 때만
+        val codesRaw = state.mirrorBoxLaneCodes.trim()
+        if (codesRaw.isNotEmpty()) {
+            val cells = HudRenderPolicy.mirrorBoxLaneCells(codesRaw)
+            val activeSet = setOf("L", "R", "U")
+            val cellStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 1.3f; color = hudDimGreen
+            }
+            val activeStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 2f; color = hudBrightGreen
+            }
+            val activeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL; color = hudGreen; alpha = 34
+            }
+            val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = hudBrightGreen }
+            for (i in 0 until HudRenderPolicy.MIRROR_BOX_LANE_CELLS) {
+                val cr = HudRenderPolicy.mirrorBoxLaneCellRect(w, h, i)
+                val code = cells.getOrElse(i) { "S" }
+                val active = code in activeSet
+                if (active) canvas.drawRoundRect(cr[0], cr[1], cr[2], cr[3], 5f, 5f, activeFill)
+                canvas.drawRoundRect(cr[0], cr[1], cr[2], cr[3], 5f, 5f, if (active) activeStroke else cellStroke)
+                val ccx = (cr[0] + cr[2]) / 2f
+                val ccy = (cr[1] + cr[3]) / 2f - 4f
+                canvas.save()
+                canvas.translate(ccx, ccy)
+                canvas.scale(1.55f, 1.55f)
+                drawTripleLaneShapeUnit(
+                    canvas, 0f, 0f, code,
+                    if (active) hudBrightGreen else hudDimGreen,
+                    if (active) 1.3f else 1.0f, 1f
+                )
+                canvas.restore()
+                if (active) {
+                    canvas.drawRoundRect(cr[0] + 7f, cr[3] - 8f, cr[2] - 7f, cr[3] - 4.5f, 1.5f, 1.5f, barPaint)
+                }
+            }
+        }
+
+        // 6) 차선 안내 문구 (`우회전 3·4차선 (보조 참고)` / `우측 차선으로 진출`)
+        val laneHint = state.mirrorBoxLaneHint.trim()
+        if (laneHint.isNotEmpty()) {
+            val lr = HudRenderPolicy.mirrorBoxLaneLabelRect(w, h)
+            val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudBrightGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = 12.5f
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText(
+                truncateText(laneHint, lp, lr[2] - lr[0]), (lr[0] + lr[2]) / 2f,
+                (lr[1] + lr[3]) / 2f - (lp.descent() + lp.ascent()) / 2f, lp
+            )
+        }
+    }
+
+    /** v5.6: 분기 박스 **교차로 꺾임 모식도** — 아래에서 올라와 좌/우/유턴으로 꺾이는 도로. */
+    private fun drawMirrorBoxJunctionDiagram(
+        canvas: Canvas, rect: FloatArray, variant: String,
+        roadStroke: Paint, roadCore: Paint, dimStroke: Paint
+    ) {
+        val left = rect[0]
+        val top = rect[1]
+        val right = rect[2]
+        val bottom = rect[3]
+        val cx = (left + right) / 2f
+        val midY = top + (bottom - top) * 0.52f
+        // 직진(선택 안 한 길) — 흐린 점선
+        val dash = Paint(dimStroke).apply {
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(4f, 4f), 0f)
+        }
+        canvas.drawLine(cx, midY, cx, top + 8f, dash)
+        when (variant) {
+            "left", "right" -> {
+                val s = if (variant == "left") -1f else 1f
+                val bx = cx + s * (right - left) * 0.30f
+                val path = Path().apply {
+                    moveTo(cx, bottom)
+                    lineTo(cx, midY)
+                    lineTo(bx, midY)
+                    lineTo(bx, top + 10f)
+                }
+                canvas.drawPath(path, roadStroke)
+                canvas.drawPath(path, roadCore)
+                drawMirrorBoxArrowHead(canvas, bx, top + 8f, if (variant == "left") -90f else 90f, 9f, roadCore)
+                // 꺾이는 자리 표시
+                canvas.drawCircle(cx, midY, 3.2f, roadCore)
+            }
+            "uturn" -> {
+                val rx = cx + (right - left) * 0.24f
+                val path = Path().apply {
+                    moveTo(cx, bottom)
+                    lineTo(cx, midY)
+                    cubicTo(cx, midY - 26f, rx, midY - 26f, rx, midY)
+                    lineTo(rx, midY + 26f)
+                }
+                canvas.drawPath(path, roadStroke)
+                canvas.drawPath(path, roadCore)
+                drawMirrorBoxArrowHead(canvas, rx, midY + 30f, 180f, 9f, roadCore)
+                canvas.drawCircle(cx, midY, 3.2f, roadCore)
+            }
+            else -> {
+                val path = Path().apply {
+                    moveTo(cx, bottom)
+                    lineTo(cx, top + 10f)
+                }
+                canvas.drawPath(path, roadStroke)
+                canvas.drawPath(path, roadCore)
+                drawMirrorBoxArrowHead(canvas, cx, top + 8f, 0f, 9f, roadCore)
+            }
+        }
+    }
+
+    /** v5.6: 분기 박스 **고속도로 본선/진출입로 2.5D 모식도** — 원근으로 좁아지는 본선 + 옆으로 갈라지는 램프. */
+    private fun drawMirrorBoxHighwayDiagram(
+        canvas: Canvas, rect: FloatArray, variant: String,
+        roadStroke: Paint, roadCore: Paint, dimStroke: Paint
+    ) {
+        val left = rect[0]
+        val top = rect[1]
+        val right = rect[2]
+        val bottom = rect[3]
+        val cx = (left + right) / 2f
+        val halfBottom = (right - left) * 0.20f
+        val halfTop = (right - left) * 0.09f
+        val mainTop = top + 8f
+        // 본선 두 가장자리(2.5D 원근) + 가운데 점선
+        val edge = Paint(roadCore).apply { strokeWidth = 2.6f }
+        canvas.drawLine(cx - halfBottom, bottom, cx - halfTop, mainTop, edge)
+        canvas.drawLine(cx + halfBottom, bottom, cx + halfTop, mainTop, edge)
+        val center = Paint(roadCore).apply {
+            strokeWidth = 1.6f
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(5f, 5f), 0f)
+        }
+        canvas.drawLine(cx, bottom, cx, mainTop, center)
+        val side = if (variant == "left") -1f else 1f
+        when (variant) {
+            "toll" -> {
+                // 요금소 게이트 아치 — 기둥 2개 + 상단 바
+                val gy = top + (bottom - top) * 0.42f
+                val gw = halfBottom * 0.85f
+                canvas.drawLine(cx - gw, gy + 16f, cx - gw, gy, roadCore)
+                canvas.drawLine(cx + gw, gy + 16f, cx + gw, gy, roadCore)
+                canvas.drawLine(cx - gw, gy, cx + gw, gy, roadCore)
+                canvas.drawRoundRect(cx - gw * 0.5f, gy - 12f, cx + gw * 0.5f, gy, 3f, 3f, roadStroke)
+            }
+            "highway_enter" -> {
+                // 오른쪽 아래 진입로가 본선으로 합류
+                val path = Path().apply {
+                    moveTo(cx + halfBottom + 26f, bottom)
+                    cubicTo(cx + halfBottom + 4f, bottom - 18f, cx + halfTop + 7f, mainTop + 34f, cx + halfTop * 0.55f, mainTop + 20f)
+                }
+                canvas.drawPath(path, roadStroke)
+                canvas.drawPath(path, roadCore)
+                drawMirrorBoxArrowHead(canvas, cx + halfTop * 0.55f, mainTop + 18f, -100f, 8f, roadCore)
+            }
+            else -> {
+                // IC/JC/분기 — 본선에서 오른쪽(또는 왼쪽) 위로 램프가 갈라져 나간다
+                val rampEndX = if (side > 0) right - 6f else left + 6f
+                val path = Path().apply {
+                    moveTo(cx + side * halfBottom * 0.55f, bottom - 14f)
+                    cubicTo(cx + side * halfBottom, bottom - 40f, rampEndX - side * 26f, top + 40f, rampEndX, mainTop + 4f)
+                }
+                canvas.drawPath(path, roadStroke)
+                canvas.drawPath(path, roadCore)
+                drawMirrorBoxArrowHead(canvas, rampEndX, mainTop + 2f, if (side > 0) 80f else -80f, 8f, roadCore)
+            }
+        }
+    }
+
+    /** v5.6: 모식도 화살촉 — [dirDeg] 0=위, +90=오른쪽, 180=아래, -90=왼쪽. */
+    private fun drawMirrorBoxArrowHead(canvas: Canvas, x: Float, y: Float, dirDeg: Float, size: Float, paint: Paint) {
+        canvas.save()
+        canvas.rotate(dirDeg, x, y)
+        val head = Path().apply {
+            moveTo(x, y - size)
+            lineTo(x - size * 0.72f, y + size * 0.55f)
+            lineTo(x + size * 0.72f, y + size * 0.55f)
+            close()
+        }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL; color = paint.color
+        }
+        canvas.drawPath(head, fill)
+        canvas.restore()
     }
 
     /** 하단 3분할 왼쪽 — 속도·제한속도·`● 순정 연동 ON`(과속 시 점멸 + `! 과속`). */
@@ -3535,11 +3837,34 @@ class HudView @JvmOverloads constructor(
             textSize = 10.5f
             textAlign = Paint.Align.CENTER
         }
+        // v5.6: 미니맵이 오른쪽으로 가면 도착 시각·남은 시간은 가운데 작은 줄로 (`도착 19:12 · 38분`)
+        if (HudRenderPolicy.mirrorMiniMapVisible(state.mirrorMode, state.mirrorMiniMap)) {
+            val etaLine = HudRenderPolicy.mirrorCenterEtaLine(state.mirrorEtaText, state.mirrorRemainText)
+            if (etaLine.isNotEmpty()) {
+                val er = HudRenderPolicy.mirrorCenterEtaRect(w, h)
+                val ep = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = hudGreen
+                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    textSize = 12.5f
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.drawText(
+                    truncateText(etaLine, ep, er[2] - er[0]), cx,
+                    (er[1] + er[3]) / 2f - (ep.descent() + ep.ascent()) / 2f, ep
+                )
+            }
+        }
         canvas.drawText(truncateText(src, sp, sr[2] - sr[0]), cx, sr[3] - 2f, sp)
     }
 
-    /** 하단 3분할 오른쪽 — 도착 예정 시각·남은 시간/거리·나침반 N. */
+    /**
+     * v5.6: 하단 3분할 오른쪽 — 연동 모드 **Heading-Up 미니맵**(기본) 또는 v5.4 도착 시각·남은 시간·나침반.
+     */
     private fun drawMirrorRightZone(canvas: Canvas, w: Float, h: Float) {
+        if (HudRenderPolicy.mirrorMiniMapVisible(state.mirrorMode, state.mirrorMiniMap)) {
+            drawMirrorMiniMap(canvas, w, h)
+            return
+        }
         val z = HudRenderPolicy.tripleRightZone(w, h)
         val cx = (z[0] + z[2]) / 2f
         val er = HudRenderPolicy.mirrorEtaRect(w, h)
@@ -3570,6 +3895,57 @@ class HudView @JvmOverloads constructor(
         }
         val cc = HudRenderPolicy.mirrorCompassCenter(w, h)
         drawCompass(canvas, cc[0], cc[1], cc[2])
+    }
+
+    /**
+     * v5.6: 연동 모드 **Heading-Up 미니맵** — v3.0 초미니 지도와 같은 데이터 파이프라인(OSM 도로선 타일·
+     * GPS 위치·부드러운 방위)을 그대로 써서 오른쪽 구역에 그린다.
+     *   · 진행 방향이 항상 화면 12시(지도·내 위치 화살표를 `-displayBearingDeg` 로 회전)
+     *   · 내 위치 마커(헤일로 자차 화살표)는 사각형 한가운데
+     *   · 나침반 `N` 은 지도 오른쪽 위 모서리에서 북쪽을 가리킨다
+     */
+    private fun drawMirrorMiniMap(canvas: Canvas, w: Float, h: Float) {
+        val r = HudRenderPolicy.mirrorMiniMapRect(w, h)
+        val left = r[0]
+        val top = r[1]
+        val mw = r[2] - r[0]
+        val mh = r[3] - r[1]
+        canvas.save()
+        canvas.clipRect(left, top, left + mw, top + mh)
+        canvas.drawRect(left, top, left + mw, top + mh, mapBackgroundPaint)
+        if (state.latitude == 0.0 && state.longitude == 0.0) {
+            val p = Paint(smallTextPaint).apply { textAlign = Paint.Align.CENTER; textSize = 11f }
+            canvas.drawText("GPS 대기", left + mw / 2f, top + mh / 2f, p)
+            canvas.restore()
+            return
+        }
+        val cx = left + mw / 2f
+        val cy = top + mh / 2f
+        val zoom = HudRenderPolicy.tripleMapZoom(false)
+        val scale = HudRenderPolicy.tripleMapScale(false, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f)
+        val n = (1 shl zoom).toDouble()
+        val fracX = (state.longitude + 180.0) / 360.0 * n
+        val latRad = Math.toRadians(state.latitude)
+        val fracY = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * n
+        val gpxX = fracX * TILE_SIZE
+        val gpxY = fracY * TILE_SIZE
+
+        canvas.save()
+        canvas.rotate(-displayBearingDeg, cx, cy)
+        drawTiles(canvas, cx, cy, gpxX, gpxY, mw, mh, n, zoom, majorOnly = true, scale = scale)
+        canvas.restore()
+
+        // 내 위치 마커 — Heading-Up 이므로 진행 방향(12시) 고정
+        drawTripleCarArrow(canvas, cx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE, 0f)
+        // 나침반 N — 지도 오른쪽 위 모서리에서 북쪽을 가리킨다
+        val cc = HudRenderPolicy.mirrorMiniMapCompassCenter(w, h)
+        drawCompass(canvas, cc[0], cc[1], cc[2])
+        canvas.restore()
+        // 미니맵 테두리 — 단색 녹색 1.4px
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.4f; color = hudGreen
+        }
+        canvas.drawRect(left, top, left + mw, top + mh, border)
     }
 
     /** 왼쪽 구역 — 속도 아크 게이지·원형 제한속도 표지·자동차+도착 예정 시각. */

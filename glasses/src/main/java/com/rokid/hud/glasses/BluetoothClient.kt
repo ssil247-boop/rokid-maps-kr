@@ -274,6 +274,18 @@ class BluetoothClient(
                     mirrorLaneCodes = parsed.msg.mirrorLaneCodes,
                     mirrorChipText = parsed.msg.mirrorChipText,
                     mirrorChipKind = parsed.msg.mirrorChipKind,
+                    // v5.6: 연동 모드 미니맵 ON/OFF · 교차로/고속도로 분기 상세 박스
+                    mirrorMiniMap = parsed.msg.mirrorMiniMap,
+                    mirrorBoxKind = parsed.msg.mirrorBoxKind,
+                    mirrorBoxVariant = parsed.msg.mirrorBoxVariant,
+                    mirrorBoxTitle = parsed.msg.mirrorBoxTitle,
+                    mirrorBoxSubtitle = parsed.msg.mirrorBoxSubtitle,
+                    mirrorBoxLaneHint = parsed.msg.mirrorBoxLaneHint,
+                    mirrorBoxLaneCodes = parsed.msg.mirrorBoxLaneCodes,
+                    mirrorBoxDistM = parsed.msg.mirrorBoxDistM,
+                    // v5.6: 도착 후 자동 종료 카운트다운 배너 · 종료 신호
+                    autoExitText = parsed.msg.autoExitText,
+                    autoExitNow = parsed.msg.autoExitNow,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }

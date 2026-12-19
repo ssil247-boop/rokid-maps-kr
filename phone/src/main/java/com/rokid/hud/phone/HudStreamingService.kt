@@ -401,6 +401,13 @@ class HudStreamingService : Service() {
     @Volatile private var mirrorLaneQuerying = false
     @Volatile private var mirrorLaneCache: MirrorLaneHintResult? = null
     @Volatile private var mirrorLaneCacheKey: String = ""
+    // ── v5.6: 도착 후 자동 종료 (5초 유예 카운트다운 → 폰·안경 앱 종료) ──
+    private val autoExitSequencer = AutoExitSequencer()
+    @Volatile private var autoExitNowFlag = false
+    @Volatile private var mirrorArrivalTextSeen = false
+    private val autoExitRunnable = object : Runnable {
+        override fun run() { tickAutoExit() }
+    }
     /** 안경이 알려 준 배터리 잔량(%) — 폰 화면 표시용 */
     @Volatile var glassesBatteryPct: Int = -1
         private set
@@ -630,6 +637,11 @@ class HudStreamingService : Service() {
     fun disconnectAndStop() {
         running = false
         processRunning = false
+        // v5.6: 도착 후 자동 종료 상태도 함께 정리한다
+        mainHandler.removeCallbacks(autoExitRunnable)
+        autoExitSequencer.reset()
+        autoExitNowFlag = false
+        mirrorArrivalTextSeen = false
         modeArbiter.reset()
         stateTickerHandler.removeCallbacksAndMessages(null)
         landmarkTickHandler.removeCallbacksAndMessages(null)
@@ -723,6 +735,8 @@ class HudStreamingService : Service() {
             }
             override fun onArrived() {
                 sendStep(NavigationStep(ArrivalGuidePolicy.ARRIVAL_TEXT, "arrive", 0.0, 0.0, lastLat, lastLng))
+                // v5.6: 자체 내비 도착 이벤트 — 5초 유예 자동 종료 카운트다운 시작
+                maybeStartAutoExit(AutoExitOnArrivalPolicy.REASON_SELF_NAV)
                 // v2.24: 도착하면 안내를 자동으로 끝낸다 — 안경·폰 화면에 도착 상태를 먼저 보여 주고,
                 //        도착·종료 음성이 끝날 시간(기본 4초) 뒤에 HUD·폰 내비 상태를 정리한다.
                 val plan = arrivalPolicy.onArrived(navSession, System.currentTimeMillis())
@@ -946,6 +960,9 @@ class HudStreamingService : Service() {
         sectionTracker.clear()
         navSession++
         arrivalPolicy.onNavigationStarted(navSession)
+        // v5.6: 새 안내를 시작하면 도착 후 자동 종료 카운트다운을 초기화한다
+        autoExitSequencer.reset()
+        autoExitNowFlag = false
         navigationManager?.startNavigation(destLat, destLng, lastLat, lastLng, mode, via, frequentMode)
         modeArbiter.markRealStarted()
         // v3.4: 도보 안내이면 600ms·FINE·WaitForAccurateLocation 위치 요청으로 바꿔 등록한다.
@@ -965,6 +982,8 @@ class HudStreamingService : Service() {
         voiceNavigator?.cancelSilent()
         navSession++
         arrivalPolicy.onNavigationStarted(navSession)
+        autoExitSequencer.reset()
+        autoExitNowFlag = false
         navigationManager?.startNavigationWithResult(destLat, destLng, mode, chosen, frequentMode)
         modeArbiter.markRealStarted()
         refreshLocationTuningIfNeeded()
@@ -1269,6 +1288,8 @@ class HudStreamingService : Service() {
                 // 2) 음성 — 도착은 폰 화면(onArrived)이 도착 안내를 읽으므로 여기서는 건너뛴다.
                 if (seg.arrived) {
                     uiCallback?.onArrived()
+                    // v5.6: 가상 체험 도착도 자체 내비 도착 이벤트 — 5초 유예 자동 종료 트리거
+                    maybeStartAutoExit(AutoExitOnArrivalPolicy.REASON_SELF_NAV)
                 } else {
                     seg.voice?.let { uiCallback?.onDemoVoice(it) }
                 }
@@ -1996,7 +2017,16 @@ class HudStreamingService : Service() {
      * (v2.11 진단: 폰 화면에서 "안경전송 N대"와 갱신 지연을 함께 볼 수 있다.)
      */
     private fun broadcastState() {
-        val msg = currentStateMessage() ?: return
+        val base = currentStateMessage()
+        val banner = currentAutoExitBannerText()
+        val msg = when {
+            base != null -> base.copy(autoExitText = banner, autoExitNow = autoExitNowFlag)
+            autoExitNowFlag || banner.isNotEmpty() -> StateMessage(
+                lastLat, lastLng, lastBearing, lastSpeed, lastAccuracy,
+                autoExitText = banner, autoExitNow = autoExitNowFlag
+            )
+            else -> return
+        }
         if (broadcast(ProtocolCodec.encodeState(msg)) > 0) {
             lastStateBroadcastMs = System.currentTimeMillis()
         }
@@ -4430,22 +4460,119 @@ class HudStreamingService : Service() {
     fun onExternalNavNotification(state: MirrorNavState) {
         mirrorNavState = state
         mirrorNavAtMs = System.currentTimeMillis()
+        // v5.6: 도착 문구가 들어오면 도착 후 자동 종료 트리거(방어적 처리 — 보통 리스너가 먼저 잡는다)
+        if (AutoExitOnArrivalPolicy.isArrivalText(state.rawText)) {
+            mirrorArrivalTextSeen = true
+            maybeStartAutoExit(AutoExitOnArrivalPolicy.REASON_MIRROR_ARRIVAL_TEXT)
+        } else if (!autoExitSequencer.isCountingDown && !autoExitNowFlag) {
+            // 새 안내가 다시 시작됐다 — 이전 도착·취소 상태 초기화
+            autoExitSequencer.reset()
+        }
         mainHandler.post {
             broadcastStateNow()
             maybeQueryMirrorLaneHint()
         }
     }
 
+    /**
+     * v5.6: 순정 내비 알림 문구가 `목적지 도착`·`도착`·`안내 종료` 등이면 호출한다(알림 리스너에서).
+     * 도착 후 자동 종료 5초 유예 카운트다운을 시작한다.
+     */
+    fun onMirrorArrivalText(text: String) {
+        if (!AutoExitOnArrivalPolicy.isArrivalText(text)) return
+        mirrorArrivalTextSeen = true
+        maybeStartAutoExit(AutoExitOnArrivalPolicy.REASON_MIRROR_ARRIVAL_TEXT)
+    }
+
     /** v5.4: 순정 내비 알림이 사라지면(같은 출처 패키지) 연동 상태를 해제한다. */
     fun onExternalNavNotificationRemoved(packageName: String) {
-        val cur = mirrorNavState ?: return
-        if (cur.source.packages.none { it.equals(packageName, ignoreCase = true) }) return
+        val cur = mirrorNavState
+        if (cur != null) {
+            if (cur.source.packages.none { it.equals(packageName, ignoreCase = true) }) return
+        } else if (MirrorNavSource.fromPackage(packageName) == null) {
+            return
+        }
         mirrorNavState = null
         mirrorNavAtMs = 0L
         mirrorLaneGate.clear()
         mirrorLaneCache = null
         mirrorLaneCacheKey = ""
+        // v5.6: 도착 문구를 본 뒤 진행 중 순정 내비 알림이 사라졌다 → 도착 후 자동 종료 트리거
+        if (AutoExitOnArrivalPolicy.mirrorRemovedAfterArrival(mirrorArrivalTextSeen)) {
+            mirrorArrivalTextSeen = false
+            maybeStartAutoExit(AutoExitOnArrivalPolicy.REASON_MIRROR_NOTI_REMOVED)
+        }
         mainHandler.post { broadcastStateNow() }
+    }
+
+    // ── v5.6: 도착 후 자동 종료 — 5초 유예 카운트다운 → 폰·안경 앱 종료 ──────
+
+    private fun autoExitSettingOn(): Boolean =
+        try { AutoExitOnArrivalSetting.loadCached(applicationContext) } catch (_: Exception) { true }
+
+    /** 지금 안경 HUD·폰 배너에 띄울 카운트다운 문구 — 카운트다운 중이 아니면 빈 문자열. */
+    private fun currentAutoExitBannerText(): String {
+        if (!autoExitSequencer.isCountingDown) return ""
+        return AutoExitOnArrivalPolicy.countdownBannerText(
+            autoExitSequencer.countdown, System.currentTimeMillis()
+        )
+    }
+
+    /** 도착 감지 → (설정 ON 이면) 5초 유예 카운트다운 시작. 이미 진행·종료·취소됐으면 아무 일도 안 한다(1회만). */
+    private fun maybeStartAutoExit(reason: String) {
+        val now = System.currentTimeMillis()
+        val started = autoExitSequencer.onArrival(reason, now, autoExitSettingOn())
+        if (!started) return
+        Log.i(TAG, "도착 감지 — 5초 후 자동 종료 카운트다운 시작 ($reason)")
+        uiCallback?.onAutoExitCountdown(AutoExitOnArrivalPolicy.COUNTDOWN_MESSAGE)
+        try { broadcastState() } catch (_: Exception) {}
+        mainHandler.removeCallbacks(autoExitRunnable)
+        mainHandler.postDelayed(autoExitRunnable, 200L)
+    }
+
+    private fun tickAutoExit() {
+        if (!autoExitSequencer.isCountingDown) return
+        val now = System.currentTimeMillis()
+        val on = autoExitSettingOn()
+        if (!on) {
+            autoExitSequencer.tick(now, false)
+            uiCallback?.onAutoExitCancelled()
+            try { broadcastState() } catch (_: Exception) {}
+            return
+        }
+        if (autoExitSequencer.tick(now, on)) {
+            executeAutoExit()
+            return
+        }
+        val sec = AutoExitOnArrivalPolicy.remainingSeconds(autoExitSequencer.countdown.triggerAtMs, now)
+        uiCallback?.onAutoExitTick(sec)
+        try { broadcastState() } catch (_: Exception) {}
+        mainHandler.postDelayed(autoExitRunnable, 200L)
+    }
+
+    /** 카운트다운 중 취소 — 취소됐으면 true. 같은 도착으로 다시 발동하지 않는다. */
+    fun cancelAutoExit(): Boolean {
+        val ok = autoExitSequencer.cancel()
+        if (!ok) return false
+        mainHandler.removeCallbacks(autoExitRunnable)
+        uiCallback?.onAutoExitCancelled()
+        try { broadcastState() } catch (_: Exception) {}
+        Log.i(TAG, "도착 후 자동 종료 취소됨")
+        return true
+    }
+
+    /** 유예 끝 — 안경에 종료 신호를 보낸 뒤 스트리밍·GPS·오디오·WakeLock 정리 → 폰 앱 종료. */
+    private fun executeAutoExit() {
+        mainHandler.removeCallbacks(autoExitRunnable)
+        Log.i(TAG, "도착 후 자동 종료 실행 — 안경 종료 신호 발송 후 서비스 정리")
+        autoExitNowFlag = true
+        uiCallback?.onAutoExitTick(0)
+        try { broadcastState() } catch (_: Exception) {}
+        mainHandler.postDelayed({
+            try { releaseAudioForMirror() } catch (_: Exception) {}
+            try { disconnectAndStop() } catch (_: Exception) {}
+            try { uiCallback?.onAutoExitFinished() } catch (_: Exception) {}
+        }, 400L)
     }
 
     /** v5.4: 연동 설정이 바뀌면 즉시 안경 상태를 갱신하고 보조 차선 조회를 예약한다. */
@@ -4507,7 +4634,10 @@ class HudStreamingService : Service() {
             laneHintEnabled = MirrorLaneHintSetting.loadCached(applicationContext),
             laneHint = laneHint,
             speedMps = msg.speed,
-            toleranceKmh = tol
+            toleranceKmh = tol,
+            // v5.6: 연동 모드 미니맵(기본 ON) · 분기 상세 박스(기본 ON)
+            miniMapEnabled = MirrorMiniMapSetting.loadCached(applicationContext),
+            junctionBoxEnabled = MirrorJunctionBoxSetting.loadCached(applicationContext)
         )
         val speedKmh = msg.speed.coerceAtLeast(0f) * 3.6f
         val over = overlay.speedLimitKmh > 0 && speedKmh > overlay.speedLimitKmh + tol
@@ -4527,7 +4657,16 @@ class HudStreamingService : Service() {
             mirrorLaneHint = overlay.mirrorLaneHint,
             mirrorLaneCodes = overlay.mirrorLaneCodes,
             mirrorChipText = overlay.mirrorChipText,
-            mirrorChipKind = overlay.mirrorChipKind
+            mirrorChipKind = overlay.mirrorChipKind,
+            // v5.6: 연동 모드 Heading-Up 미니맵 ON/OFF · 교차로/고속도로 분기 상세 박스
+            mirrorMiniMap = overlay.mirrorMiniMap,
+            mirrorBoxKind = overlay.mirrorBoxKind,
+            mirrorBoxVariant = overlay.mirrorBoxVariant,
+            mirrorBoxTitle = overlay.mirrorBoxTitle,
+            mirrorBoxSubtitle = overlay.mirrorBoxSubtitle,
+            mirrorBoxLaneHint = overlay.mirrorBoxLaneHint,
+            mirrorBoxLaneCodes = overlay.mirrorBoxLaneCodes,
+            mirrorBoxDistM = overlay.mirrorBoxDistM
         )
     }
 

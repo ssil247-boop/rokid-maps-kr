@@ -192,6 +192,86 @@
             android:thumbTint="#00E676"
             android:trackTint="#424242" />
     </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A"
+        android:layout_marginVertical="10dp" />
+
+    <!-- v5.6: 연동 모드 미니맵 ON/OFF (기본 ON) — 안경 하단 3분할 오른쪽 Heading-Up 미니맵 -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="연동 모드 미니맵 ON/OFF"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="켜면 안경 하단 3분할 오른쪽에 실제 GPS 위치·방위 기반 Heading-Up 미니맵(도로선 + 내 위치 화살표 + 나침반 N)을 그립니다. 도착 시각·남은 시간은 가운데 작은 줄로 옮깁니다 (기본 ON)"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchMirrorMiniMap"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A"
+        android:layout_marginVertical="10dp" />
+
+    <!-- v5.6: 연동 모드 분기 박스 ON/OFF (기본 ON) — 교차로 300m · 고속도로/IC 1km 이내 상세 분기 박스 -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="연동 모드 분기 박스 ON/OFF"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="교차로 좌·우회전·유턴 300m 이내에는 교차로 분기 박스(꺾임 모식도 + 교차로명 + 보조 차선 4칸), 고속도로 진입·IC/JC·요금소 1km 이내에는 고속도로/IC 분기 박스(본선·진출입로 모식도 + 방면 + 권장 차선)를 가운데에 작게 띄웁니다. 평소 직진에는 완전히 숨깁니다 (기본 ON)"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchMirrorJunctionBox"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
 </LinearLayout>
 
 <LinearLayout
@@ -235,6 +315,40 @@
 
         <Switch
             android:id="@+id/switchAutoConnectGlasses"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:thumbTint="#00E676"
+            android:trackTint="#424242" />
+    </LinearLayout>
+
+    <!-- v5.6: 도착 시 자동 종료 ON/OFF (기본 ON · 5초 유예 카운트다운 후 폰·안경 앱 종료) -->
+    <LinearLayout style="@style/ToggleRow">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="도착 시 자동 종료 ON/OFF"
+                android:textColor="#E0E0E0"
+                android:textSize="15sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="목적지에 도착하면 `도착했습니다 — 5초 후 자동 종료 (취소 가능)` 5초 카운트다운 뒤 폰 앱·안경 앱을 자동으로 닫습니다. 자체 내비 도착과 순정 내비 연동 알림(도착·목적지 도착·안내 종료)을 모두 감지합니다. 타사 순정 내비 앱 자체는 안드로이드 정책상 강제 종료할 수 없어 자체 안내 종료 후 정리됩니다 (기본 ON)"
+                android:textColor="#757575"
+                android:textSize="12sp"
+                android:layout_marginTop="2dp" />
+        </LinearLayout>
+
+        <Switch
+            android:id="@+id/switchAutoExitOnArrival"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:checked="true"

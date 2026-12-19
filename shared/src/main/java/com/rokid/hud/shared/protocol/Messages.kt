@@ -230,7 +230,36 @@ data class StateMessage(
     /** v5.4: 상단 중앙 단속/공사 칩 문구 (순정 알림 1순위 → 경찰청 단속카메라 DB·로컬 DB 보완, 프로토콜 `mirrorChipText`). 없으면 생략. */
     val mirrorChipText: String = "",
     /** v5.4: 상단 칩 종류 — `camera_noti` | `camera_db` | `mobile` | `construction` | `school` | `section` | `caution` (프로토콜 `mirrorChipKind`). 없으면 생략. */
-    val mirrorChipKind: String = ""
+    val mirrorChipKind: String = "",
+    /**
+     * v5.6: 연동 모드 미니맵 ON/OFF — false 면 안경 오른쪽 구역에 Heading-Up 미니맵을 그리지 않고
+     * v5.4 의 도착 시각·남은 시간·나침반을 그대로 그린다(프로토콜 `mmap`, 기본 true 는 생략).
+     */
+    val mirrorMiniMap: Boolean = true,
+    /**
+     * v5.6: 교차로·고속도로/IC/JC 분기 상세 박스 종류 — `junction`(교차로) | `highway`(고속도로·IC/JC·요금소).
+     * 빈 문자열이면 박스를 그리지 않는다(가운데 60% 완전 비움 · 프로토콜 `mjK`).
+     */
+    val mirrorBoxKind: String = "",
+    /** v5.6: 분기 박스 모식도 종류 — `left`|`right`|`uturn`|`highway_enter`|`ic_exit`|`jc`|`fork`|`toll` (프로토콜 `mjV`). */
+    val mirrorBoxVariant: String = "",
+    /** v5.6: 분기 박스 제목 — 예: `만수사거리`, `경인고속도로 진입` (프로토콜 `mjT`). */
+    val mirrorBoxTitle: String = "",
+    /** v5.6: 분기 박스 보조 줄 — 예: `우회전`, `서인천IC · 서울 방면` (프로토콜 `mjS`). */
+    val mirrorBoxSubtitle: String = "",
+    /** v5.6: 분기 박스 차선 안내 문구 — 예: `우회전 3·4차선 (보조 참고)`, `우측 차선으로 진출` (프로토콜 `mjH`). */
+    val mirrorBoxLaneHint: String = "",
+    /** v5.6: 분기 박스 보조 차선 4칸 코드 — 예: `S,S,R,R` (프로토콜 `mjC`). */
+    val mirrorBoxLaneCodes: String = "",
+    /** v5.6: 분기 박스 남은 거리(m) — 없으면 -1 (프로토콜 `mjD`). */
+    val mirrorBoxDistM: Int = -1,
+    /**
+     * v5.6: 도착 후 자동 종료 5초 카운트다운 배너 문구 — 예: `도착했습니다 — 5초 후 자동 종료 (취소 가능)`.
+     * 안경 HUD 가 화면 위에 그대로 표시한다(프로토콜 `axT`, 없으면 생략).
+     */
+    val autoExitText: String = "",
+    /** v5.6: 도착 후 자동 종료 신호 — true 를 받은 안경 앱은 HUD 를 깔끔히 종료(finishAndRemoveTask)한다(프로토콜 `axX`). */
+    val autoExitNow: Boolean = false
 )
 
 data class Waypoint(

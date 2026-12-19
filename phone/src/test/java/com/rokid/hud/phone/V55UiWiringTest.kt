@@ -322,9 +322,9 @@ class V55UiWiringTest {
         assertTrue(svc.contains("MirrorLaneHintClient.fetchHint("))
         assertTrue(svc.contains("applyMirrorOverlay("))
         // 버전
-        assertTrue(phoneGradle.contains("versionCode = 53"))
-        assertTrue(phoneGradle.contains("versionName = \"5.5\""))
-        assertTrue(glassesGradle.contains("versionCode = 53"))
-        assertTrue(glassesGradle.contains("versionName = \"5.5\""))
+        assertTrue(phoneGradle.contains("versionCode = 54"))
+        assertTrue(phoneGradle.contains("versionName = \"5.6\""))
+        assertTrue(glassesGradle.contains("versionCode = 54"))
+        assertTrue(glassesGradle.contains("versionName = \"5.6\""))
     }
 }

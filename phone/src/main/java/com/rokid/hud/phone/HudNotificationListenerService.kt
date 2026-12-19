@@ -68,6 +68,16 @@ class HudNotificationListenerService : NotificationListenerService() {
 
         // v5.4: 순정 내비 알림 연동 모드 — 지원 앱의 진행 중 알림을 해석해 연동 HUD 로 보낸다.
         if (MirrorNavSetting.loadCached(this) && ExternalNavNotificationParser.isSupportedPackage(sbn.packageName)) {
+            // v5.6: 도착·안내 종료 문구(`목적지 도착`, `도착`, `안내를 종료` 등) — 도착 후 자동 종료 트리거
+            val combined = listOf(bigText, text, subText, title)
+                .mapNotNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                .distinct()
+                .joinToString(" ")
+            if (AutoExitOnArrivalPolicy.isArrivalText(combined)) {
+                streamingService?.onMirrorArrivalText(combined)
+                Log.d(TAG, "External nav arrival text detected: ${combined.take(80)}")
+                return
+            }
             val parsed = ExternalNavNotificationParser.parse(sbn.packageName, title, text, subText, bigText)
             if (parsed != null) {
                 streamingService?.onExternalNavNotification(parsed)

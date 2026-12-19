@@ -122,6 +122,16 @@ interface NavigationCallback {
      * v2.25: 가상 체험의 음성 문장 — 실제 길안내와 같은 방식으로 읽는다(TTS 설정을 따른다).
      */
     fun onDemoVoice(text: String) {}
+
+    // ── v5.6: 도착 후 자동 종료 — 5초 유예 카운트다운 → 폰·안경 앱 종료 ──
+    /** 카운트다운 시작 — `도착했습니다 — 5초 후 자동 종료 (취소 가능)` 배너·토스트용 */
+    fun onAutoExitCountdown(message: String) {}
+    /** 카운트다운 남은 초 갱신 (0 = 유예 끝, 곧 종료) */
+    fun onAutoExitTick(remainingSec: Int) {}
+    /** 카운트다운 취소됨(사용자 취소·설정 OFF) */
+    fun onAutoExitCancelled() {}
+    /** 자동 종료 실행 — 폰 화면을 깔끔히 닫는다(finishAndRemoveTask) */
+    fun onAutoExitFinished() {}
 }
 
 /**

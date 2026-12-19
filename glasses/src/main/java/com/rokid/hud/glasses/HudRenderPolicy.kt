@@ -2619,10 +2619,10 @@ object HudRenderPolicy {
         return floatArrayOf(z[0] + 4f, z[1] + 118f, z[2] - 2f, tripleBandBottom(h) - 4f)
     }
 
-    /** v5.4: 연동 HUD 가운데 출처 라벨("네이버내비 알림") 줄 사각형 — 도로명 줄 아래. */
+    /** v5.4: 연동 HUD 가운데 출처 라벨("네이버내비 알림") 줄 사각형 — v5.6: 작은 도착/남은 시간 줄 아래. */
     fun mirrorSourceRect(w: Float, h: Float): FloatArray {
-        val road = tripleRoadRect(w, h)
-        return floatArrayOf(road[0], road[3], road[2], road[3] + 18f)
+        val eta = mirrorCenterEtaRect(w, h)
+        return floatArrayOf(eta[0], eta[3] + 2f, eta[2], eta[3] + 20f)
     }
 
     /** v5.4: 연동 HUD 오른쪽 도착 시각 줄 사각형 — 오른쪽 구역 위. */
@@ -2642,4 +2642,146 @@ object HudRenderPolicy {
         val z = tripleRightZone(w, h)
         return floatArrayOf((z[0] + z[2]) / 2f, z[1] + 134f, 15f, 0f)
     }
+
+    // ── v5.6: 연동 모드 Heading-Up 미니맵 · 교차로/고속도로 분기 상세 박스 ──────────
+    //  안경 하단 3분할 오른쪽 = 실제 GPS 위치·방위 기반 Heading-Up 미니맵(도로선 + 내 위치 화살표 + N),
+    //  가운데 60% = 교차로 300m / 고속도로·IC·JC·요금소 1km 이내에만 작은 `#00FF66` 테두리 분기 박스.
+    //  평소 직진·범위 밖은 완전히 숨긴다(가운데 60% 시야 확보 100%).
+
+    /** v5.6: 교차로 분기 박스 표시 범위(m). */
+    const val MIRROR_TURN_BOX_RANGE_M = 300
+    /** v5.6: 고속도로 진입·IC/JC·요금소 분기 박스 표시 범위(m). */
+    const val MIRROR_HIGHWAY_BOX_RANGE_M = 1000
+    /** v5.6: 분기 박스 보조 차선 칸 수. */
+    const val MIRROR_BOX_LANE_CELLS = 4
+    /** v5.6: 분기 박스 테두리 안쪽 여백 · 높이(px, 480x640 기준). */
+    const val MIRROR_BOX_HEIGHT = 196f
+
+    /** v5.6: 연동 모드 Heading-Up 미니맵을 오른쪽 구역에 그릴지 — 연동 ON + 미니맵 스위치 ON. */
+    fun mirrorMiniMapVisible(mirrorMode: Boolean, miniMapOn: Boolean): Boolean = mirrorMode && miniMapOn
+
+    /** v5.6: 연동 모드 오른쪽 Heading-Up 미니맵 사각형 — v3.0 초미니 지도와 같은 자리·데이터 파이프라인. */
+    fun mirrorMiniMapRect(w: Float, h: Float): FloatArray = tripleMapRect(w, h)
+
+    /** v5.6: Heading-Up 미니맵 위 나침반 `N` 자리 (cx, cy, radius) — 지도 오른쪽 위 모서리. */
+    fun mirrorMiniMapCompassCenter(w: Float, h: Float): FloatArray {
+        val r = mirrorMiniMapRect(w, h)
+        return floatArrayOf(r[2] - 15f, r[1] + 15f, 11f, 0f)
+    }
+
+    /** v5.6: 연동 HUD 가운데 작은 도착/남은 시간 줄 사각형 — 도로명 줄 바로 아래·출처 줄 위. */
+    fun mirrorCenterEtaRect(w: Float, h: Float): FloatArray {
+        val road = tripleRoadRect(w, h)
+        return floatArrayOf(road[0], road[3] + 2f, road[2], road[3] + 20f)
+    }
+
+    /**
+     * v5.6: 가운데 작은 줄 문구 — `도착 19:12 · 38분`.
+     * 남은 시간 문구(`남은 38분 · 24.5km`)에서 앞의 시간 부분만 뽑고, 없으면 있는 값만 붙인다.
+     */
+    fun mirrorCenterEtaLine(etaText: String?, remainText: String?): String {
+        val eta = etaText?.trim().orEmpty()
+        var remain = remainText?.trim().orEmpty()
+        if (remain.startsWith("남은")) remain = remain.removePrefix("남은").trim()
+        if (remain.contains("·")) remain = remain.substringBefore("·").trim()
+        return when {
+            eta.isNotEmpty() && remain.isNotEmpty() -> "$eta · $remain"
+            eta.isNotEmpty() -> eta
+            remain.isNotEmpty() -> remain
+            else -> ""
+        }
+    }
+
+    /**
+     * v5.6: 가운데 분기 박스를 띄울지 — 연동 ON + 종류(`junction`|`highway`) + 거리 범위.
+     *  · junction: 0~300m  · highway: 0~1000m  · 범위 밖·거리 없음(-1)·빈 종류는 false(완전 비움).
+     */
+    fun mirrorJunctionBoxVisible(mirrorMode: Boolean, kind: String?, distM: Int): Boolean {
+        if (!mirrorMode) return false
+        return when (kind?.trim()?.lowercase().orEmpty()) {
+            "junction" -> distM in 0..MIRROR_TURN_BOX_RANGE_M
+            "highway" -> distM in 0..MIRROR_HIGHWAY_BOX_RANGE_M
+            else -> false
+        }
+    }
+
+    /** v5.6: 분기 박스 모식도 종류를 정규화한다 — 모르는 값은 `straight`. */
+    fun mirrorJunctionBoxVariant(variant: String?): String {
+        val v = variant?.trim()?.lowercase().orEmpty()
+        return when (v) {
+            "left", "right", "uturn" -> v
+            "highway_enter", "ic_exit", "jc", "fork", "toll" -> v
+            else -> "straight"
+        }
+    }
+
+    /** v5.6: 분기 박스 보조 차선 4칸 코드 — 폰이 보낸 코드를 4칸으로 맞추고 빈 칸은 `S`(직진). */
+    fun mirrorBoxLaneCells(codes: String?): List<String> {
+        val raw = codes?.split(',')?.map { it.trim().uppercase() }?.filter { it.isNotEmpty() }.orEmpty()
+        return (0 until MIRROR_BOX_LANE_CELLS).map { i ->
+            val c = raw.getOrElse(i) { "S" }
+            if (c.isEmpty()) "S" else c
+        }
+    }
+
+    /** v5.6: 분기 박스 사각형 (left, top, right, bottom) — 가운데 작은 테두리 카드(위 2/3 영역 안, 하단 띠 바로 위). */
+    fun mirrorJunctionBoxRect(w: Float, h: Float): FloatArray {
+        val boxW = minOf(w - 40f, 360f)
+        val cx = w / 2f
+        val bottom = tripleBandTop(h) - 12f
+        return floatArrayOf(cx - boxW / 2f, bottom - MIRROR_BOX_HEIGHT, cx + boxW / 2f, bottom)
+    }
+
+    /** v5.6: 분기 박스 제목 줄 (왼쪽 정렬, 오른쪽 거리 배지 자리 비움). */
+    fun mirrorBoxTitleRect(w: Float, h: Float): FloatArray {
+        val r = mirrorJunctionBoxRect(w, h)
+        return floatArrayOf(r[0] + 14f, r[1] + 8f, r[2] - 84f, r[1] + 32f)
+    }
+
+    /** v5.6: 분기 박스 거리 배지 (`300m` / `600m`) 자리 — 오른쪽 위. */
+    fun mirrorBoxDistRect(w: Float, h: Float): FloatArray {
+        val r = mirrorJunctionBoxRect(w, h)
+        return floatArrayOf(r[2] - 80f, r[1] + 8f, r[2] - 12f, r[1] + 32f)
+    }
+
+    /** v5.6: 분기 박스 보조 줄 (`우회전` / `서인천IC · 서울 방면`). */
+    fun mirrorBoxSubtitleRect(w: Float, h: Float): FloatArray {
+        val r = mirrorJunctionBoxRect(w, h)
+        return floatArrayOf(r[0] + 14f, r[1] + 32f, r[2] - 14f, r[1] + 54f)
+    }
+
+    /** v5.6: 분기 박스 모식도(도로 꺾임 / 본선·진출입로 갈림길) 영역 — 박스 왼쪽. */
+    fun mirrorBoxDiagramRect(w: Float, h: Float): FloatArray {
+        val r = mirrorJunctionBoxRect(w, h)
+        return floatArrayOf(r[0] + 14f, r[1] + 58f, r[0] + 170f, r[1] + 152f)
+    }
+
+    /** v5.6: 분기 박스 보조 차선 4칸 영역 — 박스 오른쪽. */
+    fun mirrorBoxLaneAreaRect(w: Float, h: Float): FloatArray {
+        val r = mirrorJunctionBoxRect(w, h)
+        return floatArrayOf(r[0] + 180f, r[1] + 58f, r[2] - 14f, r[1] + 152f)
+    }
+
+    /** v5.6: 분기 박스 보조 차선 칸 사각형 — 4칸 고정, 영역 가운데. */
+    fun mirrorBoxLaneCellRect(w: Float, h: Float, index: Int): FloatArray {
+        val area = mirrorBoxLaneAreaRect(w, h)
+        val cw = 34f
+        val ch = 64f
+        val gap = 8f
+        val totalW = MIRROR_BOX_LANE_CELLS * cw + (MIRROR_BOX_LANE_CELLS - 1) * gap
+        val startX = (area[0] + area[2]) / 2f - totalW / 2f
+        val top = area[1] + 8f
+        val left = startX + index * (cw + gap)
+        return floatArrayOf(left, top, left + cw, top + ch)
+    }
+
+    /** v5.6: 분기 박스 차선 안내 문구 줄 — 모식도·4칸 아래 전체 폭. */
+    fun mirrorBoxLaneLabelRect(w: Float, h: Float): FloatArray {
+        val r = mirrorJunctionBoxRect(w, h)
+        return floatArrayOf(r[0] + 14f, r[1] + 156f, r[2] - 14f, r[1] + 178f)
+    }
+
+    /** v5.6: 도착 후 자동 종료 5초 카운트다운 배너 사각형 — 상단 2/3 의 칩 아래·분기 박스 위. */
+    fun autoExitBannerRect(w: Float, h: Float): FloatArray =
+        floatArrayOf(24f, 128f, w - 24f, 168f)
 }

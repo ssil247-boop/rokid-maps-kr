@@ -181,6 +181,19 @@ object ProtocolConstants {
     const val FIELD_MIRROR_CHIP_TEXT = "mirrorChipText"
     /** v5.4: 상단 칩 종류 (`camera_noti`|`camera_db`|`mobile`|`construction`|`school`|`section`|`caution`). 없으면 생략 */
     const val FIELD_MIRROR_CHIP_KIND = "mirrorChipKind"
+    /** v5.6: 연동 모드 미니맵 ON/OFF — false 일 때만 싣는다(기본 true 생략) */
+    const val FIELD_MIRROR_MINI_MAP = "mmap"
+    /** v5.6: 교차로·고속도로/IC/JC 분기 상세 박스 — 종류(`junction`|`highway`)·모식도·제목·보조 줄·차선 안내·4칸 코드·거리(m). 없으면 생략 */
+    const val FIELD_MIRROR_BOX_KIND = "mjK"
+    const val FIELD_MIRROR_BOX_VARIANT = "mjV"
+    const val FIELD_MIRROR_BOX_TITLE = "mjT"
+    const val FIELD_MIRROR_BOX_SUBTITLE = "mjS"
+    const val FIELD_MIRROR_BOX_LANE_HINT = "mjH"
+    const val FIELD_MIRROR_BOX_LANE_CODES = "mjC"
+    const val FIELD_MIRROR_BOX_DIST = "mjD"
+    /** v5.6: 도착 후 자동 종료 — 5초 카운트다운 배너 문구(`axT`) · 종료 신호(`axX`, true 일 때만) */
+    const val FIELD_AUTO_EXIT_TEXT = "axT"
+    const val FIELD_AUTO_EXIT_NOW = "axX"
     /** v4.0: 차량 중앙 AR 안내 스위치(설정) */
     const val FIELD_DRIVE_AR_ARROW = "driveAr"
     /**
