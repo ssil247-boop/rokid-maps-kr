@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v5.8 (1): 선택 버튼 ON(checked) = 진한 글자(녹색 배경 위), OFF = 회색 글자 -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:color="#04140B" android:state_checked="true" />
+    <item android:color="#B0BEC5" />
+</selector>

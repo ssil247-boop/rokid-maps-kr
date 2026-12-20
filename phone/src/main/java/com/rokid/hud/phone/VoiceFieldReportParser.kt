@@ -43,6 +43,11 @@ sealed class FieldReportCommand {
     data class SetRoadAlert(val kind: String, val add: Boolean) : FieldReportCommand()
     /** v5.2 (#13): 고정 단속 카메라 등록/해제 */
     data class ReportFixedCamera(val add: Boolean) : FieldReportCommand()
+    /**
+     * v5.8 (6): 안경 원터치 + 음성 **AR 화살표 방향 수정** — `direction` 은 `left`|`right`|`straight`.
+     * 예: `"좌회전 방향으로 바꿔"`, `"우회전으로 수정"`, `"직진으로 정정"`.
+     */
+    data class CorrectArDirection(val direction: String) : FieldReportCommand()
     /** 안내 취소 — 기존 1터치 음성 `"안내취소"` 호환 */
     data object CancelNavigation : FieldReportCommand()
     data class Unknown(val text: String) : FieldReportCommand()
@@ -79,6 +84,9 @@ object VoiceFieldReportParser {
         // 1) 보호구역 등록/해제 — 어린이 · 노인
         if (isElderlyZoneMention(text)) return FieldReportCommand.SetElderlyZone(isAffirmative(text))
         if (isSchoolZoneMention(text)) return FieldReportCommand.SetSchoolZone(isAffirmative(text))
+
+        // 1.2) v5.8 (6): 안경 원터치 + 음성 AR 방향 수정 — "좌회전 방향으로 바꿔" · "우회전으로 수정" · "직진으로 정정"
+        parseArDirectionCorrection(text)?.let { return it }
 
         // 1.5) v5.2 (#13): 도로 알림 전 카테고리 — 공사중 · 사고 · 정체 · 위험물 · 차단
         roadAlertKindOf(text)?.let { kind -> return FieldReportCommand.SetRoadAlert(kind, isAffirmative(text)) }
@@ -182,6 +190,31 @@ object VoiceFieldReportParser {
     }
 
     private fun isLaneMention(t: String): Boolean = t.contains("차선") || t.contains("차로")
+
+    // ── v5.8 (6): AR 화살표 방향 수정 ─────────────────────────────────────
+
+    private val AR_CORRECTION_KEYWORDS = listOf(
+        "바꿔", "바꾸", "수정", "정정", "고쳐", "고치", "변경", "맞춰", "맞춤"
+    )
+
+    /**
+     * 문장이 AR 화살표 방향 수정 명령인가 — 방향(좌회전·우회전·직진) + 수정 키워드(바꿔·수정·정정 등).
+     * 차선(차선·차로) 언급이 있으면 차선 보정으로 보고 여기서는 처리하지 않는다.
+     */
+    private fun parseArDirectionCorrection(normalized: String): FieldReportCommand.CorrectArDirection? {
+        if (isLaneMention(normalized)) return null
+        if (AR_CORRECTION_KEYWORDS.none { normalized.contains(it) }) return null
+        // "안내취소" 같은 명령과 섞이지 않게 방향 단어가 꼭 있어야 한다.
+        val direction = when {
+            normalized.contains("좌회전") || normalized.contains("좌측") || normalized.contains("왼쪽") || normalized.contains("유턴") -> "left"
+            normalized.contains("우회전") || normalized.contains("우측") || normalized.contains("오른쪽") -> "right"
+            normalized.contains("직진") || normalized.contains("직선") -> "straight"
+            else -> return null
+        }
+        // 제한속도 수정(숫자·속도 언급)은 제한속도 명령으로 남겨 둔다.
+        if (isSpeedMention(normalized) && !normalized.contains("방향") && !normalized.contains("화살표") && !normalized.contains("ar")) return null
+        return FieldReportCommand.CorrectArDirection(direction)
+    }
 
     /** 차선 번호 — `"4차선"`→4, `"마지막차선"`→-1, `"첫차선"`→1, `"두번째차로"`→2. 없으면 -1(마지막). */
     fun extractLaneNumber(normalized: String): Int {

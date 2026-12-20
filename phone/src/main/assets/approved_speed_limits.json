@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "generatedBy": "tools/sync_approved_road_reports.py",
+  "source": "GitHub issues label:road-report label:type:speed_limit label:approved",
+  "entries": []
+}

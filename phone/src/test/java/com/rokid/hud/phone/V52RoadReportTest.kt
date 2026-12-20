@@ -194,7 +194,7 @@ class V52RoadReportTest {
         assertTrue(detail.contains("switchRoadReportShare"))
         assertTrue(detail.contains("etRoadReportRelayUrl"))
         assertTrue(detail.contains("익명 도로 제보 공유 ON/OFF"))
-        assertTrue(detail.contains("속도·카메라·차선 등 도로 제보만 익명으로 전송됩니다. 집·회사 주변(300m)과 이름·계정·기기 ID는 보내지 않습니다."))
+        assertTrue(detail.contains("도로 제보(제한속도 정정·카메라·차선 등)만 익명으로 전송됩니다. 집·회사 주변(300m)과 이름·계정·기기 ID는 보내지 않습니다."))
     }
 
     private fun repoFile(rel: String): java.io.File {

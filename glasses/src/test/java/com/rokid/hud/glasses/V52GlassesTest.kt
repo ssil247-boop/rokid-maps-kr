@@ -107,14 +107,26 @@ class V52GlassesTest {
 
     @Test
     fun `방향 통일 - 차량 AR 모드를 안내 방향에 맞춘다`() {
-        assertEquals(DriveArMode.TURN_LEFT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.STRAIGHT, "turn_left"))
-        assertEquals(DriveArMode.TURN_RIGHT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.STRAIGHT, "turn_right"))
-        assertEquals(DriveArMode.TURN_LEFT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.TURN_RIGHT, "uturn"))
-        assertEquals(DriveArMode.STRAIGHT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.TURN_LEFT, "straight"))
+        // v5.8 (5): 교차로 임박 거리(60m) 안에서만 좌·우회전 전환 — 거리가 멀면 직진 화살표 유지
+        assertEquals(60.0, HudRenderPolicy.TURN_IMMINENT_RANGE_M, 1e-9)
+        assertEquals(DriveArMode.TURN_LEFT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.STRAIGHT, "turn_left", 55.0))
+        assertEquals(DriveArMode.TURN_RIGHT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.STRAIGHT, "turn_right", 60.0))
+        assertEquals(DriveArMode.TURN_LEFT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.TURN_RIGHT, "uturn", 30.0))
+        assertEquals(DriveArMode.STRAIGHT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.TURN_LEFT, "straight", 30.0))
+        // 60m 밖(150m·120m)이면 안내 방향이 left 여도 직진 화살표
+        assertEquals(DriveArMode.STRAIGHT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.STRAIGHT, "turn_left", 150.0))
+        assertEquals(DriveArMode.STRAIGHT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.STRAIGHT, "turn_right", 60.1))
+        // 거리 정보가 없으면(구버전 폰) 폰이 보낸 모드를 따른다
+        assertEquals(DriveArMode.TURN_LEFT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.TURN_LEFT, "turn_left"))
+        assertEquals(DriveArMode.STRAIGHT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.STRAIGHT, "turn_left"))
         // 차선 변경 모드는 그대로
-        assertEquals(DriveArMode.LANE_LEFT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.LANE_LEFT, "turn_right"))
+        assertEquals(DriveArMode.LANE_LEFT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.LANE_LEFT, "turn_right", 55.0))
         // OFF 는 OFF
-        assertEquals(DriveArMode.OFF, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.OFF, "turn_left"))
+        assertEquals(DriveArMode.OFF, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.OFF, "turn_left", 30.0))
+        // v5.8 (6): 안경 원터치+음성 방향 수정값이 있으면 거리와 무관하게 즉시 그 방향
+        assertEquals(DriveArMode.TURN_LEFT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.STRAIGHT, "straight", 300.0, "left"))
+        assertEquals(DriveArMode.TURN_RIGHT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.STRAIGHT, "left", 300.0, "right"))
+        assertEquals(DriveArMode.STRAIGHT, HudRenderPolicy.driveArModeAlignedToManeuver(DriveArMode.TURN_LEFT, "left", 30.0, "straight"))
     }
 
     @Test

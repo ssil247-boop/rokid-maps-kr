@@ -239,7 +239,7 @@ class VoiceFieldReportV39Test {
         assertTrue(svc.contains("\"voice_report_trigger\" -> startVoiceFieldReport()"))
         assertTrue(svc.contains("VoicePromptMessage("))
         assertTrue(svc.contains("🎤 음성 제보 대기 중..."))
-        assertTrue(svc.contains("현재 위치 제한속도 \${cmd.kmh}킬로로 반영했습니다."))
+        assertTrue(svc.contains("현재 위치 제한속도를 \${cmd.kmh}킬로로 반영했습니다."))
         assertTrue(svc.contains("현재 제한속도는 \${limit}킬로입니다."))
         assertTrue(svc.contains("이동식 카메라를 등록했습니다."))
         assertTrue(svc.contains("차선 표시 보정을 반영했습니다."))

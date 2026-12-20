@@ -270,6 +270,8 @@ data class HudState(
     val v5ExtrasEnabled: Boolean = true,
     /** v5.2 (#14): 교차로 안내 방향(`left`|`right`|`straight`|`uturn`) — 3분할 중앙·AR 화살표·차선폭 보정 통일 기준 */
     val stateManeuver: String = "",
+    /** v5.8: 안경 원터치+음성 AR 방향 수정값(`left`|`right`|`straight`) — 있으면 즉시 이 방향으로 그린다 */
+    val arDirectionOverride: String = "",
     /** v5.2 (#13): 사용자 도로 알림(공사중·사고·정체 등) — 종류 키·문구·남은 거리(m). 없으면 빈 값·-1 */
     val roadAlertKind: String = "",
     val roadAlertText: String = "",

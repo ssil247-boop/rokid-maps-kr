@@ -256,6 +256,8 @@ class BluetoothClient(
                     v5ExtrasEnabled = parsed.msg.v5ExtrasEnabled,
                     // v5.2: 교차로 안내 방향 · 사용자 도로 알림 · 신호 추정 여부/출처
                     stateManeuver = parsed.msg.stateManeuver,
+                    // v5.8: 안경 원터치+음성 AR 방향 수정값
+                    arDirectionOverride = parsed.msg.arDirectionOverride,
                     roadAlertKind = parsed.msg.roadAlertKind,
                     roadAlertText = parsed.msg.roadAlertText,
                     roadAlertDistM = parsed.msg.roadAlertDistM,

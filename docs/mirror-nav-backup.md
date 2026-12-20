@@ -1,0 +1,64 @@
+# 순정 내비(네이버지도·카카오내비·티맵) 연동 백업 — `backup/v5.7-mirror-nav`
+
+v5.8(2026-12-20)에서 **순정 내비 연동 기능을 활성 UI·실행 흐름에서 삭제**하기 전에,
+v5.7(`versionCode 55`, 커밋 `a9dacb5`) 상태를 그대로 보존한 브랜치·태그입니다.
+
+- 브랜치: `backup/v5.7-mirror-nav` (원격 `origin`, `a9dacb5`)
+- 태그: `backup/v5.7-mirror-nav` (원격 `origin`, `a9dacb5`)
+
+```bash
+# 원격에 둘 다 있는지 확인
+git ls-remote https://github.com/ssil247-boop/rokid-maps-kr.git | grep backup/v5.7-mirror-nav
+```
+
+## v5.8에서 삭제(비활성)한 것
+
+- 폰 세부 설정 `순정 내비 알림 연동` 카드 전체 — ON/OFF 스위치, 알림 접근 권한 안내 버튼,
+  기본 연동 순정 앱 선택 칩(네이버지도·티맵·카카오내비), `보조 차선 힌트 ON/OFF`,
+  `연동 모드 미니맵 ON/OFF`, `연동 모드 분기 박스 ON/OFF`
+- 메인 화면 `🧭 순정 내비 바로 열기` 버튼
+- `길안내 시작` 의 원스톱 자동 연동 분기(ROKID 연결 자동 시작 → 오디오 완전 양보 → 공식 딥링크 실행)
+- `AndroidManifest.xml` 의 순정 내비 패키지·딥링크 스킴 `<queries>` 4종
+- `HudNotificationListenerService` 의 순정 내비 알림 해석 분기
+  (**일반 알림을 안경으로 보내는 알림 미러링 기능은 그대로 유지**)
+- `HudStreamingService` 의 연동 오버레이 적용(`applyMirrorOverlay` 호출 제거) · 연동 모드 음소거
+  (`mirrorVoiceMuted()` 는 항상 `false`) · `mirrorNavActive()` 는 항상 `false`
+- 앱 시작 시 예전 버전에서 저장된 `MirrorNavSetting` ON 값을 OFF 로 되돌림
+
+> 순수 정책 클래스(`MirrorNavPolicy`, `MirrorLaneHint*, MirrorMiniMapSetting`, `MirrorJunctionBox*`,
+> `ExternalNavLauncher/AppLauncher`, `ExternalNavNotificationParser`, `NotificationMirrorFilter`)와
+> 안경 측 연동 HUD 렌더링 코드는 **복원을 쉽게 하기 위해 남겨 두었습니다.** 활성 흐름에서는
+> 닿지 않습니다(진입점 없음 · `mirrorMode=false`).
+
+## 복원 방법(요약)
+
+방법 A — 파일 단위로 되돌리기:
+
+```bash
+git checkout backup/v5.7-mirror-nav -- \
+  phone/src/main/java/com/rokid/hud/phone/MainActivity.kt \
+  phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt \
+  phone/src/main/java/com/rokid/hud/phone/HudNotificationListenerService.kt \
+  phone/src/main/AndroidManifest.xml \
+  phone/src/main/res/layout/settings_panel_detail.xml \
+  phone/src/main/res/layout/activity_main.xml
+```
+
+> 이 방법은 v5.8의 다른 변경(세부 설정 3분류, ON/OFF 색상, 뒤로가기, 도보 차단, AR 60m 전환,
+> 음성 AR 방향 수정, 차선 가이드 삭제, 제한속도 정정 GitHub 반영)도 함께 예전 상태로 돌아갑니다.
+> v5.8 기능을 유지하면서 연동만 되살리려면 방법 B를 쓰세요.
+
+방법 B — 연동만 켜기:
+
+1. 위 파일들에서 `backup/v5.7-mirror-nav` 와 v5.8 의 diff 를 참고해 연동 UI·분기만 병합
+2. `HudStreamingService.currentStateMessage()` 의 `.let { WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(it)) }`
+   앞에 `applyMirrorOverlay(...)` 를 다시 연결하고 `mirrorNavActive()` 의 `return false` 를 제거
+3. `HudNotificationListenerService.onNotificationPosted/Removed` 의 순정 내비 분기 복원
+4. `AndroidManifest.xml` 의 `<queries>` 복원
+5. `versionCode`/`versionName` 올려 새 펌업으로 배포
+
+## 참고
+
+- v5.4 연동 HUD: 안경 하단 3분할 연동 HUD(속도·단속 칩·보조 차선), v5.5 원스톱 자동 연동·오디오 양보,
+  v5.6 연동 미니맵·분기 박스·도착 시 자동 종료, v5.7 연동 모드 단순 방향 힌트.
+- `workers/road-report-relay/`(익명 제보 중계)는 순정 내비 연동과 무관하므로 그대로 유지됩니다.

@@ -405,6 +405,10 @@ class HudStreamingService : Service() {
     private val autoExitSequencer = AutoExitSequencer()
     @Volatile private var autoExitNowFlag = false
     @Volatile private var mirrorArrivalTextSeen = false
+    // ── v5.8 (6): 안경 원터치 + 음성 AR 방향 수정 ──
+    @Volatile private var arDirOverride: String = ""
+    @Volatile private var arDirOverrideAtMs: Long = 0L
+    @Volatile private var arDirOverrideStepKey: String = ""
     private val autoExitRunnable = object : Runnable {
         override fun run() { tickAutoExit() }
     }
@@ -999,6 +1003,8 @@ class HudStreamingService : Service() {
         cornerPassedAtMs = 0L
         cornerPassedManeuver = ""
         lastSentStepManeuver = ""
+        // v5.8 (6): 안경 원터치+음성 AR 방향 수정값도 비운다
+        clearArDirectionOverride()
         sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))
         sendRoute(emptyList(), 0.0, 0.0, "driving")
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(emptyList(), 0)))
@@ -1255,6 +1261,7 @@ class HudStreamingService : Service() {
         cornerPassedAtMs = 0L
         cornerPassedManeuver = ""
         lastSentStepManeuver = ""
+        clearArDirectionOverride()
         // 안경·폰의 안내 상태를 실제 중지와 똑같이 정리한다(경로를 비우면 안경이 "경로 안내를 종료했습니다").
         sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))
         sendRoute(emptyList(), 0.0, 0.0, "driving")
@@ -1368,7 +1375,7 @@ class HudStreamingService : Service() {
         lastStructureKind = frame.structureKind
         lastStructureName = frame.structureName
         val demoAlert = if (demoDriving) roadAlertStore.ahead(pos.latitude, pos.longitude) else null
-        return StateMessage(
+        return WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(StateMessage(
             latitude = pos.latitude,
             longitude = pos.longitude,
             // v2.26: 경로선을 따라가는 진행 방위 — 안경 지도가 실제 주행처럼 돌아가고
@@ -1426,7 +1433,7 @@ class HudStreamingService : Service() {
             roadAlertKind = if (demoDriving) (demoAlert?.first?.kind.orEmpty()) else "",
             roadAlertText = if (demoDriving) (demoAlert?.first?.text.orEmpty()) else "",
             roadAlertDistM = if (demoDriving) (demoAlert?.second ?: -1) else -1
-        )
+        )))
     }
 
     /** 가상 체험 스텝을 안경에 보낸다(다음 회전 정보 포함). */
@@ -2943,7 +2950,7 @@ class HudStreamingService : Service() {
             roadAlertKind = roadAlert?.first?.kind.orEmpty(),
             roadAlertText = roadAlert?.first?.text.orEmpty(),
             roadAlertDistM = roadAlert?.second ?: -1
-        ).let { applyMirrorOverlay(it) }
+        ).let { WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(it)) }
     }
 
     /**
@@ -3254,7 +3261,7 @@ class HudStreamingService : Service() {
         )
         lastStructureKind = structure?.first?.key.orEmpty()
         lastStructureName = structure?.second.orEmpty()
-        broadcast(ProtocolCodec.encodeState(applyMirrorOverlay(
+        broadcast(ProtocolCodec.encodeState(WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(
             StateMessage(outLat, outLng, displayBearing, loc.speed, loc.accuracy,
                 speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
                 transitStopInfo = navigationManager?.transitStopInfo ?: "",
@@ -3327,7 +3334,7 @@ class HudStreamingService : Service() {
                 roadAlertKind = roadAlert?.first?.kind.orEmpty(),
                 roadAlertText = roadAlert?.first?.text.orEmpty(),
                 roadAlertDistM = roadAlert?.second ?: -1)
-        ))).let { sent ->
+        )))).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }
         // v5.4: 순정 내비 연동 중 — 회전 300m 이내면 보조 차선 조회를 예약한다(캐시·쿨다운 게이트).
@@ -3855,9 +3862,24 @@ class HudStreamingService : Service() {
                 stopNavigation()
                 null
             }
+            // v5.8 (6): 안경 원터치 + 음성 AR 방향 수정 — "좌회전 방향으로 바꿔" · "우회전으로 수정" · "직진으로 정정"
+            is FieldReportCommand.CorrectArDirection -> {
+                val label = ArDirectionCorrection.label(cmd.direction)
+                if (!isDrivingGuidance()) {
+                    "지금은 차량 안내가 아니라 AR 화살표 방향을 바꾸지 않았습니다."
+                } else if (label.isEmpty()) {
+                    "방향을 알아듣지 못했습니다. 좌회전·우회전·직진 중 하나로 말씀해 주세요."
+                } else {
+                    arDirOverride = ArDirectionCorrection.normalize(cmd.direction)
+                    arDirOverrideAtMs = System.currentTimeMillis()
+                    arDirOverrideStepKey = arStepKey()
+                    broadcastStateNow()
+                    "AR 화살표 방향을 ${label}(으)로 수정했습니다."
+                }
+            }
             is FieldReportCommand.SetSpeedLimit -> {
                 if (reportSpeedLimitHere(cmd.kmh)) {
-                    "현재 위치 제한속도 ${cmd.kmh}킬로로 반영했습니다."
+                    "현재 위치 제한속도를 ${cmd.kmh}킬로로 반영했습니다. ${RoadReportSettings.statusSummary(applicationContext)}"
                 } else {
                     "현재 위치를 확인하지 못해 제한속도를 반영하지 못했습니다."
                 }
@@ -4011,12 +4033,13 @@ class HudStreamingService : Service() {
      * v5.2 (#18): 도로 제보를 익명 큐에 넣고(집·회사 300m 자동 제외) 공유가 켜져 있으면 중계로 보낸다.
      * 실패·오프라인은 큐에 남아 다음에 재시도된다. 네트워크는 백그라운드 실행기에서 한다.
      */
-    private fun submitRoadReport(category: String, value: String, lat: Double, lng: Double) {
+    private fun submitRoadReport(category: String, value: String, lat: Double, lng: Double, direction: String = "") {
         try {
             val road = currentRoadNameForReport()
             RoadReportSettings.submit(
                 applicationContext, category, value, lat, lng,
-                roadName = road, appVersion = BuildConfig.VERSION_NAME
+                roadName = road, appVersion = BuildConfig.VERSION_NAME,
+                direction = direction
             )
             RoadReportSettings.flushAsync(applicationContext, reportExecutor)
         } catch (e: Exception) {
@@ -4130,6 +4153,10 @@ class HudStreamingService : Service() {
         val override = try {
             speedLimitOverrideStore.find(lat, lng, roadName, nearestCameraKey)
         } catch (_: Exception) { null }
+        // v5.8 (9): 승인·검증돼 펌업에 자동 반영된 공용 제한속도 DB — 내 기기 제보가 없을 때 우선 적용.
+        val approved = if (override == null) {
+            try { ApprovedSpeedLimitDb.find(applicationContext, lat, lng, roadName) } catch (_: Exception) { null }
+        } else null
         val choice = speedLimitResolver.resolve(
             SpeedLimitInputs(
                 inSchoolZone = inSchoolZone,
@@ -4139,7 +4166,7 @@ class HudStreamingService : Service() {
                 osmLimitKmh = osm,
                 tmapLimitKmh = tmap,
                 tmapRoadCategory = tmapRoadCategory,
-                userOverrideKmh = override?.limitKmh ?: -1
+                userOverrideKmh = override?.limitKmh ?: approved?.limitKmh ?: -1
             )
         )
         if (choice.limitKmh > 0 && choice.limitKmh != lastLoggedLimitKmh) {
@@ -4193,12 +4220,16 @@ class HudStreamingService : Service() {
         // 즉시 현재 주행 제한속도에 반영한다 — 안경 HUD 배지·과속 판정도 바로 따라간다.
         currentLimitKmh = limitKmh
         lastLoggedLimitKmh = limitKmh
-        Log.i(TAG, "제한속도 제보: ${limitKmh}km/h @ ($lat,$lng) road=$road cam=$camKey")
+        // v5.8 (9): 도로/구간·방향·정정 제한속도를 익명 릴레이로 GitHub 에 자동 적재한다(개인정보 없음).
+        val headingDeg = lastHeadingDeg ?: lastValidHeadingDeg
+        val direction = if (headingDeg.isFinite() && headingDeg >= 0f) RoadReportPrivacyFilter.compassDirection(headingDeg) else ""
+        Log.i(TAG, "제한속도 제보: ${limitKmh}km/h @ ($lat,$lng) road=$road cam=$camKey dir=$direction")
         val roadPart = if (road.isBlank()) "" else " · $road"
-        uiCallback?.onSpeedLimitReported("제한속도 ${limitKmh} km/h 로 제보됨$roadPart · 이 위치 150m 안에서 우선 적용", true)
+        submitRoadReport("speed_limit", limitKmh.toString(), lat, lng, direction)
+        // v5.8 (9): 릴레이 미배포·공유 OFF 여도 정직하게 상태를 표출한다.
+        val relayState = RoadReportSettings.statusSummary(applicationContext)
+        uiCallback?.onSpeedLimitReported("제한속도 ${limitKmh} km/h 로 제보됨$roadPart · 이 위치 150m 안에서 우선 적용 · $relayState", true)
         broadcastStateNow()
-        // v5.2 (#18): 익명 도로 제보 공유
-        submitRoadReport("speed_limit", limitKmh.toString(), lat, lng)
         return true
     }
 
@@ -4505,9 +4536,38 @@ class HudStreamingService : Service() {
 
     // ── v5.4: 순정 내비 알림 연동 ───────────────────────────────────────────
 
-    /** v5.4: 연동 모드 ON 이면 자체 TTS·경고음 자동 음소거([MirrorNavPolicy.muteSelfVoiceInMirrorMode]). */
-    private fun mirrorVoiceMuted(): Boolean =
-        MirrorNavPolicy.muteSelfVoiceInMirrorMode(MirrorNavSetting.loadCached(applicationContext))
+    /** v5.4: 연동 모드 ON 이면 자체 TTS·경고음 자동 음소거 — v5.8 부터 순정 내비 연동을 삭제해 항상 음소거하지 않는다. */
+    private fun mirrorVoiceMuted(): Boolean = false
+
+    // ── v5.8 (6): 안경 원터치 + 음성 AR 방향 수정 ──
+
+    /** 지금 안내 중인 스텝 키(`안내문구|방향`) — 스텝을 지나면 방향 수정값을 자동 해제하는 데 쓴다. */
+    private fun arStepKey(lat: Double = lastLat, lng: Double = lastLng): String {
+        val nav = navigationManager ?: return ""
+        val step = nav.currentGuidanceTurn(lat, lng)?.step ?: return nav.currentManeuver.takeIf { it.isNotBlank() }?.let { "|$it" } ?: ""
+        return "${step.instruction}|${step.maneuver}"
+    }
+
+    /** 지금 유효한 AR 방향 수정값(`left`|`right`|`straight`, 없으면 빈 문자열). */
+    private fun currentArDirOverride(nowMs: Long = System.currentTimeMillis()): String {
+        val ov = arDirOverride
+        if (ov.isBlank()) return ""
+        val curKey = arStepKey()
+        return if (ArDirectionCorrection.isActive(ov, arDirOverrideAtMs, nowMs, arDirOverrideStepKey, curKey)) ov else ""
+    }
+
+    /** StateMessage 에 AR 방향 수정값을 덮어쓴다(유효한 수정값이 없으면 그대로). */
+    private fun applyArDirectionOverride(msg: StateMessage): StateMessage {
+        val ov = currentArDirOverride()
+        if (ov.isBlank()) return msg
+        return ArDirectionCorrection.apply(msg, ov)
+    }
+
+    private fun clearArDirectionOverride() {
+        arDirOverride = ""
+        arDirOverrideAtMs = 0L
+        arDirOverrideStepKey = ""
+    }
 
     /** v5.4: 자체 길안내 음성 — 연동 모드 ON 이면 조용히 건너뛴다(순정 앱이 읽는다). */
     private fun announceGuidance(text: String) {
@@ -4662,9 +4722,8 @@ class HudStreamingService : Service() {
 
     /** v5.4: 지금 연동 HUD 가 유효한가 — 설정 ON + 최근 순정 알림(90초 안). */
     internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (!MirrorNavSetting.loadCached(applicationContext)) return false
-        if (mirrorNavState == null) return false
-        return MirrorNavPolicy.isFresh(mirrorNavAtMs, nowMs)
+        // v5.8 (7): 순정 내비 연동을 삭제했다 — 알림 리스너 미등록·수동 비활성(복구는 backup/v5.7-mirror-nav).
+        return false
     }
 
     /**

@@ -18,8 +18,8 @@ android {
         applicationId = "com.rokid.hud.phone"
         minSdk = 28
         targetSdk = 36
-        versionCode = 55
-        versionName = "5.7"
+        versionCode = 56
+        versionName = "5.8"
 
         buildConfigField("String", "ROKID_CLIENT_ID",
             "\"${localProps.getProperty("rokid.client.id", "")}\"")
@@ -27,6 +27,10 @@ android {
             "\"${localProps.getProperty("rokid.client.secret", "")}\"")
         buildConfigField("String", "ROKID_ACCESS_KEY",
             "\"${localProps.getProperty("rokid.access.key", "")}\"")
+        // v5.8 (9): 익명 도로 제보 중계 서버 공용 기본 URL — 저장소에 하드코딩하지 않고
+        // 로컬/CI 빌드 속성(balni.relay.url)으로만 심는다. 비어 있으면 앱 설정에서 입력.
+        buildConfigField("String", "ROAD_REPORT_RELAY_URL",
+            "\"${localProps.getProperty("balni.relay.url", "")}\"")
     }
 
     buildFeatures {

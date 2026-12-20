@@ -253,9 +253,13 @@
         android:id="@+id/radioModeDriving"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_marginHorizontal="3dp"
+        android:background="@drawable/bg_choice_chip"
+        android:padding="8dp"
+        android:gravity="center"
         android:layout_weight="1"
         android:text="🚗 차량"
-        android:textColor="#E0E0E0"
+        android:textColor="@color/choice_chip_text"
         android:textSize="13sp"
         android:buttonTint="#00E676"
         android:checked="true" />
@@ -264,9 +268,13 @@
         android:id="@+id/radioModeWalking"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_marginHorizontal="3dp"
+        android:background="@drawable/bg_choice_chip"
+        android:padding="8dp"
+        android:gravity="center"
         android:layout_weight="1"
         android:text="🚶 도보"
-        android:textColor="#E0E0E0"
+        android:textColor="@color/choice_chip_text"
         android:textSize="13sp"
         android:buttonTint="#00E676" />
 
@@ -274,9 +282,13 @@
         android:id="@+id/radioModeTransit"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_marginHorizontal="3dp"
+        android:background="@drawable/bg_choice_chip"
+        android:padding="8dp"
+        android:gravity="center"
         android:layout_weight="1"
         android:text="🚌 대중교통"
-        android:textColor="#E0E0E0"
+        android:textColor="@color/choice_chip_text"
         android:textSize="13sp"
         android:buttonTint="#00E676" />
 
@@ -285,9 +297,13 @@
         android:id="@+id/radioModeBicycle"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_marginHorizontal="3dp"
+        android:background="@drawable/bg_choice_chip"
+        android:padding="8dp"
+        android:gravity="center"
         android:layout_weight="1"
         android:text="🚲 자전거"
-        android:textColor="#E0E0E0"
+        android:textColor="@color/choice_chip_text"
         android:textSize="13sp"
         android:buttonTint="#00E676" />
 </RadioGroup>
@@ -304,24 +320,7 @@
     android:paddingBottom="2dp"
     android:visibility="gone" />
 
-<!-- v5.5: 순정 내비 연동 ON 일 때만 보인다 — 목적지 없이 기본 순정 내비 앱을 바로 연다 -->
-<Button
-    android:id="@+id/btnOpenNativeNav"
-    android:layout_width="match_parent"
-    android:layout_height="42dp"
-    android:layout_marginTop="4dp"
-    android:layout_marginBottom="4dp"
-    android:minWidth="0dp"
-    android:minHeight="0dp"
-    android:insetTop="0dp"
-    android:insetBottom="0dp"
-    android:text="🧭 순정 내비 바로 열기 · 네이버지도"
-    android:backgroundTint="#13261B"
-    android:textColor="#69F0AE"
-    android:textSize="13sp"
-    android:textStyle="bold"
-    android:gravity="center"
-    android:visibility="gone" />
+<!-- v5.8: 순정 내비 바로 열기 버튼 삭제(백업: backup/v5.7-mirror-nav) -->
 
 <!-- Search status: 검색 중... / 검색 결과 N개 / 검색 결과가 없습니다 -->
 <TextView
@@ -818,8 +817,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:checked="false"
-            android:thumbTint="#66BB6A"
-            android:trackTint="#424242" />
+            android:thumbTint="@color/switch_thumb_tint"
+            android:trackTint="@color/switch_track_tint" />
     </LinearLayout>
 
     <LinearLayout

@@ -41,7 +41,9 @@ data class RoadReport(
     val lng: Double,
     val roadName: String = "",
     val appVersion: String = "",
-    val createdAtMs: Long = 0L
+    val createdAtMs: Long = 0L,
+    /** v5.8 (9): 진행 방향(8방위 `N`·`NE`·`E`·`SE`·`S`·`SW`·`W`·`NW`) — 개인 식별정보 아님(도로 진행 방향만). */
+    val direction: String = ""
 )
 
 object RoadReportPrivacyFilter {
@@ -92,6 +94,20 @@ object RoadReportPrivacyFilter {
         return round(v * f) / f
     }
 
+    /** v5.8 (9): 진행 방위(도, 0=북) → 8방위 키(`N`·`NE`·`E`·`SE`·`S`·`SW`·`W`·`NW`). 모르면 빈 문자열. */
+    fun compassDirection(headingDeg: Float): String {
+        if (!headingDeg.isFinite() || headingDeg < 0f) return ""
+        val keys = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+        val idx = (((headingDeg % 360f + 360f) % 360f) / 45f + 0.5f).toInt() % 8
+        return keys[idx]
+    }
+
+    /** 방향 키를 정규화한다 — 허용된 8방위만 남기고 아니면 빈 문자열. */
+    fun normalizeDirection(raw: String): String {
+        val t = raw.trim().uppercase()
+        return if (t in setOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")) t else ""
+    }
+
     /** 자유 문구에서 이메일·전화번호·긴 기기 ID·이름 표기를 지운다. 남는 게 없으면 빈 문자열. */
     fun redactPersonalInfo(text: String): String {
         if (text.isBlank()) return ""
@@ -132,6 +148,7 @@ object RoadReportPrivacyFilter {
             lat = roundCoord(report.lat),
             lng = roundCoord(report.lng),
             roadName = redactPersonalInfo(report.roadName),
+            direction = normalizeDirection(report.direction),
             id = report.id.ifBlank { fingerprint(category, value, report.lat, report.lng) }
         )
     }
@@ -195,7 +212,8 @@ class RoadReportQueue(
                         lng = parts[4].toDouble(),
                         roadName = dec(parts[5]),
                         appVersion = dec(parts[6]),
-                        createdAtMs = parts[7].toLongOrNull() ?: 0L
+                        createdAtMs = parts[7].toLongOrNull() ?: 0L,
+                        direction = if (parts.size >= 9) dec(parts[8]) else ""
                     )
                 )
             } catch (_: Exception) {
@@ -207,7 +225,7 @@ class RoadReportQueue(
     private fun persist(list: List<RoadReport>) {
         store.save(list.joinToString("\n") { r ->
             listOf(enc(r.id), enc(r.category), enc(r.value), r.lat.toString(), r.lng.toString(),
-                enc(r.roadName), enc(r.appVersion), r.createdAtMs.toString()).joinToString(SEP)
+                enc(r.roadName), enc(r.appVersion), r.createdAtMs.toString(), enc(r.direction)).joinToString(SEP)
         })
     }
 
@@ -400,6 +418,7 @@ object RoadReportIssueFormatter {
             appendLine("- 수정값: `${report.value}`")
             appendLine("- 도로 위치: `${String.format(Locale.US, "%.4f", report.lat)}, ${String.format(Locale.US, "%.4f", report.lng)}`")
             if (report.roadName.isNotBlank()) appendLine("- 도로명: ${report.roadName}")
+            if (report.direction.isNotBlank()) appendLine("- 방향: ${report.direction}")
             appendLine("- 앱 버전: ${report.appVersion.ifBlank { "unknown" }}")
             appendLine("- 시각(UTC ms): ${report.createdAtMs}")
             appendLine()
@@ -432,6 +451,7 @@ object RoadReportIssueFormatter {
             append("\"region\":\"").append(esc(regionKey(report.lat, report.lng))).append("\",")
             append("\"regionName\":\"").append(esc(regionName(report.lat, report.lng))).append("\",")
             append("\"roadName\":\"").append(esc(report.roadName)).append("\",")
+            if (report.direction.isNotBlank()) append("\"direction\":\"").append(esc(report.direction)).append("\",")
             append("\"appVersion\":\"").append(esc(report.appVersion)).append("\",")
             append("\"createdAtMs\":").append(report.createdAtMs).append(",")
             append("\"issue\":{")
@@ -455,6 +475,7 @@ object RoadReportSettings {
     private const val PREFS = "balni_road_report_prefs"
     private const val KEY_SHARE = "share_enabled"
     private const val KEY_URL = "relay_url"
+    private const val KEY_LAST_STATUS = "last_upload_status"
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -464,7 +485,15 @@ object RoadReportSettings {
         prefs(ctx).edit().putBoolean(KEY_SHARE, on).apply()
     }
 
-    fun relayUrl(ctx: Context): String = prefs(ctx).getString(KEY_URL, "").orEmpty().trim()
+    /**
+     * 중계 서버 URL — 사용자가 저장한 값이 우선, 없으면 빌드에 심어진 공용 기본값([BuildConfig.ROAD_REPORT_RELAY_URL],
+     * 비어 있으면 미설정). 저장소에는 URL·토큰을 하드코딩하지 않는다.
+     */
+    fun relayUrl(ctx: Context): String {
+        val saved = prefs(ctx).getString(KEY_URL, "").orEmpty().trim()
+        if (saved.isNotEmpty()) return saved
+        return try { BuildConfig.ROAD_REPORT_RELAY_URL.trim() } catch (_: Exception) { "" }
+    }
 
     fun setRelayUrl(ctx: Context, url: String) {
         prefs(ctx).edit().putString(KEY_URL, url.trim()).apply()
@@ -502,15 +531,45 @@ object RoadReportSettings {
      * @return 큐에 새로 들어갔으면 true(제외·중복이면 false).
      */
     fun submit(ctx: Context, category: String, value: String, lat: Double, lng: Double, roadName: String = "",
-               appVersion: String = "", nowMs: Long = System.currentTimeMillis()): Boolean {
+               appVersion: String = "", nowMs: Long = System.currentTimeMillis(),
+               direction: String = ""): Boolean {
         if (lat == 0.0 && lng == 0.0) return false
         val report = RoadReport(
             id = RoadReportPrivacyFilter.fingerprint(category, value, lat, lng),
             category = category, value = value, lat = lat, lng = lng,
-            roadName = roadName, appVersion = appVersion, createdAtMs = nowMs
+            roadName = roadName, appVersion = appVersion, createdAtMs = nowMs,
+            direction = RoadReportPrivacyFilter.normalizeDirection(direction)
         )
         val safe = RoadReportPrivacyFilter.sanitize(report, homeWorkCoords(ctx)) ?: return false
         return queue(ctx).enqueue(safe, nowMs)
+    }
+
+    /** 마지막 중계 전송 결과를 저장한다(정직한 상태 표출용). */
+    fun recordUploadStatus(ctx: Context, text: String) {
+        prefs(ctx).edit().putString(KEY_LAST_STATUS, text).apply()
+    }
+
+    fun lastUploadStatus(ctx: Context): String = prefs(ctx).getString(KEY_LAST_STATUS, "").orEmpty()
+
+    /**
+     * v5.8 (9): 지금 제보 큐·중계 상태를 **솔직하게** 한 줄로 — 설정 화면·확인 음성에 그대로 쓴다.
+     *  - 공유 OFF: 이 기기에만 저장(서버로 보내지 않음)
+     *  - 공유 ON + URL 미설정: 로컬 큐에 보관(중계 배포·URL 설정 후 자동 전송)
+     *  - 공유 ON + URL 있음: 전송 대기 N건 · 마지막 전송 결과
+     */
+    fun statusSummary(ctx: Context): String {
+        val q = queue(ctx).size()
+        val on = isShareEnabled(ctx)
+        val url = relayUrl(ctx)
+        return when {
+            !on -> "익명 공유 OFF — 이 기기에만 저장(로컬 대기 ${q}건)"
+            url.isBlank() -> "중계 서버 미설정 — 로컬 큐 ${q}건 보관(설정되면 자동 전송)"
+            else -> {
+                val last = lastUploadStatus(ctx)
+                val base = if (q > 0) "중계 전송 대기 ${q}건" else "중계 전송 대기 0건"
+                if (last.isBlank()) base else "$base · $last"
+            }
+        }
     }
 
     /** 설정이 켜져 있으면 백그라운드로 큐를 중계 서버에 올린다. */
@@ -522,7 +581,15 @@ object RoadReportSettings {
         executor.execute {
             try {
                 val uploader = RoadReportUploader(queue(app), HttpsRoadReportTransport())
-                uploader.uploadPending(shareEnabled = true, relayUrl = url)
+                val res = uploader.uploadPending(shareEnabled = true, relayUrl = url)
+                val whenText = java.text.SimpleDateFormat("MM-dd HH:mm", Locale.KOREA).format(java.util.Date())
+                val status = when {
+                    res.attempted == 0 -> "마지막 전송 시도 $whenText · 보낼 제보 없음"
+                    res.failed == 0 -> "마지막 전송 $whenText · 성공 ${res.succeeded}건"
+                    res.succeeded == 0 -> "마지막 전송 $whenText · 실패 ${res.failed}건(큐 유지)"
+                    else -> "마지막 전송 $whenText · 성공 ${res.succeeded}건/실패 ${res.failed}건(큐 유지)"
+                }
+                recordUploadStatus(app, status)
             } catch (_: Exception) {
             }
         }

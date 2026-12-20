@@ -141,7 +141,7 @@ class HudV41Test {
     @Test
     fun `HudView 가 5중 셰브론 - 낮아진 위치 - 회전 곡선 - 차선폭 보정을 배선한다`() {
         val view = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudView.kt").readText()
-        assertTrue(view.contains("HudRenderPolicy.driveArHalfWidth(rw, t, laneWidthScale)"))
+        assertTrue(view.contains("HudRenderPolicy.driveArHalfWidth(rwScaled, t, laneWidthScale)"))
         assertTrue(view.contains("HudRenderPolicy.driveArCenterShiftX(rw, laneCenterOffset)"))
         assertTrue(view.contains("HudRenderPolicy.driveArIsTurn(mode)"))
         assertTrue(view.contains("HudRenderPolicy.driveArTurnYawDeg(mode, state.driveArRelativeBearing)"))

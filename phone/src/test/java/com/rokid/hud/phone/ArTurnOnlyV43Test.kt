@@ -123,10 +123,18 @@ class ArTurnOnlyV43Test {
         )
         assertTrue(nearLeft.active)
         assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, nearLeft.mode)
-        // 150m 안이면 회전 셰브론
-        val turnLeft = DriveArArrowPolicy.compute(
+        // v5.8 (5): 120m 는 아직 임박 거리 밖 — 켜짐(straight 셰브론)
+        val midLeft = DriveArArrowPolicy.compute(
             driving = true, navigating = true, switchOn = true, indoorParking = false,
             arrived = false, hasFix = true, maneuver = "left", distToTurnM = 120.0,
+            targetBearingDeg = 0f, headingDeg = 0f, speedKmh = 50f, turnOnly = true
+        )
+        assertTrue(midLeft.active)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, midLeft.mode)
+        // 60m 안이면 회전 셰브론
+        val turnLeft = DriveArArrowPolicy.compute(
+            driving = true, navigating = true, switchOn = true, indoorParking = false,
+            arrived = false, hasFix = true, maneuver = "left", distToTurnM = 55.0,
             targetBearingDeg = 0f, headingDeg = 0f, speedKmh = 50f, turnOnly = true
         )
         assertTrue(turnLeft.active)
@@ -140,13 +148,20 @@ class ArTurnOnlyV43Test {
         )
         assertFalse(farLeft.active)
 
-        // 유턴 100m — 켜짐
+        // 유턴 100m — 켜짐(임박 60m 밖이라 직진 셰브론), 40m 는 회전 셰브론
         val uturn = DriveArArrowPolicy.compute(
             driving = true, navigating = true, switchOn = true, indoorParking = false,
             arrived = false, hasFix = true, maneuver = "uturn", distToTurnM = 100.0,
             targetBearingDeg = 0f, headingDeg = 0f, speedKmh = 40f, turnOnly = true
         )
         assertTrue(uturn.active)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, uturn.mode)
+        val uturnNear = DriveArArrowPolicy.compute(
+            driving = true, navigating = true, switchOn = true, indoorParking = false,
+            arrived = false, hasFix = true, maneuver = "uturn", distToTurnM = 40.0,
+            targetBearingDeg = 0f, headingDeg = 0f, speedKmh = 40f, turnOnly = true
+        )
+        assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, uturnNear.mode)
 
         // 차선 변경(laneChangeDir) — 켜짐 (lane_left/lane_right)
         val laneChange = DriveArArrowPolicy.compute(

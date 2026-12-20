@@ -66,25 +66,7 @@ class HudNotificationListenerService : NotificationListenerService() {
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
 
-        // v5.4: 순정 내비 알림 연동 모드 — 지원 앱의 진행 중 알림을 해석해 연동 HUD 로 보낸다.
-        if (MirrorNavSetting.loadCached(this) && ExternalNavNotificationParser.isSupportedPackage(sbn.packageName)) {
-            // v5.6: 도착·안내 종료 문구(`목적지 도착`, `도착`, `안내를 종료` 등) — 도착 후 자동 종료 트리거
-            val combined = listOf(bigText, text, subText, title)
-                .mapNotNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } }
-                .distinct()
-                .joinToString(" ")
-            if (AutoExitOnArrivalPolicy.isArrivalText(combined)) {
-                streamingService?.onMirrorArrivalText(combined)
-                Log.d(TAG, "External nav arrival text detected: ${combined.take(80)}")
-                return
-            }
-            val parsed = ExternalNavNotificationParser.parse(sbn.packageName, title, text, subText, bigText)
-            if (parsed != null) {
-                streamingService?.onExternalNavNotification(parsed)
-                Log.d(TAG, "External nav notification: ${parsed.source.key} mode=${parsed.mode}")
-                return
-            }
-        }
+        // v5.8 (7): 순정 내비 알림 연동을 삭제했다 — 일반 알림 미러링만 수행한다(복구: backup/v5.7-mirror-nav).
 
         if (!getSharedPreferences("rokid_hud_prefs", Context.MODE_PRIVATE).getBoolean("stream_notifications", true)) return
 
@@ -103,19 +85,7 @@ class HudNotificationListenerService : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         sbn ?: return
         if (sbn.packageName == packageName) return
-        // v5.4: 순정 내비 알림이 사라졌을 때 — 같은 앱의 진행 중 알림이 더 없으면 연동 상태를 해제한다.
-        if (ExternalNavNotificationParser.isSupportedPackage(sbn.packageName)) {
-            if (!hasOtherActiveNotification(sbn.packageName)) {
-                streamingService?.onExternalNavNotificationRemoved(sbn.packageName)
-            }
-        }
-    }
-
-    private fun hasOtherActiveNotification(pkg: String): Boolean {
-        return try {
-            activeNotifications?.any { it.packageName == pkg } == true
-        } catch (_: Exception) {
-            false
-        }
+        // v5.8 (7): 순정 내비 알림 연동 제거 — 알림 제거 이벤트의 연동 해제 처리도 삭제(일반 알림 미러링은 영향 없음).
+        Log.d(TAG, "Notification removed: ${sbn.packageName}")
     }
 }

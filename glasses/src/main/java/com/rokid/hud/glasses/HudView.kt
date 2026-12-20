@@ -1311,10 +1311,14 @@ class HudView @JvmOverloads constructor(
         val r = HudRenderPolicy.driveArRect(w, h)
         val rw = r[2] - r[0]
         val rh = r[3] - r[1]
-        // v5.2 (#14): 중앙 AR 화살표 방향을 교차로 안내 방향(3분할 중앙 아이콘과 같은 기준)에 맞춘다
+        // v5.2 (#14): 중앙 AR 화살표 방향을 교차로 안내 방향(3분할 중앙 아이콘과 같은 기준)에 맞춘다.
+        // v5.8 (5): 교차로 임박 거리(60m) 전에는 지도상 직진 구간이므로 직진 화살표를 유지한다.
+        // v5.8 (6): 안경 원터치+음성 방향 수정값(arDirectionOverride)이 있으면 즉시 그 방향으로 그린다.
         val mode = HudRenderPolicy.driveArModeAlignedToManeuver(
             HudRenderPolicy.normalizeDriveArMode(state.driveArMode, state.driveArLaneDir),
-            state.effectiveManeuver()
+            state.effectiveManeuver(),
+            effectiveStepDistance(),
+            state.arDirectionOverride
         )
         if (mode == HudRenderPolicy.DriveArMode.OFF) {
             resetDriveArSmoothers()
@@ -1330,38 +1334,7 @@ class HudView @JvmOverloads constructor(
         val rwScaled = rw * laneWidthScale
         // v4.2: AR 애니메이션 OFF 면 펄스 위상을 고정해 정적으로 표시된다
         val phase = HudRenderPolicy.arPulsePhase(now, HudRenderPolicy.AR_DRIVE_PULSE_PERIOD_MS, state.arAnimationEnabled)
-
-        // v4.3: 안경 카메라 차선 정렬 — 신뢰도 0.40 이상이면 상단 y(소실점 부근)·상/하단 반폭·중심을
-        //       실제 차선 라인에 부드럽게 보간해 맞춘다(없으면 기존 폰 보정/기본 레일로 폴백).
-        val baseTopHalf = HudRenderPolicy.driveRailHalfWidth(rwScaled, 0f)
-        val baseBottomHalf = HudRenderPolicy.driveRailHalfWidth(rwScaled, 1f)
-        val fit = cameraLaneFit
-        val useFit = fit != null && HudRenderPolicy.cameraLaneFitUsable(fit.confidence)
-        // v4.4: 선 피팅 기울기로 HUD 레일의 실제 상·하단 y 에서 차선폭을 계산해 픽셀 단위로 일치시킨다
-        val camSlope = if (useFit) HudRenderPolicy.cameraLaneSlope(
-            fit!!.horizonYFrac, fit.bottomHalfWidthFrac, GlassesLaneDetector.BOTTOM_SAMPLE_ROW_FRAC
-        ) else 0f
-        val targetTopY = if (useFit) HudRenderPolicy.cameraRailTopY(w, h, fit!!.horizonYFrac) else r[1]
-        val targetTopHalf = if (useFit) HudRenderPolicy.cameraRailHalfWidthAt(w, h, fit!!.horizonYFrac, camSlope, targetTopY) else baseTopHalf
-        val targetBottomHalf = if (useFit) HudRenderPolicy.cameraRailHalfWidthAt(w, h, fit!!.horizonYFrac, camSlope, r[3]) else baseBottomHalf
-        val targetCenterShift = if (useFit) HudRenderPolicy.cameraRailCenterShiftAt(
-            w, h, fit!!.horizonYFrac, fit.centerOffset, GlassesLaneDetector.BOTTOM_SAMPLE_ROW_FRAC, r[3],
-            fit.vanishingXOffset
-        ) else centerShiftX
-        val railTopY = smoothAr(driveArRailTopSmoother, targetTopY, now)
-        val railBottomY = r[3]
-        val railBottomHalf = smoothAr(driveArRailBottomHalfSmoother, targetBottomHalf, now).coerceAtLeast(8f)
-        val railTopHalf = smoothAr(driveArRailTopHalfSmoother, targetTopHalf, now)
-            .coerceIn(4f, (railBottomHalf * 0.92f).coerceAtLeast(4f))
-        val railShift = smoothAr(driveArRailCenterSmoother, targetCenterShift, now)
-        val railCx = HudRenderPolicy.clampCameraRailCenterX(w, railBottomHalf, baseCx + railShift)
-        val railW = railBottomHalf / HudRenderPolicy.DRIVE_RAIL_BOTTOM_HALF_FRAC
-        // v4.4: 카메라 차선폭이 기본 레일보다 크게 좁을 수 있으므로 하한을 0.2 로 넓힌다
-        val railWidthRatio = (railBottomHalf / baseBottomHalf.coerceAtLeast(1f)).coerceIn(0.2f, 2.4f)
-
-        // v4.2/v4.3: 차선폭 사다리꼴 주행 레일(╱   ╲) — 카메라 차선 정렬 반영
-        drawDriveArRail(canvas, railCx, railTopY, railBottomY, railTopHalf, railBottomHalf)
-
+        // v5.8 (8): AR 차선 가이드(사다리꼴 주행 레일·카메라 레일 정렬)를 삭제했다 — 화살표만 그린다.
         if (HudRenderPolicy.driveArIsLaneChange(mode)) {
             // 차선 변경(slight/keep/merge·laneChangeDir) — 목표 차로 쪽으로 미끄러지며 기울어지는 얇은 윤곽선 유도 화살표
             val targetSlide = HudRenderPolicy.driveArSlideFrac(mode) * rw
@@ -1371,32 +1344,29 @@ class HudView @JvmOverloads constructor(
             val tilt = smoothAr(driveArYawSmoother, targetTilt, now, angular = true)
             val breathe = 0.88f + 0.12f * sin(phase * 2f * PI.toFloat())
             val slidePulse = slide + sin(phase * 2f * PI.toFloat()) * rw * 0.02f
-            drawDriveLaneChangeArrow(canvas, railCx + slidePulse, cy, rwScaled, rh, tilt, 0.85f * breathe)
+            drawDriveLaneChangeArrow(canvas, cx + slidePulse, cy, rwScaled, rh, tilt, 0.85f * breathe)
         } else {
             smoothAr(driveArSlideSmoother, 0f, now)
             val isTurn = HudRenderPolicy.driveArIsTurn(mode)
             val targetYaw = if (isTurn) HudRenderPolicy.driveArTurnYawDeg(mode, state.driveArRelativeBearing) else 0f
             val yaw = smoothAr(driveArYawSmoother, targetYaw, now, angular = true)
             if (isTurn) {
-                // v4.2/v4.3: 교차로 좌·우회전 — 가로 연속 셰브론(<<<<< / >>>>>) + 레일 안 회전 아이콘·남은 거리
-                drawDriveTurnChevrons(canvas, w, h, railCx, railW, rh, mode, yaw, phase)
-                drawDriveTurnInfo(canvas, w, h, railCx, mode)
+                // v4.2/v4.3: 교차로 좌·우회전 — 가로 연속 셰브론(<<<<< / >>>>>) + 회전 아이콘·남은 거리
+                drawDriveTurnChevrons(canvas, w, h, cx, rwScaled, rh, mode, yaw, phase)
+                drawDriveTurnInfo(canvas, w, h, cx, mode)
             } else {
-                // v4.2/v4.3: 직진 유지 — 레일 안에 흐르는 5중 셰브론 (3.0초 Ease-In-Out · 카메라 정렬 폭)
+                // v4.2/v4.3: 직진 유지 — 흐르는 5중 셰브론 (3.0초 Ease-In-Out)
                 canvas.save()
-                canvas.translate(railCx, cy)
+                canvas.translate(cx, cy)
                 val levels = HudRenderPolicy.AR_CHEVRON_COUNT
-                val railH = railBottomY - railTopY
                 for (i in 0 until levels) {
                     val t = ArMotionSmoother.chevronFlowT(phase, i, levels)
                     val flowAlpha = ArMotionSmoother.chevronAlpha(phase, i, levels)
                     // v4.3: 사인 Ease-In-Out 페이드 — 맨 앞/맨 뒤에서 작아지며 자연스럽게 나타나고 사라진다
                     val sizeFade = HudRenderPolicy.chevronSizeFade(flowAlpha)
-                    val y = railTopY + railH * (0.80f - t * 0.56f) - cy
-                    val baseHalfW = HudRenderPolicy.driveArHalfWidth(rw, t, laneWidthScale) * railWidthRatio
-                    val railHalfAt = HudRenderPolicy.railHalfWidthAt(railTopHalf, railBottomHalf, t)
-                    val halfW = minOf(baseHalfW, railHalfAt * HudRenderPolicy.CHEVRON_RAIL_MAX_RATIO)
-                    val depth = railH * (0.14f - t * 0.045f) * sizeFade
+                    val y = r[1] + rh * (0.80f - t * 0.56f) - cy
+                    val halfW = HudRenderPolicy.driveArHalfWidth(rwScaled, t, laneWidthScale)
+                    val depth = rh * (0.14f - t * 0.045f) * sizeFade
                     val strokeW = (2.4f - t * 0.6f) * sizeFade
                     val alpha = (0.20f + 0.80f * flowAlpha).coerceIn(0f, 1f)
                     val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1411,56 +1381,6 @@ class HudView @JvmOverloads constructor(
                 canvas.restore()
             }
         }
-    }
-
-    /**
-     * v4.2: 차선폭 사다리꼴 주행 레일(╱   ╲) — 노면 영역 양쪽 경계에 얇은 원근 가이드 레일.
-     * 위(먼 쪽)는 좁고 아래(가까운 쪽)는 넓은 사다리꼴이며, 차선폭 비율(rwScaled)과
-     * 차로 중심 오프셋(cx)이 그대로 반영된다.
-     * v4.3: 안경 카메라가 잰 실제 차선에 맞춘 상단 y·상/하단 반폭·중심을 그대로 받아 그린다.
-     */
-    private fun drawDriveArRail(
-        canvas: Canvas,
-        cx: Float,
-        topY: Float,
-        bottomY: Float,
-        topHalf: Float,
-        bottomHalf: Float
-    ) {
-        val corner = (bottomY - topY) * 0.14f
-        val rail = Path().apply {
-            moveTo(cx - bottomHalf, bottomY)
-            lineTo(cx - topHalf, topY + corner)
-            quadTo(cx - topHalf, topY, cx - topHalf + corner, topY)
-            lineTo(cx + topHalf - corner, topY)
-            quadTo(cx + topHalf, topY, cx + topHalf, topY + corner)
-            lineTo(cx + bottomHalf, bottomY)
-        }
-        val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 3.6f
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            color = Color.argb(52, 0x00, 0xFF, 0x66)
-        }
-        val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.8f
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            color = Color.argb(205, 0x00, 0xFF, 0x66)
-        }
-        canvas.drawPath(rail, glow)
-        canvas.drawPath(rail, line)
-        // 가까운 쪽 바닥 양 모서리의 짧은 기준선(사다리꼴 밑변 느낌)
-        val foot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.4f
-            strokeCap = Paint.Cap.ROUND
-            color = Color.argb(120, 0x00, 0xFF, 0x66)
-        }
-        canvas.drawLine(cx - bottomHalf, bottomY - 0.5f, cx - bottomHalf * 0.72f, bottomY - 0.5f, foot)
-        canvas.drawLine(cx + bottomHalf * 0.72f, bottomY - 0.5f, cx + bottomHalf, bottomY - 0.5f, foot)
     }
 
     /**

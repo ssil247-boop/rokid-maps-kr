@@ -379,10 +379,14 @@ class V45StreamingNavFlowTest {
         assertFalse("closeSettings 는 스트리밍을 끄지 않는다", closeSettings.contains("stopStreamingAndDisconnect"))
         assertFalse("closeSettings 는 streaming=false 하지 않는다", closeSettings.contains("streaming = false"))
 
-        // onBackPressed 는 설정만 닫는다
+        // v5.8 (2): onBackPressed 는 설정 뒤로가기 규칙(직전 단계 복귀)을 따르고 스트리밍은 끄지 않는다
         val onBack = Regex("""override fun onBackPressed\(\) \{([\s\S]*?)\n    \}""").find(src)?.groupValues?.get(1) ?: ""
-        assertTrue(onBack.contains("closeSettings()"))
+        assertTrue(onBack.contains("settingsBackPressed()"))
         assertFalse(onBack.contains("stopStreamingAndDisconnect"))
+        val backFn = Regex("""private fun settingsBackPressed\(\) \{([\s\S]*?)\n    \}""").find(src)?.groupValues?.get(1) ?: ""
+        assertTrue("뒤로가기 → 직전 단계(⚙️ 설정 드롭다운) 복귀", backFn.contains("showSettingsPopup()"))
+        assertTrue("뒤로가기 → 패널 닫기", backFn.contains("closeSettings()"))
+        assertFalse(backFn.contains("stopStreamingAndDisconnect"))
 
         // onResume · onCreate 이후 실제 서비스와 동기화
         val onResume = Regex("""override fun onResume\(\) \{([\s\S]*?)\n    \}""").find(src)?.groupValues?.get(1) ?: ""

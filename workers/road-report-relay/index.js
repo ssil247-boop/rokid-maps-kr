@@ -109,6 +109,7 @@ async function createIssue(env, report) {
     `- 수정값: \`${report.value}\``,
     `- 도로 위치: \`${report.lat.toFixed(4)}, ${report.lng.toFixed(4)}\``,
     report.roadName ? `- 도로명: ${report.roadName}` : null,
+    report.direction ? `- 방향: ${report.direction}` : null,
     `- 앱 버전: ${report.appVersion || "unknown"}`,
     `- 시각(UTC ms): ${report.createdAtMs}`,
     "",
@@ -176,6 +177,9 @@ export default {
       lat: Math.round(lat * 1e4) / 1e4,
       lng: Math.round(lng * 1e4) / 1e4,
       roadName: scrub(clean(payload.roadName, 60)),
+      // v5.8 (9): 진행 방향(8방위) — 허용된 값만 남긴다.
+      direction: ["N", "NE", "E", "SE", "S", "SW", "W", "NW"].includes(String(payload.direction || "").trim().toUpperCase())
+        ? String(payload.direction).trim().toUpperCase() : "",
       appVersion: clean(payload.appVersion, 20),
       createdAtMs: Number(payload.createdAtMs) || Date.now(),
     };

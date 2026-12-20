@@ -136,6 +136,8 @@ object ProtocolCodec {
         if (!msg.v5ExtrasEnabled) put(ProtocolConstants.FIELD_V5_EXTRAS, false)
         // v5.2: 교차로 안내 방향(3분할 중앙·AR 화살표·차선폭 통일 기준)
         if (msg.stateManeuver.isNotEmpty()) put(ProtocolConstants.FIELD_STATE_MANEUVER, msg.stateManeuver)
+        // v5.8: 안경 원터치+음성 AR 방향 수정 — 없으면 생략
+        if (msg.arDirectionOverride.isNotEmpty()) put(ProtocolConstants.FIELD_AR_DIRECTION_OVERRIDE, msg.arDirectionOverride)
         // v5.2: 사용자 도로 알림(공사중·사고·정체 등) — 없으면 생략
         if (msg.roadAlertKind.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_ALERT_KIND, msg.roadAlertKind)
         if (msg.roadAlertText.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_ALERT_TEXT, msg.roadAlertText)
@@ -551,6 +553,7 @@ object ProtocolCodec {
                         v5ExtrasEnabled = json.optBoolean(ProtocolConstants.FIELD_V5_EXTRAS, true),
                         // v5.2: 교차로 안내 방향 · 사용자 도로 알림 · 신호 추정 여부/출처
                         stateManeuver = json.optString(ProtocolConstants.FIELD_STATE_MANEUVER, ""),
+                        arDirectionOverride = json.optString(ProtocolConstants.FIELD_AR_DIRECTION_OVERRIDE, ""),
                         roadAlertKind = json.optString(ProtocolConstants.FIELD_ROAD_ALERT_KIND, ""),
                         roadAlertText = json.optString(ProtocolConstants.FIELD_ROAD_ALERT_TEXT, ""),
                         roadAlertDistM = json.optInt(ProtocolConstants.FIELD_ROAD_ALERT_DIST, -1),

@@ -2336,6 +2336,8 @@ object HudRenderPolicy {
 
     /** v4.4: '필요할 때만 차량 AR 켜기'가 켜졌을 때 차량 AR 을 활성으로 볼 회전 접근 거리(m) */
     const val TURN_ONLY_RANGE_M = 250.0
+    /** v5.8 (5): AR 화살표를 좌/우회전으로 전환하는 교차로 임박 거리(m) — 지도 직진 구간은 직진 화살표 유지 */
+    const val TURN_IMMINENT_RANGE_M = 60.0
 
     /** v4.3: 방향 표기가 회전·차선변경 계열인가(직진·도착·출발·시작은 아니다). */
     fun isTurnOnlyManeuver(maneuver: String): Boolean {
@@ -2416,15 +2418,37 @@ object HudRenderPolicy {
      * 차량 AR 모드를 교차로 안내 방향으로 맞춘다.
      *  - 좌회전·유턴 → TURN_LEFT, 우회전 → TURN_RIGHT, 직진 → STRAIGHT
      *  - 차선 변경(LANE_LEFT/RIGHT)은 그대로 둔다(방향 전환 안내가 아닌 차로 이동 유도).
+     *
+     * v5.8 (5): 좌·우회전 표시는 **교차로 임박 거리([TURN_IMMINENT_RANGE_M] 60m)** 안에서만 켠다.
+     * 그 전에는 지도상 직진 구간이므로 직진 화살표를 유지한다(안내 방향이 left 여도 거리가 멀면 직진).
+     * 거리 정보가 없으면(구버전 폰) 폰이 보낸 [mode] 를 그대로 따른다.
+     * v5.8 (6): [directionOverride] 가 있으면(안경 원터치+음성 수정) 거리와 무관하게 즉시 그 방향으로 그린다.
      */
-    fun driveArModeAlignedToManeuver(mode: DriveArMode, maneuver: String?): DriveArMode {
+    fun driveArModeAlignedToManeuver(
+        mode: DriveArMode,
+        maneuver: String?,
+        distToTurnM: Double = Double.NaN,
+        directionOverride: String = ""
+    ): DriveArMode {
+        when (directionOverride.trim().lowercase()) {
+            "left", "uturn" -> return if (mode == DriveArMode.OFF) mode else DriveArMode.TURN_LEFT
+            "right" -> return if (mode == DriveArMode.OFF) mode else DriveArMode.TURN_RIGHT
+            "straight" -> return if (mode == DriveArMode.OFF) mode else DriveArMode.STRAIGHT
+        }
         if (mode == DriveArMode.OFF) return mode
         if (mode == DriveArMode.LANE_LEFT || mode == DriveArMode.LANE_RIGHT) return mode
-        return when (com.rokid.hud.shared.guide.LaneGuidePolicy.directionKey(maneuver)) {
+        val dirMode = when (com.rokid.hud.shared.guide.LaneGuidePolicy.directionKey(maneuver)) {
             "left", "uturn" -> DriveArMode.TURN_LEFT
             "right" -> DriveArMode.TURN_RIGHT
             else -> DriveArMode.STRAIGHT
         }
+        if (dirMode == DriveArMode.STRAIGHT) return DriveArMode.STRAIGHT
+        if (!distToTurnM.isFinite()) {
+            // 거리 정보 없음(구버전 폰 호환) — 폰이 보낸 모드가 회전이면 그대로, 아니면 직진
+            return if (mode == DriveArMode.TURN_LEFT || mode == DriveArMode.TURN_RIGHT) mode else DriveArMode.STRAIGHT
+        }
+        if (distToTurnM < 0.0) return DriveArMode.STRAIGHT
+        return if (distToTurnM <= TURN_IMMINENT_RANGE_M) dirMode else DriveArMode.STRAIGHT
     }
 
     /** v5.2 (#9): 안경 배터리 표시 — `🔋 84%`, 미수신이면 `🔋 --%`. */

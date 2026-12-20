@@ -212,11 +212,13 @@ class HudV46Test {
         val view = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudView.kt").readText()
         for (sym in listOf(
             "private fun drawDriveArOverlay", "private fun drawWalkArOverlay",
-            "private fun drawDriveArRail", "private fun drawDriveTurnChevrons",
+            "private fun drawDriveTurnChevrons",
             "private fun drawTripleMiniMap", "private fun drawTripleCarArrow"
         )) {
             assertTrue("렌더러 심볼 유지: $sym", view.contains(sym))
         }
+        // v5.8 (8): AR 차선 가이드(사다리꼴 레일) 삭제
+        assertFalse("차선 가이드 레일 삭제", view.contains("drawDriveArRail"))
     }
 
     // ── 5. 렌더러 배선 · 단색 녹색 #00FF66 ─────────────────────────────────

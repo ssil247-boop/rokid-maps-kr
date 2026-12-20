@@ -47,112 +47,63 @@ class V55UiWiringTest {
     // ── 1. 기본 연동 순정 앱 선택 칩 ─────────────────────────────────────────
 
     @Test
-    fun `세부 설정 순정 내비 카드 안에 기본 순정 앱 선택 칩 3개가 있다`() {
+    fun `v5_8 세부 설정에서 순정 내비 선택 칩이 삭제되고 정책 기본값은 보존된다`() {
         for (id in listOf("mirrorAppGroup", "radioMirrorNaver", "radioMirrorTmap", "radioMirrorKakao", "mirrorAppTitleText")) {
-            assertTrue("레이아웃에 $id", detailXml.contains("android:id=\"@+id/$id\""))
+            assertFalse("v5.8 삭제 레이아웃 id $id", detailXml.contains("android:id=\"@+id/$id\""))
         }
-        // 카드 제목·설명
-        assertTrue(detailXml.contains("기본 연동 순정 앱"))
-        assertTrue(detailXml.contains("네이버지도"))
-        assertTrue(detailXml.contains("티맵"))
-        assertTrue(detailXml.contains("카카오내비"))
-        // 네이버지도가 기본 선택
-        val idx = detailXml.indexOf("@+id/radioMirrorNaver")
-        assertTrue(detailXml.substring(idx, idx + 400).contains("android:checked=\"true\""))
-        val tmapIdx = detailXml.indexOf("@+id/radioMirrorTmap")
-        assertFalse(detailXml.substring(tmapIdx, tmapIdx + 400).contains("android:checked=\"true\""))
-        // 선택 칩은 순정 내비 알림 연동 카드(첫 카드) 안에 들어간다
-        val cardStart = detailXml.indexOf("android:text=\"순정 내비 알림 연동\"")
-        val groupIdx = detailXml.indexOf("@+id/mirrorAppGroup")
-        val firstCardEnd = detailXml.indexOf("android:text=\"안경 설정\"")
-        assertTrue("카드 제목 위치", cardStart in 0 until groupIdx)
-        assertTrue("첫 카드 안", groupIdx < firstCardEnd)
+        assertFalse(detailXml.contains("기본 연동 순정 앱"))
+        assertFalse(detailXml.contains("순정 내비 알림 연동"))
+        // 백업용 정책 기본값은 보존
         assertEquals("naver", PreferredMirrorApp.DEFAULT.key)
         assertEquals("네이버지도", PreferredMirrorAppSetting.DEFAULT.labelKo)
         assertTrue(prefApp.contains("EncryptedSharedPreferences") || prefApp.contains("SecurePrefsFactory"))
     }
 
     @Test
-    fun `MainActivity 가 순정 앱 선택 칩을 저장·복원하고 스위치와 연동한다`() {
-        assertTrue(main.contains("mirrorAppGroup = findViewById(R.id.mirrorAppGroup)"))
-        assertTrue(main.contains("radioMirrorNaver = findViewById(R.id.radioMirrorNaver)"))
-        assertTrue(main.contains("radioMirrorTmap = findViewById(R.id.radioMirrorTmap)"))
-        assertTrue(main.contains("radioMirrorKakao = findViewById(R.id.radioMirrorKakao)"))
-        assertTrue(main.contains("preferredMirrorApp()"))
-        assertTrue(main.contains("R.id.radioMirrorTmap -> PreferredMirrorApp.TMAP"))
-        assertTrue(main.contains("R.id.radioMirrorKakao -> PreferredMirrorApp.KAKAO"))
-        assertTrue(main.contains("PreferredMirrorAppSetting.save(this, app)"))
-        assertTrue(main.contains("PreferredMirrorAppSetting.loadCached(this)"))
+    fun `v5_8 MainActivity 에 순정 앱 선택 칩 저장 복원 배선이 남아 있지 않다`() {
+        for (gone in listOf("mirrorAppGroup", "radioMirrorNaver", "radioMirrorTmap", "radioMirrorKakao", "PreferredMirrorAppSetting.save(this")) {
+            assertFalse("v5.8 제거 배선 $gone", main.contains(gone))
+        }
+        assertFalse(main.contains("preferredMirrorApp()"))
     }
 
     // ── 2. 메인 — 순정 내비 바로 열기 · 원스톱 길안내 시작 ────────────────────
 
     @Test
-    fun `메인에 순정 내비 바로 열기 버튼이 있고 연동 ON 일 때만 보인다`() {
-        assertTrue(mainXml.contains("android:id=\"@+id/btnOpenNativeNav\""))
-        assertTrue(mainXml.contains("순정 내비 바로 열기"))
-        val idx = mainXml.indexOf("@+id/btnOpenNativeNav")
-        assertTrue("기본 숨김", mainXml.substring(idx, idx + 700).contains("android:visibility=\"gone\""))
-        assertTrue(main.contains("btnOpenNativeNav = findViewById(R.id.btnOpenNativeNav)"))
-        assertTrue(main.contains("btnOpenNativeNav.setOnClickListener { openNativeNavApp() }"))
-        assertTrue(main.contains("private fun openNativeNavApp()"))
-        assertTrue(main.contains("ExternalNavAppLauncher.openApp(this, app)"))
-        // 연동 ON 일 때만 VISIBLE
-        assertTrue(main.contains("btnOpenNativeNav.visibility = if (on) View.VISIBLE else View.GONE"))
+    fun `v5_8 메인에 순정 내비 바로 열기 버튼이 삭제됐다`() {
+        assertFalse(mainXml.contains("@+id/btnOpenNativeNav"))
+        assertFalse(mainXml.contains("android:text=\"🧭 순정 내비 바로 열기"))
+        assertFalse(main.contains("btnOpenNativeNav"))
+        assertFalse(main.contains("openNativeNavApp"))
+        assertFalse(main.contains("ExternalNavAppLauncher.openApp(this, app)"))
     }
 
     @Test
-    fun `길안내 시작 은 연동 ON 이면 원스톱 자동 연동으로 분기하고 OFF 면 기존 자체 내비 그대로다`() {
-        assertTrue(main.contains("MirrorNavPolicy.shouldHandOffToNative(isMirrorNavOn(), hasDestination = true)"))
-        assertTrue(main.contains("private fun startMirrorOneStop(dest: SearchResult)"))
-        // 원스톱 3단계 순서 — 호출 위치가 순서대로다
-        val fn = main.substring(main.indexOf("private fun startMirrorOneStop"), main.indexOf("private fun openNativeNavApp"))
-        val ensureIdx = fn.indexOf("ensureStreamingForMirror()")
-        val releaseIdx = fn.indexOf("releaseAudioForMirrorNow()")
-        val launchIdx = fn.indexOf("ExternalNavAppLauncher.launchRoute(")
-        assertTrue("ROKID 자동 시작", ensureIdx >= 0)
-        assertTrue("오디오 양보", releaseIdx > ensureIdx)
-        assertTrue("딥링크 실행", launchIdx > releaseIdx)
-        assertTrue(fn.contains("travelMode"))
-        assertTrue(fn.contains("preferredMirrorApp()"))
-        assertTrue(fn.contains("MirrorNavPolicy.oneStopToast("))
-        assertTrue(fn.contains("MirrorNavPolicy.notInstalledMessage("))
-        // startNavigation 진입부에서 연동 ON 분기
-        val startNavIdx = main.indexOf("private fun startNavigation()")
-        val branchIdx = main.indexOf("startMirrorOneStop(mirrorDest)", startNavIdx)
-        val decideIdx = main.indexOf("NavStartPolicy.decide(", startNavIdx)
-        assertTrue("분기가 decide 앞", branchIdx in startNavIdx until decideIdx)
-        // 스트리밍 꺼져 있어도 원스톱: startNavigationTo 의 bound 체크 전에 분기
-        val startToIdx = main.indexOf("private fun startNavigationTo(dest: SearchResult)")
-        val branchToIdx = main.indexOf("startMirrorOneStop(dest)", startToIdx)
-        val boundCheckIdx = main.indexOf("if (!bound || service == null)", startToIdx)
-        assertTrue(branchToIdx in startToIdx until boundCheckIdx)
-        // ROKID 연결 자동 시작 시도 + 실패 토스트
-        assertTrue(main.contains("private fun ensureStreamingForMirror()"))
-        assertTrue(main.contains("ROKID 연결을 자동으로 시작합니다"))
-        assertTrue(main.contains("ROKID 연결을 자동으로 시작하지 못했습니다"))
+    fun `v5_8 길안내 시작 은 항상 자체 Balni 내비로 시작한다`() {
+        assertFalse(main.contains("MirrorNavPolicy.shouldHandOffToNative(isMirrorNavOn()"))
+        assertFalse(main.contains("startMirrorOneStop"))
+        assertFalse(main.contains("ensureStreamingForMirror"))
+        // 자체 내비 시작 경로 그대로
+        assertTrue(main.contains("NavStartPolicy.decide("))
         assertTrue(main.contains("checkPermissionsAndStart()"))
+        val startNavIdx = main.indexOf("private fun startNavigation()")
+        val decideIdx = main.indexOf("NavStartPolicy.decide(", startNavIdx)
+        val startToIdx = main.indexOf("private fun startNavigationTo(dest: SearchResult)")
+        val boundCheckIdx = main.indexOf("if (!bound || service == null)", startToIdx)
+        assertTrue("startNavigation 은 decide 로 시작", decideIdx > startNavIdx && decideIdx - startNavIdx < 1200)
+        assertTrue("startNavigationTo 는 bound 체크로 이어진다", boundCheckIdx > startToIdx)
     }
 
     @Test
-    fun `연동 ON 스위치를 켜면 즉시 오디오를 양보하고 목적지가 있으면 바로 넘길지 묻는다`() {
-        assertTrue(main.contains("if (checked) releaseAudioForMirrorNow()"))
-        assertTrue(main.contains("private fun releaseAudioForMirrorNow()"))
-        assertTrue(main.contains("btAudioRouter.releaseForMirror()"))
-        assertTrue(main.contains("service?.releaseAudioForMirror()"))
-        assertTrue(main.contains("private fun maybePromptMirrorRelay()"))
-        assertTrue(main.contains("MirrorNavPolicy.shouldAskRelayOnEnable(true, hasDestination = true)"))
-        assertTrue(main.contains("MirrorNavPolicy.relayPromptMessage(app, name)"))
-        assertTrue(main.contains("setPositiveButton(\"지금 넘기기\")"))
-        assertTrue(main.contains("setNegativeButton(\"나중에\""))
-        // 설정에서 권한 허용 후 자동 ON 경로에서도 오디오 양보·안내
-        val autoOn = main.substring(main.indexOf("private fun maybeCompleteMirrorNavEnable()"), main.indexOf("private fun mirrorMuted()"))
-        assertTrue(autoOn.contains("releaseAudioForMirrorNow()"))
-        assertTrue(autoOn.contains("maybePromptMirrorRelay()"))
-        assertTrue(autoOn.contains("updateMirrorMainUi()"))
-        // 앱 시작 시(ON 상태)에도 오디오 양보
-        assertTrue(main.contains("if (isMirrorNavOn()) releaseAudioForMirrorNow()"))
-        assertTrue(main.contains("private fun updateMirrorMainUi()"))
+    fun `v5_8 연동 ON 즉시 오디오 양보와 안내 배선이 삭제되고 복원용 정책 코드만 남는다`() {
+        for (gone in listOf("releaseAudioForMirrorNow", "maybePromptMirrorRelay", "maybeCompleteMirrorNavEnable",
+            "updateMirrorMainUi", "isMirrorNavOn", "if (checked) releaseAudioForMirrorNow()")) {
+            assertFalse("v5.8 제거 배선 $gone", main.contains(gone))
+        }
+        // 복원용 정책·서비스 코드는 남아 있다
+        assertTrue(policy.contains("fun shouldAskRelayOnEnable("))
+        assertTrue(policy.contains("fun relayPromptMessage("))
+        assertTrue(svc.contains("fun releaseAudioForMirror()"))
     }
 
     // ── 3. 오디오 완전 양보 ──────────────────────────────────────────────────
@@ -214,31 +165,25 @@ class V55UiWiringTest {
     // ── 4. Manifest `<queries>` 계약 ──────────────────────────────────────────
 
     @Test
-    fun `매니페스트 queries 에 순정 앱 패키지 4종과 스킴 4종이 등록돼 있다`() {
+    fun `v5_8 매니페스트 queries 에서 순정 앱 패키지와 스킴이 삭제됐다`() {
         val queries = manifest.substring(manifest.indexOf("<queries>"), manifest.indexOf("</queries>"))
         for (pkg in listOf("com.nhn.android.nmap", "com.skt.tmap.ku", "com.locnall.KimGiSa", "net.daum.android.map")) {
-            assertTrue("package $pkg", queries.contains("<package android:name=\"$pkg\" />"))
+            assertFalse("package $pkg", queries.contains(pkg))
         }
         for (scheme in listOf("nmap", "tmap", "kakaonavi", "kakaomap")) {
-            assertTrue("scheme $scheme", queries.contains("android:scheme=\"$scheme\""))
+            assertFalse("scheme $scheme", queries.contains("android:scheme=\"$scheme\""))
         }
         // 음성 인식 쿼리는 그대로
         assertTrue(queries.contains("android.speech.RecognitionService"))
         // 패키지 가시성은 queries 안에만 — 추가 권한 없음
         assertFalse(manifest.contains("QUERY_ALL_PACKAGES"))
-        // 접근성 서비스·화면 크롤링 금지
         assertFalse(manifest.contains("AccessibilityService"))
         assertFalse(manifest.contains("BIND_ACCESSIBILITY_SERVICE"))
         assertEquals(1, Regex("BIND_NOTIFICATION_LISTENER_SERVICE").findAll(manifest).count())
-        // 공식 딥링크만 — 비공식 크롤링 흔적 없음
-        assertFalse(launcher.contains("AccessibilityService"))
-        assertFalse(appLauncher.contains("AccessibilityService"))
+        // 공식 딥링크 빌더는 복원용으로 보존(활성 호출 없음)
         assertTrue(launcher.contains("object ExternalNavLauncher"))
         assertTrue(appLauncher.contains("object ExternalNavAppLauncher"))
-        assertTrue(appLauncher.contains("queryIntentActivities"))
-        assertTrue(appLauncher.contains("Intent.ACTION_VIEW"))
-        assertTrue(appLauncher.contains("Intent.FLAG_ACTIVITY_NEW_TASK"))
-        assertTrue(appLauncher.contains("CATEGORY_BROWSABLE"))
+        assertFalse(main.contains("ExternalNavAppLauncher."))
     }
 
     @Test
@@ -303,11 +248,11 @@ class V55UiWiringTest {
 
     @Test
     fun `v5_4 기능과 원칙이 그대로 남아 있다`() {
-        // 순정 내비 알림 연동 ON/OFF · 보조 차선 · 음소거
-        assertTrue(detailXml.contains("@+id/switchMirrorNav"))
-        assertTrue(detailXml.contains("@+id/switchMirrorLaneHint"))
+        // v5.8 (7): 순정 내비 연동 UI 는 삭제 — 정책·서비스 코드는 복원용으로 남는다
+        assertFalse(detailXml.contains("@+id/switchMirrorNav"))
+        assertFalse(detailXml.contains("@+id/switchMirrorLaneHint"))
         assertTrue(policy.contains("fun muteSelfVoiceInMirrorMode(mirrorModeOn: Boolean): Boolean = mirrorModeOn"))
-        assertTrue(svc.contains("MirrorNavPolicy.muteSelfVoiceInMirrorMode(MirrorNavSetting.loadCached(applicationContext))"))
+        assertTrue(svc.contains("private fun mirrorVoiceMuted(): Boolean = false"))
         // 자동 펌업 ON/OFF · 펌업 비밀번호 게이트(평문 비노출)
         assertTrue(main.contains("switchAutoGlassesUpdate"))
         assertTrue(main.contains("UpdatePasswordGate.prompt("))
@@ -318,13 +263,14 @@ class V55UiWiringTest {
         assertTrue(glassesGradle.contains("targetSdk = 36"))
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/CrashRecorder.kt").exists())
         assertTrue(main.contains("WindowCompat.setDecorFitsSystemWindows"))
-        // v5.4 보조 차선 게이트·카카오 보조 조회 그대로
+        // v5.4 보조 차선 게이트·카카오 보조 조회 코드는 복원용으로 남고 활성 호출은 없다(mirrorNavActive=false)
         assertTrue(svc.contains("MirrorLaneHintClient.fetchHint("))
-        assertTrue(svc.contains("applyMirrorOverlay("))
+        assertTrue(svc.contains("internal fun applyMirrorOverlay("))
+        assertTrue(svc.contains("internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {\n        // v5.8 (7)"))
         // 버전
-        assertTrue(phoneGradle.contains("versionCode = 55"))
-        assertTrue(phoneGradle.contains("versionName = \"5.7\""))
-        assertTrue(glassesGradle.contains("versionCode = 55"))
-        assertTrue(glassesGradle.contains("versionName = \"5.7\""))
+        assertTrue(phoneGradle.contains("versionCode = 56"))
+        assertTrue(phoneGradle.contains("versionName = \"5.8\""))
+        assertTrue(glassesGradle.contains("versionCode = 56"))
+        assertTrue(glassesGradle.contains("versionName = \"5.8\""))
     }
 }

@@ -41,22 +41,23 @@ class DriveArArrowPolicyV41Test {
         assertEquals("turn_left", DriveArArrowPolicy.MODE_TURN_LEFT)
         assertEquals("turn_right", DriveArArrowPolicy.MODE_TURN_RIGHT)
 
-        val right = compute("right", 80.0, target = 100f, heading = 90f)
+        val right = compute("right", 50.0, target = 100f, heading = 90f)
         assertEquals(DriveArArrowPolicy.MODE_TURN_RIGHT, right.mode)
         assertEquals(1, right.laneDir)
         assertEquals(10f, right.relativeBearingDeg, 0.001f)
         assertTrue(DriveArArrowPolicy.isTurn(right.mode))
         assertFalse(DriveArArrowPolicy.isStraight(right.mode))
 
-        val left = compute("left", 120.0, target = 70f, heading = 90f)
+        val left = compute("left", 45.0, target = 70f, heading = 90f)
         assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, left.mode)
         assertEquals(-1, left.laneDir)
         assertEquals(-20f, left.relativeBearingDeg, 0.001f)
 
         // 유턴도 교차로 회전 셰브론
         assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, compute("uturn", 30.0).mode)
-        // 150m 밖이면 직진 셰브론
-        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute("left", 150.1).mode)
+        // v5.8 (5): 교차로 임박 60m 밖이면 직진 셰브론
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute("left", 60.1).mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute("right", 120.0).mode)
         assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute("right", 300.0).mode)
     }
 

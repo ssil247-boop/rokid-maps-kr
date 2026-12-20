@@ -44,42 +44,29 @@ class V56UiWiringTest {
     // ── 1. 세부 설정 스위치 3개 (모두 기본 ON) ──────────────────────────────
 
     @Test
-    fun `세부 설정에 미니맵·분기 박스·도착 시 자동 종료 스위치가 기본 ON 으로 있다`() {
-        assertTrue(detailXml.contains("android:id=\"@+id/switchMirrorMiniMap\""))
-        assertTrue(detailXml.contains("android:id=\"@+id/switchMirrorJunctionBox\""))
+    fun `v5_8 세부 설정에서 연동 미니맵·분기 박스 스위치가 삭제되고 도착 시 자동 종료 스위치는 남는다`() {
+        assertFalse(detailXml.contains("switchMirrorMiniMap"))
+        assertFalse(detailXml.contains("switchMirrorJunctionBox"))
+        assertFalse(detailXml.contains("연동 모드 미니맵 ON/OFF"))
+        assertFalse(detailXml.contains("연동 모드 분기 박스 ON/OFF"))
         assertTrue(detailXml.contains("android:id=\"@+id/switchAutoExitOnArrival\""))
-        assertTrue(detailXml.contains("연동 모드 미니맵 ON/OFF"))
-        assertTrue(detailXml.contains("연동 모드 분기 박스 ON/OFF"))
         assertTrue(detailXml.contains("도착 시 자동 종료 ON/OFF"))
-        for (id in listOf("switchMirrorMiniMap", "switchMirrorJunctionBox", "switchAutoExitOnArrival")) {
-            val idx = detailXml.indexOf("@+id/$id")
-            assertTrue("$id 기본 checked=true", detailXml.substring(idx, idx + 400).contains("android:checked=\"true\""))
-        }
-        // 두 연동 스위치는 순정 내비 알림 연동 카드 안
-        val cardStart = detailXml.indexOf("android:text=\"순정 내비 알림 연동\"")
-        val cardEnd = detailXml.indexOf("android:text=\"안경 설정\"")
-        val miniIdx = detailXml.indexOf("@+id/switchMirrorMiniMap")
-        val boxIdx = detailXml.indexOf("@+id/switchMirrorJunctionBox")
-        assertTrue(cardStart in 0 until miniIdx && miniIdx < cardEnd)
-        assertTrue(cardStart in 0 until boxIdx && boxIdx < cardEnd)
+        val idx = detailXml.indexOf("@+id/switchAutoExitOnArrival")
+        assertTrue("도착 시 자동 종료 기본 checked=true", detailXml.substring(idx, idx + 400).contains("android:checked=\"true\""))
         // 자동 종료 스위치는 안경 설정 카드 안
-        assertTrue(cardEnd in 0 until detailXml.indexOf("@+id/switchAutoExitOnArrival"))
+        val glassesCard = detailXml.indexOf("android:text=\"안경 설정\"")
+        val mapCard = detailXml.indexOf("android:text=\"지도/안내\"")
+        assertTrue(glassesCard in 0 until idx && idx < mapCard)
     }
 
     @Test
-    fun `MainActivity 가 세 스위치를 저장·복원하고 서비스에 알린다`() {
-        for (id in listOf("switchMirrorMiniMap", "switchMirrorJunctionBox", "switchAutoExitOnArrival")) {
-            assertTrue("findViewById $id", main.contains("findViewById(R.id.$id)"))
+    fun `v5_8 연동 미니맵·분기 박스 스위치 배선은 삭제되고 도착 시 자동 종료 배선은 남는다`() {
+        for (gone in listOf("switchMirrorMiniMap", "switchMirrorJunctionBox", "MirrorMiniMapSetting.load(this)", "MirrorJunctionBoxSetting.load(this)")) {
+            assertFalse("v5.8 제거 배선 $gone", main.contains(gone))
         }
-        assertTrue(main.contains("MirrorMiniMapSetting.load(this)"))
-        assertTrue(main.contains("MirrorMiniMapSetting.save(this, checked)"))
-        assertTrue(main.contains("MirrorJunctionBoxSetting.load(this)"))
-        assertTrue(main.contains("MirrorJunctionBoxSetting.save(this, checked)"))
+        assertTrue(main.contains("findViewById(R.id.switchAutoExitOnArrival)"))
         assertTrue(main.contains("AutoExitOnArrivalSetting.load(this)"))
         assertTrue(main.contains("AutoExitOnArrivalSetting.save(this, checked)"))
-        // 미니맵·박스 스위치 변경 시 안경 상태 즉시 갱신
-        val miniBlock = main.substring(main.indexOf("switchMirrorMiniMap.setOnCheckedChangeListener"))
-        assertTrue(miniBlock.take(400).contains("service?.onExternalNavSettingChanged()"))
     }
 
     // ── 2. 서비스 배선 ────────────────────────────────────────────────────────
@@ -103,17 +90,16 @@ class V56UiWiringTest {
     }
 
     @Test
-    fun `도착 시 자동 종료가 자체 내비·순정 알림·알림 제거에서 트리거된다`() {
-        // 자체 내비 도착 이벤트
+    fun `도착 시 자동 종료가 자체 내비 도착에서 트리거된다`() {
+        // 자체 내비 도착 이벤트(모의주행 포함)
         assertTrue(svc.contains("maybeStartAutoExit(AutoExitOnArrivalPolicy.REASON_SELF_NAV)"))
-        // 순정 알림 도착 문구
-        assertTrue(listener.contains("AutoExitOnArrivalPolicy.isArrivalText("))
-        assertTrue(listener.contains("streamingService?.onMirrorArrivalText("))
+        // v5.8 (7): 순정 알림 기반 도착 트리거는 삭제 — 리스너에 연동 해석 분기가 없다
+        assertFalse(listener.contains("AutoExitOnArrivalPolicy.isArrivalText("))
+        assertFalse(listener.contains("streamingService?.onMirrorArrivalText("))
+        // 복원용 서비스 메서드는 남아 있다(활성 호출 없음)
         assertTrue(svc.contains("fun onMirrorArrivalText("))
         assertTrue(svc.contains("AutoExitOnArrivalPolicy.REASON_MIRROR_ARRIVAL_TEXT"))
-        // 도착 문구 뒤 알림 제거
         assertTrue(svc.contains("AutoExitOnArrivalPolicy.mirrorRemovedAfterArrival(mirrorArrivalTextSeen)"))
-        assertTrue(svc.contains("AutoExitOnArrivalPolicy.REASON_MIRROR_NOTI_REMOVED"))
         // 5초 유예 · 취소 · 1회만
         assertTrue(exitPolicy.contains("AUTO_EXIT_DELAY_MS = 5000L"))
         assertTrue(exitPolicy.contains("도착했습니다 — 5초 후 자동 종료 (취소 가능)"))
@@ -212,21 +198,22 @@ class V56UiWiringTest {
     }
 
     @Test
-    fun `버전이 5_7 versionCode 55 이고 v5_6 보존 항목이 남아 있다`() {
-        assertTrue(phoneGradle.contains("versionCode = 55"))
-        assertTrue(phoneGradle.contains("versionName = \"5.7\""))
-        assertTrue(glassesGradle.contains("versionCode = 55"))
-        assertTrue(glassesGradle.contains("versionName = \"5.7\""))
-        // v5.5 회귀 0건 — 원스톱·오디오 양보·자동 연결·Wake-on-Connect 그대로
+    fun `버전이 5_8 versionCode 56 이고 v5_7 보존 항목이 남아 있다`() {
+        assertTrue(phoneGradle.contains("versionCode = 56"))
+        assertTrue(phoneGradle.contains("versionName = \"5.8\""))
+        assertTrue(glassesGradle.contains("versionCode = 56"))
+        assertTrue(glassesGradle.contains("versionName = \"5.8\""))
+        // v5.7 안경 상시 대기·v5.5 자동 연결·Wake-on-Connect 그대로
         assertTrue(svc.contains("shouldReleaseAudioForMirror"))
-        assertTrue(main.contains("startMirrorOneStop("))
         assertTrue(main.contains("maybeAutoConnectGlassesOnStart("))
         assertTrue(svc.contains("onTimeout("))
         assertTrue(glassesManifest.contains("HudWakeService"))
+        assertTrue(glassesManifest.contains("BtStandbyService"))
         assertTrue(glassesGradle.contains("targetSdk = 36"))
-        // v5.4 보조 차선·단속 칩 그대로
+        // 안경 측 연동 HUD 렌더링은 복원용으로 남아 있고 활성 흐름에서는 닿지 않는다(mirrorMode=false)
         assertTrue(hudView.contains("drawMirrorLaneHintIfNeeded("))
         assertTrue(hudView.contains("drawMirrorTopArea("))
         assertTrue(policy.contains("fun topChip("))
+        assertTrue(svc.contains("internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {\n        // v5.8 (7)"))
     }
 }

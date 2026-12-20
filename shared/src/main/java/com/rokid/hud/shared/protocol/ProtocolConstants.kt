@@ -154,6 +154,8 @@ object ProtocolConstants {
     const val FIELD_V5_EXTRAS = "v5x"
     /** v5.2: 현재 교차로 안내 방향(좌회전/우회전/직진/유턴) — 3분할 중앙·AR 화살표·카메라 차선폭 통일 기준. 없으면 생략 */
     const val FIELD_STATE_MANEUVER = "mvS"
+    /** v5.8: 안경 원터치 + 음성 AR 방향 수정 — `left`|`right`|`straight` (없으면 생략) */
+    const val FIELD_AR_DIRECTION_OVERRIDE = "arDir"
     /** v5.2: 도로 알림(사용자 제보/교정) — 종류(`construction`|`accident`|`congestion`|`hazard`|`closure`|`elderly_zone`|`school_zone` 등)·문구·남은 거리(m). 없으면 생략 */
     const val FIELD_ROAD_ALERT_KIND = "raK"
     const val FIELD_ROAD_ALERT_TEXT = "raT"

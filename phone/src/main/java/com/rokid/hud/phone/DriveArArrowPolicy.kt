@@ -26,8 +26,18 @@ object DriveArArrowPolicy {
     const val MODE_TURN_LEFT = "turn_left"
     const val MODE_TURN_RIGHT = "turn_right"
 
-    /** 회전·차선 변경 진입으로 보고 유도 화살표를 띄우는 거리(m) */
-    const val TURN_ENTRY_RANGE_M = 150.0
+    /** 회전·차선 변경 진입으로 보고 유도 화살표를 띄우는 거리(m)
+     *  v5.8 (5): 150m → **60m** — 150m 에서 너무 일찍 좌/우회전 화살표가 뜨던 문제를 줄인다.
+     *  지도상 직진 구간에서는 직진 화살표를 유지하고, 교차로 임박 거리(60m) 안에서만 좌/우회전으로 전환한다. */
+    const val TURN_ENTRY_RANGE_M = 60.0
+    /** v5.8 (5): 교차로 임박 거리 별칭 — 좌·우회전·유턴 AR 전환 거리(m) */
+    const val TURN_IMMINENT_RANGE_M = TURN_ENTRY_RANGE_M
+    /** v5.8 (5): 완만한 꺾임·차선 유지·합류(`slight`/`keep`/`merge`) 차선변경 유도 화살표는 조금 더 일찍(120m) */
+    const val LANE_CHANGE_ENTRY_RANGE_M = 120.0
+    /** v5.8 (5): 3분할 우측 미니맵 진행 방향 화살표(▲) 첫 위치(m) — 비교 검증용 */
+    const val MINI_MAP_ARROW_LOOKAHEAD_M = 70.0
+    /** v5.8 (5): 미니맵 경로선이 이 각도 이상 꺾이면 회전 구간으로 본다 */
+    const val MINI_MAP_BEND_THRESHOLD_DEG = 30.0
     /** v4.3: '필요할 때만 차량 AR 켜기' — 교차로 회전(좌·우회전·유턴)을 켜는 접근 거리(m) */
     const val TURN_ONLY_RANGE_M = 250.0
 
@@ -86,8 +96,8 @@ object DriveArArrowPolicy {
      * 방향 표기와 회전 지점까지 남은 거리(m)로 모드를 정한다.
      * v4.1:
      * - `laneChangeDir`(-1/+1)이 있으면 차선 변경 유도(`lane_left`/`lane_right`).
-     * - 완만한 꺾임·차선 유지·합류가 150m 안이면 `lane_left`/`lane_right`.
-     * - 교점로 좌회전·우회전·유턴이 150m 안이면 `turn_left`/`turn_right` (회전 곡선 셰브론).
+     * - 완만한 꺾임·차선 유지·합류가 [LANE_CHANGE_ENTRY_RANGE_M] 120m 안이면 `lane_left`/`lane_right`.
+     * - 교차로 좌회전·우회전·유턴이 [TURN_ENTRY_RANGE_M] **60m** 안이면 `turn_left`/`turn_right` (v5.8: 150m→60m — 너무 이른 전환 방지).
      * - 그 밖(직진 유지·교차로 직진, 회전이 멀거나 이미 지남, 도착)은 `straight`.
      */
     fun modeFor(maneuver: String, distToTurnM: Double, laneChangeDir: Int = 0): String {
@@ -95,7 +105,84 @@ object DriveArArrowPolicy {
         if (laneChangeDir > 0) return MODE_LANE_RIGHT
         val dir = laneDirForManeuver(maneuver)
         if (dir == 0) return MODE_STRAIGHT
-        if (!distToTurnM.isFinite() || distToTurnM < 0.0 || distToTurnM > TURN_ENTRY_RANGE_M) return MODE_STRAIGHT
+        if (!distToTurnM.isFinite() || distToTurnM < 0.0) return MODE_STRAIGHT
+        val lane = isLaneChangeManeuver(maneuver)
+        val range = if (lane) LANE_CHANGE_ENTRY_RANGE_M else TURN_ENTRY_RANGE_M
+        if (distToTurnM > range) return MODE_STRAIGHT
+        return when {
+            lane && dir < 0 -> MODE_LANE_LEFT
+            lane && dir > 0 -> MODE_LANE_RIGHT
+            dir < 0 -> MODE_TURN_LEFT
+            else -> MODE_TURN_RIGHT
+        }
+    }
+
+    /**
+     * v5.8 (5) **비교용**: 3분할 우측 미니맵의 진행 방향 화살표(▲)처럼 경로선을 앞으로 따라가며
+     * 다음 [lookaheadM] 안에서 경로 방위가 진행 방위에서 얼마나 꺾이는지(도, 양수=오른쪽) 최대값을 잰다.
+     * - 경로선이 곧은 직진 구간이면 0 에 가깝다.
+     * - 교차로가 가까워져 경로선이 꺾이는 지점이 앞 [lookaheadM] 안에 들어오면 그 각도가 나온다.
+     * 이 값이 [MINI_MAP_BEND_THRESHOLD_DEG] 이상이면 미니맵 화살표 기준 연동은 회전으로 판정한다.
+     * (실제 비교 결과 — [modeFor] 의 교차로 임박 거리 60m 기준을 채택. 근거는 V58FixesTest 참고.)
+     */
+    fun routeBendAheadDeg(
+        waypoints: List<com.rokid.hud.shared.protocol.Waypoint>,
+        lat: Double,
+        lng: Double,
+        headingDeg: Float,
+        lookaheadM: Double = MINI_MAP_ARROW_LOOKAHEAD_M
+    ): Float {
+        if (waypoints.size < 2) return 0f
+        // 현재 위치에서 가장 가까운 경로 선분 위에서부터 앞으로 lookaheadM 만큼 경로를 따라간다.
+        var best = Double.MAX_VALUE
+        var startIdx = 0
+        var bestT = 0.0
+        for (i in 0 until waypoints.size - 1) {
+            val a = waypoints[i]
+            val b = waypoints[i + 1]
+            val d = pointToSegmentDistM(lat, lng, a.latitude, a.longitude, b.latitude, b.longitude)
+            if (d < best) {
+                best = d
+                startIdx = i
+                bestT = projectionT(lat, lng, a.latitude, a.longitude, b.latitude, b.longitude)
+            }
+        }
+        var maxPositive = 0.0
+        var maxNegative = 0.0
+        var remain = lookaheadM
+        var prevBearing = headingDeg
+        var curSeg = startIdx
+        while (curSeg < waypoints.size - 1 && remain > 0.0) {
+            val a = waypoints[curSeg]
+            val b = waypoints[curSeg + 1]
+            val segLen = haversineM(a.latitude, a.longitude, b.latitude, b.longitude)
+            val fromFrac = if (curSeg == startIdx) bestT else 0.0
+            // 선분의 남은 길이
+            val segRemain = segLen * (1.0 - fromFrac)
+            if (segRemain <= 0.01) { curSeg++; continue }
+            val segBearing = bearingDeg(a.latitude, a.longitude, b.latitude, b.longitude).toFloat()
+            // 진행 방위(또는 직전 구간 방위) 대비 꺾임 각도(양수=오른쪽, 음수=왼쪽)
+            val deflection = angleDeltaSigned(deg = segBearing.toDouble(), ref = prevBearing.toDouble())
+            if (deflection > maxPositive) maxPositive = deflection
+            if (deflection < maxNegative) maxNegative = deflection
+            prevBearing = segBearing
+            remain -= minOf(remain, segRemain)
+            curSeg++
+        }
+        // 좌·우 중 더 크게 꺾인 쪽(절댓값 기준)을 돌려준다.
+        return (if (kotlin.math.abs(maxNegative) > kotlin.math.abs(maxPositive)) maxNegative else maxPositive).toFloat()
+    }
+
+    /** v5.8 (5) **비교용**: 미니맵 진행 방향 화살표가 꺾임 각도([routeBendDeg], 양수=오른쪽)를 보일 때 회전 모드로 볼지. */
+    fun modeForByMiniMapArrow(maneuver: String, routeBendDeg: Float, laneChangeDir: Int = 0): String {
+        if (laneChangeDir < 0) return MODE_LANE_LEFT
+        if (laneChangeDir > 0) return MODE_LANE_RIGHT
+        val dir = laneDirForManeuver(maneuver)
+        if (dir == 0) return MODE_STRAIGHT
+        if (!routeBendDeg.isFinite() || kotlin.math.abs(routeBendDeg) < MINI_MAP_BEND_THRESHOLD_DEG) return MODE_STRAIGHT
+        // 꺾이는 방향이 안내 방향과 반대면(오른쪽 경로인데 좌회전 안내 등) 직진으로 둔다.
+        if (dir > 0 && routeBendDeg <= 0f) return MODE_STRAIGHT
+        if (dir < 0 && routeBendDeg >= 0f) return MODE_STRAIGHT
         val lane = isLaneChangeManeuver(maneuver)
         return when {
             lane && dir < 0 -> MODE_LANE_LEFT
@@ -103,6 +190,46 @@ object DriveArArrowPolicy {
             dir < 0 -> MODE_TURN_LEFT
             else -> MODE_TURN_RIGHT
         }
+    }
+
+    private fun haversineM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double =
+        AheadGeometry.haversineM(lat1, lng1, lat2, lng2)
+
+    private fun bearingDeg(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val north = (lat2 - lat1) * 110_540.0
+        val east = (lng2 - lng1) * 111_320.0 * kotlin.math.cos(Math.toRadians((lat1 + lat2) / 2.0))
+        if (north == 0.0 && east == 0.0) return 0.0
+        var deg = Math.toDegrees(kotlin.math.atan2(east, north)) % 360.0
+        if (deg < 0.0) deg += 360.0
+        return deg
+    }
+
+    /** 부호 있는 방위차(-180..180, 양수=오른쪽). */
+    private fun angleDeltaSigned(deg: Double, ref: Double): Double {
+        var d = (deg - ref) % 360.0
+        if (d > 180.0) d -= 360.0
+        if (d < -180.0) d += 360.0
+        return d
+    }
+
+    private fun pointToSegmentDistM(lat: Double, lng: Double, aLat: Double, aLng: Double, bLat: Double, bLng: Double): Double {
+        val t = projectionT(lat, lng, aLat, aLng, bLat, bLng)
+        val pLat = aLat + (bLat - aLat) * t
+        val pLng = aLng + (bLng - aLng) * t
+        return haversineM(lat, lng, pLat, pLng)
+    }
+
+    private fun projectionT(lat: Double, lng: Double, aLat: Double, aLng: Double, bLat: Double, bLng: Double): Double {
+        val cosLat = kotlin.math.cos(Math.toRadians(lat))
+        val ax = (aLng - lng) * cosLat
+        val ay = (aLat - lat)
+        val bx = (bLng - lng) * cosLat
+        val by = (bLat - lat)
+        val dx = bx - ax
+        val dy = by - ay
+        val den = dx * dx + dy * dy
+        if (den <= 1e-18) return 0.0
+        return (-(ax * dx + ay * dy) / den).coerceIn(0.0, 1.0)
     }
 
     /** 모드 문자열 → 차선변경·회전 방향(-1/+1/0). */

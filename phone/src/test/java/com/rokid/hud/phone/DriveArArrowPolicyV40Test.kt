@@ -54,21 +54,29 @@ class DriveArArrowPolicyV40Test {
     }
 
     @Test
-    fun `v4_1 회전 150m 안에서는 교차로 turn_left turn_right 로 방향이 정해진다`() {
-        assertEquals(150.0, DriveArArrowPolicy.TURN_ENTRY_RANGE_M, 1e-9)
-        // 우회전 80m 전 → turn_right, laneDir +1 (v4.1: 교차로 회전은 turn_* 모드)
-        val right = compute(maneuver = "right", dist = 80.0, target = 100f, heading = 90f)
+    fun `v5_8 교차로 임박 60m 안에서만 turn_left turn_right 로 방향이 정해진다`() {
+        assertEquals(60.0, DriveArArrowPolicy.TURN_ENTRY_RANGE_M, 1e-9)
+        assertEquals(60.0, DriveArArrowPolicy.TURN_IMMINENT_RANGE_M, 1e-9)
+        // 우회전 55m 전 → turn_right, laneDir +1 (교차로 회전은 turn_* 모드)
+        val right = compute(maneuver = "right", dist = 55.0, target = 100f, heading = 90f)
         assertTrue(right.active)
         assertEquals(DriveArArrowPolicy.MODE_TURN_RIGHT, right.mode)
         assertEquals(1, right.laneDir)
         assertEquals(10f, right.relativeBearingDeg, 0.001f)
         assertFalse(DriveArArrowPolicy.isStraight(right.mode))
         assertTrue(DriveArArrowPolicy.isTurn(right.mode))
-        // 좌회전 150m 경계 → turn_left, laneDir -1
-        val left = compute(maneuver = "left", dist = 150.0, target = 70f, heading = 90f)
+        // 좌회전 60m 경계 → turn_left, laneDir -1
+        val left = compute(maneuver = "left", dist = 60.0, target = 70f, heading = 90f)
         assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, left.mode)
         assertEquals(-1, left.laneDir)
         assertEquals(-20f, left.relativeBearingDeg, 0.001f)
+        // v5.8 (5): 예전 150m·80m 처럼 임박 거리 밖이면 직진 화살표 유지
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = 150.0).mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "left", dist = 80.0).mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = 60.1).mode)
+        // 완만한 꺾임·차선 유지는 120m 까지 lane_* 유도
+        assertEquals(DriveArArrowPolicy.MODE_LANE_RIGHT, compute(maneuver = "slight right", dist = 110.0).mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "slight right", dist = 120.1).mode)
         // 유턴은 좌측 차로 → turn_left
         assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, compute(maneuver = "uturn", dist = 30.0).mode)
         assertEquals(-1, DriveArArrowPolicy.laneDirForManeuver("uturn"))
@@ -84,7 +92,7 @@ class DriveArArrowPolicyV40Test {
 
     @Test
     fun `회전이 멀거나 이미 지났으면 다시 직진 셰브론이다`() {
-        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = 150.1).mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = 60.1).mode)
         assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = 400.0).mode)
         assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = -1.0).mode)
         assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = -5.0).mode)

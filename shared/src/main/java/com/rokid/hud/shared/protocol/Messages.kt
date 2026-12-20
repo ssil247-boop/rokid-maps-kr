@@ -259,7 +259,12 @@ data class StateMessage(
      */
     val autoExitText: String = "",
     /** v5.6: 도착 후 자동 종료 신호 — true 를 받은 안경 앱은 HUD 를 깔끔히 종료(finishAndRemoveTask)한다(프로토콜 `axX`). */
-    val autoExitNow: Boolean = false
+    val autoExitNow: Boolean = false,
+    /**
+     * v5.8: 안경 원터치 + 음성 AR 방향 수정 — `left` | `right` | `straight`.
+     * 값이 있으면 안경이 교차로 임박 거리와 무관하게 AR 화살표 방향을 이 값으로 즉시 맞춘다(프로토콜 `arDir`, 기본 빈 값 생략).
+     */
+    val arDirectionOverride: String = ""
 )
 
 data class Waypoint(
