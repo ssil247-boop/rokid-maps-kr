@@ -100,14 +100,25 @@ object DriveArArrowPolicy {
      * - 교차로 좌회전·우회전·유턴이 [TURN_ENTRY_RANGE_M] **60m** 안이면 `turn_left`/`turn_right` (v5.8: 150m→60m — 너무 이른 전환 방지).
      * - 그 밖(직진 유지·교차로 직진, 회전이 멀거나 이미 지남, 도착)은 `straight`.
      */
-    fun modeFor(maneuver: String, distToTurnM: Double, laneChangeDir: Int = 0): String {
+    fun modeFor(
+        maneuver: String,
+        distToTurnM: Double,
+        laneChangeDir: Int = 0,
+        /** v5.9 (1): 지금 주행 속도(km/h). 알면 속도 비례 탄력 거리([ElasticDisplayPolicy])를 쓴다. 모르면 기존 60/120m. */
+        speedKmh: Double = Double.NaN
+    ): String {
         if (laneChangeDir < 0) return MODE_LANE_LEFT
         if (laneChangeDir > 0) return MODE_LANE_RIGHT
         val dir = laneDirForManeuver(maneuver)
         if (dir == 0) return MODE_STRAIGHT
         if (!distToTurnM.isFinite() || distToTurnM < 0.0) return MODE_STRAIGHT
         val lane = isLaneChangeManeuver(maneuver)
-        val range = if (lane) LANE_CHANGE_ENTRY_RANGE_M else TURN_ENTRY_RANGE_M
+        val range = if (speedKmh.isFinite() && speedKmh > 0.0) {
+            if (lane) com.rokid.hud.shared.guide.ElasticDisplayPolicy.laneChangeRangeM(speedKmh)
+            else com.rokid.hud.shared.guide.ElasticDisplayPolicy.turnRangeM(speedKmh)
+        } else {
+            if (lane) LANE_CHANGE_ENTRY_RANGE_M else TURN_ENTRY_RANGE_M
+        }
         if (distToTurnM > range) return MODE_STRAIGHT
         return when {
             lane && dir < 0 -> MODE_LANE_LEFT
@@ -277,7 +288,7 @@ object DriveArArrowPolicy {
         if (turnOnly && !turnOnlyNeeded(maneuver, distToTurnM, laneChangeDir, instruction, highwayEntry)) {
             return Result.INACTIVE
         }
-        val mode = modeFor(maneuver, distToTurnM, laneChangeDir)
+        val mode = modeFor(maneuver, distToTurnM, laneChangeDir, speedKmh.toDouble())
         val laneDir = laneDirForMode(mode)
         val rel = if (mode == MODE_STRAIGHT) 0f else relativeBearingDeg(targetBearingDeg, headingDeg)
         return Result(active = true, mode = mode, laneDir = laneDir, relativeBearingDeg = rel)

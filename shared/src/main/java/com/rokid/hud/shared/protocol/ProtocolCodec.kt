@@ -187,6 +187,8 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_MODE, msg.mode)
         // v3.8: 도보 구간(점선 표시) — 없으면 생략한다
         if (msg.walkRanges.isNotEmpty()) put(ProtocolConstants.FIELD_WALK_RANGES, msg.walkRanges)
+        // v5.9 (8): 실시간 교통 혼잡 구간 — 없으면 생략한다
+        if (msg.trafficRanges.isNotEmpty()) put(ProtocolConstants.FIELD_TRAFFIC_RANGES, msg.trafficRanges)
     }.toString()
 
     fun encodeStep(msg: StepMessage): String = JSONObject().apply {
@@ -600,7 +602,9 @@ object ProtocolCodec {
                             totalDuration = json.getDouble(ProtocolConstants.FIELD_DURATION),
                             mode = json.optString(ProtocolConstants.FIELD_MODE, "driving"),
                             // v3.8: 도보 구간 범위 — 없으면 빈 문자열
-                            walkRanges = json.optString(ProtocolConstants.FIELD_WALK_RANGES, "")
+                            walkRanges = json.optString(ProtocolConstants.FIELD_WALK_RANGES, ""),
+                            // v5.9 (8): 실시간 교통 혼잡 구간 — 없으면 빈 문자열
+                            trafficRanges = json.optString(ProtocolConstants.FIELD_TRAFFIC_RANGES, "")
                         )
                     )
                 }

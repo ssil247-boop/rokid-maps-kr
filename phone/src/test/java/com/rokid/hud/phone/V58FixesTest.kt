@@ -208,22 +208,25 @@ class V58FixesTest {
         Pair(lat + northM / 110_540.0, lng + eastM / (111_320.0 * cos(Math.toRadians(lat))))
 
     @Test
-    fun `5 AR 화살표는 교차로 60m 임박 거리에서만 좌회전으로 전환한다`() {
+    fun `5 AR 화살표는 속도별 탄력 거리(40km 와 50m)에서만 좌회전으로 전환한다`() {
+        // v5.9 (1): 40km/h → 4.5초 × 40km/h = 50m
+        val range = com.rokid.hud.shared.guide.ElasticDisplayPolicy.turnRangeM(40.0)
+        assertEquals(50.0, range, 1e-9)
         val r100 = DriveArArrowPolicy.compute(
             driving = true, navigating = true, switchOn = true, indoorParking = false, arrived = false, hasFix = true,
             maneuver = "left", distToTurnM = 100.0, targetBearingDeg = 270f, headingDeg = 0f, speedKmh = 40f
         )
         assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, r100.mode)
-        val r60 = DriveArArrowPolicy.compute(
+        val rNear = DriveArArrowPolicy.compute(
             driving = true, navigating = true, switchOn = true, indoorParking = false, arrived = false, hasFix = true,
-            maneuver = "left", distToTurnM = 60.0, targetBearingDeg = 270f, headingDeg = 0f, speedKmh = 40f
+            maneuver = "left", distToTurnM = range, targetBearingDeg = 270f, headingDeg = 0f, speedKmh = 40f
         )
-        assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, r60.mode)
-        val r61 = DriveArArrowPolicy.compute(
+        assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, rNear.mode)
+        val rOver = DriveArArrowPolicy.compute(
             driving = true, navigating = true, switchOn = true, indoorParking = false, arrived = false, hasFix = true,
-            maneuver = "left", distToTurnM = 60.1, targetBearingDeg = 270f, headingDeg = 0f, speedKmh = 40f
+            maneuver = "left", distToTurnM = range + 0.1, targetBearingDeg = 270f, headingDeg = 0f, speedKmh = 40f
         )
-        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, r61.mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, rOver.mode)
         // 직진 구간(maneuver straight)은 늘 직진 화살표
         val straight = DriveArArrowPolicy.compute(
             driving = true, navigating = true, switchOn = true, indoorParking = false, arrived = false, hasFix = true,
@@ -277,7 +280,9 @@ class V58FixesTest {
         assertTrue(svc.contains("distToTurnM = dist"))
         val glassesPolicy = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudRenderPolicy.kt").readText()
         assertTrue(glassesPolicy.contains("const val TURN_IMMINENT_RANGE_M = 60.0"))
-        assertTrue(glassesPolicy.contains("return if (distToTurnM <= TURN_IMMINENT_RANGE_M) dirMode else DriveArMode.STRAIGHT"))
+        // v5.9 (1): 안경도 속도별 탄력 거리로 전환한다.
+        assertTrue(glassesPolicy.contains("ElasticDisplayPolicy.turnRangeM(speedKmh.toDouble())"))
+        assertTrue(glassesPolicy.contains("return if (distToTurnM <= rangeM) dirMode else DriveArMode.STRAIGHT"))
     }
 
     // ── 6. 안경 원터치 + 음성 AR 방향 수정 ────────────────────────────────────
@@ -290,6 +295,10 @@ class V58FixesTest {
         assertEquals(FieldReportCommand.CorrectArDirection("left"), VoiceFieldReportParser.parse("왼쪽 방향으로 바꿔줘"))
         assertEquals(FieldReportCommand.CorrectArDirection("right"), VoiceFieldReportParser.parse("AR 화살표 우회전으로 고쳐"))
         assertEquals(FieldReportCommand.CorrectArDirection("straight"), VoiceFieldReportParser.parse("화살표 직진으로 변경"))
+        // v5.9 (2): 현위치 방향 화살표·안내 화살표 + 바꿀것/정정해 등 표현 확대
+        assertEquals(FieldReportCommand.CorrectArDirection("right"), VoiceFieldReportParser.parse("현위치 방향 화살표 우회전으로 바꿀것"))
+        assertEquals(FieldReportCommand.CorrectArDirection("left"), VoiceFieldReportParser.parse("안내 화살표 좌회전으로 정정해"))
+        assertEquals(FieldReportCommand.CorrectArDirection("straight"), VoiceFieldReportParser.parse("화살표 직진으로 수정해"))
         // 차선 보정·제한속도·안내취소 같은 다른 명령은 그대로
         assertTrue(VoiceFieldReportParser.parse("4차선 마지막 차선 직좌 표시로 변경해") is FieldReportCommand.CorrectLane)
         assertTrue(VoiceFieldReportParser.parse("현재 제한속도 50킬로로 수정") is FieldReportCommand.SetSpeedLimit)

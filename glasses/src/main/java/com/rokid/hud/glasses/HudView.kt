@@ -412,16 +412,16 @@ class HudView @JvmOverloads constructor(
             ).toFloat()
         }
         canvas.drawRect(0f, 0f, w, h, bgPaint)
-        // v2.22: 안경 화면 좌우 위치 조정 — 운전자 눈 위치에 맞춰 전체 HUD 를 좌우로 민다.
-        val offsetX = state.hudOffsetX.toFloat()
-        val shifted = offsetX != 0f
-        if (shifted) canvas.save()
-        if (shifted) canvas.translate(offsetX, 0f)
-
         // 목적지가 없으면 안전운전 모드: 윤곽선 지도(실시간 GPS 위치) + 속도 패널
         // v2.28: 안내가 끝나도(도착·중지·취소) **사용자가 고른 표시 모드를 그대로 유지**한다.
         //        (예전에는 안내가 끝나면 무조건 전체 화면으로 바꿔 하단 모드 설정이 풀렸다.)
         val mode = HudRenderPolicy.layoutModeWhileIdle(state.layoutMode)
+        // v2.22: 안경 화면 좌우 위치 조정 — 운전자 눈 위치에 맞춰 전체 HUD 를 좌우로 민다.
+        // v5.9 (5): 3분할에서는 좌우 이동을 안전 범위로 제한해 맨 우측 미니맵이 화면 밖으로 잘리지 않게 한다.
+        val offsetX = HudRenderPolicy.safeHudOffsetX(w, h, mode, state.hudOffsetX.toFloat())
+        val shifted = offsetX != 0f
+        if (shifted) canvas.save()
+        if (shifted) canvas.translate(offsetX, 0f)
         // v5.4: 순정 내비 알림 연동 모드 — 하단 3분할 자리에 연동 전용 HUD 를 그린다.
         val mirror = mode == MapLayoutMode.BOTTOM_TRIPLE && HudRenderPolicy.mirrorHudActive(state.mirrorMode)
         when (mode) {
@@ -1318,7 +1318,9 @@ class HudView @JvmOverloads constructor(
             HudRenderPolicy.normalizeDriveArMode(state.driveArMode, state.driveArLaneDir),
             state.effectiveManeuver(),
             effectiveStepDistance(),
-            state.arDirectionOverride
+            state.arDirectionOverride,
+            // v5.9 (1): 속도별 탄력 화살표 전환 — 지금 주행 속도(km/h)를 넘긴다.
+            state.speed * 3.6f
         )
         if (mode == HudRenderPolicy.DriveArMode.OFF) {
             resetDriveArSmoothers()
@@ -4451,6 +4453,8 @@ class HudView @JvmOverloads constructor(
     private fun drawTripleLaneArrows(canvas: Canvas, w: Float, h: Float) {
         val codes = HudRenderPolicy.tripleLaneCodes(state.laneTurns)
         if (codes.isEmpty()) return
+        // v5.9 (1): 차선 안내도 속도별 탄력 거리 안에서만 표시 — 몇 km 전부터 일찍 띄우지 않는다.
+        if (!HudRenderPolicy.tripleLaneVisible(state.laneTurns, effectiveStepDistance(), state.speed * 3.6f)) return
         // v5.2 (#12): 직진 안내에서는 겸용 차선(`SR`)도 `S` 만 굵게 강조한다 — 우회전 화살표 오강조 방지
         val maneuverForLanes = state.effectiveManeuver()
         val emphasis = HudRenderPolicy.laneEmphasisCodes(state.laneTurns, maneuverForLanes)
@@ -4642,6 +4646,44 @@ class HudView @JvmOverloads constructor(
                 // v4.6: 이중 리본 — 낮은 알파 케이싱 + 밝은 코어
                 canvas.drawPath(path, tripleRouteCasingPaint)
                 canvas.drawPath(path, tripleRouteCorePaint)
+                // v5.9 (8): 실시간 교통 혼잡 구간 — 단색(#00FF66) HUD 에서는 색 대신 굵기·명암·줄무늬로 구분한다.
+                //   서행 = 굵은 반투명 헤일로, 지체 = 성긴 줄무늬, 정체 = 촘촘한 줄무늬.
+                if (state.travelMode != "walking" && state.trafficRanges.isNotBlank()) {
+                    val levels = com.rokid.hud.shared.guide.TrafficInfoPolicy.decodeRanges(state.trafficRanges, wps.size - 1)
+                    val congestedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
+                    }
+                    var si = 0
+                    while (si < levels.size) {
+                        val lv = levels[si]
+                        if (!com.rokid.hud.shared.guide.TrafficInfoPolicy.isCongested(lv)) { si++; continue }
+                        var sj = si
+                        while (sj + 1 < levels.size && levels[sj + 1] == lv) sj++
+                        val segPath = Path()
+                        segPath.moveTo(xs[si], ys[si])
+                        for (k in si + 1..sj + 1) segPath.lineTo(xs[k], ys[k])
+                        when (lv) {
+                            2 -> { // 서행 — 경로 위에 반투명한 굵은 헤일로
+                                congestedPaint.color = Color.argb(com.rokid.hud.shared.guide.TrafficInfoPolicy.hudAlpha(lv), 0x00, 0xFF, 0x66)
+                                congestedPaint.strokeWidth = HudRenderPolicy.TRIPLE_MAP_ROUTE_CORE_STROKE + 5.5f
+                                congestedPaint.pathEffect = null
+                            }
+                            3 -> { // 지체 — 진한 어두운 초록 가로줄무늬(성김)
+                                congestedPaint.color = Color.rgb(0x00, 0x18, 0x09)
+                                congestedPaint.strokeWidth = HudRenderPolicy.TRIPLE_MAP_ROUTE_CORE_STROKE + 3.0f
+                                congestedPaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(2.8f, 3.4f), 0f)
+                            }
+                            else -> { // 정체 — 더 굵고 촘촘한 가로줄무늬
+                                congestedPaint.color = Color.rgb(0x00, 0x18, 0x09)
+                                congestedPaint.strokeWidth = HudRenderPolicy.TRIPLE_MAP_ROUTE_CORE_STROKE + 5.0f
+                                congestedPaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(1.5f, 2.2f), 0f)
+                            }
+                        }
+                        canvas.drawPath(segPath, congestedPaint)
+                        si = sj + 1
+                    }
+                }
             } else {
                 val solid = Path()
                 val dots = Path()
@@ -4684,6 +4726,10 @@ class HudView @JvmOverloads constructor(
             // 경로선 위에 놓인 점·원이 묻히지 않게 바탕을 어둡게 비운다
             canvas.drawCircle(s[0], s[1], 3.6f, tripleMarkerNotchPaint)
             canvas.drawCircle(s[0], s[1], HudRenderPolicy.TRIPLE_TURN_MARKER_RADIUS, tripleTurnRingPaint)
+            // v5.9 (7): 회전교차로 안내면 다음 회전 표시를 한 겹 더 큰 고리로 감싸 지도에서도 회전교차로임을 보여 준다.
+            if (HudRenderPolicy.isRoundaboutManeuver(state.effectiveManeuver())) {
+                canvas.drawCircle(s[0], s[1], HudRenderPolicy.TRIPLE_TURN_MARKER_RADIUS + 3.4f, tripleTurnRingPaint)
+            }
             canvas.drawCircle(s[0], s[1], HudRenderPolicy.TRIPLE_TURN_MARKER_DOT, tripleTurnDotPaint)
             // v4.6: 고가·분기·진출·합류·고속도로 진입부 강조 꺾쇠 >> — 회전 뒤 진출 방향으로 진입부를 표시
             if (HudRenderPolicy.tripleShowsEntryChevrons(state.underpass, state.highwayEntry, state.structureKind)) {

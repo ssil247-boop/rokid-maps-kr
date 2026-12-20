@@ -205,6 +205,8 @@ object ProtocolConstants {
      * 안경 미니맵이 도보 구간을 점선으로 그리는 데 쓴다. 도보 구간이 없으면 생략한다.
      */
     const val FIELD_WALK_RANGES = "wkRg"
+    /** v5.9 (8): 실시간 교통 혼잡 구간 — `"0-12:3,13-20:2"` (세그먼트 범위:혼잡도) */
+    const val FIELD_TRAFFIC_RANGES = "trfRg"
     /** v2.22: 안경 터치 메뉴·결과 넘기기 동작 (안경 → 폰) */
     const val FIELD_HUD_ACTION = "ha"
     const val FIELD_HUD_ACTION_VALUE = "hv"

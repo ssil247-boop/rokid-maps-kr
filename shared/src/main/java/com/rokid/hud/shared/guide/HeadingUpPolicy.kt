@@ -89,6 +89,47 @@ object HeadingUpPolicy {
         return normalizeSigned(currentMapDeg + if (delta > 0) maxStepDeg else -maxStepDeg)
     }
 
+    /**
+     * v5.9 (3): **탄력 지도 회전** — 목표(−방위) 쪽으로 지수 감쇠(시간상수 [tauMs]) 만큼 다가가되,
+     * 한 번에 [maxStepDeg] 를 넘지 않는다. 회전이 클수록 탄력적으로 빠르게, 작을수록 부드럽게 따라간다.
+     *
+     * @param currentMapDeg 지금 지도 회전각(도, 캔버스 회전값)
+     * @param targetBearingDeg 목표 진행 방위(도)
+     * @param dtMs 지난 갱신 이후 경과(ms) — 1..1000 으로 자른다
+     * @param tauMs 시간 상수(ms, 기본 380ms — 반감기 약 0.26초)
+     * @param maxStepDeg 갱신 한 번의 최대 회전(도, 기본 22°) — 급회전에도 튀지 않는다
+     */
+    fun elasticMapRotationDeg(
+        currentMapDeg: Double,
+        targetBearingDeg: Double,
+        dtMs: Long,
+        tauMs: Double = 380.0,
+        maxStepDeg: Double = 22.0
+    ): Double {
+        if (!currentMapDeg.isFinite() || !targetBearingDeg.isFinite()) return currentMapDeg
+        val target = mapRotationDeg(targetBearingDeg)
+        val delta = signedDeltaDeg(currentMapDeg, target)
+        if (abs(delta) < 0.05) return target
+        val dt = dtMs.coerceIn(1L, 1000L).toDouble()
+        val tau = if (tauMs.isFinite() && tauMs > 1.0) tauMs else 380.0
+        var step = delta * (1.0 - kotlin.math.exp(-dt / tau))
+        val maxS = if (maxStepDeg.isFinite() && maxStepDeg > 0.0) maxStepDeg else 22.0
+        if (abs(step) > maxS) step = if (step > 0) maxS else -maxS
+        return normalizeSigned(currentMapDeg + step)
+    }
+
+    /**
+     * v5.9 (4): 지도 회전각(캔버스 회전값)에 맞춰 **자차 마커에 넣을 회전값**.
+     * osmdroid 마커는 화면에서 `-지도회전 - 마커회전` 만큼 돌아가므로 `-지도회전` 을 넣어야
+     * 화살표가 늘 위(진행 방향)를 가리킨다.
+     */
+    fun markerRotationDegForMap(mapOrientationDeg: Double): Double =
+        if (mapOrientationDeg.isFinite()) -mapOrientationDeg else 0.0
+
+    /** v5.9 (3): 북쪽 나침반 뷰를 지도 회전각과 같은 방향으로 돌릴 회전값(도). */
+    fun compassRotationDegForMap(mapOrientationDeg: Double): Double =
+        if (mapOrientationDeg.isFinite()) mapOrientationDeg else 0.0
+
     /** 두 방위를 짧은 쪽으로 [alpha] 만큼 섞는다(지도 부드러운 회전·방위 평활). */
     fun smoothBearingDeg(prevDeg: Double, targetDeg: Double, alpha: Double): Double {
         if (!prevDeg.isFinite()) return normalizeDeg(targetDeg)

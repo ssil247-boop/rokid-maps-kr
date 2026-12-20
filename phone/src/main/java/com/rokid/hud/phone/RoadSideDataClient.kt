@@ -252,7 +252,9 @@ data class IndoorPlace(
     val parkingDistM: Double = -1.0,
     /** 가장 가까운 `building=*` 까지 거리(m). 없으면 -1 */
     val buildingDistM: Double = -1.0,
-    val parkingName: String = ""
+    val parkingName: String = "",
+    /** v5.9 (7): 가장 가까운 주차장이 지하·다층·옥상·커버드(실내)인가. false 면 야외 평면 주차장. */
+    val parkingCovered: Boolean = true
 )
 
 internal data class IndoorPlaceFeature(
@@ -261,7 +263,9 @@ internal data class IndoorPlaceFeature(
     val lng: Double,
     val isParking: Boolean,
     val isBuilding: Boolean,
-    val name: String
+    val name: String,
+    /** v5.9 (7): 지하·다층·옥상·covered 주차장 여부 */
+    val coveredParking: Boolean = false
 )
 
 object IndoorPlaceClient {
@@ -291,6 +295,7 @@ object IndoorPlaceClient {
         var parking = -1.0
         var building = -1.0
         var parkingName = ""
+        var parkingCovered = true
         var found = false
         for ((_, entry) in cache) {
             val (at, list) = entry
@@ -301,6 +306,7 @@ object IndoorPlaceClient {
                 if (f.isParking && (parking < 0.0 || d < parking)) {
                     parking = d
                     parkingName = f.name
+                    parkingCovered = f.coveredParking
                     found = true
                 }
                 if (f.isBuilding && (building < 0.0 || d < building)) {
@@ -309,7 +315,7 @@ object IndoorPlaceClient {
                 }
             }
         }
-        return if (found) IndoorPlace(parking, building, parkingName) else null
+        return if (found) IndoorPlace(parking, building, parkingName, parkingCovered) else null
     }
 
     fun refresh(lat: Double, lng: Double) {
@@ -358,6 +364,10 @@ object IndoorPlaceClient {
             val isParking = amenity == "parking" || parking == "underground" || parking == "multi-storey"
             val isBuilding = tags.containsKey("building")
             if (!isParking && !isBuilding) continue
+            // v5.9 (7): 지하·다층·옥상·covered·건물 내 주차장만 실내 주차장으로 본다. parking=surface/노상은 야외.
+            val covered = parking.contains("underground") || parking.contains("multi") ||
+                parking == "roof" || parking == "garage_boxes" ||
+                tags["covered"] == "yes" || tags["building"] == "parking"
             out.add(
                 IndoorPlaceFeature(
                     key = "${el.optString("type", "n")}/${el.optLong("id", i.toLong())}",
@@ -365,7 +375,8 @@ object IndoorPlaceClient {
                     lng = eLng,
                     isParking = isParking,
                     isBuilding = isBuilding,
-                    name = tags["name"].orEmpty()
+                    name = tags["name"].orEmpty(),
+                    coveredParking = covered
                 )
             )
         }
@@ -377,12 +388,13 @@ object IndoorPlaceClient {
         var parking = -1.0
         var building = -1.0
         var name = ""
+        var covered = true
         for (f in features) {
             val d = OverpassMini.hav(lat, lng, f.lat, f.lng)
-            if (f.isParking && (parking < 0.0 || d < parking)) { parking = d; name = f.name }
+            if (f.isParking && (parking < 0.0 || d < parking)) { parking = d; name = f.name; covered = f.coveredParking }
             if (f.isBuilding && (building < 0.0 || d < building)) building = d
         }
-        return if (parking >= 0.0 || building >= 0.0) IndoorPlace(parking, building, name) else null
+        return if (parking >= 0.0 || building >= 0.0) IndoorPlace(parking, building, name, covered) else null
     }
 
     fun clearCache() = cache.clear()

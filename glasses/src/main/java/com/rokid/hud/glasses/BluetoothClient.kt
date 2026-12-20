@@ -301,6 +301,8 @@ class BluetoothClient(
                     waypoints = parsed.msg.waypoints,
                     // v3.8: 도보 구간 범위 — 도보 구간을 점선으로 그리는 데 쓴다
                     walkRanges = parsed.msg.walkRanges,
+                    // v5.9 (8): 실시간 교통 혼잡 구간
+                    trafficRanges = parsed.msg.trafficRanges,
                     totalDistance = parsed.msg.totalDistance,
                     totalDuration = parsed.msg.totalDuration,
                     travelMode = parsed.msg.mode,

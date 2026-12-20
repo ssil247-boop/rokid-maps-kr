@@ -95,6 +95,9 @@ class V58E2ESimulationTest {
             driving = true, navigating = true, switchOn = true, indoorParking = false, arrived = false, hasFix = true,
             maneuver = "left", distToTurnM = dist, targetBearingDeg = 270f, headingDeg = 0f, speedKmh = 45f
         )
+        // v5.9 (1): 45km/h → 4.5초 × 45km/h = 56.25m 에서 전환 (속도별 탄력)
+        val range = com.rokid.hud.shared.guide.ElasticDisplayPolicy.turnRangeM(45.0)
+        assertEquals(56.25, range, 1e-9)
         // 150m → 10m 접근하며 처음 좌회전으로 바뀌는 거리 기록
         var firstTurnDist = -1.0
         var d = 150.0
@@ -104,13 +107,13 @@ class V58E2ESimulationTest {
                 firstTurnDist = d
                 break
             }
-            d -= 1.0
+            d -= 0.25
         }
-        assertEquals("처음 좌회전 전환 거리 = 교차로 임박 60m", 60.0, firstTurnDist, 1e-6)
-        // 150m·100m·61m 는 직진 화살표
-        for (far in listOf(150.0, 100.0, 61.0)) assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, computeAt(far).mode)
-        // 60m·30m·10m 는 좌회전
-        for (near in listOf(60.0, 30.0, 10.0)) assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, computeAt(near).mode)
+        assertTrue("처음 좌회전 전환 거리 $firstTurnDist 가 탄력 거리 $range 근처", kotlin.math.abs(firstTurnDist - range) <= 0.3)
+        // 150m·100m·(탄력 거리+0.25m) 는 직진 화살표
+        for (far in listOf(150.0, 100.0, range + 0.25)) assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, computeAt(far).mode)
+        // 탄력 거리 이내(50m·30m·10m) 는 좌회전
+        for (near in listOf(50.0, 30.0, 10.0)) assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, computeAt(near).mode)
 
         // 안경 원터치 + 음성: "우회전으로 수정" — 200m 밖이어도 즉시 우회전으로
         val cmd = VoiceFieldReportParser.parse("우회전으로 수정")

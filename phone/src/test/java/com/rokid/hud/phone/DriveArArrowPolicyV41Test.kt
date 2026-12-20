@@ -78,9 +78,10 @@ class DriveArArrowPolicyV41Test {
 
     @Test
     fun `상대 각도 계산은 좌우 부호를 유지한다`() {
-        val right = compute("right", 60.0, target = 120f, heading = 90f)
+        // v5.9 (1): 40km/h 탄력 거리 50m 안으로 넣어 turn 모드가 되게 한다.
+        val right = compute("right", 40.0, target = 120f, heading = 90f)
         assertTrue(right.relativeBearingDeg > 0f)
-        val left = compute("left", 60.0, target = 60f, heading = 90f)
+        val left = compute("left", 40.0, target = 60f, heading = 90f)
         assertTrue(left.relativeBearingDeg < 0f)
         // 정면 직진 모드는 상대각 0
         assertEquals(0f, compute("straight", 60.0, target = 150f, heading = 90f).relativeBearingDeg, 1e-4f)

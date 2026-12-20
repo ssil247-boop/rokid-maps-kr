@@ -155,7 +155,7 @@ class V57FixesTest {
     fun `2-A laneTurnsAt 은 currentStepIndex 가 아니라 지금 안내 중인 회전 스텝을 쓴다`() {
         val start = nav.indexOf("fun laneTurnsAt(")
         assertTrue(start >= 0)
-        val body = nav.substring(start, minOf(nav.length, start + 900))
+        val body = nav.substring(start, minOf(nav.length, start + 1500))
         assertTrue("currentGuidanceTurn(lat, lng)?.index 를 우선 사용", body.contains("currentGuidanceTurn(lat, lng)?.index"))
         assertTrue(body.contains("StepIndexGuard.indexOrNull(currentStepIndex, stepList.size) ?: return \"\""))
         assertTrue(nav.contains("StepVoiceCarry.findSameStep"))

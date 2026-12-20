@@ -21,8 +21,8 @@ class IndoorParkingGuard {
         const val OSM_PARKING_RADIUS_M = 25.0
         /** OSM 건물 반경(m) — 도로 바로 옆 건물 오탐을 줄이려 좁게 */
         const val OSM_BUILDING_RADIUS_M = 14.0
-        /** 주차장·건물 안에서 보는 최대 속도(m/s) — 이보다 빠르면 도로 주행으로 본다 */
-        const val OSM_INDOOR_MAX_SPEED_MPS = 8.0f
+        /** v5.9 (7): 야외 주차장 과차단 완화 — 주차장·건물 안에서 보는 최대 속도(m/s) 8.0 → 6.0(약 21.6km/h) */
+        const val OSM_INDOOR_MAX_SPEED_MPS = 6.0f
         /** 실내로 판정하기 위한 연속 확인 횟수 */
         const val ENTER_HITS = 2
         /** 실외로 판정하기 위한 연속 확인 횟수 */
@@ -75,14 +75,19 @@ class IndoorParkingGuard {
         accuracyM: Float,
         speedMps: Float,
         parkingDistM: Double = -1.0,
-        buildingDistM: Double = -1.0
+        buildingDistM: Double = -1.0,
+        /** v5.9 (7): 가까운 주차장이 지하·다층·옥상(덮인 주차장)인가. false 면 야외(노상·평면) 주차장으로 보고 차단하지 않는다. */
+        parkingCovered: Boolean = true
     ): Boolean {
         val speedKnown = speedMps >= 0f
         val lowSpeed = speedKnown && speedMps < LOW_SPEED_MPS
         val slowEnoughForIndoorPlace = !speedKnown || speedMps < OSM_INDOOR_MAX_SPEED_MPS
-        val nearParking = parkingDistM in 0.0..OSM_PARKING_RADIUS_M && slowEnoughForIndoorPlace
+        // v5.9 (7): 야외 평면 주차장(OSM parking=surface 등)은 실내가 아니므로 회전·출차 안내를 막지 않는다.
+        val nearOutdoorParking = parkingDistM in 0.0..OSM_PARKING_RADIUS_M && !parkingCovered && slowEnoughForIndoorPlace
+        val nearParking = parkingDistM in 0.0..OSM_PARKING_RADIUS_M && parkingCovered && slowEnoughForIndoorPlace
         val nearBuilding = buildingDistM in 0.0..OSM_BUILDING_RADIUS_M && slowEnoughForIndoorPlace
-        val poorGpsIndoor = accuracyM > ACCURACY_INDOOR_M && (lowSpeed || !speedKnown || speedMps < OSM_INDOOR_MAX_SPEED_MPS)
+        val poorGpsIndoor = !nearOutdoorParking && accuracyM > ACCURACY_INDOOR_M &&
+            (lowSpeed || !speedKnown || speedMps < OSM_INDOOR_MAX_SPEED_MPS)
 
         val reason = when {
             nearParking -> "parking"

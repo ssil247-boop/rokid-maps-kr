@@ -593,6 +593,8 @@ object TrafficSignalClient {
     @Volatile private var latest: SignalReading? = null
     @Volatile private var latestAtMs = 0L
     @Volatile private var lastRequestAtMs = 0L
+    /** v5.9 (9): 마지막으로 조회한 지역 — 지역이 바뀌면 이전 지역의 신호를 즉시 버린다(자동 전환). */
+    @Volatile private var lastRegion: SignalRegion = SignalRegion.UNSUPPORTED
     private val inFlight = AtomicBoolean(false)
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "traffic-signal-client").apply { isDaemon = true }
@@ -604,6 +606,8 @@ object TrafficSignalClient {
     /** 마지막으로 받은 신호(실시간 8초 안 · TOD 추정 60초 안) — 없거나 오래되면 null. */
     fun latest(nowMs: Long = System.currentTimeMillis()): SignalReading? {
         val reading = latest ?: return null
+        // v5.9 (9): 지금 지역에서 나온 신호가 아니면 숨긴다(지역 자동 전환 시 이전 지역 신호 잔상 0).
+        if (!SignalProviderRouter.sourceAllowedInRegion(reading.source, lastRegion)) return null
         val ttl = if (reading.estimated) 60_000L else READING_TTL_MS
         if (nowMs - latestAtMs > ttl) return null
         return reading
@@ -614,7 +618,22 @@ object TrafficSignalClient {
         latest = null
         latestAtMs = 0L
         lastRequestAtMs = 0L
+        lastRegion = SignalRegion.UNSUPPORTED
         inFlight.set(false)
+    }
+
+    /** v5.9 (9): 현재 지역의 신호만 남기고 즉시 숨김 — 미개방 지역·교차로 이탈·조회 실패 시. */
+    internal fun clearLatestForRegion(region: SignalRegion) {
+        // 지역이 바뀌거나 교차로 범위를 벗어나면 이전 지역·이전 교차로 신호를 남기지 않는다.
+        latest = null
+        latestAtMs = 0L
+    }
+
+    /** 테스트용 — 특정 지역·출처 상태를 직접 넣는다. */
+    internal fun putReadingForTests(reading: SignalReading, atMs: Long, region: SignalRegion) {
+        latest = reading
+        latestAtMs = atMs
+        lastRegion = region
     }
 
     // v5.2 (#17): 교차로 Map 정보 캐시(서울 itstId 자동 매칭) · 인천 교차로 캐시
@@ -646,10 +665,21 @@ object TrafficSignalClient {
      *  - 키가 없으면 조용히 아무 것도 하지 않는다(가짜 데이터 없음).
      */
     fun refresh(context: Context, lat: Double, lng: Double, headingDeg: Float, maneuver: String?) {
-        if (lat == 0.0 && lng == 0.0) return
-        val seoul = isSeoulArea(lat, lng)
-        val incheon = IncheonSignalApi.isIncheonArea(lat, lng)
-        if (!seoul && !incheon) return
+        // v5.9 (9): 위치 기반 자동 전환 — 서울(실시간) ↔ 인천(TOD 추정) ↔ 미개방 지역(숨김).
+        val region = SignalProviderRouter.regionFor(lat, lng)
+        if (region != lastRegion) {
+            // 지역이 바뀌면 이전 지역 신호를 즉시 폐기한다.
+            latest = null
+            latestAtMs = 0L
+            lastRegion = region
+        }
+        if (region == SignalRegion.UNSUPPORTED) {
+            // 미개방 지역・서울·인천 밖은 깔끔하게 숨김 표시(엄위·추정 값 없음).
+            clearLatestForRegion(SignalRegion.UNSUPPORTED)
+            return
+        }
+        val seoul = region == SignalRegion.SEOUL
+        val incheon = region == SignalRegion.INCHEON
         val now = System.currentTimeMillis()
         if (now - lastRequestAtMs < MIN_INTERVAL_MS) return
         // 인천 TOD 추정은 계획표(하루 1회 갱신)라 30초마다만 다시 본다(불필요한 호출 방지)
@@ -661,11 +691,11 @@ object TrafficSignalClient {
             try {
                 val keys = RouteApiSettings.load(appContext)
                 if (seoul) {
-                    if (!keys.hasSeoulTData) return@execute
+                    if (!keys.hasSeoulTData) { clearLatestForRegion(SignalRegion.SEOUL); return@execute }
                     val itstId = keys.seoulSignalItstId.trim().ifBlank {
                         autoSeoulItstId(keys.seoulTDataKey, lat, lng)
                     }
-                    if (itstId.isBlank()) return@execute
+                    if (itstId.isBlank()) { clearLatestForRegion(SignalRegion.SEOUL); return@execute }
                     val url = SeoulSignalApi.buildUrl(keys.seoulTDataKey, itstId)
                     val body = httpGet(url)
                     if (body != null) {
@@ -673,14 +703,15 @@ object TrafficSignalClient {
                         if (reading != null) {
                             latest = reading
                             latestAtMs = System.currentTimeMillis()
-                        }
-                    }
+                        } else clearLatestForRegion(SignalRegion.SEOUL)
+                    } else clearLatestForRegion(SignalRegion.SEOUL)
                 } else if (incheon) {
-                    if (!keys.hasPoliceSignal) return@execute
+                    if (!keys.hasPoliceSignal) { clearLatestForRegion(SignalRegion.INCHEON); return@execute }
                     val key = keys.policeSignalKey.trim()
                     val nearest = ensureIncheonIntersections(key)?.let { list ->
                         IncheonSignalApi.nearestIntersection(list, lat, lng)
-                    } ?: return@execute
+                    }
+                    if (nearest == null) { clearLatestForRegion(SignalRegion.INCHEON); return@execute }
                     val url = IncheonSignalApi.todPlanUrl(key, nearest.regionCd, nearest.name.ifBlank { "" })
                     val body = httpGet(url)
                     if (body != null) {
@@ -693,11 +724,12 @@ object TrafficSignalClient {
                         if (reading != null) {
                             latest = reading
                             latestAtMs = System.currentTimeMillis()
-                        }
-                    }
+                        } else clearLatestForRegion(SignalRegion.INCHEON)
+                    } else clearLatestForRegion(SignalRegion.INCHEON)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "신호 조회 실패: ${e.message}")
+                clearLatestForRegion(region)
             } finally {
                 inFlight.set(false)
             }
@@ -770,5 +802,56 @@ object TrafficSignalClient {
         } finally {
             try { conn.disconnect() } catch (_: Exception) {}
         }
+    }
+}
+
+// ── v5.9 (9): 지자체 공개 신호등 API 자동 전환 정책 ──────────────────────────
+
+/** 위치 기반 신호등 제공 지역. */
+enum class SignalRegion(val key: String) {
+    /** 서울 T Data 실시간 신호 */
+    SEOUL("seoul"),
+    /** 인천 경찰청 UTIC TOD 계획표 추정 */
+    INCHEON("incheon"),
+    /** 공개 신호 API 가 없는 미개방 지역(표시 숨김) */
+    UNSUPPORTED("none")
+}
+
+/**
+ * v5.9 (9): 위치 → 신호등 제공원 자동 전환을 담당하는 순수 정책.
+ * - 서울 경계면 `SEOUL`(T Data 실시간), 인천 경계(서울과 겹치는 동부 제외)면 `INCHEON`(경찰청 TOD 추정),
+ *   그 밖은 `UNSUPPORTED` — 미개방 지역은 허위·추정 실시간 표시 없이 깔끔히 숨긴다.
+ * - 지역이 바뀌면 이전 지역의 신호는 즉시 폐기(잔상 0)하고, 출처 라벨은 항상 제공원을 그대로 밝힌다.
+ */
+object SignalProviderRouter {
+    const val SEOUL_LAT_MIN = 37.40
+    const val SEOUL_LAT_MAX = 37.72
+    const val SEOUL_LNG_MIN = 126.73
+    const val SEOUL_LNG_MAX = 127.22
+
+    fun isSeoulArea(lat: Double, lng: Double): Boolean =
+        lat in SEOUL_LAT_MIN..SEOUL_LAT_MAX && lng in SEOUL_LNG_MIN..SEOUL_LNG_MAX
+
+    fun regionFor(lat: Double, lng: Double): SignalRegion {
+        if (!lat.isFinite() || !lng.isFinite() || (lat == 0.0 && lng == 0.0)) return SignalRegion.UNSUPPORTED
+        if (isSeoulArea(lat, lng)) return SignalRegion.SEOUL
+        if (IncheonSignalApi.isIncheonArea(lat, lng)) return SignalRegion.INCHEON
+        return SignalRegion.UNSUPPORTED
+    }
+
+    fun isSupported(region: SignalRegion): Boolean = region != SignalRegion.UNSUPPORTED
+
+    /** 이 지역에서 허용되는 응답 출처인가 — 다른 지역·추정 불가 출처의 잔상 차단. */
+    fun sourceAllowedInRegion(source: String, region: SignalRegion): Boolean = when (region) {
+        SignalRegion.SEOUL -> source == "seoul"
+        SignalRegion.INCHEON -> source == "incheon_tod"
+        SignalRegion.UNSUPPORTED -> false
+    }
+
+    /** 제공원 출처 표시 — 실제 응답의 `source`/`estimated` 기준([SignalDisplayPolicy])과 같은 문구. */
+    fun providerLabel(region: SignalRegion): String = when (region) {
+        SignalRegion.SEOUL -> "서울 T Data 실시간"
+        SignalRegion.INCHEON -> "인천 경찰청 TOD 계획표 추정"
+        SignalRegion.UNSUPPORTED -> ""
     }
 }

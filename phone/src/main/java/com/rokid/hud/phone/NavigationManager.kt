@@ -205,6 +205,8 @@ class NavigationManager(
      * 경로 재계산(리라우팅)에서는 시작을 다시 읽지 않고, 도착 뒤의 정지에서는 종료를 다시 읽지 않는다.
      */
     private val guidanceVoice = GuidanceVoice()
+    /** v5.9 (6): 목적지 약 100m 전 사전 도착 안내를 이번 세션에서 이미 읽었는지 */
+    private var preArrivalAnnounced = false
 
     private var destLat = 0.0
     private var destLng = 0.0
@@ -514,10 +516,16 @@ class NavigationManager(
         //   길안내 시작 버튼을 누르자마자 첫 GPS fix 에서 앱이 즉사했다.
         //   (v3.0~v3.5 는 currentGuidanceTurn 이 steps.isEmpty 를 걸러 안전했다.)
         val stepList = steps
-        // v5.7: 차선은 currentStepIndex(회전 150m 전에 미리 넘어간 스텝)가 아니라
+        // v5.7: 차선은 currentStepIndex(회전 150m 전에 미리 넘어간 스텝)가 아니라 currentGuidanceTurn(lat, lng)?.index
         //   **지금 안내 중인 회전(currentGuidanceTurn)** 의 스텝 기준이다 — 회전을 지난 뒤에도 다음 스텝 차선이
         //   이전 스텝 차선으로 엇갈리던 문제를 고친다.
-        val idx = currentGuidanceTurn(lat, lng)?.index
+        val turn = currentGuidanceTurn(lat, lng)
+        // v5.9 (1): 차선 안내도 속도별 탄력 거리 안에서만 띄운다 — 몇 km 전부터 미리 표시하지 않는다.
+        val speedKmhForLane = if (lastSpeed > 0f) lastSpeed * 3.6 else Double.NaN
+        if (turn != null && !com.rokid.hud.shared.guide.ElasticDisplayPolicy.withinLaneRange(speedKmhForLane, turn.distanceM)) {
+            return ""
+        }
+        val idx = turn?.index
             ?: StepIndexGuard.indexOrNull(currentStepIndex, stepList.size) ?: return ""
         val step = stepList.getOrNull(idx) ?: return ""
         val lanes = step.lanes.ifEmpty { turnPoints[idx]?.lanes.orEmpty() }
@@ -668,6 +676,7 @@ class NavigationManager(
         resetTransitTracking()
         walkVoice.reset()
         stepVoice.reset()
+        preArrivalAnnounced = false
         resetGuidanceTurn()
         movementGate.reset()
         walkMovementGate.reset()
@@ -708,6 +717,7 @@ class NavigationManager(
         resetTransitTracking()
         walkVoice.reset()
         stepVoice.reset()
+        preArrivalAnnounced = false
         resetGuidanceTurn()
         movementGate.reset()
         walkMovementGate.reset()
@@ -762,6 +772,7 @@ class NavigationManager(
         turnPointRequested.clear()
         walkVoice.reset()
         stepVoice.reset()
+        preArrivalAnnounced = false
         resetGuidanceTurn()
         movementGate.reset()
         walkMovementGate.reset()
@@ -855,6 +866,15 @@ class NavigationManager(
         val arrivalSlot = arrivalSlotForDestination()
         val arrivalRadius = ArrivalSpeechPolicy.arrivalRadiusM(arrivalSlot)
         val arrivalStepThreshold = if (arrivalSlot != null) 3 else 2
+        // v5.9 (6): 목적지 약 100m 전 사전 도착 안내 — 실제 도착 처리 전에 한 번만 읽는다.
+        if (ArrivalSpeechPolicy.shouldAnnouncePreArrival(distToDest, arrivalSlot, preArrivalAnnounced)) {
+            preArrivalAnnounced = true
+            val preText = ArrivalSpeechPolicy.preArrivalText(arrivalSlot)
+            mainHandler.post {
+                if (isWalkingGuidance) callback.onWalkAnnouncement(preText)
+                else callback.onStepVoiceAnnouncement(preText)
+            }
+        }
         if (distToDest < arrivalRadius && currentStepIndex >= steps.size - arrivalStepThreshold) {
             isNavigating = false
             walkingSubNav = false

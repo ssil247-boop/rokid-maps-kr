@@ -454,6 +454,10 @@ class MainActivity : AppCompatActivity() {
     private val navMapHandler = Handler(Looper.getMainLooper())
     /** v3.6: 폰 지도 Heading-Up 회전각(캔버스 회전값, 도) — 진행 방향이 항상 위로 오게 부드럽게 돈다. */
     private var navMapOrientationDeg: Double = 0.0
+    /** v5.9 (3): 탄력 지도 회전 dt 계산용 — 마지막 갱신 시각(ms) */
+    private var navMapLastTickMs: Long = 0L
+    /** v5.9 (3): 나침반(북쪽 표시) 회전용 뷰 */
+    private var navCompass: TextView? = null
     private val navMapUpdateRunnable = object : Runnable {
         override fun run() {
             if (!::navMapView.isInitialized || !::navOverlay.isInitialized || navOverlay.visibility != View.VISIBLE) return
@@ -469,15 +473,24 @@ class MainActivity : AppCompatActivity() {
                 navMapZoom = PhoneNavMapPolicy.stepZoom(navMapZoom, zoomTarget)
                 navMapView.controller.setZoom(navMapZoom)
                 navMapView.controller.setCenter(GeoPoint(lat, lng))
-                // v5.2 (#7): 지도는 항상 북쪽 고정
-                try { navMapView.setMapOrientation(0f) } catch (_: Exception) {}
+                // v5.9 (3): 폰 지도 Heading-Up 탄력 회전 — 지금 진행 방향이 늘 위(12시)로 오게
+                //   지수 감쇠 + 최대 회전각 제한으로 부드럽게 따라간다. (v5.2 북쪽 고정 → 폐기)
+                val nowMs = System.currentTimeMillis()
+                val dtMs = if (navMapLastTickMs > 0L) (nowMs - navMapLastTickMs).coerceIn(50L, 500L) else 200L
+                navMapLastTickMs = nowMs
+                val targetBearing = (service?.mapBearingDeg() ?: 0f).toDouble()
+                navMapOrientationDeg = com.rokid.hud.shared.guide.HeadingUpPolicy.elasticMapRotationDeg(
+                    navMapOrientationDeg, targetBearing, dtMs
+                )
+                try { navMapView.setMapOrientation(navMapOrientationDeg.toFloat()) } catch (_: Exception) {}
                 // v3.8: 내 위치를 화면 가운데보다 32% 아래에 둔다 — 앞쪽 진행 경로가 넓게 보인다.
                 val h = if (navMapView.height > 0) navMapView.height else 1200
                 try { navMapView.setMapCenterOffset(0, PhoneNavMapPolicy.userOffsetPx(h)) } catch (_: Exception) {}
                 userMarker?.let { m ->
                     m.position = GeoPoint(lat, lng)
-                    // v5.2 (#2): 차량 화살표가 진행 방위(bearing/heading)에 맞춰 실시간 회전 — 지도는 북쪽 고정
-                    m.rotation = if (isWalkingGuidanceNow()) 0f else (service?.mapBearingDeg() ?: 0f)
+                    // v5.9 (4): 지도 회전각과 마커 회전을 함께 맞춰 화살표가 늘 진행 방향(위)을 가리키게 한다.
+                    //   osmdroid 는 마커를 `-지도회전 - 마커회전` 만큼 돌리므로 `-지도회전` 값을 넣어야 0°(위)가 된다.
+                    m.rotation = com.rokid.hud.shared.guide.HeadingUpPolicy.markerRotationDegForMap(navMapOrientationDeg).toFloat()
                     m.setVisible(true)
                 }
                 navMapView.invalidate()
@@ -489,14 +502,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
     /**
-     * v5.2 (#7): **폰 지도 방향 항상 북쪽(North-Up) 고정** — 예전에는 이 틱이 지도를 진행 방위(Heading-Up)로
-     * 돌렸다. 이제 지도 회전각은 항상 0° 로 두고, 진행 방향 회전은 **차량 화살표**(userMarker.rotation)만 한다.
+     * v5.9 (3): 지도 회전각(탄력 Heading-Up)에 맞춰 나침반(북쪽) 표시를 돌린다 — 지도가 회전해도
+     * 어느 쪽이 북쪽인지 항상 알 수 있게 한다.
      */
     private val mapHeadingRunnable = object : Runnable {
         override fun run() {
             if (!::navMapView.isInitialized || !::navOverlay.isInitialized || navOverlay.visibility != View.VISIBLE) return
-            navMapOrientationDeg = 0.0
-            try { navMapView.setMapOrientation(0f) } catch (_: Exception) {}
+            try {
+                navCompass?.rotation = com.rokid.hud.shared.guide.HeadingUpPolicy
+                    .compassRotationDegForMap(navMapOrientationDeg).toFloat()
+            } catch (_: Exception) {}
             navMapHandler.postDelayed(this, 250L)
         }
     }
@@ -1776,6 +1791,8 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        // v5.9 (3): Heading-Up 탄력 회전 시 북쪽을 가리키는 나침반 뷰
+        navCompass = findViewById(R.id.navCompass)
 
         savedPlacesManager = SavedPlacesManager(this)
         recentSearchesManager = RecentSearchesManager(this)
@@ -4465,9 +4482,9 @@ class MainActivity : AppCompatActivity() {
             // v4.4: 길안내 중에는 메인 시트(검색 등)를 숨겨 지도 위에 안내 바만 띄운다
             if (::mainRoot.isInitialized) mainRoot.visibility = View.GONE
             if (::settingsOverlay.isInitialized && settingsOverlay.visibility == View.VISIBLE) closeSettings()
-            // v5.2 (#7): 폰 지도는 항상 실제 북쪽(North-Up) 고정 — 회전은 차량 화살표만 한다
-            navMapOrientationDeg = 0.0
-            try { navMapView.setMapOrientation(0f) } catch (_: Exception) {}
+            // v5.9 (3): 폰 지도 Heading-Up 탄력 회전 — 안내 시작 시 현재 회전각에서 부드럽게 따라간다.
+            navMapLastTickMs = 0L
+            try { navMapView.setMapOrientation(navMapOrientationDeg.toFloat()) } catch (_: Exception) {}
             navMapZoom = PhoneNavMapPolicy.targetZoom(isWalkingGuidanceNow())
             navMapView.controller.setZoom(navMapZoom)
             val h = if (navMapView.height > 0) navMapView.height else 1200
@@ -4501,6 +4518,8 @@ class MainActivity : AppCompatActivity() {
         navMapHandler.removeCallbacks(navMapUpdateRunnable)
         navMapHandler.removeCallbacks(mapHeadingRunnable)
         navMapOrientationDeg = 0.0
+        navMapLastTickMs = 0L
+        try { navCompass?.rotation = 0f } catch (_: Exception) {}
         if (::navMapView.isInitialized) {
             try { navMapView.setMapOrientation(0f) } catch (_: Exception) {}
         }
@@ -4863,6 +4882,28 @@ class MainActivity : AppCompatActivity() {
                     outlinePaint.strokeJoin = Paint.Join.ROUND
                 }
                 added.add(core)
+            }
+        }
+        // v5.9 (8): 실시간 교통 혼잡 구간 — 차량 경로에 혼잡도별 색(서행 주황 · 지체 진주황 · 정체 빨강)을 덧그린다.
+        if (travelMode == TravelMode.DRIVING && waypoints.size >= 2) {
+            val segCount = waypoints.size - 1
+            val trafficStr = if (result != null && result.waypoints.size == waypoints.size) result.trafficRanges
+                else service?.trafficRangesNow().orEmpty()
+            val spans = com.rokid.hud.shared.guide.TrafficInfoPolicy.congestedSpans(trafficStr, segCount)
+            for (ts in spans) {
+                val a = ts.startSeg.coerceIn(0, segCount - 1)
+                val b = ts.endSeg.coerceIn(a, segCount - 1)
+                val pts = waypoints.subList(a, b + 2).map { GeoPoint(it.latitude, it.longitude) }
+                if (pts.size < 2) continue
+                val cong = Polyline().apply {
+                    setPoints(pts)
+                    outlinePaint.isAntiAlias = true
+                    outlinePaint.color = com.rokid.hud.shared.guide.TrafficInfoPolicy.phoneColor(ts.level)
+                    outlinePaint.strokeWidth = PhoneNavMapPolicy.ROUTE_CORE_WIDTH + 4f
+                    outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeJoin = Paint.Join.ROUND
+                }
+                added.add(cong)
             }
         }
         // 실선 구간 위 방향 화살표(▲)

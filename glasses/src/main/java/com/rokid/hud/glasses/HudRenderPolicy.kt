@@ -1832,11 +1832,41 @@ object HudRenderPolicy {
 
     // ── 오른쪽: 초미니 경로 지도 ───────────────────────────────────────────
 
-    /** 초미니 지도 사각형 (left, top, right, bottom) — 오른쪽 구역 안쪽 여백 4px. */
+    /** 초미니 지도 사각형 (left, top, right, bottom) — 오른쪽 구역 안에 좌우 대칭 여백 4px.
+     *  v5.9 (5): 예전에는 왼쪽만 +2px, 오른쪽은 화면 끝에서 -4px 로 비대칭이어서 지도 중심이 1px 왼쪽으로
+     *  치우치고 오른쪽 여백이 구역 경계와 어긋났다. 이제 오른쪽 구역 중심에 정확히 맞춘다. */
     const val TRIPLE_MAP_MARGIN = 4f
+    /** v5.9 (5): 오른쪽 구역 안에서 좌우 대칭 여백(2px) — 지도 중심을 오른쪽 구역 중심에 정확히 맞춘다. */
+    const val TRIPLE_MAP_SIDE_MARGIN = 2f
     fun tripleMapRect(w: Float, h: Float): FloatArray {
         val z = tripleRightZone(w, h)
-        return floatArrayOf(z[0] + 2f, z[1] + TRIPLE_MAP_MARGIN, w - TRIPLE_MAP_MARGIN, z[3] - TRIPLE_MAP_MARGIN)
+        return floatArrayOf(z[0] + TRIPLE_MAP_SIDE_MARGIN, z[1] + TRIPLE_MAP_MARGIN, z[2] - TRIPLE_MAP_SIDE_MARGIN, z[3] - TRIPLE_MAP_MARGIN)
+    }
+
+    /**
+     * v5.9 (5): 3분할 모드에서 HUD 좌우 이동값(hudOffsetX)을 안전 범위로 제한한다.
+     * 3분할은 화면 전체 폭을 3구역으로 꽉 채우므로 좌우로 크게 밀면 맨 우측 미니맵이 화면 밖으로 잘려
+     *  "맨 우측 지도 위치가 어긋나는" 문제가 생긴다. 왼쪽 게이지 여백(약 12px)과 오른쪽 미니맵 여백(4px) 안에서만 이동한다.
+     */
+    fun safeHudOffsetX(w: Float, h: Float, mode: MapLayoutMode, requested: Float): Float {
+        if (mode != MapLayoutMode.BOTTOM_TRIPLE) return requested
+        val minOffset = -(TRIPLE_GAUGE_CX - TRIPLE_GAUGE_DIAMETER / 2f)
+        val maxOffset = TRIPLE_MAP_SIDE_MARGIN
+        if (minOffset >= maxOffset) return 0f
+        return requested.coerceIn(minOffset, maxOffset)
+    }
+
+    /** v5.9 (1): 3분할 차선 안내 표시 여부 — 속도별 탄력 거리([ElasticDisplayPolicy.laneRangeM]) 안에서만 띄운다. */
+    fun tripleLaneVisible(laneTurns: String?, distToTurnM: Double, speedKmh: Float): Boolean {
+        if (laneTurns.isNullOrBlank()) return false
+        val speed = if (speedKmh.isFinite() && speedKmh > 0f) speedKmh.toDouble() else Double.NaN
+        return com.rokid.hud.shared.guide.ElasticDisplayPolicy.withinLaneRange(speed, distToTurnM)
+    }
+
+    /** v5.9 (7): 회전교차로 안내인가 — 회전교차로 화살표·지도 표시에 쓴다. */
+    fun isRoundaboutManeuver(maneuver: String?): Boolean {
+        val m = maneuver?.trim()?.lowercase().orEmpty()
+        return m.contains("roundabout") || m.contains("rotary") || m.contains("회전교차로") || m.contains("로터리")
     }
 
     /** 초미니 지도 타일 단계 — 차량 지도와 같은 16단계를 축소 배율로 그린다. */
@@ -2428,7 +2458,9 @@ object HudRenderPolicy {
         mode: DriveArMode,
         maneuver: String?,
         distToTurnM: Double = Double.NaN,
-        directionOverride: String = ""
+        directionOverride: String = "",
+        /** v5.9 (1): 지금 주행 속도(km/h) — 있으면 속도 비례 탄력 거리로 전환한다. 모르면 기존 60m. */
+        speedKmh: Float = Float.NaN
     ): DriveArMode {
         when (directionOverride.trim().lowercase()) {
             "left", "uturn" -> return if (mode == DriveArMode.OFF) mode else DriveArMode.TURN_LEFT
@@ -2448,7 +2480,10 @@ object HudRenderPolicy {
             return if (mode == DriveArMode.TURN_LEFT || mode == DriveArMode.TURN_RIGHT) mode else DriveArMode.STRAIGHT
         }
         if (distToTurnM < 0.0) return DriveArMode.STRAIGHT
-        return if (distToTurnM <= TURN_IMMINENT_RANGE_M) dirMode else DriveArMode.STRAIGHT
+        val rangeM = if (speedKmh.isFinite() && speedKmh > 0f) {
+            com.rokid.hud.shared.guide.ElasticDisplayPolicy.turnRangeM(speedKmh.toDouble())
+        } else TURN_IMMINENT_RANGE_M
+        return if (distToTurnM <= rangeM) dirMode else DriveArMode.STRAIGHT
     }
 
     /** v5.2 (#9): 안경 배터리 표시 — `🔋 84%`, 미수신이면 `🔋 --%`. */

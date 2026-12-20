@@ -45,7 +45,9 @@ class V52UiWiringTest {
 
     @Test
     fun `2 폰 지도 차량 화살표가 진행 방위에 맞춰 실시간 회전한다`() {
-        assertTrue(main.contains("m.rotation = if (isWalkingGuidanceNow()) 0f else (service?.mapBearingDeg() ?: 0f)"))
+        // v5.9 (3·4): 지도 Heading-Up 탄력 회전 + 마커 회전을 지도 회전각에 맞춰 화살표가 늘 위(진행 방향)를 가리킨다.
+        assertTrue(main.contains("HeadingUpPolicy.elasticMapRotationDeg("))
+        assertTrue(main.contains("HeadingUpPolicy.markerRotationDegForMap(navMapOrientationDeg).toFloat()"))
         // 예전처럼 0f 로 고정되지 않는다
         assertFalse(main.contains("m.rotation = 0f\n                    m.setVisible(true)"))
     }
@@ -118,6 +120,8 @@ class V52UiWiringTest {
     fun `7 폰 지도 방향은 항상 북쪽 고정이다`() {
         assertTrue(main.contains("navMapOrientationDeg = 0.0"))
         assertTrue(main.contains("navMapView.setMapOrientation(0f)"))
+        // v5.9 (3): 탄력 Heading-Up 회전 틱
+        assertTrue(main.contains("navMapOrientationDeg = com.rokid.hud.shared.guide.HeadingUpPolicy.elasticMapRotationDeg("))
         // Heading-Up 회전 틱은 더 이상 지도를 돌리지 않는다
         assertFalse(main.contains("stepMapRotationDeg(\n                    navMapOrientationDeg"))
     }

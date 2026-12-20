@@ -36,4 +36,25 @@ object ArrivalSpeechPolicy {
 
     fun arrivalRadiusM(slot: HomeWorkSlot?): Double =
         if (slot != null) HOME_WORK_ARRIVAL_RADIUS_M else DEFAULT_ARRIVAL_RADIUS_M
+
+    // ── v5.9 (6): 목적지 약 100m 전 사전 도착 안내 ─────────────────────────
+    /** 사전 도착 안내를 읽기 시작하는 거리(m) */
+    const val PRE_ARRIVAL_DISTANCE_M = 100.0
+    const val PRE_ARRIVAL_DEFAULT_TEXT = "약 100미터 앞입니다. 곧 목적지에 도착합니다."
+    const val PRE_ARRIVAL_HOME_TEXT = "약 100미터 앞입니다. 곧 집에 도착합니다."
+    const val PRE_ARRIVAL_WORK_TEXT = "약 100미터 앞입니다. 곧 회사에 도착합니다."
+
+    fun preArrivalText(slot: HomeWorkSlot?): String = when (slot) {
+        HomeWorkSlot.HOME -> PRE_ARRIVAL_HOME_TEXT
+        HomeWorkSlot.WORK -> PRE_ARRIVAL_WORK_TEXT
+        null -> PRE_ARRIVAL_DEFAULT_TEXT
+    }
+
+    /** 이 남은 거리에서 사전 도착 안내를 내야 하는가 — 실제 도착 반경 밖이면서 100m 안. */
+    fun shouldAnnouncePreArrival(distToDestM: Double, slot: HomeWorkSlot?, alreadyAnnounced: Boolean): Boolean {
+        if (alreadyAnnounced) return false
+        if (!distToDestM.isFinite()) return false
+        val arrive = arrivalRadiusM(slot)
+        return distToDestM > arrive && distToDestM <= PRE_ARRIVAL_DISTANCE_M
+    }
 }

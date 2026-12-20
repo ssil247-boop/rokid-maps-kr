@@ -202,6 +202,11 @@ class HudStreamingService : Service() {
     @Volatile private var deviceAzimuthAtMs: Long = 0L
     private var sensorManager: android.hardware.SensorManager? = null
     private var rotationSensorListener: android.hardware.SensorEventListener? = null
+    // ── v5.9 (6): 가속도·자이로 센서 퓨전 칼만 필터 ─────────────────────────
+    private val sensorFusion = SensorFusionKalman()
+    private var fusionSensorListener: android.hardware.SensorEventListener? = null
+    @Volatile private var linearAccelForwardMps2: Float = 0f
+    @Volatile private var gyroZRadPerSec: Float = 0f
     /** 걷는 동안 경로 접선·GPS 방위를 부드럽게 따라가는 방위 평활기 */
     private val walkHeadingFilter = WalkHeadingFilter()
     // ── v4.0: 코너 카메라 보조 AR (실험 스위치, 기본 OFF) ─────────────────────
@@ -318,6 +323,10 @@ class HudStreamingService : Service() {
     /** v5.2 (#17): 신호 정보가 계획표(TOD) 추정값인지·출처 */
     @Volatile private var signalEstimated: Boolean = false
     @Volatile private var signalSource: String = ""
+    /** v5.9 (8): 마지막으로 보낸 경로의 실시간 교통 혼잡 구간 — 폰 지도 경로선 색에 쓴다. */
+    @Volatile private var lastTrafficRanges: String = ""
+
+    fun trafficRangesNow(): String = lastTrafficRanges
 
     /** v5.2 (#13): 음성으로 등록한 도로 알림(공사중·사고·정체 등) 로컬 DB */
     private val roadAlertStore by lazy { RoadAlertPrefs.get(applicationContext) }
@@ -713,7 +722,7 @@ class HudStreamingService : Service() {
                 // v3.9: 톨게이트 요금·차종 안내에 쓸 경로 결과(TMAP totalFare·고속도로 거리)
                 currentRouteResultForToll = result
                 // v3.8: 도보 구간(점선) 범위를 함께 보낸다
-                sendRoute(result.waypoints, result.totalDistance, result.totalDuration, result.mode, PhoneNavMapPolicy.walkRangesOf(result))
+                sendRoute(result.waypoints, result.totalDistance, result.totalDuration, result.mode, PhoneNavMapPolicy.walkRangesOf(result), result.trafficRanges)
                 sendStepsList()
                 sendSummary(result)
                 uiCallback?.onRouteCalculated(result)
@@ -817,7 +826,7 @@ class HudStreamingService : Service() {
             }
             override fun onRouteRefined(result: RouteResult) {
                 currentRouteResultForToll = result
-                sendRoute(result.waypoints, result.totalDistance, result.totalDuration, result.mode, PhoneNavMapPolicy.walkRangesOf(result))
+                sendRoute(result.waypoints, result.totalDistance, result.totalDuration, result.mode, PhoneNavMapPolicy.walkRangesOf(result), result.trafficRanges)
                 sendStepsList()
                 // 경로 메시지는 mode를 transit으로 되돌리므로, 도보 구간이면 현재 안내 모드 상태를 바로 다시 알려 준다.
                 broadcastStateNow()
@@ -1181,7 +1190,7 @@ class HudStreamingService : Service() {
         voiceNavigator?.cancelSilent()
         // 안경에 가상 경로·요약을 먼저 보내 지도에 경로선이 그려지게 한다.
         val route = player.routeResult()
-        sendRoute(route.waypoints, route.totalDistance, route.totalDuration, route.mode, PhoneNavMapPolicy.walkRangesOf(route))
+        sendRoute(route.waypoints, route.totalDistance, route.totalDuration, route.mode, PhoneNavMapPolicy.walkRangesOf(route), route.trafficRanges)
         sendDemoStepsList(player)
         sendSummary(route)
         Log.i(TAG, "가상 체험 시작: ${mode.key} (${player.finishMs}ms, 실제경로=${player.isRouteBased})")
@@ -1938,7 +1947,9 @@ class HudStreamingService : Service() {
         totalDistance: Double,
         totalDuration: Double,
         mode: String = "driving",
-        walkRanges: String = ""
+        walkRanges: String = "",
+        /** v5.9 (8): 실시간 교통 혼잡 구간 범위 문자열 */
+        trafficRanges: String = ""
     ) {
         // v5.0: 경로 곡률 기반 급커브 구간 — 경로가 바뀔 때마다 다시 계산하고 단계 예고·자동 확대 기록을 비운다.
         routeCautionZones = try { CautionZonePolicy.sharpCurvesFromWaypoints(waypoints) } catch (_: Exception) { emptyList() }
@@ -1947,7 +1958,8 @@ class HudStreamingService : Service() {
         cautionKind = ""
         cautionText = ""
         cautionDistM = -1
-        broadcast(ProtocolCodec.encodeRoute(RouteMessage(waypoints, totalDistance, totalDuration, mode, walkRanges)))
+        lastTrafficRanges = trafficRanges
+        broadcast(ProtocolCodec.encodeRoute(RouteMessage(waypoints, totalDistance, totalDuration, mode, walkRanges, trafficRanges)))
     }
 
     fun sendSummary(result: RouteResult) {
@@ -2479,8 +2491,9 @@ class HudStreamingService : Service() {
     }
 
     /**
-     * v3.4: Android 기본 LocationManager 가 들고 있는 마지막 위치(GPS/NETWORK/PASSIVE 중 가장 최근).
+     * v3.4: Android 기본 LocationManager 가 들고 있는 마지막 위치(GPS/PASSIVE 중 가장 최근).
      * 서비스가 막 떠서 Fused fix 가 아직 없을 때 가상 테스트 출발지로 쓴다.
+     * v5.9 (6): NETWORK_PROVIDER(기지국·Wi-Fi) 위치는 정밀 내비에 쓰지 않는다.
      */
     private fun lastKnownSystemLocation(): Pair<Double, Double>? {
         return try {
@@ -2488,10 +2501,10 @@ class HudStreamingService : Service() {
             var best: Location? = null
             for (provider in listOf(
                 android.location.LocationManager.GPS_PROVIDER,
-                android.location.LocationManager.NETWORK_PROVIDER,
                 android.location.LocationManager.PASSIVE_PROVIDER
             )) {
                 val loc = try { lm.getLastKnownLocation(provider) } catch (_: Exception) { null } ?: continue
+                if ((loc.provider ?: "").contains("network", ignoreCase = true)) continue
                 if (best == null || loc.time > best.time) best = loc
             }
             best?.let { Pair(it.latitude, it.longitude) }
@@ -2531,12 +2544,81 @@ class HudStreamingService : Service() {
             )
             sensorManager = sm
             rotationSensorListener = listener
+            startFusionSensors(sm)
         } catch (e: Exception) {
             Log.w(TAG, "회전벡터 센서 등록 실패: ${e.message}")
         }
     }
 
+    /** v5.9 (6): 가속도(전방)·자이로(z축 각속도) 센서를 등록해 [sensorFusion] 에 넣는다. */
+    private fun startFusionSensors(sm: android.hardware.SensorManager) {
+        if (fusionSensorListener != null) return
+        try {
+            val lin = sm.getDefaultSensor(android.hardware.Sensor.TYPE_LINEAR_ACCELERATION)
+            val accel = lin ?: sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
+            val gyro = sm.getDefaultSensor(android.hardware.Sensor.TYPE_GYROSCOPE)
+            val gravity = FloatArray(3)
+            val listener = object : android.hardware.SensorEventListener {
+                override fun onSensorChanged(event: android.hardware.SensorEvent) {
+                    try {
+                        val now = System.currentTimeMillis()
+                        when (event.sensor.type) {
+                            android.hardware.Sensor.TYPE_LINEAR_ACCELERATION,
+                            android.hardware.Sensor.TYPE_ACCELEROMETER -> {
+                                val v = event.values
+                                val ax: Float; val ay: Float
+                                if (event.sensor.type == android.hardware.Sensor.TYPE_ACCELEROMETER) {
+                                    // 중력 성분을 저역통과로 추정해 뺌
+                                    for (i in 0..2) gravity[i] = gravity[i] * 0.9f + v[i] * 0.1f
+                                    ax = v[0] - gravity[0]; ay = v[1] - gravity[1]
+                                } else { ax = v[0]; ay = v[1] }
+                                // 진행 방향(전방) 성분만 쓴다 — 방위를 모르면 기기 y축(세로)을 전방으로 본다.
+                                val f = if (deviceAzimuthDeg.isFinite()) {
+                                    val a = Math.toRadians(deviceAzimuthDeg.toDouble())
+                                    ax * Math.sin(a).toFloat() + ay * Math.cos(a).toFloat()
+                                } else ay
+                                linearAccelForwardMps2 = f
+                                sensorFusion.updateImu(linearAccelForwardMps2, gyroZRadPerSec, now)
+                            }
+                            android.hardware.Sensor.TYPE_GYROSCOPE -> {
+                                gyroZRadPerSec = event.values[2]
+                                sensorFusion.updateImu(linearAccelForwardMps2, gyroZRadPerSec, now)
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+                override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
+            }
+            if (lin != null) {
+                sm.registerListener(listener, lin, android.hardware.SensorManager.SENSOR_DELAY_UI, mainHandler)
+            } else if (accel != null) {
+                // 선형 가속도 센서가 없으면 가속도계를 쓰되 중력 성분을 대충 빼고 전방 성분만 갱신한다(정확도 낮음).
+                sm.registerListener(listener, accel, android.hardware.SensorManager.SENSOR_DELAY_UI, mainHandler)
+            }
+            if (gyro != null) {
+                sm.registerListener(listener, gyro, android.hardware.SensorManager.SENSOR_DELAY_UI, mainHandler)
+            }
+            fusionSensorListener = listener
+        } catch (e: Exception) {
+            Log.w(TAG, "센서 퓨전 등록 실패: ${e.message}")
+        }
+    }
+
+    private fun stopFusionSensors() {
+        try {
+            fusionSensorListener?.let { sm ->
+                // 정지 시 센서 해지 — stopWalkCompassSensor 에서 sensorManager 를 비우기 전에 호출한다.
+                sensorManager?.unregisterListener(sm)
+            }
+        } catch (_: Exception) {}
+        fusionSensorListener = null
+        linearAccelForwardMps2 = 0f
+        gyroZRadPerSec = 0f
+        sensorFusion.reset()
+    }
+
     private fun stopWalkCompassSensor() {
+        stopFusionSensors()
         try {
             rotationSensorListener?.let { sensorManager?.unregisterListener(it) }
         } catch (_: Exception) {
@@ -2576,8 +2658,8 @@ class HudStreamingService : Service() {
             Log.w(TAG, "lastLocation 조회 실패: ${e.message}")
         }
 
-        // 2) 정밀(GPS) + 균형(Wi-Fi·기지국 실내 위치) 요청을 함께 등록한다.
-        //    높은 정확도만 요청하면 실내에서 GPS fix 가 없을 때 위치가 0 으로 남는다.
+        // 2) 정밀(GPS)만 요청한다 — v5.9 (6): Wi-Fi·기지국 기반 balanced(네트워크) 위치 요청은 뺀다.
+        //    네트워크 위치가 섞여 GPS 가 몇십 m 튀던 문제를 없앤다.
         //    v2.27: 최고 정밀도(PRIORITY_HIGH_ACCURACY) · 800ms · 최소 이동거리 0m — 일반 내비 앱과 같은 수준.
         //    v3.4: 도보 안내 중에는 600ms · GRANULARITY_FINE · WaitForAccurateLocation 로 더 촘촘하고 정확하게 받는다.
         val walking = isWalkingGuidance
@@ -2590,16 +2672,8 @@ class HudStreamingService : Service() {
             .setWaitForAccurateLocation(walking)
             .setGranularity(fineGranularity)
             .build()
-        val balanced = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, LOCATION_INTERVAL_MS * 2)
-            .setMinUpdateIntervalMillis(LOCATION_INTERVAL_MS)
-            .setMaxUpdateDelayMillis(LOCATION_INTERVAL_MS * 4)
-            .setGranularity(fineGranularity)
-            .build()
 
         try {
-            fusedLocationClient!!.requestLocationUpdates(
-                balanced, locationCallback!!, android.os.Looper.getMainLooper()
-            )
             fusedLocationClient!!.requestLocationUpdates(
                 highAccuracy, locationCallback!!, android.os.Looper.getMainLooper()
             )
@@ -2609,8 +2683,8 @@ class HudStreamingService : Service() {
             Log.w(TAG, "위치 업데이트 요청 실패: ${e.message}")
         }
 
-        // 3) Fused 가 아직 fix 를 주지 못할 때(특히 실내·전원 절약 모드)를 대비해
-        //    Android 기본 LocationManager 의 마지막 위치와 NETWORK/GPS 업데이트를 함께 받는다.
+        // 3) Fused 가 아직 fix 를 주지 못할 때를 대비해 Android 기본 LocationManager 의 GPS 위치만 받는다
+        //    (v5.9 (6): NETWORK_PROVIDER 위치 요청은 제거).
         startSystemLocationFallback(fine, coarse)
     }
 
@@ -2627,13 +2701,14 @@ class HudStreamingService : Service() {
             systemLocationManager = lm
 
             if (!hasLocationFix) {
+                // v5.9 (6): NETWORK_PROVIDER(기지국·Wi-Fi) 마지막 위치는 쓰지 않는다 — GPS 우선.
                 for (provider in listOf(
                     android.location.LocationManager.GPS_PROVIDER,
-                    android.location.LocationManager.NETWORK_PROVIDER,
                     android.location.LocationManager.PASSIVE_PROVIDER
                 )) {
                     val loc = try { lm.getLastKnownLocation(provider) } catch (_: Exception) { null } ?: continue
                     if (hasLocationFix) break
+                    if (loc.provider?.contains("network", ignoreCase = true) == true) continue
                     Log.i(TAG, "LocationManager($provider) 마지막 위치 사용: ${loc.latitude}, ${loc.longitude} (${loc.accuracy}m)")
                     onLocationUpdate(loc)
                 }
@@ -2643,8 +2718,11 @@ class HudStreamingService : Service() {
                 override fun onLocationChanged(loc: Location) {
                     // Fused 가 더 최신·정확한 위치를 이미 주고 있으면 건너뛴다.
                     if (loc.time > 0 && lastFixTimeMs > 0 && loc.time < lastFixTimeMs - 2000) return
-                    // v3.4: 정확도 필터 — 지금보다 훨씬 나쁜 fix 로 덮어쓰지 않는다(도보 안내 중에는 더 엄격히).
-                    val limit = if (isWalkingGuidance) lastAccuracy * 1.15f + 5f else lastAccuracy + 20f
+                    // v5.9 (6): NETWORK_PROVIDER(기지국·Wi-Fi) 위치는 정밀 내비에 받지 않는다.
+                    if ((loc.provider ?: "").contains("network", ignoreCase = true)) return
+                    // v5.9 (6): 정확도 필터 강화 — 25m 를 넘거나 지금보다 크게 나쁜 fix 는 버린다.
+                    val limit = (if (isWalkingGuidance) lastAccuracy * 1.1f + 3f else lastAccuracy * 1.1f + 6f)
+                        .coerceAtMost(25f)
                     if (hasLocationFix && loc.accuracy > limit) return
                     Log.i(TAG, "LocationManager 위치 사용: ${loc.latitude}, ${loc.longitude} (${loc.accuracy}m)")
                     onLocationUpdate(loc)
@@ -2667,14 +2745,7 @@ class HudStreamingService : Service() {
                     Log.w(TAG, "GPS_PROVIDER 위치 요청 실패: ${e.message}")
                 }
             }
-            try {
-                lm.requestLocationUpdates(
-                    android.location.LocationManager.NETWORK_PROVIDER,
-                    LOCATION_INTERVAL_MS * 2, 0f, listener, android.os.Looper.getMainLooper()
-                )
-            } catch (e: Exception) {
-                Log.w(TAG, "NETWORK_PROVIDER 위치 요청 실패: ${e.message}")
-            }
+            // v5.9 (6): NETWORK_PROVIDER 위치 요청 제거 — 기지국·Wi-Fi 위치가 GPS 를 덮던 원인.
         } catch (e: Exception) {
             Log.w(TAG, "LocationManager 대체 위치 수신 실패: ${e.message}")
         }
@@ -3145,8 +3216,24 @@ class HudStreamingService : Service() {
     private fun onLocationUpdateInternal(loc: Location) {
         // v2.25: 가상 체험 중에는 실제 GPS 를 쓰지 않는다 — 체험 위치·속도가 실제 값으로 덮이지 않게.
         if (isDemoRunning()) return
-        lastLat = loc.latitude
-        lastLng = loc.longitude
+        // v5.9 (6): 기지국·Wi-Fi(NETWORK) 위치와 너무 부정확한 fix 는 아예 반영하지 않는다.
+        val provider = loc.provider.orEmpty()
+        if (provider.contains("network", ignoreCase = true)) return
+        val rawAcc = if (loc.hasAccuracy()) loc.accuracy else 0f
+        if (lastFixWallMs > 0L && rawAcc > 35f) return
+        // v5.9 (6): 가속도·자이로 칼만 퓨전 — GPS 측정을 센서 예측으로 보정한 좌표를 쓴다.
+        val fused = sensorFusion.updateGps(
+            loc.latitude, loc.longitude, rawAcc,
+            if (loc.hasSpeed()) loc.speed else -1f,
+            if (loc.hasBearing()) loc.bearing else 0f,
+            loc.hasBearing(),
+            if (loc.time > 0) loc.time else System.currentTimeMillis(),
+            provider
+        )
+        val fixLat = fused[0]
+        val fixLng = fused[1]
+        lastLat = fixLat
+        lastLng = fixLng
         lastBearing = loc.bearing
         lastSpeed = loc.speed
         lastAccuracy = loc.accuracy
@@ -3155,7 +3242,7 @@ class HudStreamingService : Service() {
         // 대중교통 정류장 추적을 먼저 갱신해 같은 주기의 상태 메시지에 최신 정보를 담는다.
         // GPS 품질이 GOOD일 때만 GPS 기반 정류장 매칭을 하고, POOR/NONE이면 시간 기반 추정이 우선한다.
         navigationManager?.onLocationUpdate(
-            loc.latitude, loc.longitude, loc.accuracy, loc.speed,
+            fixLat, fixLng, loc.accuracy, loc.speed,
             gpsGood = gpsQuality() == GpsQuality.GOOD,
             // v2.27: GPS 진행 방위·fix 시각을 넘겨 정차 중 방위 고정·튐 필터를 하게 한다.
             bearingDeg = if (loc.hasBearing()) loc.bearing else -1f,
@@ -3549,7 +3636,9 @@ class HudStreamingService : Service() {
             accuracyM = if (loc.hasAccuracy()) loc.accuracy else 0f,
             speedMps = speed,
             parkingDistM = place?.parkingDistM ?: -1.0,
-            buildingDistM = place?.buildingDistM ?: -1.0
+            buildingDistM = place?.buildingDistM ?: -1.0,
+            // v5.9 (7): 야외 평면 주차장은 차단하지 않는다 — 지하·다층·옥상만 실내로 본다.
+            parkingCovered = place?.parkingCovered ?: true
         )
     }
 

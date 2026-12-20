@@ -35,7 +35,9 @@ data class GpsSample(
     val speedMps: Float = -1f,
     val bearingDeg: Float = 0f,
     val hasBearing: Boolean = false,
-    val timeMs: Long = 0L
+    val timeMs: Long = 0L,
+    /** v5.9 (6): 위치 제공자(`gps`·`fused`·`network`·`passive`) — 기지국·Wi-Fi 위치(네트워크) 혼입 차단용 */
+    val provider: String = ""
 )
 
 /** 경로선 위로 스냅한 결과. */
@@ -89,8 +91,10 @@ data class MatchedFix(
 class GpsFixFilter {
 
     companion object {
-        /** 이보다 정확도가 나쁜 fix 는 표시에 쓰지 않는다. */
-        const val MAX_ACCURACY_M = 35f
+        /** v5.9 (6): 이보다 정확도가 나쁜 fix 는 표시에 쓰지 않는다 — 35m → **25m** 로 강화. */
+        const val MAX_ACCURACY_M = 25f
+        /** v5.9 (6): 기지국·Wi-Fi 기반 저정밀 위치 제공자 이름 조각 — 아예 받지 않는다. */
+        const val NETWORK_PROVIDER_HINT = "network"
         /** 정차(저속) 판정 속도(m/s) — 이보다 느리면 방위를 고정한다. */
         const val STOP_SPEED_MPS = 1.2f
         /** 사람이 낼 수 있는 최대 이동 속도(m/s) — 55m/s ≈ 200km/h. */
@@ -144,6 +148,8 @@ class GpsFixFilter {
         lastRejectedForAccuracy = false
         if (!sample.lat.isFinite() || !sample.lng.isFinite()) return null
         if (sample.lat == 0.0 && sample.lng == 0.0) return null
+        // v5.9 (6): NETWORK_PROVIDER(기지국·Wi-Fi) 위치는 정밀 내비에 쓰지 않는다.
+        if (sample.provider.contains(NETWORK_PROVIDER_HINT, ignoreCase = true)) return null
 
         val acc = sample.accuracyM
         if (acc > MAX_ACCURACY_M && hasLast) {
@@ -300,7 +306,14 @@ class RouteSnapper(waypoints: List<Waypoint>) {
      * @param hintSegment 직전 스냅 구간 번호(-1이면 전체 탐색)
      * @param maxAdvanceM hint 앞쪽 탐색 한계(m)
      */
-    fun snap(lat: Double, lng: Double, hintSegment: Int = lastSegmentIndex, maxAdvanceM: Double = MAX_ADVANCE_M): SnapResult? {
+    fun snap(
+        lat: Double,
+        lng: Double,
+        hintSegment: Int = lastSegmentIndex,
+        maxAdvanceM: Double = MAX_ADVANCE_M,
+        /** v5.9 (6): 진행 방위(도) — 있으면 반대 방향·급어긋난 구간에 벌점을 줘 스냅 정확도를 높인다. */
+        headingDeg: Double = Double.NaN
+    ): SnapResult? {
         if (!hasRoute()) return null
         val segCount = waypoints.size - 1
         val hint = if (hintSegment in 0 until segCount) hintSegment else -1
@@ -335,6 +348,13 @@ class RouteSnapper(waypoints: List<Waypoint>) {
             // 직전 위치보다 뒤로 50m 넘게 튀는 후보는 벌점 — 평행 도로 오스냅 방지
             var score = d
             if (hintProgress >= 0 && progress < hintProgress - 50.0) score += 120.0
+            // v5.9 (6): 진행 방위와 어긋나는 구간(평행 반대 도로·옆 골목)에 벌점 — 경로선 스냅 강화.
+            if (headingDeg.isFinite()) {
+                val segBearing = bearingBetween(a.latitude, a.longitude, b.latitude, b.longitude)
+                val diff = abs(angleDeltaDeg(headingDeg, segBearing))
+                if (diff > 120.0) score += 90.0
+                else if (diff > 75.0) score += 25.0
+            }
             if (score < bestDist) {
                 bestDist = score
                 best = i
@@ -520,7 +540,10 @@ class GpsMapMatcher {
             }
         }
 
-        val snap = snapper.snap(accepted.lat, accepted.lng)
+        val snap = snapper.snap(
+            accepted.lat, accepted.lng,
+            headingDeg = if (filter.headingValid) filter.headingDeg else Double.NaN
+        )
         var bearing = filter.currentHeadingDeg()
         var held = false
 
@@ -891,5 +914,220 @@ class DepartureUturnGuard(
         var d = deg % 360.0
         if (d < 0.0) d += 360.0
         return d
+    }
+}
+
+/**
+ * v5.9 (6): **가속도·자이로 센서 퓨전 칼만 필터** — GPS 사이를 센서(전방 가속도·각속도)로 예측하고
+ * GPS 측정(정확도 = 측정 분산)으로 보정해 위치·속도를 부드럽게 만든다.
+ *
+ * - 상태: 동쪽 x·북쪽 y 위치(m, 첫 GPS 기준)와 속도 vx·vy (4상태, 축별 2×2 공분산).
+ * - 예측: 자이로 각속도로 속도 벡터를 회전, 전방 가속도를 진행 방향에 더하고 위치를 적분.
+ * - 보정: GPS 좌표를 측정값으로 써서 칼만 이득(K = P/(P+R), R = accuracy²)으로 위치·속도를 보정.
+ * - 정확도 나쁜 fix(accuracy > 30m)나 기지국·Wi-Fi(network) fix 는 보정에 쓰지 않는다.
+ * - 안드로이드에 의존하지 않는 순수 계산이라 JVM 단위 테스트로 검증한다.
+ */
+class SensorFusionKalman {
+
+    companion object {
+        private const val METERS_PER_DEG_LAT = 111_320.0
+        /** 이보다 나쁜 정확도(m)의 GPS 는 보정하지 않는다. */
+        const val MAX_GPS_ACCURACY_M = 30f
+        /** 속도가 이보다 작으면 진행 방향을 마지막 진행 방향(또는 GPS 방위)으로 본다. */
+        const val MIN_HEADING_SPEED_MPS = 0.6
+        /** 프로세스 잡음(가속도 오차) 분산 — 초당(m/s²)² */
+        const val PROCESS_ACCEL_NOISE = 1.2
+        const val PROCESS_VEL_NOISE = 0.08
+        /** 센서 값이 비정상일 때 자른다. */
+        const val MAX_ACCEL_MPS2 = 6.0
+        const val MAX_YAW_RATE_RAD_S = 1.2
+    }
+
+    private var initialized = false
+    private var originLat = 0.0
+    private var originLng = 0.0
+    private var x = 0.0
+    private var y = 0.0
+    private var vx = 0.0
+    private var vy = 0.0
+    private var lastTimeMs = 0L
+    private var accelForward = 0.0
+    private var yawRateRadS = 0.0
+    private var lastHeadingRad = 0.0
+    private var hasHeading = false
+
+    // 축별 공분산 2×2 (위치, 속도) — [0][0]=P00, [0][1]=P01, [1][0]=P10, [1][1]=P11
+    private val pX = Array(2) { DoubleArray(2) }
+    private val pY = Array(2) { DoubleArray(2) }
+
+    val isInitialized: Boolean get() = initialized
+
+    fun reset() {
+        initialized = false
+        originLat = 0.0
+        originLng = 0.0
+        x = 0.0; y = 0.0; vx = 0.0; vy = 0.0
+        lastTimeMs = 0L
+        accelForward = 0.0
+        yawRateRadS = 0.0
+        lastHeadingRad = 0.0
+        hasHeading = false
+        for (i in 0..1) for (j in 0..1) { pX[i][j] = 0.0; pY[i][j] = 0.0 }
+    }
+
+    /** 센서 이벤트(전방 가속도 m/s²·자이로 z축 각속도 rad/s) — 다음 GPS 까지 위치를 예측한다. */
+    fun updateImu(
+        accelForwardMps2: Float,
+        yawRateRadPerSec: Float,
+        nowMs: Long
+    ) {
+        if (!accelForwardMps2.isFinite() || !yawRateRadPerSec.isFinite()) return
+        if (!initialized) return
+        predictTo(nowMs)
+        accelForward = accelForwardMps2.toDouble().coerceIn(-MAX_ACCEL_MPS2, MAX_ACCEL_MPS2)
+        yawRateRadS = yawRateRadPerSec.toDouble().coerceIn(-MAX_YAW_RATE_RAD_S, MAX_YAW_RATE_RAD_S)
+    }
+
+    /**
+     * GPS 측정으로 상태를 보정한다.
+     * @return 보정된 (위도, 경도). 정확도가 나쁘거나 network 제공자면 예전 추정값(또는 GPS 원본)을 돌려준다.
+     */
+    fun updateGps(
+        lat: Double,
+        lng: Double,
+        accuracyM: Float,
+        speedMps: Float = -1f,
+        bearingDeg: Float = 0f,
+        hasBearing: Boolean = false,
+        timeMs: Long = System.currentTimeMillis(),
+        provider: String = ""
+    ): DoubleArray {
+        if (!lat.isFinite() || !lng.isFinite() || (lat == 0.0 && lng == 0.0)) return doubleArrayOf(lat, lng)
+        val badProvider = provider.contains("network", ignoreCase = true)
+        val badAccuracy = accuracyM > 0f && accuracyM > MAX_GPS_ACCURACY_M
+        if (!initialized) {
+            if (badProvider) return doubleArrayOf(lat, lng)
+            originLat = lat
+            originLng = lng
+            x = 0.0; y = 0.0
+            val sp = if (speedMps > 0f) speedMps.toDouble() else 0.0
+            val br = if (hasBearing && bearingDeg.isFinite()) Math.toRadians(bearingDeg.toDouble()) else 0.0
+            vx = Math.sin(br) * sp
+            vy = Math.cos(br) * sp
+            if (hasBearing) { lastHeadingRad = br; hasHeading = true }
+            val r = (if (accuracyM > 0f) accuracyM.toDouble() else 5.0).coerceAtLeast(2.0)
+            val rv = 4.0
+            pX[0][0] = r * r; pX[0][1] = 0.0; pX[1][0] = 0.0; pX[1][1] = rv * rv
+            pY[0][0] = r * r; pY[0][1] = 0.0; pY[1][0] = 0.0; pY[1][1] = rv * rv
+            lastTimeMs = timeMs
+            initialized = true
+            return doubleArrayOf(lat, lng)
+        }
+        if (badProvider || badAccuracy) {
+            return currentLatLng() ?: doubleArrayOf(lat, lng)
+        }
+        predictTo(timeMs)
+        val cosLat = Math.cos(Math.toRadians(originLat))
+        val mx = (lng - originLng) * METERS_PER_DEG_LAT * cosLat
+        val my = (lat - originLat) * METERS_PER_DEG_LAT
+        val r = (if (accuracyM > 0f) accuracyM.toDouble() else 5.0).coerceAtLeast(2.0)
+        val measVar = r * r
+        // 위치 보정(칼만 이득)
+        val ix = mx - x
+        val sx = pX[0][0] + measVar
+        if (sx > 1e-9) {
+            val k0 = pX[0][0] / sx
+            val k1 = pX[1][0] / sx
+            x += k0 * ix
+            vx += k1 * ix
+            val p00 = pX[0][0]; val p01 = pX[0][1]; val p10 = pX[1][0]; val p11 = pX[1][1]
+            pX[0][0] = (1.0 - k0) * p00
+            pX[0][1] = (1.0 - k0) * p01
+            pX[1][0] = p10 - k1 * p00
+            pX[1][1] = p11 - k1 * p01
+        }
+        val iy = my - y
+        val sy = pY[0][0] + measVar
+        if (sy > 1e-9) {
+            val k0 = pY[0][0] / sy
+            val k1 = pY[1][0] / sy
+            y += k0 * iy
+            vy += k1 * iy
+            val p00 = pY[0][0]; val p01 = pY[0][1]; val p10 = pY[1][0]; val p11 = pY[1][1]
+            pY[0][0] = (1.0 - k0) * p00
+            pY[0][1] = (1.0 - k0) * p01
+            pY[1][0] = p10 - k1 * p00
+            pY[1][1] = p11 - k1 * p01
+        }
+        // 속도·방위 측정은 약하게만 섞는다(센서 예측을 과도하게 덮지 않게).
+        if (speedMps >= 0f && hasBearing && bearingDeg.isFinite()) {
+            val br = Math.toRadians(bearingDeg.toDouble())
+            val mvx = Math.sin(br) * speedMps
+            val mvy = Math.cos(br) * speedMps
+            vx = vx * 0.7 + mvx * 0.3
+            vy = vy * 0.7 + mvy * 0.3
+            lastHeadingRad = br
+            hasHeading = true
+        }
+        return currentLatLng() ?: doubleArrayOf(lat, lng)
+    }
+
+    /** 지금까지의 퓨전 추정 위치(위도, 경도) — 초기화 전이면 null. */
+    fun currentLatLng(): DoubleArray? {
+        if (!initialized) return null
+        val cosLat = Math.cos(Math.toRadians(originLat)).coerceAtLeast(1e-6)
+        return doubleArrayOf(
+            originLat + y / METERS_PER_DEG_LAT,
+            originLng + x / (METERS_PER_DEG_LAT * cosLat)
+        )
+    }
+
+    /** 테스트·진단용 — x, y, vx, vy. */
+    fun debugState(): DoubleArray = doubleArrayOf(x, y, vx, vy)
+
+    private fun predictTo(nowMs: Long) {
+        if (!initialized) return
+        if (nowMs <= lastTimeMs || lastTimeMs <= 0L) { lastTimeMs = maxOf(lastTimeMs, nowMs); return }
+        val dt = ((nowMs - lastTimeMs) / 1000.0).coerceIn(0.0, 2.0)
+        lastTimeMs = nowMs
+        if (dt <= 0.0) return
+        // 자이로 각속도로 속도 벡터 회전
+        if (yawRateRadS != 0.0) {
+            val dTh = yawRateRadS * dt
+            val c = Math.cos(dTh); val s = Math.sin(dTh)
+            val nvx = vx * c - vy * s
+            val nvy = vx * s + vy * c
+            vx = nvx; vy = nvy
+        }
+        // 진행 방향 — 속도가 있으면 진행 방향, 없으면 마지막/ GPS 방위
+        val speed = kotlin.math.sqrt(vx * vx + vy * vy)
+        val heading = if (speed >= MIN_HEADING_SPEED_MPS) Math.atan2(vx, vy)
+            else if (hasHeading) lastHeadingRad else 0.0
+        lastHeadingRad = heading
+        val ax = accelForward * Math.sin(heading)
+        val ay = accelForward * Math.cos(heading)
+        // 위치 적분(등가감속 포함) 및 속도 적분
+        x += vx * dt + 0.5 * ax * dt * dt
+        y += vy * dt + 0.5 * ay * dt * dt
+        vx += ax * dt
+        vy += ay * dt
+        // 공분산 예측 — F=[[1,dt],[0,1]], Q 로 외부 가속도 오차를 반영
+        val qA = PROCESS_ACCEL_NOISE * PROCESS_ACCEL_NOISE
+        val qV = PROCESS_VEL_NOISE * PROCESS_VEL_NOISE
+        predictCov(pX, dt, qA, qV)
+        predictCov(pY, dt, qA, qV)
+    }
+
+    private fun predictCov(p: Array<DoubleArray>, dt: Double, qA: Double, qV: Double) {
+        val p00 = p[0][0]; val p01 = p[0][1]; val p10 = p[1][0]; val p11 = p[1][1]
+        // F P F^T
+        val n00 = p00 + dt * (p01 + p10) + dt * dt * p11
+        val n01 = p01 + dt * p11
+        val n10 = p10 + dt * p11
+        val n11 = p11
+        p[0][0] = n00 + qA * dt * dt * dt * dt / 4.0
+        p[0][1] = n01 + qA * dt * dt * dt / 2.0
+        p[1][0] = n10 + qA * dt * dt * dt / 2.0
+        p[1][1] = n11 + qA * dt * dt + qV * dt
     }
 }

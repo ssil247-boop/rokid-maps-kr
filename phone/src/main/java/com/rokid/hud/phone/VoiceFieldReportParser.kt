@@ -194,7 +194,8 @@ object VoiceFieldReportParser {
     // ── v5.8 (6): AR 화살표 방향 수정 ─────────────────────────────────────
 
     private val AR_CORRECTION_KEYWORDS = listOf(
-        "바꿔", "바꾸", "수정", "정정", "고쳐", "고치", "변경", "맞춰", "맞춤"
+        "바꿔", "바꾸", "바꿀", "수정", "정정", "고쳐", "고치", "고칠", "변경", "맞춰", "맞춤",
+        "틀려", "틀렸", "잘못"
     )
 
     /**
@@ -205,10 +206,12 @@ object VoiceFieldReportParser {
         if (isLaneMention(normalized)) return null
         if (AR_CORRECTION_KEYWORDS.none { normalized.contains(it) }) return null
         // "안내취소" 같은 명령과 섞이지 않게 방향 단어가 꼭 있어야 한다.
+        // v5.9 (2): "현위치 방향 화살표"·"안내 화살표"·"화살표"처럼 화살표를 지칭하고
+        //   좌회전/우회전/직진 + 수정/정정/바꿀것 등을 말해도 반영한다(화살표·방향 언급이 있어도 동일).
         val direction = when {
-            normalized.contains("좌회전") || normalized.contains("좌측") || normalized.contains("왼쪽") || normalized.contains("유턴") -> "left"
-            normalized.contains("우회전") || normalized.contains("우측") || normalized.contains("오른쪽") -> "right"
-            normalized.contains("직진") || normalized.contains("직선") -> "straight"
+            normalized.contains("좌회전") || normalized.contains("좌측") || normalized.contains("왼쪽") || normalized.contains("좌로") || normalized.contains("유턴") -> "left"
+            normalized.contains("우회전") || normalized.contains("우측") || normalized.contains("오른쪽") || normalized.contains("우로") -> "right"
+            normalized.contains("직진") || normalized.contains("직선") || normalized.contains("직행") -> "straight"
             else -> return null
         }
         // 제한속도 수정(숫자·속도 언급)은 제한속도 명령으로 남겨 둔다.

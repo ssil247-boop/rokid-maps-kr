@@ -291,7 +291,12 @@ data class RouteMessage(
      * v3.8: 도보 구간 세그먼트 범위 — `"0-14,32-40"` (웨이포인트 i→i+1 세그먼트, 양 끝 포함).
      * 안경 미니맵이 도보 구간을 점선으로 그리는 데 쓴다. 도보 구간이 없으면 빈 문자열.
      */
-    val walkRanges: String = ""
+    val walkRanges: String = "",
+    /**
+     * v5.9 (8): 실시간 교통 혼잡 구간 — `"0-12:3,13-20:2"` (세그먼트 i→i+1, 혼잡도 2 서행·3 지체·4 정체).
+     * 원활 구간은 싣지 않는다. 없으면 빈 문자열(하위 호환).
+     */
+    val trafficRanges: String = ""
 )
 
 data class StepMessage(

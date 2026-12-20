@@ -19,6 +19,49 @@ object TmapClient {
 
     private const val USER_AGENT = "RokidHudMaps-KR/2.0"
 
+    // ── v5.9 (8): 실시간 교통 포함(trafficInfo=Y) + 무료 한도 보호용 짧은 경로 캐시 ──
+    /** 같은 출발·도착·옵션의 차량 경로를 이 시간 동안 재사용한다(실시간 교통은 60초 안에서만 유효하다고 본다). */
+    internal const val ROUTE_CACHE_TTL_MS = 60_000L
+    private data class CachedRoute(val atMs: Long, val result: RouteResult)
+    private val routeCache = java.util.concurrent.ConcurrentHashMap<String, CachedRoute>()
+
+    /** 테스트용 — 경로 캐시 비우기 */
+    fun clearRouteCacheForTests() { routeCache.clear() }
+
+    /** 캐시 키 — 좌표를 약 11m(소수 4자리)로 반올림해 같은 목적지의 반복 조회를 묶는다. */
+    internal fun routeCacheKey(
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double,
+        mode: TravelMode,
+        via: List<Waypoint>,
+        searchOption: String
+    ): String = String.format(
+        java.util.Locale.US,
+        "%s|%.4f,%.4f|%.4f,%.4f|%s|%s",
+        mode.key, fromLat, fromLng, toLat, toLng, searchOption,
+        via.joinToString("_") { String.format(java.util.Locale.US, "%.4f,%.4f", it.latitude, it.longitude) }
+    )
+
+    /** 최근 캐시를 읽고 만료된 항목은 버린다. */
+    private fun cachedRoute(key: String, nowMs: Long): RouteResult? {
+        val e = routeCache[key] ?: return null
+        if (nowMs - e.atMs > ROUTE_CACHE_TTL_MS) {
+            routeCache.remove(key)
+            return null
+        }
+        return e.result
+    }
+
+    private fun storeRoute(key: String, result: RouteResult, nowMs: Long) {
+        if (routeCache.size >= 12) {
+            val oldest = routeCache.entries.minByOrNull { it.value.atMs }?.key
+            if (oldest != null) routeCache.remove(oldest)
+        }
+        routeCache[key] = CachedRoute(nowMs, result)
+    }
+
     /**
      * TMAP Road API '가까운 도로 찾기' 결과 — 가장 가까운 도로 링크의 제한속도(km/h)와 도로명.
      * roadCategory(0 고속국도 ~ 12 이면도로 2), linkFacil(0 일반, 2 터널, 3 고가도로, 4 지하도로),
@@ -91,12 +134,18 @@ object TmapClient {
         }
         return when (mode) {
             TravelMode.DRIVING -> {
+                // v5.9 (8): 같은 요청 반복(경로 비교·모의주행·재조회)의 무료 API 한도 보호 — 60초 캐시
+                val cacheKey = routeCacheKey(fromLat, fromLng, toLat, toLng, mode, via, searchOption)
+                val now = System.currentTimeMillis()
+                cachedRoute(cacheKey, now)?.let { return it }
                 val body = JSONObject().apply {
                     put("startX", fromLng); put("startY", fromLat)
                     put("endX", toLng); put("endY", toLat)
                     put("reqCoordType", "WGS84GEO"); put("resCoordType", "WGS84GEO")
                     put("searchOption", searchOption); put("sort", "index")
-                    put("trafficInfo", "0")
+                    // v5.9 (8): TMAP 공식 옵션 — Y: 교통정보(혼잡도·속도) 포함, N: 미포함.
+                    //   기존 "0" 은 문서에 없는 값이라 실시간 교통이 꺼져 있었다.
+                    put("trafficInfo", "Y")
                     // 경유지: "경도,위도_경도,위도" 형식. TMAP 은 최대 5곳까지 받는다.
                     if (via.isNotEmpty()) {
                         put("passList", via.take(5).joinToString("_") {
@@ -105,7 +154,9 @@ object TmapClient {
                     }
                 }.toString()
                 val resp = postJson("https://apis.openapi.sk.com/tmap/routes?version=1&format=json", key, body)
-                parseGeoJson(resp, mode)
+                val parsed = parseGeoJson(resp, mode)
+                storeRoute(cacheKey, parsed, now)
+                parsed
             }
             TravelMode.WALKING -> {
                 val body = JSONObject().apply {
@@ -303,13 +354,15 @@ object TmapClient {
         val props: JSONObject
     )
 
-    private fun parseGeoJson(body: String, mode: TravelMode): RouteResult {
+    internal fun parseGeoJson(body: String, mode: TravelMode): RouteResult {
         val json = JSONObject(body)
         val features: JSONArray = json.optJSONArray("features")
             ?: throw RuntimeException("TMAP 응답을 해석하지 못했습니다.")
         if (features.length() == 0) throw RuntimeException("경로를 찾지 못했습니다.")
 
         val waypoints = ArrayList<Waypoint>()
+        // v5.9 (8): 웨이포인트 세그먼트별 혼잡도(0..4) — TMAP `traffic` [시작,끝,혼잡도,속도]
+        val segLevels = ArrayList<Int>()
         val points = ArrayList<PointFeature>()
         val lineDist = DoubleArray(features.length())
         val lineTime = DoubleArray(features.length())
@@ -351,14 +404,34 @@ object TmapClient {
                 }
                 "LineString" -> {
                     val c = geom.optJSONArray("coordinates") ?: continue
+                    // v5.9 (8): trafficInfo=Y 일 때 LineString 옆에 `traffic: [시작idx, 끝idx, 혼잡도, 속도]` 가 온다.
+                    val trafficArr = f.optJSONArray("traffic") ?: geom.optJSONArray("traffic")
+                    val trafficNums: List<Int> = when {
+                        trafficArr != null -> (0 until trafficArr.length()).map { trafficArr.optInt(it, 0) }
+                        else -> {
+                            // 일부 응답은 문자열 "[0, 8, 4, 12]" 로 온다.
+                            val raw = f.optString("traffic", "").trim().trim('[', ']')
+                            if (raw.isBlank()) emptyList()
+                            else raw.split(',').map { it.trim().toIntOrNull() ?: -1 }
+                        }
+                    }
+                    val congestion = if (trafficNums.size >= 3) trafficNums[2].coerceIn(0, 4) else 0
+                    val trafficSpeedKmh = if (trafficNums.size >= 4) trafficNums[3] else 0
                     for (k in 0 until c.length()) {
                         val cc = c.optJSONArray(k) ?: continue
                         if (cc.length() < 2) continue
                         val wp = Waypoint(cc.getDouble(1), cc.getDouble(0))
-                        if (waypoints.isEmpty() || waypoints.last() != wp) waypoints.add(wp)
+                        if (waypoints.isEmpty() || waypoints.last() != wp) {
+                            waypoints.add(wp)
+                            if (waypoints.size >= 2) segLevels.add(congestion)
+                        }
                     }
                     lineDist[i] = props.optDouble("distance", 0.0)
-                    lineTime[i] = props.optDouble("time", 0.0)
+                    val baseTime = props.optDouble("time", 0.0)
+                    // 실시간 교통 속도를 얻었으면 소요 시간을 교통 반영값으로 보강한다(TMAP time 우선).
+                    lineTime[i] = if (baseTime > 0.0) baseTime else if (trafficSpeedKmh > 0) {
+                        lineDist[i] / (trafficSpeedKmh / 3.6)
+                    } else 0.0
                     // v2.27: `name` 은 도로명, `roadType` 은 `고속도로`/`도시고속도로`/`일반도로` 같은 도로 종류다.
                     lineRoadName[i] = props.optString("name", "").trim().ifBlank { null }
                     lineRoadClass[i] = HighwayClassifier.fromTmapRoadType(props.optString("roadType", ""))
@@ -439,8 +512,11 @@ object TmapClient {
                 }
                 else -> {
                     val label = turnLabel(turnType, mode)
+                    // v5.9 (7): 회전교차로 안내 — TMAP 에는 전용 turnType 이 없고 설명에 회전교차로·로터리·"N번째 출구"로 온다.
+                    val roundabout = mode == TravelMode.DRIVING && roundaboutHint(desc, turnType)
                     instruction = if (desc.isBlank()) label else "$label — $desc"
-                    maneuver = if (mode == TravelMode.WALKING) walkingManeuver(turnType) else turnManeuver(turnType)
+                    maneuver = if (mode == TravelMode.WALKING) walkingManeuver(turnType)
+                        else if (roundabout) "roundabout" else turnManeuver(turnType)
                 }
             }
             steps.add(
@@ -466,7 +542,39 @@ object TmapClient {
             steps.add(NavigationStep("목적지 도착", "arrive", 0.0, 0.0, last.lat, last.lng))
         }
 
-        return RouteResult(decimate(waypoints), steps, totalDistance, totalDuration, mode.key, fareWon = totalFare)
+        // v5.9 (8): 교통 혼잡 구간도 웨이포인트와 같은 비율로 줄여 범위 문자열로 만든다.
+        val decimated = decimateWithTraffic(waypoints, segLevels)
+        val trafficRanges = com.rokid.hud.shared.guide.TrafficInfoPolicy.encodeRanges(decimated.second)
+        return RouteResult(decimated.first, steps, totalDistance, totalDuration, mode.key, fareWon = totalFare, trafficRanges = trafficRanges)
+    }
+
+    /** v5.9 (7): 설명이 회전교차로(로터리)·출구 번호 안내를 가리키는가. */
+    internal fun roundaboutHint(desc: String, turnType: Int): Boolean {
+        val t = desc.trim()
+        if (t.contains("회전교차로") || t.contains("로터리")) return true
+        // skip(가)
+        if (turnType in 71..76 && (t.contains("출구") || Regex("""[1-9]번째\s*출구""").containsMatchIn(t))) return true
+        return false
+    }
+
+    /** 웨이포인트를 줄일 때 세그먼트별 혼잡도도 같은 인덱스 규칙으로 함께 줄인다. */
+    private fun decimateWithTraffic(points: List<Waypoint>, levels: List<Int>): Pair<List<Waypoint>, IntArray> {
+        if (points.size <= 500) {
+            // 세그먼트 수 = 점 수 - 1 에 맞춘다.
+            val out = IntArray((points.size - 1).coerceAtLeast(0)) { i -> levels.getOrElse(i) { 0 } }
+            return Pair(points, out)
+        }
+        val stride = (points.size + 499) / 500
+        val keep = ArrayList<Int>()
+        var idx = 0
+        while (idx < points.size) { keep.add(idx); idx += stride }
+        if (keep.last() != points.size - 1) keep.add(points.size - 1)
+        val outPts = keep.map { points[it] }
+        val outLevels = IntArray((outPts.size - 1).coerceAtLeast(0)) { k ->
+            val segStart = keep[k]
+            levels.getOrElse(segStart) { 0 }
+        }
+        return Pair(outPts, outLevels)
     }
 
     private fun turnManeuver(turnType: Int): String = when (turnType) {

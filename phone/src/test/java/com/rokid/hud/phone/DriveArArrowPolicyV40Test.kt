@@ -54,29 +54,34 @@ class DriveArArrowPolicyV40Test {
     }
 
     @Test
-    fun `v5_8 교차로 임박 60m 안에서만 turn_left turn_right 로 방향이 정해진다`() {
+    fun `v5_9 속도별 탄력 거리 안에서만 turn_left turn_right 로 방향이 정해진다`() {
         assertEquals(60.0, DriveArArrowPolicy.TURN_ENTRY_RANGE_M, 1e-9)
         assertEquals(60.0, DriveArArrowPolicy.TURN_IMMINENT_RANGE_M, 1e-9)
-        // 우회전 55m 전 → turn_right, laneDir +1 (교차로 회전은 turn_* 모드)
-        val right = compute(maneuver = "right", dist = 55.0, target = 100f, heading = 90f)
+        // v5.9 (1): 40km/h → 4.5초 × 40km/h = 50m
+        val range = com.rokid.hud.shared.guide.ElasticDisplayPolicy.turnRangeM(40.0)
+        assertEquals(50.0, range, 1e-9)
+        // 우회전 경계 안(45m) → turn_right, laneDir +1 (교차로 회전은 turn_* 모드)
+        val right = compute(maneuver = "right", dist = range - 5.0, target = 100f, heading = 90f)
         assertTrue(right.active)
         assertEquals(DriveArArrowPolicy.MODE_TURN_RIGHT, right.mode)
         assertEquals(1, right.laneDir)
         assertEquals(10f, right.relativeBearingDeg, 0.001f)
         assertFalse(DriveArArrowPolicy.isStraight(right.mode))
         assertTrue(DriveArArrowPolicy.isTurn(right.mode))
-        // 좌회전 60m 경계 → turn_left, laneDir -1
-        val left = compute(maneuver = "left", dist = 60.0, target = 70f, heading = 90f)
+        // 좌회전 경계(50m) → turn_left, laneDir -1
+        val left = compute(maneuver = "left", dist = range, target = 70f, heading = 90f)
         assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, left.mode)
         assertEquals(-1, left.laneDir)
         assertEquals(-20f, left.relativeBearingDeg, 0.001f)
-        // v5.8 (5): 예전 150m·80m 처럼 임박 거리 밖이면 직진 화살표 유지
+        // 경계 밖이면 직진 화살표 유지
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = range + 0.1).mode)
         assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = 150.0).mode)
         assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "left", dist = 80.0).mode)
-        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = 60.1).mode)
-        // 완만한 꺾임·차선 유지는 120m 까지 lane_* 유도
-        assertEquals(DriveArArrowPolicy.MODE_LANE_RIGHT, compute(maneuver = "slight right", dist = 110.0).mode)
-        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "slight right", dist = 120.1).mode)
+        // 완만한 꺾임·차선 유지는 9초 리드 거리(40km/h → 100m) 안에서 lane_* 유도
+        val laneRange = com.rokid.hud.shared.guide.ElasticDisplayPolicy.laneChangeRangeM(40.0)
+        assertEquals(100.0, laneRange, 1e-9)
+        assertEquals(DriveArArrowPolicy.MODE_LANE_RIGHT, compute(maneuver = "slight right", dist = laneRange - 10.0).mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "slight right", dist = laneRange + 0.1).mode)
         // 유턴은 좌측 차로 → turn_left
         assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, compute(maneuver = "uturn", dist = 30.0).mode)
         assertEquals(-1, DriveArArrowPolicy.laneDirForManeuver("uturn"))
@@ -84,9 +89,7 @@ class DriveArArrowPolicyV40Test {
         assertEquals(DriveArArrowPolicy.MODE_LANE_RIGHT, compute(maneuver = "slight right", dist = 60.0).mode)
         assertEquals(DriveArArrowPolicy.MODE_LANE_LEFT, compute(maneuver = "keep left", dist = 60.0).mode)
         // 차선변경 방향을 직접 받으면 교차로 회전과 무관하게 lane_* 모드
-        assertEquals(DriveArArrowPolicy.MODE_LANE_RIGHT, compute(maneuver = "straight", dist = -1.0).let {
-            DriveArArrowPolicy.modeFor("straight", -1.0, laneChangeDir = 1)
-        })
+        assertEquals(DriveArArrowPolicy.MODE_LANE_RIGHT, DriveArArrowPolicy.modeFor("straight", -1.0, laneChangeDir = 1))
         assertEquals(DriveArArrowPolicy.MODE_LANE_LEFT, DriveArArrowPolicy.modeFor("left", 80.0, laneChangeDir = -1))
     }
 

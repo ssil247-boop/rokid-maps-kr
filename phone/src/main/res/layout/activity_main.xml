@@ -1006,6 +1006,24 @@
         android:layout_height="match_parent"
         android:visibility="gone">
 
+    <!-- v5.9 (3): Heading-Up 탄력 회전 지도의 북쪽 나침반 — 지도 회전각에 맞춰 같이 돈다 -->
+    <TextView
+        android:id="@+id/navCompass"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="168dp"
+        android:layout_marginEnd="14dp"
+        android:background="@drawable/bg_nav_bar"
+        android:elevation="9dp"
+        android:gravity="center"
+        android:paddingHorizontal="7dp"
+        android:paddingVertical="4dp"
+        android:text="▲\nN"
+        android:textColor="#FFFFFF"
+        android:textSize="11sp"
+        android:textStyle="bold" />
+
 <LinearLayout
     android:id="@+id/navTopBar"
     android:layout_width="match_parent"

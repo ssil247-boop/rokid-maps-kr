@@ -90,7 +90,12 @@ data class RouteResult(
     val mode: String = "driving",
     val summaryPoints: List<SummaryPoint> = emptyList(),
     /** 대중교통 요금(원). API가 요금을 주지 않으면 0. */
-    val fareWon: Int = 0
+    val fareWon: Int = 0,
+    /**
+     * v5.9 (8): 실시간 교통 혼잡 구간 — `"0-12:3,13-20:2"` (웨이포인트 세그먼트 i→i+1, 혼잡도 2·3·4).
+     * TMAP `trafficInfo=Y` 응답에서만 채워지고, 다른 엔진은 빈 문자열이다.
+     */
+    val trafficRanges: String = ""
 )
 
 /**
@@ -357,7 +362,8 @@ object OsrmClient {
     private fun toManeuverKey(type: String, modifier: String): String = when {
         type == "arrive" -> "arrive"
         type == "depart" -> "depart"
-        type == "roundabout" || type == "rotary" -> modifier.ifBlank { "straight" }
+        // v5.9 (7): 회전교차로는 좌/우가 아니라 회전교차로 화살표·안내로 통일한다.
+        type == "roundabout" || type == "rotary" -> "roundabout"
         else -> normalizeModifier(modifier)
     }
 
