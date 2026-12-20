@@ -154,9 +154,21 @@ object VoiceFieldReportParser {
     private fun isAffirmativeForZone(text: String, keywords: List<String>): Boolean {
         val kw = keywords.firstOrNull { text.contains(it) } ?: return isAffirmative(text)
         val idx = text.indexOf(kw)
-        val tail = text.substring(idx, minOf(text.length, idx + kw.length + 8))
+        // v6.1 N-19: 판정 창을 8자 → 문장 끝(또는 다음 보호구역 키워드 전)까지 확장 — 긴 부정문 오판 방지
+        val tailStart = idx + kw.length
+        val nextZoneKeyword = ALL_ZONE_KEYWORDS
+            .filter { it != kw && !kw.contains(it) && !it.contains(kw) }
+            .mapNotNull { other -> text.indexOf(other, tailStart).takeIf { it >= 0 } }
+            .minOrNull()
+        val tail = text.substring(idx, nextZoneKeyword ?: text.length)
         return NEGATIVE_WORDS.none { tail.contains(it) }
     }
+
+    /** 모든 보호구역 키워드(부정어 창을 다음 구역 키워드 앞에서 끊는 뎐 사용). */
+    private val ALL_ZONE_KEYWORDS = listOf(
+        "어린이보호구역", "어린이보호", "보호구역", "스쿨존",
+        "노인보호구역", "노인보호", "노인구역", "실버존", "실버구역"
+    )
 
     private fun isSchoolZoneMention(t: String): Boolean =
         listOf("어린이보호구역", "어린이보호", "보호구역", "스쿨존").any { t.contains(it) }
@@ -231,6 +243,12 @@ object VoiceFieldReportParser {
         "틀려", "틀렸", "잘못"
     )
 
+    /** v6.1 N-16: 불만·질문 어미 — 수정 동사가 없는 문장이 교정으로 오인되지 않게 한다. */
+    private val AR_COMPLAINT_OR_QUESTION = listOf(
+        "안보여", "안보임", "안보", "안나와", "안나옴", "안떠", "없어", "없음",
+        "왜", "언제", "어디", "뭐", "무슨", "어때", "맞아"
+    )
+
     /**
      * 문장이 AR 화살표 방향 수정 명령인가 — 방향(좌회전·우회전·직진) + 수정 키워드(바꿔·수정·정정 등).
      * 차선(차선·차로) 언급이 있으면 차선 보정으로 보고 여기서는 처리하지 않는다.
@@ -242,6 +260,8 @@ object VoiceFieldReportParser {
             normalized.contains("ar") || normalized.contains("sr") || normalized.contains("에이알") || normalized.contains("에스알")
         val hasCorrection = AR_CORRECTION_KEYWORDS.any { normalized.contains(it) }
         if (!hasCorrection && !arrowMention) return null
+        // v6.1 N-16: "좌회전 화살표가 안 보여" 같은 불만·질문은 교정 명령이 아니다 — 수정 동사가 있을 때만 허용
+        if (!hasCorrection && AR_COMPLAINT_OR_QUESTION.any { normalized.contains(it) }) return null
         // v6.0 P5-12: 유턴은 AR 방향(좌/우/직)으로 단정할 수 없어 거부한다
         if (normalized.contains("유턴")) return null
         // "안내취소" 같은 명령과 섞이지 않게 방향 단어가 꼭 있어야 한다.

@@ -60,9 +60,10 @@ object ProtocolCodec {
         if (msg.schoolZoneDistM >= 0) put(ProtocolConstants.FIELD_SCHOOL_DIST, msg.schoolZoneDistM)
         if (msg.schoolZoneName.isNotEmpty()) put(ProtocolConstants.FIELD_SCHOOL_NAME, msg.schoolZoneName)
         if (msg.inSchoolZone) put(ProtocolConstants.FIELD_IN_SCHOOL_ZONE, true)
-        if (msg.turnLat != 0.0 || msg.turnLng != 0.0) {
-            put(ProtocolConstants.FIELD_TURN_LAT, msg.turnLat)
-            put(ProtocolConstants.FIELD_TURN_LNG, msg.turnLng)
+        // v6.1 N-10: turnLat/turnLng NaN/Inf 이면 JSONObject.put 이 JSONException 을 던져 State 1건이 통째로 유실된다
+        if (msg.turnLat.isFinite() && msg.turnLng.isFinite() && (msg.turnLat != 0.0 || msg.turnLng != 0.0)) {
+            put(ProtocolConstants.FIELD_TURN_LAT, fin(msg.turnLat))
+            put(ProtocolConstants.FIELD_TURN_LNG, fin(msg.turnLng))
         }
         if (msg.roadClass.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_CLASS, msg.roadClass)
         if (msg.roadName.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_NAME, msg.roadName)
@@ -139,6 +140,8 @@ object ProtocolCodec {
         if (!msg.v5ExtrasEnabled) put(ProtocolConstants.FIELD_V5_EXTRAS, false)
         // v5.2: 교차로 안내 방향(3분할 중앙·AR 화살표·차선폭 통일 기준)
         if (msg.stateManeuver.isNotEmpty()) put(ProtocolConstants.FIELD_STATE_MANEUVER, msg.stateManeuver)
+        // v6.1 N-03: 탄력 게이트 전 원래 방향(차선 강조·요약 전용)
+        if (msg.rawManeuver.isNotEmpty()) put(ProtocolConstants.FIELD_RAW_MANEUVER, msg.rawManeuver)
         // v5.8: 안경 원터치+음성 AR 방향 수정 — 없으면 생략
         if (msg.arDirectionOverride.isNotEmpty()) put(ProtocolConstants.FIELD_AR_DIRECTION_OVERRIDE, msg.arDirectionOverride)
         // v5.2: 사용자 도로 알림(공사중·사고·정체 등) — 없으면 생략
@@ -180,13 +183,14 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_WAYPOINTS, JSONArray().apply {
             for (wp in msg.waypoints) {
                 put(JSONObject().apply {
-                    put(ProtocolConstants.FIELD_LATITUDE, wp.latitude)
-                    put(ProtocolConstants.FIELD_LONGITUDE, wp.longitude)
+                    // v6.1 N-10: NaN/Inf 웨이포인트 좌표가 Route 메시지 전체를 깨뜨리지 않게 유한값 보정
+                    put(ProtocolConstants.FIELD_LATITUDE, fin(wp.latitude))
+                    put(ProtocolConstants.FIELD_LONGITUDE, fin(wp.longitude))
                 })
             }
         })
-        put(ProtocolConstants.FIELD_DISTANCE, msg.totalDistance)
-        put(ProtocolConstants.FIELD_DURATION, msg.totalDuration)
+        put(ProtocolConstants.FIELD_DISTANCE, fin(msg.totalDistance))
+        put(ProtocolConstants.FIELD_DURATION, fin(msg.totalDuration))
         put(ProtocolConstants.FIELD_MODE, msg.mode)
         // v3.8: 도보 구간(점선 표시) — 없으면 생략한다
         if (msg.walkRanges.isNotEmpty()) put(ProtocolConstants.FIELD_WALK_RANGES, msg.walkRanges)
@@ -198,7 +202,7 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.STEP)
         put(ProtocolConstants.FIELD_INSTRUCTION, msg.instruction)
         put(ProtocolConstants.FIELD_MANEUVER, msg.maneuver)
-        put(ProtocolConstants.FIELD_STEP_DISTANCE, msg.distance)
+        put(ProtocolConstants.FIELD_STEP_DISTANCE, fin(msg.distance))
         putTransitFields(
             transitType = msg.transitType,
             transitLine = msg.transitLine,
@@ -412,8 +416,8 @@ object ProtocolCodec {
     fun encodeSummary(msg: SummaryMessage): String = JSONObject().apply {
         put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.SUMMARY)
         put(ProtocolConstants.FIELD_MODE, msg.mode)
-        put(ProtocolConstants.FIELD_DISTANCE, msg.totalDistance)
-        put(ProtocolConstants.FIELD_DURATION, msg.totalDuration)
+        put(ProtocolConstants.FIELD_DISTANCE, fin(msg.totalDistance))
+        put(ProtocolConstants.FIELD_DURATION, fin(msg.totalDuration))
         if (msg.chain.isNotEmpty()) put(ProtocolConstants.FIELD_SUMMARY_CHAIN, msg.chain)
         if (msg.fareWon > 0) put(ProtocolConstants.FIELD_SUMMARY_FARE, msg.fareWon)
         put(ProtocolConstants.FIELD_SUMMARY_POINTS, JSONArray().apply {
@@ -422,7 +426,7 @@ object ProtocolCodec {
                     put(ProtocolConstants.FIELD_SUMMARY_KIND, p.kind)
                     put(ProtocolConstants.FIELD_SUMMARY_TITLE, p.title)
                     put(ProtocolConstants.FIELD_SUMMARY_DETAIL, p.detail)
-                    put(ProtocolConstants.FIELD_SUMMARY_DIST, p.distance)
+                    put(ProtocolConstants.FIELD_SUMMARY_DIST, fin(p.distance))
                 })
             }
         })
@@ -558,6 +562,8 @@ object ProtocolCodec {
                         v5ExtrasEnabled = json.optBoolean(ProtocolConstants.FIELD_V5_EXTRAS, true),
                         // v5.2: 교차로 안내 방향 · 사용자 도로 알림 · 신호 추정 여부/출처
                         stateManeuver = json.optString(ProtocolConstants.FIELD_STATE_MANEUVER, ""),
+                        // v6.1 N-03: 탄력 게이트 전 원래 방향(차선 강조·요약 전용)
+                        rawManeuver = json.optString(ProtocolConstants.FIELD_RAW_MANEUVER, ""),
                         arDirectionOverride = json.optString(ProtocolConstants.FIELD_AR_DIRECTION_OVERRIDE, ""),
                         roadAlertKind = json.optString(ProtocolConstants.FIELD_ROAD_ALERT_KIND, ""),
                         roadAlertText = json.optString(ProtocolConstants.FIELD_ROAD_ALERT_TEXT, ""),

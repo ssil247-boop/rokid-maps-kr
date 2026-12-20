@@ -235,15 +235,17 @@ class V59FixesTest {
         assertFalse(g.isActive)
         // 야외 주차장이면 GPS 정확도가 조금 나빠도(40m) 실내로 판정하지 않는다
         repeat(3) { assertFalse(g.update(accuracyM = 40f, speedMps = 1.0f, parkingDistM = 10.0, parkingCovered = false)) }
-        // 지하·다층 주차장(covered=true)은 기존처럼 2회 확인 후 차단
+        // 지하·다층 주차장(covered=true)·저속은 2회 확인 후 차단
         val g2 = IndoorParkingGuard()
         assertFalse(g2.update(accuracyM = 8f, speedMps = 2.0f, parkingDistM = 10.0, parkingCovered = true))
         assertTrue(g2.update(accuracyM = 8f, speedMps = 2.0f, parkingDistM = 10.0, parkingCovered = true))
         assertEquals("parking", g2.lastReason)
-        // v6.0 P0-10: 덮인 주차장은 6.0m/s 상한을 없애고 속도와 무관하게 차단한다(25~30km/h 출차 중 해제 방지)
+        // v6.1 N-05: 덮인 주차장이라도 **신규 진입**은 저속(≤6m/s) 또는 정확도 저하(>25m) 조건이 필요하다(g3 는 빠른 신규 진입 → 차단 안 함)
         val g3 = IndoorParkingGuard()
-        assertFalse(g3.update(accuracyM = 8f, speedMps = 6.5f, parkingDistM = 8.0, parkingCovered = true))
-        assertTrue(g3.update(accuracyM = 8f, speedMps = 6.5f, parkingDistM = 8.0, parkingCovered = true))
+        repeat(3) { assertFalse(g3.update(accuracyM = 8f, speedMps = 6.5f, parkingDistM = 8.0, parkingCovered = true)) }
+        // v6.0 P0-10 유지: 이미 실내 판정 중이면 출차 25~30km/h(6.5m/s)에서도 차단이 유지된다
+        assertTrue(g2.update(accuracyM = 8f, speedMps = 6.5f, parkingDistM = 8.0, parkingCovered = true))
+        assertEquals("parking", g2.lastReason)
     }
 
     @Test

@@ -286,6 +286,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                             connectionJustEstablished = newState.btConnected && !wasBtConnected
                         )
                     } catch (_: Exception) {}
+                    // v6.1 N-20: BT 끊김 → 대기 중 타일 pending 비우기(재연결 후 즉시 재요청)
+                    if (wasBtConnected && !newState.btConnected) tileManager.clearPending()
                     wasBtConnected = newState.btConnected
                     // v2.22: 안내가 끝났거나 음성 대화가 시작되면 터치 메뉴를 닫는다.
                     if (hudView.touchMenu.isOpen &&
@@ -324,6 +326,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         )
         btClient.onTileReceived = { id, data -> tileManager.deliverTile(id, data) }
+        // v6.1 N-20: BT 연결 해제 콜백에서도 대기 중 타일 pending 초기화
+        btClient.onDisconnected = { runOnUiThread { tileManager.clearPending() } }
         // v2.21: 폰이 밀어 준 새 안경 앱 APK — SHA-256 검증을 통과한 파일만 설치 화면으로 넘어온다.
         btClient.onApkReceived = { file ->
             Log.i(TAG, "새 안경 앱 APK 수신: ${file.name} (${file.length()}B)")

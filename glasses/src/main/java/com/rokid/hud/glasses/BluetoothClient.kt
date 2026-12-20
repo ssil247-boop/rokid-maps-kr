@@ -50,6 +50,8 @@ class BluetoothClient(
     var onApkFailed: ((String) -> Unit)? = null
     /** v2.21: APK 수신 진행(받은 조각, 전체 조각) */
     var onApkProgress: ((Int, Int) -> Unit)? = null
+    /** v6.1 N-20: 폰과의 BT SPP 연결이 끊겼을 때 — 대기 중 타일(pending)을 비우는 데 쓴다. */
+    var onDisconnected: (() -> Unit)? = null
 
     private var apkOutputStream: FileOutputStream? = null
     private var apkFile: File? = null
@@ -119,6 +121,8 @@ class BluetoothClient(
                     btConnected = false
                     currentState = currentState.copy(btConnected = false)
                     onStateUpdate(currentState)
+                    // v6.1 N-20: 끊김 시 대기 중 타일을 비워 재연결 후 즉시 재요청되게 한다
+                    try { onDisconnected?.invoke() } catch (_: Exception) {}
                     Log.i(TAG, "Disconnected from $name")
                 }
             }
@@ -259,6 +263,8 @@ class BluetoothClient(
                     v5ExtrasEnabled = parsed.msg.v5ExtrasEnabled,
                     // v5.2: 교차로 안내 방향 · 사용자 도로 알림 · 신호 추정 여부/출처
                     stateManeuver = parsed.msg.stateManeuver,
+                    // v6.1 N-03: 탄력 게이트 전 원래 방향(차선 강조·요약 전용)
+                    rawManeuver = parsed.msg.rawManeuver,
                     // v5.8: 안경 원터치+음성 AR 방향 수정값
                     arDirectionOverride = parsed.msg.arDirectionOverride,
                     roadAlertKind = parsed.msg.roadAlertKind,

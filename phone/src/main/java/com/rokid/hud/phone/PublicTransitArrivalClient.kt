@@ -213,7 +213,8 @@ object PublicTransitArrivalClient {
         val matched = ofLine.firstOrNull { c ->
             val updn = c.optString("updnLine", "").trim()
             val dest = c.optString("bstatnNm", "").trim()
-            if (label) updn.contains(d) || d.contains(updn)
+            // v6.1 N-12: updnLine 이 빈 문자열이면 "하행".contains("")==true 로 무조건 일치하던 오매칭 제거
+            if (label) updn.isNotBlank() && (updn.contains(d) || d.contains(updn))
             else (dest.isNotBlank() && (dest.contains(d) || d.contains(dest))) || (updn.isNotBlank() && updn.contains(d))
         }
         return matched ?: ofLine.first()

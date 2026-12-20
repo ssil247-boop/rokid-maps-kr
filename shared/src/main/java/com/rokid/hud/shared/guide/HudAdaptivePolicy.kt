@@ -38,6 +38,19 @@ object HudAdaptivePolicy {
         else -> BRIGHTNESS_DAY
     }
 
+    /**
+     * v6.1 N-07: 임박 안내(우선순위 TTS)인가 — "지금 좌회전", "곧 우회전", "잠시 후 어린이보호구역" 처럼
+     * 바로 행동해야 하는 문장은 1.5초 최소 간격에 드롭하지 않도록 게이트를 우회한다(중복만 차단).
+     */
+    fun isPriorityAnnouncement(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty()) return false
+        return t.startsWith("지금") || t.contains(" 지금") ||
+            t.startsWith("곧") || t.contains(" 곧") ||
+            t.startsWith("바로") || t.contains(" 바로") ||
+            t.contains("임박") || t.contains("잠시 후") || t.contains("잠시후")
+    }
+
     /** v6.0 TTS 게이트 — 같은 문장 중복 차단(20초) + 일반 안내 최소 간격(1.5초). */
     class TtsGate(
         private val minGapMs: Long = DEFAULT_MIN_GAP_MS,

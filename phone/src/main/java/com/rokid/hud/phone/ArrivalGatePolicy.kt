@@ -15,6 +15,12 @@ package com.rokid.hud.phone
  *  - **감속/정차 확인**: 일반은 감속(약 14km/h 이하) 2틱 연속, 집/회사는 정차(약 5km/h 이하) 2틱 연속.
  *  - 비현실적 속도(점프) fix 는 무시.
  *  - 일반 반경 15m, 집/회사 60m.
+ *
+ * v6.1 N-01/N-02 보강:
+ *  - **속도 미상(-1f)은 정지가 아니다**: 연속 fix 위치 변화가 [UNKNOWN_SPEED_STOP_DELTA_M] 이하일 때만 정지 틱으로 센다
+ *    (`hasSpeed=false` 기기에서 50km/h 통과 2틱 조기 도착 방지).
+ *  - **GPS 점프 틱 거부**: 직전 유효 fix 대비 이동이 `속도×dt + 정확도` 를 넘으면 그 틱을 버리고 틱 카운터를 리셋한다
+ *    (+28m 점프 2틱으로 조기 확정되던 문제).
  */
 object ArrivalGatePolicy {
 
@@ -36,6 +42,16 @@ object ArrivalGatePolicy {
     const val HOME_WORK_CONFIRM_TICKS = 2
     /** 이보다 빠른 순간 속도는 GPS 점프로 보고 무시(m/s, 약 250km/h) */
     const val MAX_PLAUSIBLE_SPEED_MPS = 70.0
+    /** v6.1 N-01: 속도 미상(-1f)일 때 정지로 인정할 연속 fix 위치 변화 상한(m) */
+    const val UNKNOWN_SPEED_STOP_DELTA_M = 2.0
+    /** v6.1 N-02: 점프 허용치 계산에서 속도를 모를 때 가정하는 도심 이동 속도(m/s, 약 54km/h) */
+    const val UNKNOWN_SPEED_JUMP_ASSUMPTION_MPS = 15.0
+    /** v6.1 N-02: GPS 정확도를 모를 때 기본 허용 오차(m) */
+    const val DEFAULT_ACCURACY_ALLOWANCE_M = 5.0
+    /** v6.1 N-02: 점프 허용치 최소 여유(m) */
+    const val JUMP_MIN_ALLOWANCE_M = 3.0
+    /** v6.1 N-02: 이보다 긴 시간 간격은 시간축 재획득으로 보고 점프 판정에서 제외(초) */
+    const val MAX_JUMP_DT_SEC = 30.0
 
     fun radiusM(isHomeWork: Boolean): Double =
         if (isHomeWork) HOME_WORK_RADIUS_M else DEFAULT_RADIUS_M
@@ -46,16 +62,34 @@ object ArrivalGatePolicy {
     fun requiredTicks(isHomeWork: Boolean): Int =
         if (isHomeWork) HOME_WORK_CONFIRM_TICKS else DEFAULT_CONFIRM_TICKS
 
-    /** 속도가 감속/정차 기준 안인가 — 속도를 모르면(음수) 정지로 본다. */
+    /**
+     * 속도가 감속/정차 기준 안인가.
+     * v6.1 N-01: 속도를 모르면(음수) 정지로 보지 않는다 — 미상은 [Tracker] 가 위치 변화(≤2m)로 판정한다.
+     */
     fun isSlowOrStopped(speedMps: Double, isHomeWork: Boolean): Boolean {
         if (!speedMps.isFinite()) return false
-        if (speedMps < 0.0) return true
+        if (speedMps < 0.0) return false
         val limit = if (isHomeWork) STOP_SPEED_MPS else SLOW_SPEED_MPS
         return speedMps <= limit
     }
 
     fun isPlausibleSpeed(speedMps: Double): Boolean =
         !speedMps.isFinite() || speedMps <= MAX_PLAUSIBLE_SPEED_MPS
+
+    /** v6.1 N-02: 직전 유효 fix 대비 이동이 허용치를 넘는 GPS 점프인가. */
+    fun isGpsJump(
+        movedM: Double,
+        speedMps: Double,
+        dtSec: Double,
+        accuracyM: Double
+    ): Boolean {
+        if (!movedM.isFinite() || movedM <= 0.0) return false
+        if (!dtSec.isFinite() || dtSec <= 0.0 || dtSec > MAX_JUMP_DT_SEC) return false
+        val v = if (speedMps.isFinite() && speedMps >= 0.0) speedMps else UNKNOWN_SPEED_JUMP_ASSUMPTION_MPS
+        val acc = if (accuracyM.isFinite() && accuracyM >= 0.0) accuracyM else DEFAULT_ACCURACY_ALLOWANCE_M
+        val allowance = v * dtSec + acc + JUMP_MIN_ALLOWANCE_M
+        return movedM > allowance
+    }
 
     /**
      * 도착 판정 상태기 — 매 fix 마다 [onFix] 를 부르고 true 가 나오면 도착 처리한다.
@@ -65,8 +99,16 @@ object ArrivalGatePolicy {
         /** 마지막으로 확인된 연속 감속/정차 틱 수(테스트·진단용) */
         val confirmedTicks: Int get() = slowTicks
 
+        // v6.1 N-02: 직전 유효 fix 앵커 — 점프가 의심되는 틱은 앵커를 갱신하지 않는다.
+        private var anchorLat = Double.NaN
+        private var anchorLng = Double.NaN
+        private var anchorTimeMs = 0L
+
         fun reset() {
             slowTicks = 0
+            anchorLat = Double.NaN
+            anchorLng = Double.NaN
+            anchorTimeMs = 0L
         }
 
         /**
@@ -75,6 +117,10 @@ object ArrivalGatePolicy {
          * @param speedMps 지금 속도(m/s, 모르면 음수)
          * @param isHomeWork 등록된 집·회사 목적지인지
          * @param stepNearEnd 현재 스텝이 경로 마지막 부근인지
+         * @param posLat v6.1: 현재 fix 위도(모르면 NaN)
+         * @param posLng v6.1: 현재 fix 경도(모르면 NaN)
+         * @param accuracyM v6.1: GPS 정확도(m, 모르면 NaN)
+         * @param timeMs v6.1: fix 시각(ms, 모르면 0)
          * @return 도착 확정 여부
          */
         fun onFix(
@@ -82,10 +128,45 @@ object ArrivalGatePolicy {
             remainingRouteM: Double,
             speedMps: Double,
             isHomeWork: Boolean,
-            stepNearEnd: Boolean
+            stepNearEnd: Boolean,
+            posLat: Double = Double.NaN,
+            posLng: Double = Double.NaN,
+            accuracyM: Double = Double.NaN,
+            timeMs: Long = 0L
         ): Boolean {
             if (!distToPinM.isFinite() || distToPinM < 0.0) { slowTicks = 0; return false }
             if (!isPlausibleSpeed(speedMps)) { slowTicks = 0; return false }
+
+            // v6.1 N-01/N-02: 위치 기반 판정. 직전 유효 fix 대비 이동량을 먼저 구한다.
+            val hasPos = posLat.isFinite() && posLng.isFinite()
+            var movedFromAnchor = Double.NaN
+            var dtSec = Double.NaN
+            if (hasPos) {
+                if (anchorLat.isFinite() && anchorLng.isFinite()) {
+                    movedFromAnchor = haversineM(anchorLat, anchorLng, posLat, posLng)
+                    dtSec = if (anchorTimeMs > 0L && timeMs > 0L && timeMs > anchorTimeMs) {
+                        (timeMs - anchorTimeMs) / 1000.0
+                    } else if (anchorTimeMs == 0L && timeMs == 0L) {
+                        1.0 // 시각이 없으면 1초 창으로 가정
+                    } else if (timeMs > 0L && anchorTimeMs > 0L) {
+                        Double.NaN // 시간 역행 → 시간축 재획득으로 점프 판정 제외
+                    } else {
+                        1.0
+                    }
+                }
+                // v6.1 N-02: 직전 유효 fix 대비 비현실적 점프 틱은 거부하고 앵커를 유지한다
+                if (movedFromAnchor.isFinite() &&
+                    dtSec.isFinite() && dtSec > 0.0 && dtSec <= MAX_JUMP_DT_SEC &&
+                    isGpsJump(movedFromAnchor, speedMps, dtSec, accuracyM)
+                ) {
+                    slowTicks = 0
+                    return false
+                }
+                anchorLat = posLat
+                anchorLng = posLng
+                anchorTimeMs = timeMs
+            }
+
             val withinPin = distToPinM <= radiusM(isHomeWork)
             val withinRouteEnd = remainingRouteM.isFinite() && remainingRouteM >= 0.0 &&
                 remainingRouteM <= routeEndRadiusM(isHomeWork)
@@ -93,7 +174,14 @@ object ArrivalGatePolicy {
                 slowTicks = 0
                 return false
             }
-            if (!isSlowOrStopped(speedMps, isHomeWork)) {
+
+            // v6.1 N-01: 속도 미상(-1)이면 위치 변화 ≤ 2m 일 때만 정지로 인정한다
+            val stopped: Boolean = if (speedMps.isFinite() && speedMps >= 0.0) {
+                isSlowOrStopped(speedMps, isHomeWork)
+            } else {
+                movedFromAnchor.isFinite() && movedFromAnchor <= UNKNOWN_SPEED_STOP_DELTA_M
+            }
+            if (!stopped) {
                 // 아직 빠르다(통과 중) — 확인 틱을 새로 센다
                 slowTicks = 0
                 return false

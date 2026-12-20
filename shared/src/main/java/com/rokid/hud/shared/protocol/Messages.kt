@@ -188,6 +188,12 @@ data class StateMessage(
      */
     val stateManeuver: String = "",
     /**
+     * v6.1 N-03: **원래** 교차로 안내 방향(탄력 게이트 적용 전) — 표시용 [stateManeuver] 와 분리해
+     * 차선 강조·차선 요약 라벨은 이 값(raw)을 쓴다(50km/h·80m 좌회전에서 차선 강조 'L' 유지).
+     * 없으면(구버전 폰) 안경이 [stateManeuver] 로 폴백한다(프로토콜 `mvR`, 생략).
+     */
+    val rawManeuver: String = "",
+    /**
      * v5.2: 현재 위치·전방에 표시할 사용자 도로 알림(음성 교정·제보) — 종류 키와 문구, 남은 거리(m).
      * 예: `construction`(공사중 아이콘), `accident`, `congestion`, `hazard`, `closure`, `elderly_zone`.
      */

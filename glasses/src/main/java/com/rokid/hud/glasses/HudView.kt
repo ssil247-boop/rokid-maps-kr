@@ -4502,8 +4502,9 @@ class HudView @JvmOverloads constructor(
         if (codes.isEmpty()) return
         // v5.9 (1): 차선 안내도 속도별 탄력 거리 안에서만 표시 — 몇 km 전부터 일찍 띄우지 않는다.
         if (!HudRenderPolicy.tripleLaneVisible(state.laneTurns, effectiveStepDistance(), state.speed * 3.6f)) return
-        // v5.2 (#12): 직진 안내에서는 겸용 차선(`SR`)도 `S` 만 굵게 강조한다 — 우회전 화살표 오강조 방지
-        val maneuverForLanes = state.effectiveManeuver()
+        // v6.1 N-03: 차선 강조·요약 라벨은 탄력 턴 게이트 전 원래 방향(rawManeuver)을 쓴다 —
+        // 50km/h·80m 좌회전에서 턴 게이트(62.5m)가 straight 로 덮어도 차선 강조 'L' 유지
+        val maneuverForLanes = state.laneManeuver()
         val emphasis = HudRenderPolicy.laneEmphasisCodes(state.laneTurns, maneuverForLanes)
         // 0) v3.2: 차선 화살표 바로 위 1줄 요약 라벨 — v3.6: 직진 안내면 `모든 차로 직진`/`직진 가능 차로`
         val label = HudRenderPolicy.tripleLaneSummaryLabel(state.laneTurns, maneuverForLanes)

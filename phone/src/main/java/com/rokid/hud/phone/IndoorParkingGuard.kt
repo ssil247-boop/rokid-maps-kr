@@ -86,8 +86,13 @@ class IndoorParkingGuard {
         val slowEnoughForIndoorPlace = !speedKnown || speedMps < OSM_INDOOR_MAX_SPEED_MPS
         // v5.9 (7): 야외 평면 주차장(OSM parking=surface 등)은 실내가 아니므로 회전·출차 안내를 막지 않는다.
         val nearOutdoorParking = parkingDistM in 0.0..OSM_PARKING_RADIUS_M && !parkingCovered && slowEnoughForIndoorPlace
-        // v6.0 P0-10: 덮인(지하·다층·건물 내) 주차장은 속도와 무관하게 차단한다(25~30km/h 출차 중 차단 해제 방지)
-        val nearParking = parkingDistM in 0.0..OSM_PARKING_RADIUS_M && parkingCovered
+        // v6.1 N-05: 덮인 주차장 70m·속도 무관 규칙은 **이미 실내로 판정된 상태 유지(출차 25~30km/h)**에만 적용한다.
+        // 신규 진입은 저속(≤6m/s)하거나 GPS 정확도가 나쁠(>25m) 때만 인정한다 — 50km/h 본선에서 65m 밖 도로변
+        // 주차장이 안내를 차단하던 문제(D13) 수정.
+        val coveredParkingNear = parkingDistM in 0.0..OSM_PARKING_RADIUS_M && parkingCovered
+        val coveredParkingAllowed = coveredParkingNear &&
+            (isActive || slowEnoughForIndoorPlace || accuracyM > ACCURACY_INDOOR_M)
+        val nearParking = coveredParkingAllowed
         val nearBuilding = buildingDistM in 0.0..OSM_BUILDING_RADIUS_M && slowEnoughForIndoorPlace
         val poorGpsIndoor = !nearOutdoorParking && accuracyM > ACCURACY_INDOOR_M &&
             (lowSpeed || !speedKnown || speedMps < OSM_INDOOR_MAX_SPEED_MPS)

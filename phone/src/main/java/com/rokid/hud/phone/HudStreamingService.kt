@@ -848,7 +848,8 @@ class HudStreamingService : Service() {
             override fun onWalkAnnouncement(text: String) {
                 // v5.4: 순정 내비 알림 연동 모드 ON 이면 자체 TTS 자동 음소거(순정 앱이 읽는다 — 소리 중복 0건)
                 if (mirrorVoiceMuted()) return
-                if (!stateTtsGate.allow(text, System.currentTimeMillis())) return
+                // v6.1 N-07: "지금/곧" 임박 안내는 1.5초 최소간격을 우회한다(중복만 차단)
+                if (!stateTtsGate.allow(text, System.currentTimeMillis(), priority = com.rokid.hud.shared.guide.HudAdaptivePolicy.isPriorityAnnouncement(text))) return
                 uiCallback?.onWalkAnnouncement(text)
             }
             /**
@@ -860,7 +861,8 @@ class HudStreamingService : Service() {
                 if (indoorParkingGuard.shouldBlockSpeech(text)) return
                 // v5.2 (#16): 차량 정차·신호 대기 중 같은 안내가 다시 오면 차단(실제로 이동하면 1회 허용)
                 if (!guardAllows("step", text)) return
-                if (!stateTtsGate.allow(text, System.currentTimeMillis())) return
+                // v6.1 N-07: "지금 좌회전"·"곧 우회전" 등 임박 안내는 1.5초 최소간격에 드롭되지 않게 우선순위 적용
+                if (!stateTtsGate.allow(text, System.currentTimeMillis(), priority = com.rokid.hud.shared.guide.HudAdaptivePolicy.isPriorityAnnouncement(text))) return
                 uiCallback?.onStepVoiceAnnouncement(text)
             }
             /** v2.23: 길안내 시작·종료 음성 안내 — "길안내를 시작합니다." / "길안내를 마칩니다." */
@@ -1030,10 +1032,15 @@ class HudStreamingService : Service() {
         sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))
         sendRoute(emptyList(), 0.0, 0.0, "driving")
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(emptyList(), 0)))
+        // v6.1 N-09: 종료 후 재연결 시 지난 주행의 경로·스텝이 재전송되지 않게 캐시 3종 초기화
+        cachedStepsListMsg = null
+        cachedRouteMsg = null
+        cachedStepMsg = null
         cachedSummary = null
         broadcast(ProtocolCodec.encodeSummary(SummaryMessage(emptyList(), "driving", 0.0, 0.0)))
         // v2.22: 어린이보호구역·구간단속·주행 세션 상태도 함께 지운다.
         schoolZoneTracker.clear()
+        limitDropCoachKey = ""
         schoolZoneDistM = -1
         schoolZoneName = ""
         inSchoolZone = false
@@ -1288,6 +1295,10 @@ class HudStreamingService : Service() {
         sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))
         sendRoute(emptyList(), 0.0, 0.0, "driving")
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(emptyList(), 0)))
+        // v6.1 N-09: 데모 종료도 재연결 시 옛 경로·스텝 캐시가 재전송되지 않게 비운다
+        cachedStepsListMsg = null
+        cachedRouteMsg = null
+        cachedStepMsg = null
         cachedSummary = null
         broadcast(ProtocolCodec.encodeSummary(SummaryMessage(emptyList(), "driving", 0.0, 0.0)))
         if (announce) announceGuidance(GuidanceVoice.END_TEXT)
@@ -1450,6 +1461,7 @@ class HudStreamingService : Service() {
             structureName = frame.structureName,
             // v5.2 (#14): 모의주행에서도 교차로 안내 방향 통일 — 3분할 중앙·AR·차선폭이 같은 방향을 본다
             stateManeuver = if (demoDriving) frame.maneuver else "",
+            rawManeuver = if (demoDriving) frame.maneuver else "",
             // v5.2 (#13): 모의주행 중에도 등록한 도로 알림(공사중 그림) 표출
             roadAlertKind = if (demoDriving) (demoAlert?.first?.kind.orEmpty()) else "",
             roadAlertText = if (demoDriving) (demoAlert?.first?.text.orEmpty()) else "",
@@ -3032,6 +3044,8 @@ class HudStreamingService : Service() {
             turn?.distanceM ?: distToNext,
             speedKmh.toDouble()
         ) else ""
+        // v6.1 N-03: 차선 강조·요약 라벨용 원래 방향(탄력 게이트 전) — 안경이 stateManeuver 와 분리해 표시
+        val rawManeuver = if (driving) (turn?.step?.maneuver ?: nav?.currentManeuver.orEmpty()) else ""
         // v5.2 (#13): 음성으로 등록한 도로 알림(공사중 그림 아이콘 등) — 가까운 것 하나
         val roadAlert = if (driving && hasFix) roadAlertStore.ahead(lat, lng) else null
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
@@ -3125,6 +3139,7 @@ class HudStreamingService : Service() {
             cautionDistM = v5.cautionDistM,
             v5ExtrasEnabled = v5.v5Extras,
             stateManeuver = stateManeuver,
+            rawManeuver = rawManeuver,
             roadAlertKind = roadAlert?.first?.kind.orEmpty(),
             roadAlertText = roadAlert?.first?.text.orEmpty(),
             roadAlertDistM = roadAlert?.second ?: -1
@@ -3331,8 +3346,10 @@ class HudStreamingService : Service() {
         if (lastFixWallMs > 0L && rawAcc > 30f) return
         // v5.9 (6): 가속도·자이로 칼만 퓨전 — GPS 측정을 센서 예측으로 보정한 좌표를 쓴다.
         // v6.0 P0-7: GNSS 시각(loc.time) 대신 단조 시계(elapsedRealtimeNanos)로 IMU·GPS 시간축을 통일한다
+        // v6.1 N-15: elapsedRealtimeNanos==0 이면 벽시계(epoch) 대신 단조 시계(elapsedRealtime)로 폴백 —
+        //            앞 fix(elapsed ms)와 시간축이 섞여 dt 가 천문학적이 되고 800m 급점프가 허용되던 문제 수정
         val fixElapsedMs = if (loc.elapsedRealtimeNanos > 0L) loc.elapsedRealtimeNanos / 1_000_000L
-            else System.currentTimeMillis()
+            else android.os.SystemClock.elapsedRealtime()
         val speedForNav = if (loc.hasSpeed()) loc.speed else -1f
         val fused = sensorFusion.updateGps(
             loc.latitude, loc.longitude, rawAcc,
@@ -3444,6 +3461,8 @@ class HudStreamingService : Service() {
             turn?.distanceM ?: distToNext,
             speedKmh.toDouble()
         ) else ""
+        // v6.1 N-03: 차선 강조·요약 라벨용 원래 방향(탄력 게이트 전)
+        val rawManeuver = if (driving) (turn?.step?.maneuver ?: navigationManager?.currentManeuver.orEmpty()) else ""
         // v5.2 (#13): 음성으로 등록한 도로 알림(공사중 그림 아이콘 등)
         val roadAlert = if (driving) roadAlertStore.ahead(outLat, outLng) else null
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
@@ -3538,6 +3557,7 @@ class HudStreamingService : Service() {
                 cautionDistM = v5.cautionDistM,
                 v5ExtrasEnabled = v5.v5Extras,
                 stateManeuver = stateManeuver,
+                rawManeuver = rawManeuver,
                 roadAlertKind = roadAlert?.first?.kind.orEmpty(),
                 roadAlertText = roadAlert?.first?.text.orEmpty(),
                 roadAlertDistM = roadAlert?.second ?: -1)
@@ -3600,19 +3620,23 @@ class HudStreamingService : Service() {
             schoolZoneDistM = -1
             schoolZoneName = ""
             inSchoolZone = false
+            limitDropCoachKey = ""
             return
         }
         schoolZoneDistM = st.distanceM
         schoolZoneName = st.zone.displayName
         inSchoolZone = st.inZone
-        // v6.0 2단계: 제한속도 하향 예고 코치 — 보호구역 150m 전, 현재 제한이 30보다 높으면 1회 안내
-        if (!st.inZone && st.distanceM.toDouble() in 1.0..150.0) {
+        // v6.1 N-06: 제한속도 하향 예고 코치 — distanceM 은 구역 **중심**까지 거리라 경계까지 남은 거리로 판정
+        //            (실DB 반경 150m → 중심 151~300m 접근 구간에서 1회 발동)
+        if (SchoolZoneCoachPolicy.shouldCoach(st.inZone, st.distanceM, st.zone.radiusM)) {
             val key = "sz_drop_${st.zone.lat}_${st.zone.lng}"
             if (limitDropCoachKey != key && currentLimitKmh > SpeedLimitResolver.SCHOOL_ZONE_LIMIT_KMH) {
                 limitDropCoachKey = key
                 announceGuidance("잠시 후 제한속도 30킬로 보호구역입니다.")
             }
         }
+        // 구역 안에 이미 들어갔으면 다음 접근 때 다시 코치할 수 있게 래치를 풀어 둔다
+        if (st.inZone) limitDropCoachKey = ""
         if (st.firstWarn || st.justEntered) {
             val now = System.currentTimeMillis()
             // 진입 전 경고와 구역 안 진입 안내가 겹치지 않게 15초 간격을 둔다.
@@ -4572,20 +4596,14 @@ class HudStreamingService : Service() {
 
     /**
      * v6.0 H1-04: 표준데이터의 구간 길이(sectionLenM)가 0인 시점(89/462·sp 155/918) 보완.
-     * 같은 도로명 해시의 종점 카메라를 30km 안에서 찾아 직선거리로 길이를 추정한다(해시 0이면 같은 해시 조건 없이
-     * 가장 가까운 종점만 사용). 못 찾으면 0.
+     * v6.1 N-04: `SectionLengthEstimator` 로 진행 방향(directionCode) 일치 종점을 우선 선택한다
+     *            (없으면 추정 0 = unknown 유지 — 반대방향 종점 56.5% 오추정 제거).
      */
     private fun estimateSectionLengthM(cam: SpeedCamera, lat: Double, lng: Double): Int {
         if (cam.sectionLenM > 0) return cam.sectionLenM
         val near = try { cameraDb.getCamerasNear(lat, lng, 30_000.0) } catch (_: Exception) { emptyList() }
         val ends = near.filter { it.isSectionEnd && it.isSection && (it.lat != cam.lat || it.lng != cam.lng) }
-        if (ends.isEmpty()) return 0
-        val sameRoad = if (cam.roadNameHash != 0) ends.filter { it.roadNameHash == cam.roadNameHash } else emptyList()
-        val pool = if (sameRoad.isNotEmpty()) sameRoad else if (cam.roadNameHash == 0) ends else emptyList()
-        val best = pool.map { it to haversineM(lat, lng, it.lat, it.lng) }
-            .filter { it.second in 100.0..30_000.0 }
-            .minByOrNull { it.second }
-        return best?.second?.roundToInt() ?: 0
+        return SectionLengthEstimator.estimateLengthM(cam, ends)
     }
 
     /** 구간단속 시점을 통과했을 때 구간 추적을 시작한다(종점까지 제한속도·남은 거리·평균 속도). */
@@ -4969,7 +4987,8 @@ class HudStreamingService : Service() {
         if (!started) return
         Log.i(TAG, "도착 감지 — 5초 후 자동 종료 카운트다운 시작 ($reason)")
         uiCallback?.onAutoExitCountdown(AutoExitOnArrivalPolicy.COUNTDOWN_MESSAGE)
-        try { broadcastState() } catch (_: Exception) {}
+        // v6.1 N-08: autoExit 상태는 300ms 스로틀을 우회해 즉시 전송
+        try { broadcastState(force = true) } catch (_: Exception) {}
         mainHandler.removeCallbacks(autoExitRunnable)
         mainHandler.postDelayed(autoExitRunnable, 200L)
     }
@@ -4981,7 +5000,7 @@ class HudStreamingService : Service() {
         if (!on) {
             autoExitSequencer.tick(now, false)
             uiCallback?.onAutoExitCancelled()
-            try { broadcastState() } catch (_: Exception) {}
+            try { broadcastState(force = true) } catch (_: Exception) {}
             return
         }
         if (autoExitSequencer.tick(now, on)) {
@@ -4990,7 +5009,8 @@ class HudStreamingService : Service() {
         }
         val sec = AutoExitOnArrivalPolicy.remainingSeconds(autoExitSequencer.countdown.triggerAtMs, now)
         uiCallback?.onAutoExitTick(sec)
-        try { broadcastState() } catch (_: Exception) {}
+        // v6.1 N-08: 카운트다운 틱도 force — 마지막 autoExitNow 신호가 스로틀에 삼켜지지 않게
+        try { broadcastState(force = true) } catch (_: Exception) {}
         mainHandler.postDelayed(autoExitRunnable, 200L)
     }
 
@@ -5000,7 +5020,8 @@ class HudStreamingService : Service() {
         if (!ok) return false
         mainHandler.removeCallbacks(autoExitRunnable)
         uiCallback?.onAutoExitCancelled()
-        try { broadcastState() } catch (_: Exception) {}
+        // v6.1 N-08: 취소 상태도 force 전송
+        try { broadcastState(force = true) } catch (_: Exception) {}
         Log.i(TAG, "도착 후 자동 종료 취소됨")
         return true
     }
@@ -5011,7 +5032,8 @@ class HudStreamingService : Service() {
         Log.i(TAG, "도착 후 자동 종료 실행 — 안경 종료 신호 발송 후 서비스 정리")
         autoExitNowFlag = true
         uiCallback?.onAutoExitTick(0)
-        try { broadcastState() } catch (_: Exception) {}
+        // v6.1 N-08: 자동 종료 신호(autoExitNow)는 300ms 스로틀에 드롭되지 않게 반드시 force 전송
+        try { broadcastState(force = true) } catch (_: Exception) {}
         mainHandler.postDelayed({
             try { releaseAudioForMirror() } catch (_: Exception) {}
             try { disconnectAndStop() } catch (_: Exception) {}

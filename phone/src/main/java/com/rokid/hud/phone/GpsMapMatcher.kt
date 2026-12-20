@@ -99,6 +99,8 @@ class GpsFixFilter {
         const val STOP_SPEED_MPS = 1.2f
         /** 사람이 낼 수 있는 최대 이동 속도(m/s) — 55m/s ≈ 200km/h. */
         const val MAX_SPEED_MPS = 55.0
+        /** v6.1 N-15: 이보다 긴 시간 간격은 시간축 혼합/재획득으로 보고 dt 계산을 리셋한다(ms) */
+        const val MAX_TIME_AXIS_GAP_MS = 180_000L
         /** 정차 중 허용하는 좌표 흔들림(m) — 정확도와 무관하게 이보다 크면 튄 값. */
         const val STOP_JUMP_M = 12.0
         /** 방위 평활 계수(이동 중) — 1이면 그대로, 작을수록 부드럽다. */
@@ -161,14 +163,23 @@ class GpsFixFilter {
         val dtSec = if (hasLast && sample.timeMs > lastTimeMs) {
             ((sample.timeMs - lastTimeMs) / 1000.0).coerceAtLeast(0.001)
         } else 0.0
+        // v6.1 N-15: 시간축 혼합(단조 시계 ↔ epoch)이면 dt 가 천문학적이 된다 — 시간 간격이 비정상이면 앵커를 리셋한다
+        val axisJump = hasLast && (sample.timeMs < lastTimeMs || sample.timeMs - lastTimeMs > MAX_TIME_AXIS_GAP_MS)
+        if (axisJump) { hasLast = false }
         if (hasLast && dtSec > 0.0) {
             val moved = haversineM(lastLat, lastLng, sample.lat, sample.lng)
+            val reportedSpeed = if (sample.speedMps >= 0f) sample.speedMps.toDouble() else 15.0
             val speed = if (sample.speedMps > 0f) sample.speedMps.toDouble() else moved / dtSec
             // 비현실적 순간 점프
             if (moved / dtSec > MAX_SPEED_MPS && moved > 40.0) return null
             // 정차 중 좌표 흔들림
             if (speed < STOP_SPEED_MPS && moved > max(STOP_JUMP_M, (acc * 1.5).toDouble())) return null
-            if (dtSec <= 3.0 && moved > max(120.0, speed * dtSec * 3.0 + acc)) return null
+            // v6.1 N-14: 1초 급점프(36km/h 에서 50m)를 막되 정확도 범위의 횡방향 흔들림(±22~28m)은 허용한다
+            //            한도 = (신고속도×dt + 정확도×2)×2, 최소 35m
+            if (dtSec <= 3.0) {
+                val jumpLimit = max(35.0, (reportedSpeed * dtSec + acc * 2.0) * 2.0)
+                if (moved > jumpLimit) return null
+            }
             // v3.4: 실내(정확도 20m 초과) 저속 이동 중 큰 좌표 점프는 실내 튐으로 보고 버린다 — 도보 GPS 정밀화.
             val reported = sample.speedMps
             if (acc > INDOOR_ACCURACY_M && reported >= 0f && reported < INDOOR_JUMP_MAX_SPEED_MPS &&
@@ -356,8 +367,8 @@ class RouteSnapper(waypoints: List<Waypoint>) {
                 if (diff > 120.0) score += 90.0
                 else if (diff > 75.0) score += 25.0
             }
-            if (score < bestDist - 0.01 || (kotlin.math.abs(score - bestDist) <= 0.01 && progress < bestProgress)) {
-                // v6.0: 동점(평행 반대차로)이면 진행이 더 앞선(작은 progress) 구간을 고른다
+            if (score < bestDist - 0.01 || (kotlin.math.abs(score - bestDist) <= 0.01 && progress > bestProgress)) {
+                // v6.1 N-13: 동점(평행 반대차로·U턴 겹침)이면 진행이 더 앞선(큰 progress) 구간을 고른다
                 bestDist = score
                 best = i
                 bestT = t
@@ -557,11 +568,26 @@ class GpsMapMatcher {
         //               짧은 간격의 급점프는 탐색 한계를 좁혀 차단한다.
         val dtSec = if (lastAcceptedTimeMs > 0L && accepted.timeMs > lastAcceptedTimeMs)
             (accepted.timeMs - lastAcceptedTimeMs) / 1000.0 else 0.0
-        val postGap = dtSec >= GAP_SNAP_MIN_SEC
+        // v6.1 N-15: 시간축이 뒤로 가거나 비정상적으로 크게 점프하면(단조 시계 ↔ epoch 혼합) 공백 허용을 쓰지 않는다
+        val axisJump = lastAcceptedTimeMs > 0L &&
+            (accepted.timeMs < lastAcceptedTimeMs || accepted.timeMs - lastAcceptedTimeMs > GpsFixFilter.MAX_TIME_AXIS_GAP_MS)
+        val postGap = dtSec >= GAP_SNAP_MIN_SEC && !axisJump
         val speedForAdvance = max(if (accepted.speedMps > 0f) accepted.speedMps.toDouble() else 10.0, 5.0)
         val maxAdvance = when {
             postGap -> max(RouteSnapper.MAX_ADVANCE_M, speedForAdvance * dtSec * GAP_SNAP_FACTOR)
-            dtSec > 0.1 -> min(RouteSnapper.MAX_ADVANCE_M, max(80.0, speedForAdvance * dtSec * 3.0 + 60.0))
+            dtSec > 0.1 && !axisJump -> {
+                // v6.1 N-14: 짧은 간격(dt≤3s) 탐색 상한을 (신고 속도·dt + 정확도·1.5)×1.5 로 조이고 하한 80m 를 없앤다.
+                //   단 웨이포인트 간격이 큰 경로(고속도로 등)에서 다음 구간에 닿지 못하지 않도록
+                //   현재 구간 길이만큼은 여유를 둔다.
+                val acc = accepted.accuracyM.toDouble().coerceAtLeast(0.0)
+                val bound = max(35.0, (speedForAdvance * dtSec + acc * 1.5) * 1.5)
+                val hint = snapper.lastSegmentIndex
+                val hintLen = if (hint >= 0 && hint + 1 < snapper.waypoints.size) {
+                    haversineM(snapper.waypoints[hint].latitude, snapper.waypoints[hint].longitude,
+                        snapper.waypoints[hint + 1].latitude, snapper.waypoints[hint + 1].longitude)
+                } else 0.0
+                min(RouteSnapper.MAX_ADVANCE_M, bound + hintLen)
+            }
             else -> RouteSnapper.MAX_ADVANCE_M
         }
         lastAcceptedTimeMs = accepted.timeMs
@@ -570,6 +596,13 @@ class GpsMapMatcher {
             maxAdvanceM = maxAdvance,
             headingDeg = if (filter.headingValid) filter.headingDeg else Double.NaN
         )
+        // v6.1 N-15: 시간축 혼합(axisJump)으로 dt 를 못 믿는 fix 가 직전 진행에서 크게 뛰면(예: 800m 점프) 거부한다.
+        //   (짧은 간격의 1초 급점프는 GpsFixFilter 의 이동 한도가 먼저 걸러 낸다.)
+        if (snap != null && axisJump && lastProgress >= 0.0) {
+            val acc = accepted.accuracyM.toDouble().coerceAtLeast(0.0)
+            val allowed = max(30.0, (speedForAdvance + acc * 1.5) * 1.5)
+            if (snap.progressM - lastProgress > allowed) return null
+        }
         var bearing = filter.currentHeadingDeg()
         var held = false
 

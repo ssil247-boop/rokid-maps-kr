@@ -365,8 +365,9 @@ object IndoorPlaceClient {
             val isBuilding = tags.containsKey("building")
             if (!isParking && !isBuilding) continue
             // v5.9 (7): 지하·다층·옥상·covered·건물 내 주차장만 실내 주차장으로 본다. parking=surface/노상은 야외.
-            // v6.0 P0-10: amenity=parking 인데 parking 태그가 없으면 보수적 차단 후보(covered)로 본다
-            val covered = parking.isBlank() || parking.contains("underground") || parking.contains("multi") ||
+            // v6.1 N-05: amenity=parking 인데 parking 태그가 없으면 평면(surface) 주차장으로 추정해 보수 완화
+            //            (속도≤6m/s 조건이 붙어 50km/h 본선 오차단을 막는다).
+            val covered = parking.contains("underground") || parking.contains("multi") ||
                 parking == "roof" || parking == "garage_boxes" ||
                 tags["covered"] == "yes" || tags["building"] == "parking"
             out.add(

@@ -46,10 +46,32 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     /** 위 콜백이 오지 않아도 이 시각이 지나면 플래그를 풀어 주는 안전장치. */
     @Volatile private var noticeUntilMs = 0L
 
-    /** v6.0 S6-02: 통화·벨소리 중인가 — 이 동안은 TTS 를 내보내지 않는다. */
+    /** v6.1 N-18: 우리가 SCO/TTS 로 MODE_IN_COMMUNICATION 을 잡았는지 · 외부 VoIP 통화가 감지됐는지 */
+    @Volatile private var ownCommunicationMode = false
+    @Volatile private var externalVoipMode = false
+    @Volatile private var applyingOwnMode = false
+
+    /** API 31+: 통화 모드 변화를 관찰해 외부 VoIP 통화(카카오톡·텔레그램 등)와 자체 라우팅을 구분한다. */
+    private val modeChangedListener: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        AudioManager.OnModeChangedListener { mode ->
+            // 우리가 SCO/TTS 로 잡은 모드(ownCommunicationMode)는 외부 통화로 보지 않는다
+            if (!applyingOwnMode) {
+                when {
+                    mode == AudioManager.MODE_IN_COMMUNICATION && !ownCommunicationMode -> externalVoipMode = true
+                    mode == AudioManager.MODE_NORMAL -> externalVoipMode = false
+                }
+            }
+        }
+    } else null
+
+    /**
+     * v6.0 S6-02: 통화·벨소리 중인가 — 이 동안은 TTS 를 내보내지 않는다.
+     * v6.1 N-18: VoIP 통화(MODE_IN_COMMUNICATION)도 통화로 보되, 자체 SCO/TTS 라우팅은 통화가 아니다.
+     */
     private fun inCallOrRinging(): Boolean {
         val m = try { audioManager.mode } catch (_: Exception) { AudioManager.MODE_NORMAL }
-        return m == AudioManager.MODE_IN_CALL || m == AudioManager.MODE_RINGTONE
+        val own = ownCommunicationMode && !externalVoipMode
+        return ExternalCallAudioPolicy.isBlocked(m, ownCommunicationRoute = own, externalVoipSeen = externalVoipMode)
     }
 
     private val scoReceiver = object : BroadcastReceiver() {
@@ -78,6 +100,12 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         // v6.0 A6-02: SCO 리시버와 A2DP 리시버의 액션을 분리한다
         context.registerReceiver(scoReceiver, IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED))
         context.registerReceiver(a2dpReceiver, IntentFilter(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED))
+        // v6.1 N-18: 외부 VoIP 통화 감지 리스너(API 31+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (modeChangedListener as? AudioManager.OnModeChangedListener)?.let {
+                try { audioManager.addOnModeChangedListener(context.mainExecutor, it) } catch (_: Exception) {}
+            }
+        }
 
         resolveGlassesDevice()
         requestBluetoothProfiles()
@@ -334,6 +362,12 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     fun release() {
         try { context.unregisterReceiver(scoReceiver) } catch (_: Exception) {}
         try { context.unregisterReceiver(a2dpReceiver) } catch (_: Exception) {}
+        // v6.1 N-18: 모드 리스너 해지
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (modeChangedListener as? AudioManager.OnModeChangedListener)?.let {
+                try { audioManager.removeOnModeChangedListener(it) } catch (_: Exception) {}
+            }
+        }
 
         stopSco()
 
@@ -455,13 +489,19 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     private fun startSco() {
         // v5.5: 연동 ON 이면 MODE_IN_COMMUNICATION·SCO 를 절대 잡지 않는다
         if (mirrorAudioYielded()) return
+        // v6.1 N-18: 외부 VoIP 통화 중에는 우리가 통화 모드를 가로채지 않는다
+        if (inCallOrRinging()) return
         try {
+            applyingOwnMode = true
             audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            ownCommunicationMode = true
             audioManager.startBluetoothSco()
             audioManager.isBluetoothScoOn = true
             Log.i(TAG, "SCO started")
         } catch (e: Exception) {
             Log.w(TAG, "SCO start failed: ${e.message}")
+        } finally {
+            applyingOwnMode = false
         }
     }
 
@@ -475,10 +515,15 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
             // v4.4: SCO 플래그가 이미 꺼져 있어도 남아 있는 통화 모드(MODE_IN_COMMUNICATION)를
             //       반드시 되돌린다 — 재부팅이 필요했던 미디어 서버 꼬임 재발 방지.
             // v6.0 A6-01/S6-03: 통화(MODE_IN_CALL)·벨소리(RINGTONE) 중에는 절대 덮어쓰지 않는다
+            // v6.1 N-18: 외부 VoIP 통화가 잡은 통화 모드도 덮어쓰지 않는다(자체 라우팅만 해제)
             if (audioManager.mode == AudioManager.MODE_IN_COMMUNICATION) {
-                audioManager.mode = AudioManager.MODE_NORMAL
-                Log.i(TAG, "Audio mode restored to NORMAL")
+                if (!externalVoipMode) {
+                    applyingOwnMode = true
+                    try { audioManager.mode = AudioManager.MODE_NORMAL } finally { applyingOwnMode = false }
+                    Log.i(TAG, "Audio mode restored to NORMAL")
+                }
             }
+            ownCommunicationMode = false
         } catch (e: Exception) {
             Log.w(TAG, "SCO stop failed: ${e.message}")
         }

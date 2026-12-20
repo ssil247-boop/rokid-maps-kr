@@ -460,11 +460,15 @@ object TmapClient {
                                 // 이 세그먼트(직전 좌표 → 현재 좌표)를 덮는 traffic 범위의 혼잡도
                                 val segStartIdx = if (prevRawIdx >= 0) prevRawIdx else k
                                 var lv = 0
-                                for (r in trafficRanges) {
-                                    if (segStartIdx in r[0]..r[1] || k in r[0]..r[1]) {
-                                        lv = if (r[2] in 1..4) r[2] else 0
-                                        break
-                                    }
+                                // v6.1 N-11: 세그먼트(p→k)가 범위 안이려면 양 끝이 모두 범위 안이어야 한다(p>=r[0] && k<=r[1]).
+                                // 첫 좌표가 앞 라인의 끝점과 같아 생략된 경우 로컬 세그먼트 시작은 k-1 이다.
+                                // 겹치는 범위는 더 좁은 범위 → 더 뒤에서 시작하는 범위 순으로 우선한다.
+                                val p = if (prevRawIdx >= 0) prevRawIdx else (k - 1).coerceAtLeast(0)
+                                val match = trafficRanges
+                                    .filter { p >= it[0] && k <= it[1] }
+                                    .minWithOrNull(compareBy<IntArray>({ it[1] - it[0] }, { -it[0] }))
+                                if (match != null) {
+                                    lv = if (match[2] in 1..4) match[2] else 0
                                 }
                                 segLevels.add(lv)
                             }
@@ -596,8 +600,8 @@ object TmapClient {
     /** v5.9 (7): 설명이 회전교차로(로터리)·출구 번호 안내를 가리키는가. */
     internal fun roundaboutHint(desc: String, turnType: Int): Boolean {
         val t = desc.trim()
-        // v6.0 P3-08: "회전 교차로"(띄어쓰기)도 인식
-        val compact = t.replace(Regex("""\\s+"""), "")
+        // v6.0 P3-08: "회전 교차로"(띄어쓰기)도 인식 · v6.1 N-17: raw string 백슬래시 이스케이프 오류 수정(\s+ 1개)
+        val compact = t.replace(Regex("""\s+"""), "")
         if (t.contains("회전교차로") || compact.contains("회전교차로") || t.contains("로터리")) return true
         // skip(가)
         if (turnType in 71..76 && (t.contains("출구") || Regex("""[1-9]번째\s*출구""").containsMatchIn(t))) return true

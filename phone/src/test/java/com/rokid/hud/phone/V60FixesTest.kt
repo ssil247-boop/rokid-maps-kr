@@ -330,14 +330,21 @@ class V60FixesTest {
 
     // ── P0-10: 주차장 가드 ───────────────────────────────────────────────────
     @Test
-    fun `P0_10 덮인 주차장은 70m 안에서 속도와 무관하게 차단하고 진출입로 단어도 막는다`() {
+    fun `P0_10 덮인 주차장은 진입 저속에서 차단하고 진출입로 단어도 막는다`() {
         val g = IndoorParkingGuard()
-        assertFalse(g.update(accuracyM = 8f, speedMps = 8f, parkingDistM = 65.0, parkingCovered = true))
-        assertTrue(g.update(accuracyM = 8f, speedMps = 8f, parkingDistM = 65.0, parkingCovered = true))
+        // v6.1 N-05: 신규 진입은 저속(≤6m/s)에서만 인정한다
+        assertFalse(g.update(accuracyM = 8f, speedMps = 5f, parkingDistM = 65.0, parkingCovered = true))
+        assertTrue(g.update(accuracyM = 8f, speedMps = 5f, parkingDistM = 65.0, parkingCovered = true))
         assertEquals("parking", g.lastReason)
         assertTrue(g.shouldBlockSpeech("갈림길입니다."))
         assertTrue(g.shouldBlockSpeech("주차장 진입로입니다."))
         assertTrue(g.shouldBlockSpeech("진출하세요."))
+        // v6.1 N-05: 50km/h(13.9m/s) 본선에서 65m 밖 덮인 주차장은 신규 진입 차단하지 않는다
+        val fast = IndoorParkingGuard()
+        repeat(5) { assertFalse(fast.update(accuracyM = 8f, speedMps = 13.9f, parkingDistM = 65.0, parkingCovered = true)) }
+        // 이미 실내 판정 중이면 출차 25~30km/h 에서도 유지된다
+        assertTrue(g.update(accuracyM = 8f, speedMps = 8.5f, parkingDistM = 8.0, parkingCovered = true))
+        assertEquals("parking", g.lastReason)
         // 야외(covered=false)는 기존처럼 빠른 속도에서 차단 안 함
         val outdoor = IndoorParkingGuard()
         repeat(3) { assertFalse(outdoor.update(accuracyM = 8f, speedMps = 8f, parkingDistM = 10.0, parkingCovered = false)) }

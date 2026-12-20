@@ -895,7 +895,12 @@ class NavigationManager(
             remainingRouteM = remainingRouteM,
             speedMps = speedNow.toDouble(),
             isHomeWork = arrivalSlot != null,
-            stepNearEnd = stepNearEnd
+            stepNearEnd = stepNearEnd,
+            // v6.1 N-01/N-02: 속도 미상(-1) 정지 판정은 위치 변화(≤2m), GPS 점프 틱 거부는 직전 fix 대비 이동량으로
+            posLat = posLat,
+            posLng = posLng,
+            accuracyM = (lastFix?.accuracyM ?: accuracy).toDouble(),
+            timeMs = nowMs
         )
         if (arrivalConfirmed) {
             isNavigating = false
