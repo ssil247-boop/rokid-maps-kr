@@ -133,6 +133,7 @@ object StructureAdvancePolicy {
 
     /** 거리 문구 — 100m 단위 반올림(예: `300미터`). */
     fun distancePhrase(meters: Double): String {
+        if (!meters.isFinite()) return "" // v6.0 P5-03
         val rounded = (meters.coerceAtLeast(0.0) / 100.0).roundToInt() * 100
         if (rounded >= 1000) {
             return if (rounded % 1000 == 0) "${rounded / 1000}킬로미터"

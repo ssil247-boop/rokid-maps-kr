@@ -109,7 +109,8 @@ class V59PoliciesTest {
         assertEquals("서행", TrafficInfoPolicy.label(2))
         assertEquals("지체", TrafficInfoPolicy.label(3))
         assertEquals("정체", TrafficInfoPolicy.label(4))
-        assertEquals("정체", TrafficInfoPolicy.label(9)) // 0..4 로 자름
+        // v6.0 P4-05: 0..4 밖의 값은 정체로 승격하지 않고 정보없음(0)으로 본다
+        assertEquals("정보없음", TrafficInfoPolicy.label(9))
         assertFalse(TrafficInfoPolicy.isCongested(0))
         assertFalse(TrafficInfoPolicy.isCongested(1))
         assertTrue(TrafficInfoPolicy.isCongested(2))

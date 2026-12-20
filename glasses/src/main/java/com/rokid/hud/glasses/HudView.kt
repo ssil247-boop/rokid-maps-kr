@@ -61,9 +61,10 @@ class HudView @JvmOverloads constructor(
 
 
     // Monochrome green palette — these glasses only display green
-    private val hudBrightGreen = Color.parseColor("#00FF00")
-    private val hudGreen = Color.parseColor("#00CC00")
-    private val hudDimGreen = Color.parseColor("#008800")
+    // v6.0 R7-07: 구형 초록 5단계(#00FF00/#00CC00/#008800/#004400/#003300)를 단일 초록 #00FF66 의 알파 래더로 통일
+    private val hudBrightGreen = Color.parseColor("#00FF66")
+    private val hudGreen = Color.argb(0xCC, 0x00, 0xFF, 0x66)
+    private val hudDimGreen = Color.argb(0x99, 0x00, 0xFF, 0x66)
 
     /** v2.24: 교차로 집중 모드 상태 — 프레임 사이 유지(해제 히스테리시스) */
     private var focusActive = false
@@ -77,8 +78,8 @@ class HudView @JvmOverloads constructor(
         style = Paint.Style.FILL
         color = hudBrightGreen
     }
-    private val hudDarkGreen = Color.parseColor("#004400")
-    private val hudFaintGreen = Color.parseColor("#003300")
+    private val hudDarkGreen = Color.argb(0x55, 0x00, 0xFF, 0x66)
+    private val hudFaintGreen = Color.argb(0x33, 0x00, 0xFF, 0x66)
 
     // ── v4.0: 스무스 AR 애니메이션 엔진 상태 ────────────────────────────────
     /** v4.0: AR 전용 밝은 초록(#00FF66) — 차량 직진 셰브론·차선변경 유도 화살표·도보 AR 공통 */
@@ -123,7 +124,7 @@ class HudView @JvmOverloads constructor(
         strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
     }
     private val routeGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(0x66, 0, 0xFF, 0); style = Paint.Style.STROKE; strokeWidth = 18f
+        color = Color.argb(0x66, 0, 0xFF, 0x66); style = Paint.Style.STROKE; strokeWidth = 18f
         strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
     }
     // v2.20: 순수 경로선 HUD — 배경 타일 없이 경로선만 또렷하고 두껍게 그린다.
@@ -132,7 +133,7 @@ class HudView @JvmOverloads constructor(
         strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
     }
     private val routeHudGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(0x66, 0, 0xFF, 0); style = Paint.Style.STROKE; strokeWidth = 22f
+        color = Color.argb(0x66, 0, 0xFF, 0x66); style = Paint.Style.STROKE; strokeWidth = 22f
         strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
     }
     // v3.8: 도보 구간은 점선(•••) — 굵은 실선(승차·차량) 경로선과 구분한다.
@@ -316,7 +317,14 @@ class HudView @JvmOverloads constructor(
     private val tileDestRect = Rect()
 
     var state: HudState = HudState()
-        set(value) { field = value; postInvalidate() }
+        set(value) {
+            // v6.0 2단계: 상태가 실제로 바뀐 시각을 기록해 적응형 AR 프레임(변화 없으면 15fps)을 고른다
+            if (value != field) lastStateChangeAtMs = android.os.SystemClock.elapsedRealtime()
+            field = value
+            postInvalidate()
+        }
+    /** v6.0 2단계: 마지막 상태 변화 시각(elapsedRealtime ms) */
+    @Volatile private var lastStateChangeAtMs: Long = 0L
 
     /** v2.20: 교차로 자동 줌인 상태(히스테리시스) — 다음 회전이 250m 안이면 true, 280m 밖·교차로 아님으로 바뀌면 false. */
     private var autoZoomed: Boolean = false
@@ -401,14 +409,19 @@ class HudView @JvmOverloads constructor(
 
     /** v3.6: Heading-Up 부드러운 회전 — 서비스가 보낸 방위를 짧은 쪽 호로 조금씩 따라간다(지도·나침반·자차 화살표 공통). */
     private var displayBearingDeg: Float = 0f
+    /** v6.0 P3-06/G5-04: 그리기 간격(ms) 기반 방위 평활용 — 1Hz 그리기에서도 90° 회전이 7초 지연되지 않는다 */
+    private var lastBearingDrawMs: Long = 0L
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
+        val drawNowMs = android.os.SystemClock.elapsedRealtime()
+        val drawDtMs = if (lastBearingDrawMs > 0L) (drawNowMs - lastBearingDrawMs).coerceIn(1L, 2000L) else 16L
+        lastBearingDrawMs = drawNowMs
         if (state.bearing.isFinite() && state.bearing >= 0f) {
-            displayBearingDeg = com.rokid.hud.shared.guide.HeadingUpPolicy.smoothBearingDeg(
-                displayBearingDeg.toDouble(), state.bearing.toDouble(), 0.35
+            displayBearingDeg = com.rokid.hud.shared.guide.HeadingUpPolicy.smoothBearingDegDt(
+                displayBearingDeg.toDouble(), state.bearing.toDouble(), drawDtMs
             ).toFloat()
         }
         canvas.drawRect(0f, 0f, w, h, bgPaint)
@@ -443,7 +456,10 @@ class HudView @JvmOverloads constructor(
         // v4.2: AR 애니메이션 OFF 면 루프를 돌리지 않고 정적으로 고정 표시한다
         if (mode == MapLayoutMode.BOTTOM_TRIPLE && state.arAnimationEnabled &&
             !mirror && (isWalkArShown() || isDriveArShown())) {
-            postInvalidateOnAnimation()
+            // v6.0 2단계: 적응형 AR 프레임 — 상태 변화가 없으면 15fps, 방금 바뀌었으면 60fps
+            val sinceChange = android.os.SystemClock.elapsedRealtime() - lastStateChangeAtMs
+            val delay = com.rokid.hud.shared.guide.HudAdaptivePolicy.arFrameDelayMs(sinceChange, true)
+            if (delay <= 16L) postInvalidateOnAnimation() else postInvalidateDelayed(delay)
         }
         if (!mirror) {
             // v2.20: 차량 내비 — 안내 교차로 300m 안에서만 화면 하단에 작은 테두리 박스로 회전 화살표만.
@@ -652,7 +668,11 @@ class HudView @JvmOverloads constructor(
     private fun activeManeuver(): String =
         // v5.2 (#14): 차량은 폰이 보낸 교차로 안내 방향(stateManeuver)을 우선 쓴다 —
         //   3분할 중앙 아이콘·AR 화살표·카메라 차선폭 보정이 같은 방향을 본다.
-        if (isWalking()) HudRenderPolicy.walkingManeuver(state.maneuver, state.nextManeuver) else state.effectiveManeuver()
+        // v6.0 P0-4: 차량은 탄력 거리 밖에서 회전 화살표를 'straight' 로 숨긴다(원거리 4.6km 화살표 방지).
+        if (isWalking()) HudRenderPolicy.walkingManeuver(state.maneuver, state.nextManeuver)
+        else com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedManeuverForDisplay(
+            state.effectiveManeuver(), state.distToNextStep, (state.speed * 3.6f).toDouble()
+        )
 
     /** 도보 화면의 안내 문장 — 다음 회전 문장이 있으면 그것을 쓴다. */
     private fun activeInstruction(): String =
@@ -1071,13 +1091,17 @@ class HudView @JvmOverloads constructor(
     }
 
     /** v4.3: '필요할 때만 차량 AR 켜기' — 지금 차량 AR 이 필요한 순간인가(회전 250m·차선변경·IC/JC 진입). */
-    private fun isDriveArTurnOnlyNeeded(): Boolean = HudRenderPolicy.driveArTurnOnlyNeeded(
-        mode = state.driveArMode,
-        maneuver = state.maneuver,
-        distToTurnM = effectiveStepDistance(),
-        instruction = state.instruction,
-        highwayEntry = state.highwayEntry
-    )
+    private fun isDriveArTurnOnlyNeeded(): Boolean {
+        // v6.0 A2-07: 음성 "직진으로 정정" 같은 AR 방향 보정이 있으면 '필요할 때만' 모드에서도 즉시 표시한다
+        if (state.arDirectionOverride.isNotBlank()) return true
+        return HudRenderPolicy.driveArTurnOnlyNeeded(
+            mode = state.driveArMode,
+            maneuver = state.maneuver,
+            distToTurnM = effectiveStepDistance(),
+            instruction = state.instruction,
+            highwayEntry = state.highwayEntry
+        )
+    }
 
     /** v4.3: 차량 AR 평활기 모두 초기화(AR 이 숨겨질 때). */
     private fun resetDriveArSmoothers() {
@@ -1958,7 +1982,7 @@ class HudView @JvmOverloads constructor(
     }
 
     /** 원 단위 요금 표시 (예: 1500 → "1,500원") */
-    private fun formatWon(won: Int): String = String.format("%,d원", won)
+    private fun formatWon(won: Int): String = String.format(java.util.Locale.US, "%,d원", won)
 
     // ── Overspeed badge (blinking, high contrast) ─────────────────────────
 
@@ -2405,6 +2429,8 @@ class HudView @JvmOverloads constructor(
                 if (!inside[i]) { first = true; continue }
                 if (first) { path.moveTo(xs[i], ys[i]); first = false } else { path.lineTo(xs[i], ys[i]) }
             }
+            // v6.0 2단계: GPS 신뢰도가 낮으면 경로선을 가늘고 흐리게 + 점선으로 그린다(openpilot 신뢰도 렌더링)
+            applyGpsConfidenceStyle(routeHudPaint, routePaint)
             if (routeHud) {
                 canvas.drawPath(path, routeHudGlowPaint)
                 canvas.drawPath(path, routeHudPaint)
@@ -2431,6 +2457,7 @@ class HudView @JvmOverloads constructor(
                 solid.lineTo(xs[i + 1], ys[i + 1])
             }
         }
+        applyGpsConfidenceStyle(routeHudPaint, routePaint)
         if (routeHud) {
             canvas.drawPath(solid, routeHudGlowPaint)
             canvas.drawPath(solid, routeHudPaint)
@@ -2956,6 +2983,8 @@ class HudView @JvmOverloads constructor(
         if (paint.measureText(text) <= maxW) return text
         var end = text.length
         while (end > 0 && paint.measureText(text, 0, end) + paint.measureText("...") > maxW) end--
+        // v6.0 L5-07: 이모지(서로게이트 쌍) 중간에서 잘리지 않게 한다
+        if (end > 0 && Character.isHighSurrogate(text[end - 1])) end--
         return text.substring(0, end) + "..."
     }
 
@@ -2965,15 +2994,15 @@ class HudView @JvmOverloads constructor(
             val feet = meters * 3.28084
             val miles = meters / 1609.344
             when {
-                miles >= 0.1 -> String.format("%.1f mi", miles)
-                else -> String.format("%.0f ft", feet)
+                miles >= 0.1 -> String.format(java.util.Locale.US, "%.1f mi", miles)
+                else -> String.format(java.util.Locale.US, "%.0f ft", feet)
             }
         } else {
             when {
-                meters >= 1000 -> String.format("%.1f km", meters / 1000)
+                meters >= 1000 -> String.format(java.util.Locale.US, "%.1f km", meters / 1000)
                 // 도보는 1m 단위 그대로, 차량·대중교통은 20m 이상부터 10m 단위로 반올림해 흔들림을 줄인다.
-                isWalking() || meters < 20 -> String.format("%.0f m", meters)
-                else -> String.format("%.0f m", (meters / 10.0).roundToInt() * 10.0)
+                isWalking() || meters < 20 -> String.format(java.util.Locale.US, "%.0f m", meters)
+                else -> String.format(java.util.Locale.US, "%.0f m", (meters / 10.0).roundToInt() * 10.0)
             }
         }
     }
@@ -3027,6 +3056,19 @@ class HudView @JvmOverloads constructor(
             "roundabout" -> drawRoundaboutArrow(canvas, cx, cy, size)
             else -> drawStraightArrow(canvas, cx, cy, size, 0f)
         }
+    }
+
+    /** v6.0 2단계: GPS 품질이 poor/none 이면 경로선을 가늘게·반투명·점선으로 표시한다. */
+    private fun applyGpsConfidenceStyle(hudPaint: Paint, normalPaint: Paint) {
+        val q = state.gpsQuality.lowercase()
+        val weak = q == "poor" || q == "none"
+        val dash = if (weak) DashPathEffect(floatArrayOf(14f, 10f), 0f) else null
+        hudPaint.strokeWidth = if (weak) 6f else 10f
+        hudPaint.alpha = if (weak) 150 else 255
+        hudPaint.pathEffect = dash
+        normalPaint.strokeWidth = if (weak) 4.5f else 7f
+        normalPaint.alpha = if (weak) 150 else 255
+        normalPaint.pathEffect = dash
     }
 
     /** 직진/대각선 화살표 — angle 만큼 돌려서 쓴다(음수=왼쪽). */
@@ -3239,7 +3281,9 @@ class HudView @JvmOverloads constructor(
     private fun drawMirrorLaneHintIfNeeded(canvas: Canvas, w: Float, h: Float) {
         // v5.6: 상세 분기 박스가 떠 있으면 v5.4 보조 차선 힌트는 겹치지 않게 그리지 않는다.
         if (HudRenderPolicy.mirrorJunctionBoxVisible(state.mirrorMode, state.mirrorBoxKind, state.mirrorBoxDistM)) return
-        val maneuver = state.stateManeuver.ifBlank { state.maneuver }
+        val maneuver = com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedManeuverForDisplay(
+            state.stateManeuver.ifBlank { state.maneuver }, state.distToNextStep, (state.speed * 3.6f).toDouble()
+        )
         val distM = if (state.distToNextStep < 0) -1 else state.distToNextStep.toInt()
         if (!HudRenderPolicy.mirrorCenterLaneVisible(state.mirrorMode, maneuver, distM, state.mirrorLaneHint)) return
         val r = HudRenderPolicy.mirrorLaneHintRect(w, h)
@@ -3715,7 +3759,9 @@ class HudView @JvmOverloads constructor(
             // 회전 화살표 + 남은 거리 (예: `↱ 300m`)
             val distM = if (state.distToNextStep < 0) -1 else state.distToNextStep.toInt()
             val distText = HudRenderPolicy.mirrorDistanceText(distM)
-            val maneuver = state.stateManeuver.ifBlank { state.maneuver }
+            val maneuver = com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedManeuverForDisplay(
+                state.stateManeuver.ifBlank { state.maneuver }, state.distToNextStep, (state.speed * 3.6f).toDouble()
+            )
             if (maneuver.isNotBlank() || distText.isNotBlank()) {
                 val distPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = hudBrightGreen
@@ -4276,7 +4322,8 @@ class HudView @JvmOverloads constructor(
         // 4) 배지 줄 — 경고 한 줄(과속·카메라·보호구역…), 고속도로 · 진입 주의
         val badges = ArrayList<String>(3)
         val warn = warningBanner()
-        if (warn != null) badges.add(warn.text)
+        // v6.0 G5-03: 3분할 배지 줄에서는 핵심 토큰을 앞에 둔 축약 문구를 쓴다
+        if (warn != null) badges.add(HudRenderPolicy.tripleCompactWarning(warn.text))
         // v5.0: 급커브·사고다발 주의 배지 — 더 급한 경고가 없을 때 배지 줄에 띄운다
         if (warn == null) {
             val caution = HudRenderPolicy.tripleCautionBadge(state.cautionText, state.cautionDistM)

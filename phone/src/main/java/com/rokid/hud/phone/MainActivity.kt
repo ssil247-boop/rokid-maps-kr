@@ -31,6 +31,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
@@ -812,9 +813,10 @@ class MainActivity : AppCompatActivity() {
                 val bg = android.graphics.drawable.GradientDrawable().apply {
                     shape = android.graphics.drawable.GradientDrawable.RECTANGLE
                     cornerRadius = 18 * density
-                    setColor(if (active) 0xFF1565C0.toInt() else 0xFF263238.toInt())
+                    setColor(if (active) 0xFF00E676.toInt() else 0xFF22272D.toInt())
                 }
                 background = bg
+                setTextColor(if (active) 0xFF04140B.toInt() else 0xFFB0BEC5.toInt())
                 setPadding((12 * density).toInt(), (6 * density).toInt(), (12 * density).toInt(), (6 * density).toInt())
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1075,8 +1077,8 @@ class MainActivity : AppCompatActivity() {
                 background = android.graphics.drawable.GradientDrawable().apply {
                     shape = android.graphics.drawable.GradientDrawable.RECTANGLE
                     cornerRadius = 12 * density
-                    setColor(if (selected) 0xFF16263A.toInt() else 0xFF1E1E1E.toInt())
-                    setStroke((if (selected) 2 else 1) * density.toInt(), if (selected) 0xFF2F80ED.toInt() else 0xFF333333.toInt())
+                    setColor(if (selected) 0xFF12261A.toInt() else 0xFF1E1E1E.toInt())
+                    setStroke((if (selected) 2 else 1) * density.toInt(), if (selected) 0xFF00E676.toInt() else 0xFF333333.toInt())
                 }
                 layoutParams = LinearLayout.LayoutParams(
                     (150 * density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1090,7 +1092,7 @@ class MainActivity : AppCompatActivity() {
             }
             titleRow.addView(TextView(this).apply {
                 text = card.title
-                setTextColor(if (selected) 0xFF64B5F6.toInt() else 0xFFB0BEC5.toInt())
+                setTextColor(if (selected) 0xFF69F0AE.toInt() else 0xFFB0BEC5.toInt())
                 textSize = 12.5f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -1801,6 +1803,15 @@ class MainActivity : AppCompatActivity() {
 
         bindViews()
         applyEdgeToEdge()
+        // v6.0 R7-01: Android 16(API 36)은 onBackPressed() 대신 OnBackPressedDispatcher 를 쓴다 —
+        // 설정 뒤로가기(하위 설정 → ⚙️ 드롭다운 복귀)가 기기 버전과 무관하게 동작하도록 콜백을 등록한다.
+        val backCb = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                settingsBackPressed()
+            }
+        }
+        backCallback = backCb
+        onBackPressedDispatcher.addCallback(this, backCb)
         setupWifiManager()
         setupListeners()
         updateGlassesStatus()
@@ -1872,6 +1883,8 @@ class MainActivity : AppCompatActivity() {
 
         navStatus = findViewById(R.id.navStatus)
         navMapView = findViewById(R.id.navMapView)
+        // v6.0 R7-05: 앱 내 지도에 OSM(ODbL)·CARTO(CC BY-SA) 출처 표기
+        try { navMapView.overlays.add(org.osmdroid.views.overlay.CopyrightOverlay(this)) } catch (_: Exception) {}
         navChainText = findViewById(R.id.navChainText)
         navInstructionText = findViewById(R.id.navInstructionText)
         navDistanceText = findViewById(R.id.navDistanceText)
@@ -2037,7 +2050,12 @@ class MainActivity : AppCompatActivity() {
             sendCurrentSettings()
         }
         // v5.8 (7): 순정 내비 연동 삭제 — 예전 버전에서 ON 으로 저장된 값도 꺼 둔다(복구: backup/v5.7-mirror-nav).
-        try { MirrorNavSetting.save(this, false) } catch (_: Exception) {}
+        // v6.0 R7-08: 최초 1회만 실행(마이그레이션 플래그) — 이후 사용자가 저장한 값을 덮지 않는다.
+        val migPrefs = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+        if (!migPrefs.getBoolean("mirror_nav_migrated_v58", false)) {
+            try { MirrorNavSetting.save(this, false) } catch (_: Exception) {}
+            migPrefs.edit().putBoolean("mirror_nav_migrated_v58", true).apply()
+        }
         // v5.5 (#15629): 앱 시작 시 안경 자동 연결 ON/OFF(기본 ON)
         switchAutoConnectGlasses.isChecked = try { AutoConnectGlassesSetting.load(this) } catch (_: Exception) { AutoConnectGlassesSetting.DEFAULT_ON }
         switchAutoConnectGlasses.setOnCheckedChangeListener { _, checked ->
@@ -2527,7 +2545,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 val items = result.stations.take(12).map { s ->
                     val name = s.name.substringBefore(",").trim()
-                    val price = if (s.priceWon > 0) "${String.format("%,d", s.priceWon)}원" else "가격 정보 없음"
+                    val price = if (s.priceWon > 0) "${String.format(java.util.Locale.US, "%,d", s.priceWon)}원" else "가격 정보 없음"
                     val dist = if (s.distanceM > 0) " · ${s.distanceM}m" else ""
                     "${s.kind.labelKo}  $name\n    $price$dist"
                 }.toTypedArray()
@@ -2842,6 +2860,8 @@ class MainActivity : AppCompatActivity() {
                 settingsPopup = null
             }
             SettingsBackAction.EXIT -> {
+                // v6.0 R7-01: 콜백을 잠시 끄고 기본 Back(앱 종료)으로 넘긴다 — 무한 재진입 방지
+                backCallback?.isEnabled = false
                 @Suppress("DEPRECATION")
                 super.onBackPressed()
             }
@@ -2852,6 +2872,8 @@ class MainActivity : AppCompatActivity() {
         // v5.8 (2): 시스템 Back 도 같은 규칙 — 하위 설정이면 직전 단계(설정)로 복귀
         settingsBackPressed()
     }
+
+    private var backCallback: OnBackPressedCallback? = null
 
     /** v4.4: 세부 설정 → 집·회사 저장 편집 (집/회사 각각 위치 변경·삭제 시트를 연다). */
     private fun showHomeWorkEditMenu() {
@@ -2939,7 +2961,25 @@ class MainActivity : AppCompatActivity() {
     private fun copyToClipboard(label: String, text: String) {
         try {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-            cm.setPrimaryClip(ClipData.newPlainText(label, text))
+            val clip = ClipData.newPlainText(label, text)
+            // v6.0 P5-18: API 키 클립에는 EXTRA_IS_SENSITIVE 를 붙여 클립보드 미리보기·접근을 제한한다
+            try {
+                clip.description.extras = android.os.PersistableBundle().apply {
+                    putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            } catch (_: Exception) {}
+            cm.setPrimaryClip(clip)
+        } catch (_: Exception) {}
+    }
+
+    /** v6.0 P5-18: API 키 보기(원문)로 펼친 칸을 화면을 나갈 때 다시 가린다. */
+    private fun maskAllApiKeys() {
+        try {
+            for ((edit, name) in apiKeyFields) {
+                edit.transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
+                val toggleId = resources.getIdentifier("btnToggle_$name", "id", packageName)
+                if (toggleId != 0) findViewById<Button>(toggleId)?.text = "👁️ 보기"
+            }
         } catch (_: Exception) {}
     }
 
@@ -3082,6 +3122,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        backCallback?.isEnabled = true
         navMapView.onResume()
         // v4.5: 화면이 다시 만들어졌거나 돌아온 경우에도 실제 서비스 상태와 화면을 맞춘다.
         syncStreamingStateOnResume()
@@ -3102,6 +3143,8 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         stopLocationStatusTicker()
+        // v6.0 P5-18: 화면을 나가면 펼쳐 둔 API 키를 다시 가린다
+        maskAllApiKeys()
         navMapView.onPause()
     }
 
@@ -3587,7 +3630,7 @@ class MainActivity : AppCompatActivity() {
                 subtitle.setTextColor(0xFF9E9E9E.toInt())
             }
         } else {
-            val addr = place.address.ifBlank { String.format("%.5f, %.5f", place.lat, place.lng) }
+            val addr = place.address.ifBlank { String.format(java.util.Locale.US, "%.5f, %.5f", place.lat, place.lng) }
             subtitle.text = "$addr · 길게 눌러 변경"
             subtitle.setTextColor(0xFF81C784.toInt())
         }
@@ -3683,7 +3726,7 @@ class MainActivity : AppCompatActivity() {
             itemSearch.text = "\uD83D\uDD0D 장소 검색해서 저장"
             itemDelete.visibility = View.GONE
         } else {
-            val addr = saved.address.ifBlank { String.format("%.5f, %.5f", saved.lat, saved.lng) }
+            val addr = saved.address.ifBlank { String.format(java.util.Locale.US, "%.5f, %.5f", saved.lat, saved.lng) }
             hint.text = "저장된 위치: $addr\n버튼을 한 번 누르면 이 위치로 바로 안내합니다."
             itemCurrent.text = "\uD83D\uDCCD 현재 위치로 변경"
             itemSearch.text = "\uD83D\uDD0D 장소 검색해서 변경"
@@ -3835,7 +3878,7 @@ class MainActivity : AppCompatActivity() {
                     val address = try { NominatimClient.reverse(lat, lng) } catch (e: Exception) { null }
                     runOnUiThread {
                         val addr = address?.takeIf { it.isNotBlank() }
-                            ?: String.format("현재 위치 (%.5f, %.5f)", lat, lng)
+                            ?: String.format(java.util.Locale.US, "현재 위치 (%.5f, %.5f)", lat, lng)
                         HomeWorkPlaces.save(this, slot, HomeWorkPlace(slot.defaultLabel, addr, lat, lng))
                         refreshHomeWorkShortcuts()
                         Toast.makeText(
@@ -4677,6 +4720,8 @@ class MainActivity : AppCompatActivity() {
      * v5.2: API 키 칸을 처음에는 `…` 로 가리고, `👁️ 보기` 로 원문을 펼쳐 보며 `📋 복사` 로 복사한다.
      * (요청: "Api키가 ...으로 보여 앞으로 내가 볼 때는 ...보기 기능과 복사기능 넣어")
      */
+    private var apiKeyFields: List<Pair<EditText, String>> = emptyList()
+
     private fun wireApiKeyRevealAndCopy() {
         val fields = listOf(
             etTmapKey to "etTmapKey",
@@ -4689,8 +4734,10 @@ class MainActivity : AppCompatActivity() {
             etSeoulSubwayKey to "etSeoulSubwayKey",
             etSeoulTDataKey to "etSeoulTDataKey",
             etSeoulSignalItstId to "etSeoulSignalItstId",
-            etPoliceSignalKey to "etPoliceSignalKey"
+            etPoliceSignalKey to "etPoliceSignalKey",
+            etOpinetKey to "etOpinetKey"
         )
+        apiKeyFields = fields
         for ((edit, name) in fields) {
             val toggleId = resources.getIdentifier("btnToggle_$name", "id", packageName)
             val copyId = resources.getIdentifier("btnCopy_$name", "id", packageName)
@@ -5150,6 +5197,11 @@ class MainActivity : AppCompatActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
         if (pm.isIgnoringBatteryOptimizations(packageName)) return
+        // v6.0 A5-04: '지금은 안 함' 뒤 7일 동안은 다시 묻지 않는다(매 시작 반복 방지)
+        val bp = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+        val lastShown = bp.getLong("battery_prompt_last_ms", 0L)
+        if (System.currentTimeMillis() - lastShown < 7L * 24 * 3600 * 1000) return
+        bp.edit().putLong("battery_prompt_last_ms", System.currentTimeMillis()).apply()
         AlertDialog.Builder(this)
             .setTitle("화면이 꺼져도 계속 실행")
             .setMessage("화면이 꺼져도 안경의 지도와 안내가 계속 업데이트되도록 이 앱이 백그라운드에서 실행되게 허용해 주세요. 아래 \"허용\"을 누르고 배터리 최적화를 꺼 주세요.")
@@ -5338,7 +5390,10 @@ class MainActivity : AppCompatActivity() {
                     val error = updateManager.install(result.file)
                     if (error != null) {
                         updateStatusText.text = error
-                        updateManager.openInstallPermissionSettings()
+                        // v6.0 S6-13: 권한 문제일 때만 '출처를 알 수 없는 앱 설치' 설정을 연다
+                        if (!updateManager.canInstallPackages()) {
+                            updateManager.openInstallPermissionSettings()
+                        }
                     }
                 }
             }
@@ -5435,7 +5490,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateCacheSizeText() {
         val bytes = service?.tileCacheSizeBytes() ?: 0L
         val mb = bytes / (1024.0 * 1024.0)
-        cacheSizeText.text = String.format("사용량: %.1f MB", mb)
+        cacheSizeText.text = String.format(java.util.Locale.US, "사용량: %.1f MB", mb)
     }
 
     /** v5.2 (#5): 마일·피트 설정 삭제 — 항상 km·m 고정. */
@@ -5445,29 +5500,29 @@ class MainActivity : AppCompatActivity() {
         val feet = m * 3.28084
         val miles = m / 1609.344
         when {
-            miles >= 0.1 -> String.format("%.1f mi", miles)
-            else -> String.format("%.0f ft", feet)
+            miles >= 0.1 -> String.format(java.util.Locale.US, "%.1f mi", miles)
+            else -> String.format(java.util.Locale.US, "%.0f ft", feet)
         }
     } else {
         when {
-            m >= 1000 -> String.format("%.1f km", m / 1000)
-            else -> String.format("%.0f m", m)
+            m >= 1000 -> String.format(java.util.Locale.US, "%.1f km", m / 1000)
+            else -> String.format(java.util.Locale.US, "%.0f m", m)
         }
     }
 
     /** 도보용 1m 단위 정밀 거리 표시 (1km 미만은 반올림 없이 m 단위). */
     private fun formatPreciseDist(m: Double): String = if (isImperial()) {
         val miles = m / 1609.344
-        if (miles >= 0.1) String.format("%.1f mi", miles) else "${(m * 3.28084).roundToInt()} ft"
+        if (miles >= 0.1) String.format(java.util.Locale.US, "%.1f mi", miles) else "${(m * 3.28084).roundToInt()} ft"
     } else {
-        if (m >= 1000) String.format("%.1f km", m / 1000) else "${m.roundToInt()} m"
+        if (m >= 1000) String.format(java.util.Locale.US, "%.1f km", m / 1000) else "${m.roundToInt()} m"
     }
 
     private fun formatDistSpoken(m: Double): String =
-        if (m >= 1000) String.format("%.1f킬로미터", m / 1000) else "${m.toInt()}미터"
+        if (m >= 1000) String.format(java.util.Locale.US, "%.1f킬로미터", m / 1000) else "${m.toInt()}미터"
 
     /** 원 단위 요금 표시 (예: 1500 → "1,500원") */
-    private fun formatWon(won: Int): String = String.format("%,d원", won)
+    private fun formatWon(won: Int): String = String.format(java.util.Locale.US, "%,d원", won)
 
     private fun formatTime(s: Double): String {
         val mins = (s / 60).toInt().coerceAtLeast(1)

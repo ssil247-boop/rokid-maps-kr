@@ -191,10 +191,10 @@ object SummaryBuilder {
     private fun isWalk(s: NavigationStep): Boolean = s.transitType.equals("WALK", true)
 
     private fun formatChainDist(m: Double): String =
-        if (m >= 1000) String.format("%.1fkm", m / 1000.0) else "${m.roundToInt()}m"
+        if (m >= 1000) String.format(java.util.Locale.US, "%.1fkm", m / 1000.0) else "${m.roundToInt()}m"
 
     private fun formatChainDistSpoken(m: Double): String =
-        if (m >= 1000) String.format("%.1f킬로미터", m / 1000.0) else "${m.roundToInt()}미터"
+        if (m >= 1000) String.format(java.util.Locale.US, "%.1f킬로미터", m / 1000.0) else "${m.roundToInt()}미터"
 
     private fun isRide(s: NavigationStep): Boolean {
         val t = s.transitType.uppercase()
@@ -242,7 +242,12 @@ object SummaryBuilder {
         return trimmed.ifBlank { fallback }
     }
 
-    fun formatDist(m: Double): String = if (m >= 1000) String.format("%.1f km", m / 1000) else String.format("%.0f m", m)
+    fun formatDist(m: Double): String {
+        if (!m.isFinite()) return "" // v6.0 S1-13: NaN 거리 방어
+        val r = (m / 10.0).roundToInt() * 10
+        // v6.0 L5-08: 반올림 후 값으로 분기 — 999.6m → "1.0 km"
+        return if (m >= 1000 || r >= 1000) String.format(java.util.Locale.US, "%.1f km", m / 1000) else String.format(java.util.Locale.US, "%.0f m", m)
+    }
 
     fun formatDuration(seconds: Double): String {
         val mins = (seconds / 60).toInt().coerceAtLeast(1)

@@ -421,7 +421,8 @@ internal fun headingPenalty(wayBearingDeg: Double, headingDeg: Double?): Double 
  *  - "none", "signals", "variable", "walk" → -1
  */
 internal fun parseMaxspeed(value: String): Int {
-    val trimmed = value.trim().lowercase()
+    // v6.0 P5-09: 시간 조건절 '@ (09:00-18:00)' 을 먼저 제거 — 시각 숫자(9·18)를 속도로 오인하지 않게
+    val trimmed = value.trim().lowercase().replace(Regex("""@.*$"""), "").trim()
     if (trimmed.isEmpty()) return -1
     when (trimmed) {
         "none", "signals", "variable", "implicit", "walk" -> return -1

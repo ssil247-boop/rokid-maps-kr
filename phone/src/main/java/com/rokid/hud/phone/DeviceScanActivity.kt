@@ -24,6 +24,9 @@ import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 
 class DeviceScanActivity : AppCompatActivity() {
 
@@ -453,5 +456,16 @@ class DeviceScanActivity : AppCompatActivity() {
 
         scroll.addView(root)
         setContentView(scroll)
+        // v6.0 A5-03: Android 15+ edge-to-edge 강제 — 상태바·내비바·컷아웃 인셋만큼 패딩
+        try {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            ViewCompat.setOnApplyWindowInsetsListener(scroll) { v, insets ->
+                val bars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
+                )
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+        } catch (_: Exception) {}
     }
 }

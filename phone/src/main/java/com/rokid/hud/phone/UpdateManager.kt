@@ -45,6 +45,10 @@ class UpdateManager(private val context: Context) {
         /** v5.0: 자동 펌업 경로가 새 APK 를 내려받으려 할 때 보여 주는 문구(비밀번호 원문 없음) */
         const val PASSWORD_REQUIRED_MESSAGE =
             "새 APK 내려받기에는 펌업 비밀번호가 필요합니다 — ⚙️ → 🔄 펌업에서 직접 시작하세요"
+        /** v6.0 U6-05: 내려받기 동시 실행 금지(같은 *.part 경합으로 잘린 APK 가 교체되는 것을 막는다) */
+        private val downloadInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+        /** v6.0 S6-11: 내려받기 전 최소 여유 공간(APK 크기 + 이 값) */
+        private const val SAVE_MARGIN_BYTES = 20L * 1024 * 1024
     }
 
     data class Check(val ok: Boolean, val remote: ReleaseInfo?, val message: String)
@@ -144,6 +148,21 @@ class UpdateManager(private val context: Context) {
         onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
         allowNetworkDownload: Boolean = true
     ): Download {
+        if (!downloadInFlight.compareAndSet(false, true)) {
+            return Download(false, null, "이미 업데이트를 내려받는 중입니다")
+        }
+        try {
+            return downloadBlockingInner(assetName, onProgress, allowNetworkDownload)
+        } finally {
+            downloadInFlight.set(false)
+        }
+    }
+
+    private fun downloadBlockingInner(
+        assetName: String,
+        onProgress: ((sentBytes: Long, totalBytes: Long) -> Unit)? = null,
+        allowNetworkDownload: Boolean = true
+    ): Download {
         val release = fetchReleaseBlocking() ?: return Download(false, null, "릴리스 정보를 확인하지 못했습니다")
         val versionCode = release.versionCode
         if (versionCode <= 0) return Download(false, null, "릴리스에 VERSION_CODE 가 없습니다")
@@ -175,10 +194,19 @@ class UpdateManager(private val context: Context) {
             file.delete()
         }
 
-        val tmp = File(updateDir, "$assetName.part")
+        // v6.0 S6-11: 저장 공간을 먼저 확인한다(부족하면 실패를 알리고 시작하지 않음)
+        run {
+            val need = if (asset.size > 0L) asset.size + SAVE_MARGIN_BYTES else 0L
+            val usable = try { updateDir.usableSpace } catch (_: Exception) { Long.MAX_VALUE }
+            if (need > 0L && usable in 1 until need) {
+                return Download(false, null, "저장 공간이 부족합니다 (필요 ${formatMb(need)}, 남음 ${formatMb(usable)})")
+            }
+        }
+
+        // v6.0 U6-05: 스레드별 임시 파일명 + 단일 실행 가드로 *.part 경합을 막는다
+        val tmp = File(updateDir, "$assetName.${java.util.UUID.randomUUID()}.part")
         var written = 0L
         try {
-            tmp.delete()
             val total = asset.size
             val digest = MessageDigest.getInstance("SHA-256")
             var connection: HttpURLConnection? = null

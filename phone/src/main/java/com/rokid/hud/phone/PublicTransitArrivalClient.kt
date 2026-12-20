@@ -145,8 +145,12 @@ object PublicTransitArrivalClient {
         val itemsNode = json.optJSONObject("response")?.optJSONObject("body")?.opt("items") ?: return emptyList()
         val arr: JSONArray = when (itemsNode) {
             is JSONArray -> itemsNode
-            is JSONObject -> itemsNode.optJSONArray("item")
-                ?: return listOfNotNull(itemsNode.takeIf { it.length() > 0 && it.optString("nodeid").isNotBlank() })
+            is JSONObject -> {
+                // v6.0 W1-10: TAGO 단일 item 응답 — items.item 이 객체 하나로 오는 경우도 처리
+                itemsNode.optJSONArray("item")
+                    ?: itemsNode.optJSONObject("item")?.let { JSONArray().put(it) }
+                    ?: return listOfNotNull(itemsNode.takeIf { it.length() > 0 && it.optString("nodeid").isNotBlank() })
+            }
             else -> return emptyList()
         }
         return (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
@@ -159,7 +163,7 @@ object PublicTransitArrivalClient {
      * @param lineName    노선 이름 (예: "2호선", "수도권 2호선") — 있으면 같은 호선을 우선 선택
      * @return 예: "실시간 3분 후 도착 · 성수행", 없으면 null
      */
-    fun subwayArrival(stationName: String, lineName: String, apiKey: String): String? {
+    fun subwayArrival(stationName: String, lineName: String, apiKey: String, direction: String = ""): String? {
         val key = apiKey.trim()
         if (key.isBlank()) return null
         val station = stationName.trim().removeSuffix("역")
@@ -176,8 +180,7 @@ object PublicTransitArrivalClient {
             if (list.length() == 0) return null
             val lineNo = lineDigits(lineName)
             val candidates = (0 until list.length()).mapNotNull { list.optJSONObject(it) }
-            val chosen = candidates.firstOrNull { lineNo.isNotEmpty() && subwayIdMatches(it.optString("subwayId", ""), lineNo) }
-                ?: candidates.first()
+            val chosen = chooseSubwayCandidate(candidates, lineNo, direction)
             val msg = chosen.optString("arvlMsg2", "").trim().ifBlank {
                 val sec = chosen.optString("barvlDt", "").toIntOrNull() ?: -1
                 if (sec >= 0) "약 ${Math.round(sec / 60.0).toInt()}분 후 도착" else ""
@@ -189,6 +192,31 @@ object PublicTransitArrivalClient {
             Log.w(TAG, "지하철 도착 조회 실패: ${e.message}")
             null
         }
+    }
+
+    /**
+     * v6.0 W1-09: 호선만 보고 첫 후보를 고르던 것을 **방향(상/하행·행선지)** 까지 대조해 고른다.
+     * - 방향이 "상행/하행/내선/외선"이면 `updnLine` 과 비교
+     * - 그 외(예: "인천")면 `bstatnNm`(행선지)과 서로 포함 관계인지 비교
+     * - 일치 후보가 없으면 호선 일치 후보 중 첫 번째(기존 동작)로 폴백
+     */
+    internal fun chooseSubwayCandidate(
+        candidates: List<JSONObject>,
+        lineNo: String,
+        direction: String
+    ): JSONObject {
+        val ofLine = candidates.filter { lineNo.isNotEmpty() && subwayIdMatches(it.optString("subwayId", ""), lineNo) }
+            .ifEmpty { candidates }
+        val d = direction.trim()
+        if (d.isEmpty()) return ofLine.first()
+        val label = d == "상행" || d == "하행" || d == "내선" || d == "외선"
+        val matched = ofLine.firstOrNull { c ->
+            val updn = c.optString("updnLine", "").trim()
+            val dest = c.optString("bstatnNm", "").trim()
+            if (label) updn.contains(d) || d.contains(updn)
+            else (dest.isNotBlank() && (dest.contains(d) || d.contains(dest))) || (updn.isNotBlank() && updn.contains(d))
+        }
+        return matched ?: ofLine.first()
     }
 
     /** 서울교통공사 1~9호선 코드(1001~1009)와 노선 이름("2호선")을 비교한다. */
@@ -205,7 +233,12 @@ object PublicTransitArrivalClient {
      * 방면([TransitArrivalInfo.direction])은 API 의 행선지(`bstatnNm`)다 — 실제 안내에서는 노선의
      * `transitDirection`(ODsay `way` 등)이 있으면 그것을 우선한다.
      */
-    fun subwayArrivalInfo(stationName: String, lineName: String, apiKey: String): TransitArrivalInfo? {
+    fun subwayArrivalInfo(
+        stationName: String,
+        lineName: String,
+        apiKey: String,
+        direction: String = ""
+    ): TransitArrivalInfo? {
         val key = apiKey.trim()
         if (key.isBlank()) return null
         val station = stationName.trim().removeSuffix("역")
@@ -222,8 +255,7 @@ object PublicTransitArrivalClient {
             if (list.length() == 0) return null
             val lineNo = lineDigits(lineName)
             val candidates = (0 until list.length()).mapNotNull { list.optJSONObject(it) }
-            val chosen = candidates.firstOrNull { lineNo.isNotEmpty() && subwayIdMatches(it.optString("subwayId", ""), lineNo) }
-                ?: candidates.first()
+            val chosen = chooseSubwayCandidate(candidates, lineNo, direction)
             val sec = chosen.optString("barvlDt", "").toIntOrNull()
                 ?: chosen.optString("arvlDt", "").toIntOrNull()
                 ?: parseSubwayMessageSeconds(chosen.optString("arvlMsg2", ""))

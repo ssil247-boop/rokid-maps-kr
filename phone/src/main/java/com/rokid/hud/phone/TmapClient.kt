@@ -39,10 +39,51 @@ object TmapClient {
         searchOption: String
     ): String = String.format(
         java.util.Locale.US,
-        "%s|%.4f,%.4f|%.4f,%.4f|%s|%s",
+        // v6.0 P4-08: 캐시 키 좌표 정밀도를 4자리(11m) → 5자리(1m)로 — 서로 다른 출발지 좌표가 같은 키로 묶이던 충돌 방지
+        "%s|%.5f,%.5f|%.5f,%.5f|%s|%s",
         mode.key, fromLat, fromLng, toLat, toLng, searchOption,
-        via.joinToString("_") { String.format(java.util.Locale.US, "%.4f,%.4f", it.latitude, it.longitude) }
+        via.joinToString("_") { String.format(java.util.Locale.US, "%.5f,%.5f", it.latitude, it.longitude) }
     )
+
+    /**
+     * v6.0 P4-03/04/05/07: TMAP traffic 항목을 [시작idx, 끝idx, 혼잡도, 속도] 목록으로 읽는다.
+     * - 중첩 배열 `[[0,2,4,10],[2,4,2,20]]` 도 내부 배열을 모두 펼친다.
+     * - 문자열 "[0, 8, 4, 12]" / "0,8,4,12" 도 처리.
+     * - end < start 이거나 형식이 깨진 항목은 버린다.
+     */
+    private fun parseTrafficRanges(f: JSONObject, geom: JSONObject): List<IntArray> {
+        val out = ArrayList<IntArray>()
+        fun addArray(arr: JSONArray) {
+            if (arr.length() == 0) return
+            if (arr.opt(0) is JSONArray) {
+                for (i in 0 until arr.length()) arr.optJSONArray(i)?.let { addArray(it) }
+                return
+            }
+            if (arr.length() < 3) return
+            val start = arr.optInt(0, -1)
+            val end = arr.optInt(1, -1)
+            if (start < 0 || end < 0 || end < start) return
+            val level = arr.optInt(2, 0)
+            val speed = if (arr.length() >= 4) arr.optInt(3, 0) else 0
+            out.add(intArrayOf(start, end, level, speed))
+        }
+        val arr = f.optJSONArray("traffic") ?: geom.optJSONArray("traffic")
+        if (arr != null) {
+            addArray(arr)
+            return out
+        }
+        val raw = f.optString("traffic", "").trim()
+        if (raw.isEmpty()) return out
+        try {
+            addArray(JSONArray(raw))
+        } catch (_: Exception) {
+            val nums = raw.trim('[', ']').split(',').mapNotNull { it.trim().toIntOrNull() }
+            if (nums.size >= 3 && nums[0] >= 0 && nums[1] >= nums[0]) {
+                out.add(intArrayOf(nums[0], nums[1], nums[2], if (nums.size >= 4) nums[3] else 0))
+            }
+        }
+        return out
+    }
 
     /** 최근 캐시를 읽고 만료된 항목은 버린다. */
     private fun cachedRoute(key: String, nowMs: Long): RouteResult? {
@@ -404,26 +445,30 @@ object TmapClient {
                 }
                 "LineString" -> {
                     val c = geom.optJSONArray("coordinates") ?: continue
-                    // v5.9 (8): trafficInfo=Y 일 때 LineString 옆에 `traffic: [시작idx, 끝idx, 혼잡도, 속도]` 가 온다.
-                    val trafficArr = f.optJSONArray("traffic") ?: geom.optJSONArray("traffic")
-                    val trafficNums: List<Int> = when {
-                        trafficArr != null -> (0 until trafficArr.length()).map { trafficArr.optInt(it, 0) }
-                        else -> {
-                            // 일부 응답은 문자열 "[0, 8, 4, 12]" 로 온다.
-                            val raw = f.optString("traffic", "").trim().trim('[', ']')
-                            if (raw.isBlank()) emptyList()
-                            else raw.split(',').map { it.trim().toIntOrNull() ?: -1 }
-                        }
-                    }
-                    val congestion = if (trafficNums.size >= 3) trafficNums[2].coerceIn(0, 4) else 0
-                    val trafficSpeedKmh = if (trafficNums.size >= 4) trafficNums[3] else 0
+                    // v6.0 P4-03/04/05/07: traffic [시작idx, 끝idx, 혼잡도, 속도] 는 **좌표 인덱스 범위**에만 적용한다.
+                    //   중첩 배열·문자열도 받고, 정의 밖 혼잡도는 0(정보없음), 역전 범위(end<start)는 무시.
+                    val trafficRanges = parseTrafficRanges(f, geom)
+                    val trafficSpeedKmh = trafficRanges.firstOrNull { it[3] > 0 }?.get(3) ?: 0
+                    var prevRawIdx = -1
                     for (k in 0 until c.length()) {
                         val cc = c.optJSONArray(k) ?: continue
                         if (cc.length() < 2) continue
                         val wp = Waypoint(cc.getDouble(1), cc.getDouble(0))
                         if (waypoints.isEmpty() || waypoints.last() != wp) {
                             waypoints.add(wp)
-                            if (waypoints.size >= 2) segLevels.add(congestion)
+                            if (waypoints.size >= 2) {
+                                // 이 세그먼트(직전 좌표 → 현재 좌표)를 덮는 traffic 범위의 혼잡도
+                                val segStartIdx = if (prevRawIdx >= 0) prevRawIdx else k
+                                var lv = 0
+                                for (r in trafficRanges) {
+                                    if (segStartIdx in r[0]..r[1] || k in r[0]..r[1]) {
+                                        lv = if (r[2] in 1..4) r[2] else 0
+                                        break
+                                    }
+                                }
+                                segLevels.add(lv)
+                            }
+                            prevRawIdx = k
                         }
                     }
                     lineDist[i] = props.optDouble("distance", 0.0)
@@ -551,7 +596,9 @@ object TmapClient {
     /** v5.9 (7): 설명이 회전교차로(로터리)·출구 번호 안내를 가리키는가. */
     internal fun roundaboutHint(desc: String, turnType: Int): Boolean {
         val t = desc.trim()
-        if (t.contains("회전교차로") || t.contains("로터리")) return true
+        // v6.0 P3-08: "회전 교차로"(띄어쓰기)도 인식
+        val compact = t.replace(Regex("""\\s+"""), "")
+        if (t.contains("회전교차로") || compact.contains("회전교차로") || t.contains("로터리")) return true
         // skip(가)
         if (turnType in 71..76 && (t.contains("출구") || Regex("""[1-9]번째\s*출구""").containsMatchIn(t))) return true
         return false

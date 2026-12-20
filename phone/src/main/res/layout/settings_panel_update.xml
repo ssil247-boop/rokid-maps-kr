@@ -180,7 +180,7 @@
             android:layout_height="44dp"
             android:layout_weight="1"
             android:background="#263238"
-            android:text="안경 자동 펌업"
+            android:text="지금 안경 펌업 보내기"
             android:textColor="#FFFFFF"
             android:textSize="13sp" />
 
@@ -196,7 +196,7 @@
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="연결 시 안경 자동 펌업 (새 안경 앱을 블루투스로 보내고 SHA-256 검증 후 설치 화면을 엽니다)"
+        android:text="자동 펌업 ON/OFF (안경) — 연결 시 새 안경 앱을 블루투스로 보내고 SHA-256 검증 후 설치 화면을 엽니다 · 왼쪽 버튼은 지금 수동으로 보내기(비밀번호 필요)"
         android:textColor="#757575"
         android:textSize="11sp"
         android:layout_marginTop="4dp" />

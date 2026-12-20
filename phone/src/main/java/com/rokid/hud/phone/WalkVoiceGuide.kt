@@ -80,15 +80,18 @@ object WalkVoiceRules {
      * 걸으면서 듣기 좋게 100m 이상은 10m, 30m 이상은 5m, 그 아래는 1m 단위로 반올림한다.
      */
     fun distancePhrase(meters: Double, imperial: Boolean = false): String {
+        if (!meters.isFinite()) return "" // v6.0 P5-03
         val d = meters.coerceAtLeast(0.0)
         if (imperial) {
             val miles = d / 1609.344
-            if (miles >= 0.1) return String.format("%.1f마일", miles)
+            if (miles >= 0.1) return String.format(java.util.Locale.US, "%.1f마일", miles)
             return "${(d * 3.28084).roundToInt()}피트"
         }
+        // v6.0 L5-08: 반올림 후 값으로 분기 — 999.6m 가 "1000미터" 로 읽히지 않게
+        val r10 = (d / 10.0).roundToInt() * 10
         return when {
-            d >= 1000.0 -> String.format("%.1f킬로미터", d / 1000.0)
-            d >= 100.0 -> "${((d / 10.0).roundToInt() * 10)}미터"
+            d >= 1000.0 || r10 >= 1000 -> String.format(java.util.Locale.US, "%.1f킬로미터", d / 1000.0)
+            d >= 100.0 -> "${r10}미터"
             d >= 30.0 -> "${((d / 5.0).roundToInt() * 5)}미터"
             else -> "${d.roundToInt()}미터"
         }

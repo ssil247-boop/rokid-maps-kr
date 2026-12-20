@@ -102,6 +102,7 @@ object V53HighwayGuidancePolicy {
 
     /** 거리 문구 — 100m 단위 반올림. `500m`, `1km`, `1.2km`. */
     fun distancePhrase(meters: Double): String {
+        if (!meters.isFinite()) return "" // v6.0 P5-03: NaN 거리로 예외가 나지 않게
         val rounded = (meters.coerceAtLeast(0.0) / 100.0).roundToInt() * 100
         if (rounded >= 1000) {
             return if (rounded % 1000 == 0) "${rounded / 1000}km"

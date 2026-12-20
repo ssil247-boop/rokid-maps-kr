@@ -42,7 +42,7 @@ data class TransitRouteOption(
     fun chainLine(): String = chainSummary
 
     companion object {
-        fun formatWon(won: Int): String = String.format("%,d원", won)
+        fun formatWon(won: Int): String = String.format(java.util.Locale.US, "%,d원", won)
     }
 }
 

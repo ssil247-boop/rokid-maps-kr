@@ -71,19 +71,41 @@ object FuelStationClient {
     private const val RADIUS_M = 5000.0
     private const val USER_AGENT = "RokidHudMaps-KR/2.2"
 
-    /** 폰 설정(유종·오피넷 키)을 읽는다. */
+    /** 폰 설정(유종·오피넷 키)을 읽는다. v6.0 S4-08: 오피넷 키는 EncryptedSharedPreferences 에서 읽는다. */
     fun loadSettings(context: Context): Pair<FuelKind, String> {
         val prefs = context.getSharedPreferences("rokid_hud_prefs", Context.MODE_PRIVATE)
         val kind = FuelKind.fromKey(prefs.getString(PREF_FUEL_KIND, FuelKind.GASOLINE.key))
-        val key = prefs.getString(PREF_OPINET_KEY, "").orEmpty().trim()
+        val key = try {
+            val secure = RouteApiSettings.load(context).opinetKey.trim()
+            if (secure.isNotEmpty()) {
+                secure
+            } else {
+                // 평문 prefs 에 남은 예전 값은 한 번만 암호화 저장소로 옮기고 지운다
+                val legacy = prefs.getString(PREF_OPINET_KEY, "").orEmpty().trim()
+                if (legacy.isNotEmpty()) {
+                    val cur = RouteApiSettings.load(context).copy(opinetKey = legacy)
+                    RouteApiSettings.save(context, cur)
+                    prefs.edit().remove(PREF_OPINET_KEY).apply()
+                }
+                legacy
+            }
+        } catch (_: Exception) {
+            prefs.getString(PREF_OPINET_KEY, "").orEmpty().trim()
+        }
         return kind to key
     }
 
     fun saveSettings(context: Context, kind: FuelKind, opinetKey: String) {
         context.getSharedPreferences("rokid_hud_prefs", Context.MODE_PRIVATE).edit()
             .putString(PREF_FUEL_KIND, kind.key)
-            .putString(PREF_OPINET_KEY, opinetKey.trim())
+            .remove(PREF_OPINET_KEY)
             .apply()
+        try {
+            val cur = RouteApiSettings.load(context)
+            RouteApiSettings.save(context, cur.copy(opinetKey = opinetKey.trim()))
+        } catch (e: Exception) {
+            Log.w(TAG, "오피넷 키 암호화 저장 실패: ${e.message}")
+        }
     }
 
     /**
@@ -190,8 +212,9 @@ object FuelStationClient {
             val o = arr.optJSONObject(i) ?: continue
             val name = o.optString("OS_NM", "").trim()
             if (name.isBlank()) continue
-            val price = o.optString("PRICE", "").trim().toIntOrNull() ?: o.optInt("PRICE", 0)
-            val dist = o.optString("DISTANCE", "").trim().toDoubleOrNull() ?: o.optDouble("DISTANCE", 0.0)
+            // v6.0 S1-04: "1,650" 같은 콤마 가격을 0원으로 떨어뜨리지 않는다
+            val price = o.optString("PRICE", "").replace(",", "").trim().toIntOrNull() ?: o.optInt("PRICE", 0)
+            val dist = o.optString("DISTANCE", "").replace(",", "").trim().toDoubleOrNull() ?: o.optDouble("DISTANCE", 0.0)
             if (price <= 0) continue
             out.add(
                 FuelStation(

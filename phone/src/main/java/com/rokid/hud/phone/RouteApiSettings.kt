@@ -41,7 +41,9 @@ data class RouteApiKeys(
     /** v5.0: 서울 T Data 신호 조회용 교차로 ID(itstId, 5자리, 선택 — 사용자가 아는 경우만) */
     val seoulSignalItstId: String = "",
     /** v5.3: 카카오디벨로퍼스 REST API 키 — 카카오모빌리티 길찾기(차량) · 카카오 로컬 장소 검색(카카오맵 설정 시) */
-    val kakaoRestKey: String = ""
+    val kakaoRestKey: String = "",
+    /** v6.0 S4-08: 오피넷(한국석유공사) 주유소 가격 인증키 — 평문 prefs 에서 암호화 저장소로 이전 */
+    val opinetKey: String = ""
 ) {
     val hasTmap: Boolean get() = tmapKey.isNotBlank()
     val hasOdsay: Boolean get() = odsayKey.isNotBlank()
@@ -186,11 +188,13 @@ object RouteApiSettingsStore {
     const val KEY_SEOUL_ITST = "seoul_signal_itst_id"
     /** v5.3: 카카오디벨로퍼스 REST API 키(카카오모빌리티 길찾기 · 카카오 로컬) */
     const val KEY_KAKAO_REST = "kakao_rest_api_key"
+    /** v6.0 S4-08: 오피넷 인증키 */
+    const val KEY_OPINET = "opinet_key"
 
     /** v3.2 이하 평문 저장소에 있던 API 키·비밀값 키 목록. */
     val SECRET_KEYS = listOf(
         KEY_TMAP, KEY_ODSAY, KEY_GOOGLE, KEY_NAVER_ID, KEY_NAVER_SECRET,
-        KEY_DATA_GO_KR, KEY_SEOUL_SUBWAY, KEY_SEOUL_TDATA, KEY_POLICE_SIGNAL, KEY_KAKAO_REST
+        KEY_DATA_GO_KR, KEY_SEOUL_SUBWAY, KEY_SEOUL_TDATA, KEY_POLICE_SIGNAL, KEY_KAKAO_REST, KEY_OPINET
     )
 
     /** 기본 후원 링크 — 성실님 카카오페이 송금 QR 링크 */
@@ -208,6 +212,7 @@ object RouteApiSettingsStore {
         val policeSignal = store.getString(KEY_POLICE_SIGNAL, "") ?: ""
         val seoulItst = store.getString(KEY_SEOUL_ITST, "") ?: ""
         val kakaoRest = store.getString(KEY_KAKAO_REST, "") ?: ""
+        val opinet = store.getString(KEY_OPINET, "") ?: ""
         val savedProvider = store.getString(KEY_PROVIDER, null)
         val storedProvider = if (savedProvider.isNullOrBlank()) RoutingProvider.AUTO else RoutingProvider.fromKey(savedProvider)
         val hasTmap = tmap.isNotBlank()
@@ -230,7 +235,8 @@ object RouteApiSettingsStore {
             seoulTDataKey = seoulTData,
             policeSignalKey = policeSignal,
             seoulSignalItstId = seoulItst,
-            kakaoRestKey = kakaoRest
+            kakaoRestKey = kakaoRest,
+            opinetKey = opinet
         )
     }
 
@@ -247,12 +253,14 @@ object RouteApiSettingsStore {
         store.putString(KEY_POLICE_SIGNAL, keys.policeSignalKey.trim())
         store.putString(KEY_SEOUL_ITST, keys.seoulSignalItstId.trim())
         store.putString(KEY_KAKAO_REST, keys.kakaoRestKey.trim())
+        store.putString(KEY_OPINET, keys.opinetKey.trim())
     }
 
     /** 후원 버튼(`커피 한 잔 후원하기`)에 연결할 링크 — 기본값은 카카오페이 송금 링크. */
     fun loadSponsorUrl(store: KeyValueStore): String {
-        return if (store.contains(KEY_SPONSOR_URL)) store.getString(KEY_SPONSOR_URL, "")?.trim().orEmpty()
-        else DEFAULT_SPONSOR_URL
+        // v6.0 R7-09: 빈 값으로 저장돼도 후원 버튼이 죽지 않게 기본 링크로 복구한다
+        val stored = store.getString(KEY_SPONSOR_URL, "")?.trim().orEmpty()
+        return stored.ifBlank { DEFAULT_SPONSOR_URL }
     }
 
     fun saveSponsorUrl(store: KeyValueStore, url: String) {

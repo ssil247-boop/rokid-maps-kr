@@ -24,17 +24,29 @@ object EtaEstimator {
         val idx = currentIndex.coerceIn(0, steps.size - 1)
         val cur = steps[idx]
         val nextIdx = idx + 1
+        // v6.0 P5-02: NaN·Infinity 입력은 ETA 미상(-1)으로 돌린다(1분/Int.MAX_VALUE 같은 오표시 방지)
+        if (nextIdx < steps.size && !distToNextStepM.isFinite()) return -1
+        if (!fallbackSpeedMps.isFinite() || fallbackSpeedMps <= 0.0) return -1
         // 남은 거리: 지금 스텝 끝(다음 안내 지점)까지 + 뒤 스텝 길이 합(마지막 도착 스텝 제외)
         val toNext = if (nextIdx < steps.size) distToNextStepM.coerceAtLeast(0.0) else 0.0
         var remainDist = toNext
-        for (i in nextIdx until steps.size - 1) remainDist += steps[i].distanceM.coerceAtLeast(0.0)
+        for (i in nextIdx until steps.size - 1) {
+            val d = steps[i].distanceM
+            if (d.isFinite()) remainDist += d.coerceAtLeast(0.0)
+        }
         // 소요 시간: 지금 스텝은 남은 비율만큼, 뒤 스텝은 전부
         var remainSec = 0.0
-        val frac = if (cur.distanceM > 0.0) (toNext / cur.distanceM).coerceIn(0.0, 1.0) else 1.0
-        remainSec += cur.durationSec.coerceAtLeast(0.0) * frac
-        for (i in nextIdx until steps.size) remainSec += steps[i].durationSec.coerceAtLeast(0.0)
+        val frac = if (cur.distanceM.isFinite() && cur.distanceM > 0.0) (toNext / cur.distanceM).coerceIn(0.0, 1.0) else 1.0
+        if (cur.durationSec.isFinite()) remainSec += cur.durationSec.coerceAtLeast(0.0) * frac
+        for (i in nextIdx until steps.size) {
+            val dur = steps[i].durationSec
+            if (dur.isFinite()) remainSec += dur.coerceAtLeast(0.0)
+        }
         if (remainSec <= 0.0) remainSec = remainDist / fallbackSpeedMps.coerceAtLeast(0.1)
+        if (!remainSec.isFinite()) return -1
         if (remainSec <= 0.0 && remainDist <= 0.0) return 0
-        return ceil(remainSec / 60.0).toInt().coerceAtLeast(1)
+        val minutes = ceil(remainSec / 60.0)
+        if (!minutes.isFinite() || minutes > 10_000.0) return -1
+        return minutes.toInt().coerceAtLeast(1)
     }
 }

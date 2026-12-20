@@ -143,8 +143,8 @@ class RouteApiSettingsV33Test {
         RouteApiSettingsStore.save(legacy, sampleKeys)
         RouteApiSettingsStore.saveSponsorUrl(legacy, "https://example.com/sponsor")
         val legacyBefore = legacy.snapshot()
-        // v5.3: API 키 10(서울 T Data·경찰청 신호 키 + 카카오 REST 키) + provider + sponsor_url + 교차로 ID = 13
-        assertEquals(13, legacyBefore.size)
+        // v6.0: API 키 11(서울 T Data·경찰청 신호 키 + 카카오 REST 키 + 오피넷 키) + provider + sponsor_url + 교차로 ID = 14
+        assertEquals(14, legacyBefore.size)
         assertTrue(legacyBefore.keys.containsAll(RouteApiSettingsStore.SECRET_KEYS))
 
         val secure = FakeStore()
@@ -244,6 +244,7 @@ class RouteApiSettingsV33Test {
         assertEquals("https://example.com/pay", RouteApiSettingsStore.loadSponsorUrl(store))
 
         RouteApiSettingsStore.saveSponsorUrl(store, "")
-        assertEquals("", RouteApiSettingsStore.loadSponsorUrl(store))
+        // v6.0 R7-09: 빈 값은 기본 후원 링크로 복구된다
+        assertEquals(RouteApiSettingsStore.DEFAULT_SPONSOR_URL, RouteApiSettingsStore.loadSponsorUrl(store))
     }
 }

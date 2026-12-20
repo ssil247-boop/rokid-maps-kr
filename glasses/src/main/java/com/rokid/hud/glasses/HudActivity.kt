@@ -177,6 +177,21 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    /** v6.0 2단계: 적응형 밝기 프로필 — 터널 안/야간에 창 밝기를 낮춘다. */
+    private fun applyBrightnessProfile(structureKind: String) {
+        try {
+            val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            val b = com.rokid.hud.shared.guide.HudAdaptivePolicy.brightnessFor(
+                hour, structureKind.equals("tunnel", ignoreCase = true)
+            )
+            val lp = window.attributes
+            if (lp.screenBrightness != b) {
+                lp.screenBrightness = b
+                window.attributes = lp
+            }
+        } catch (_: Exception) {}
+    }
+
     /** v4.3: 차량 주행 안내 중인가(도보·대중교통·도착·주차장/건물 내 제외). */
     private fun isDrivingForLane(s: HudState): Boolean {
         if (s.waypoints.isEmpty()) return false
@@ -251,6 +266,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         batteryLevel = hudView.state.batteryLevel,
                         wifiConnected = hudView.state.wifiConnected
                     )
+                    // v6.0 2단계: 밝기 프로필 — 터널·야간에는 화면 밝기를 낮춘다(WRITE_SETTINGS 불필요)
+                    applyBrightnessProfile(displayState.structureKind)
                     // v5.2 (#9): 연결되면(또는 첫 상태 수신 시) 안경 배터리를 즉시 1회 보낸다
                     if (newState.btConnected && (!wasBtConnected || lastBatterySentPct < 0)) {
                         val pct = glassesBatteryPct
@@ -433,14 +450,14 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val feet = distance * 3.28084
             val miles = distance / 1609.344
             when {
-                miles >= 0.1 -> String.format("%.1f마일 후", miles)
+                miles >= 0.1 -> String.format(java.util.Locale.US, "%.1f마일 후", miles)
                 feet >= 50 -> "${feet.toInt()}피트 후"
                 distance > 0 -> "잠시 후"
                 else -> ""
             }
         } else {
             when {
-                distance >= 1000 -> String.format("%.1f킬로미터 후", distance / 1000)
+                distance >= 1000 -> String.format(java.util.Locale.US, "%.1f킬로미터 후", distance / 1000)
                 distance >= 50 -> "${distance.toInt()}미터 후"
                 distance > 0 -> "잠시 후"
                 else -> ""

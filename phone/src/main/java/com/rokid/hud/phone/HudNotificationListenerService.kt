@@ -78,7 +78,8 @@ class HudNotificationListenerService : NotificationListenerService() {
             return
         }
 
-        Log.d(TAG, "Notification from ${sbn.packageName}: $title / $text")
+        // v6.0 S4-03: 알림 제목·본문 평문 로그 제거(패키지·길이만)
+        Log.d(TAG, "Notification from ${sbn.packageName}: title=${title?.length ?: 0} text=${text?.length ?: 0}")
         streamingService?.sendNotification(title, text, sbn.packageName)
     }
 

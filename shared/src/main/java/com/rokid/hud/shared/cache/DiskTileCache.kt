@@ -47,7 +47,16 @@ class DiskTileCache(
             try {
                 val file = tileFile(z, x, y)
                 file.parentFile?.mkdirs()
-                file.writeBytes(bytes)
+                // v6.0 C5-05: 임시 파일에 쓰고 rename(원자적 교체) — 읽는 스레드가 잘린 PNG 를 보지 않게
+                val tmp = File(file.parentFile, "${file.name}.${Thread.currentThread().id}.tmp")
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(file)) {
+                    try { file.delete() } catch (_: Exception) {}
+                    if (!tmp.renameTo(file)) {
+                        tmp.copyTo(file, overwrite = true)
+                        tmp.delete()
+                    }
+                }
                 evictIfNeeded()
             } catch (e: Exception) {
                 Log.w(TAG, "Write tile $z/$x/$y failed: ${e.message}")

@@ -68,7 +68,7 @@ object TurnLandmarkClient {
         Thread(r, "turn-info").apply { isDaemon = true }
     }
 
-    private fun key(lat: Double, lon: Double): String = String.format("%.4f,%.4f", lat, lon)
+    private fun key(lat: Double, lon: Double): String = String.format(java.util.Locale.US, "%.4f,%.4f", lat, lon)
 
     /** 이미 조회된 결과(없으면 null). 어느 스레드에서 읽어도 된다. */
     fun cached(lat: Double, lon: Double): TurnPointInfo? = cache[key(lat, lon)]

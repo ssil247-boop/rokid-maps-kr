@@ -620,6 +620,39 @@ object HudRenderPolicy {
         if (meters >= 1000) String.format(java.util.Locale.US, "%.1fkm", meters / 1000.0) else "${meters}m"
 
     /**
+     * v6.0 G5-03: 3분할 배지 줄(폭 203px)에서 꼬리가 잘려 핵심 토큰(제한속도·서행·평균)이 사라지지 않게
+     * 핵심 토큰을 **앞쪽으로** 옮긴 축약 문구를 만든다. 전체화면 경고 밴드 문구는 그대로 둔다.
+     */
+    fun tripleCompactWarning(text: String): String {
+        val t = text.trim()
+        if (t.isEmpty()) return t
+        // 카메라: `! 320m 전방 과속카메라 · 제한 50km/h` → `! 제한 50km/h · 320m 과속카메라`
+        val limitMatch = Regex("·\\s*(제한\\s*\\d+km/h)").find(t)
+        if (limitMatch != null && (t.contains("과속카메라") || t.contains("단속카메라"))) {
+            val limit = limitMatch.groupValues[1]
+            val distMatch = Regex("(\\d+m)").find(t)
+            val dist = distMatch?.groupValues?.get(1) ?: ""
+            val what = if (t.contains("이동식")) "이동식 카메라" else "과속카메라"
+            return "! $limit · $dist $what".replace("  ", " ").trim()
+        }
+        // 구간단속: `! 구간단속 1.2km 남음 · 평균 78km/h` → `! 평균 78km/h · 1.2km 남음`
+        if (t.contains("구간단속")) {
+            val avgMatch = Regex("·\\s*(평균\\s*\\d+km/h)").find(t)
+            if (avgMatch != null) {
+                val avg = avgMatch.groupValues[1]
+                val rest = t.removePrefix("!").substringBefore("·").trim().removePrefix("구간단속").trim()
+                return "! $avg · 구간단속 $rest".trim()
+            }
+        }
+        // 보호구역 안: `! 효제초등학교 안 · 서행` → `! 서행 · 효제초등학교`
+        if (t.contains(" · 서행")) {
+            val name = t.removePrefix("!").substringBefore(" 안 · 서행").trim()
+            return "! 서행 · $name".trim()
+        }
+        return t
+    }
+
+    /**
      * 지금 띄울 **한 줄** 경고. 없으면 null. 여러 경고가 겹쳐도 우선순위가 가장 높은 하나만 고른다
      * (겹침 0건은 "경고끼리도 쌓지 않는다"는 이 규칙으로 보장한다).
      */

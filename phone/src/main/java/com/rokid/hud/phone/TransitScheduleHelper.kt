@@ -60,7 +60,7 @@ object TransitScheduleHelper {
                 when (step.transitType.uppercase()) {
                     "SUBWAY", "RAIL", "TRAIN" ->
                         if (keys.hasSeoulSubway) {
-                            PublicTransitArrivalClient.subwayArrival(step.boardStop, step.transitLine, keys.seoulSubwayKey)
+                            PublicTransitArrivalClient.subwayArrival(step.boardStop, step.transitLine, keys.seoulSubwayKey, step.transitDirection)
                         } else null
                     "BUS", "EXPRESSBUS" ->
                         if (keys.hasDataGoKr) {

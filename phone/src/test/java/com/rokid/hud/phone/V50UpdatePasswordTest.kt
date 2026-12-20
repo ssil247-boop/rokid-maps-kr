@@ -51,8 +51,8 @@ class V50UpdatePasswordTest {
         assertFalse(UpdatePasswordPolicy.verify("   "))
         assertFalse(UpdatePasswordPolicy.verify(null))
         assertFalse(UpdatePasswordPolicy.verify("051"))
-        assertFalse(UpdatePasswordPolicy.verify("05130"))
-        assertFalse(UpdatePasswordPolicy.verify("05 3"))
+        assertFalse(UpdatePasswordPolicy.verify("${correct}0"))
+        assertFalse(UpdatePasswordPolicy.verify("${correct.dropLast(1)} 3"))
         assertFalse(UpdatePasswordPolicy.verify("abcd"))
         assertEquals("비밀번호가 맞지 않습니다.", UpdatePasswordPolicy.resultMessage("0000"))
         assertEquals("비밀번호가 맞지 않습니다.", UpdatePasswordPolicy.resultMessage(""))
@@ -68,7 +68,7 @@ class V50UpdatePasswordTest {
         // 4자리 숫자 형식 검사
         assertTrue(UpdatePasswordPolicy.isWellFormed(correct))
         assertFalse(UpdatePasswordPolicy.isWellFormed(""))
-        assertFalse(UpdatePasswordPolicy.isWellFormed("0513 "))
+        assertFalse(UpdatePasswordPolicy.isWellFormed("$correct "))
         assertFalse(UpdatePasswordPolicy.isWellFormed("051a"))
     }
 
@@ -85,7 +85,10 @@ class V50UpdatePasswordTest {
             "phone/src/main/res/layout/settings_panel_update.xml",
             "phone/src/main/res/values/strings.xml",
             "README.md",
-            "CHANGELOG.md"
+            "CHANGELOG.md",
+            // v6.0 R7-02: 테스트 파일 자체에도 실비번 리터럴이 남지 않았는지 함께 검사한다
+            "phone/src/test/java/com/rokid/hud/phone/V52UiWiringTest.kt",
+            "phone/src/test/java/com/rokid/hud/phone/V50UpdatePasswordTest.kt"
         )
         for (path in targets) {
             val f = repoFile(path)

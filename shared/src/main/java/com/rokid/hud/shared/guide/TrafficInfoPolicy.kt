@@ -17,8 +17,8 @@ object TrafficInfoPolicy {
     const val LEVEL_DELAY = 3
     const val LEVEL_JAM = 4
 
-    /** 정규화 — 0..4 밖은 0(정보없음). */
-    fun normalizeLevel(level: Int): Int = level.coerceIn(LEVEL_NONE, LEVEL_JAM)
+    /** 정규화 — 0..4 밖은 0(정보없음). v6.0 P4-05: 5 이상을 정체(4)로 승격하지 않는다. */
+    fun normalizeLevel(level: Int): Int = if (level in LEVEL_NONE..LEVEL_JAM) level else LEVEL_NONE
 
     fun label(level: Int): String = when (normalizeLevel(level)) {
         LEVEL_SMOOTH -> "원활"
@@ -84,8 +84,12 @@ object TrafficInfoPolicy {
             if (!isCongested(lv)) continue
             val dash = span.indexOf('-')
             val start = span.substring(0, if (dash >= 0) dash else span.length).trim().toIntOrNull() ?: continue
-            val end = if (dash >= 0) span.substring(dash + 1).trim().toIntOrNull() ?: start else start
-            for (k in start..end) if (k in out.indices) out[k] = lv
+            val end0 = if (dash >= 0) span.substring(dash + 1).trim().toIntOrNull() ?: start else start
+            if (end0 < start) continue
+            // v6.0 P4-10: 거대 범위를 먼저 잘라 선형 루프 폭주를 막는다(안경 onDraw 프리즈 방지)
+            val sIdx = start.coerceIn(0, out.size - 1)
+            val eIdx = end0.coerceIn(sIdx, out.size - 1)
+            for (k in sIdx..eIdx) out[k] = lv
         }
         return out
     }

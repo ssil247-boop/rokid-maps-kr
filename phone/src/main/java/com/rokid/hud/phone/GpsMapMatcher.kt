@@ -91,8 +91,8 @@ data class MatchedFix(
 class GpsFixFilter {
 
     companion object {
-        /** v5.9 (6): 이보다 정확도가 나쁜 fix 는 표시에 쓰지 않는다 — 35m → **25m** 로 강화. */
-        const val MAX_ACCURACY_M = 25f
+        /** v6.0 P0-8: 정확도 기준을 30m 로 통일(서비스 35m·칼만 30m·필터 25m 혼용 해소). */
+        const val MAX_ACCURACY_M = 30f
         /** v5.9 (6): 기지국·Wi-Fi 기반 저정밀 위치 제공자 이름 조각 — 아예 받지 않는다. */
         const val NETWORK_PROVIDER_HINT = "network"
         /** 정차(저속) 판정 속도(m/s) — 이보다 느리면 방위를 고정한다. */
@@ -152,7 +152,8 @@ class GpsFixFilter {
         if (sample.provider.contains(NETWORK_PROVIDER_HINT, ignoreCase = true)) return null
 
         val acc = sample.accuracyM
-        if (acc > MAX_ACCURACY_M && hasLast) {
+        // v6.0 P0-9: 첫 fix 도 정확도 게이트를 통과해야 한다(80m 첫 fix 로 offRoute·다음 fix 거부 방지)
+        if (acc > MAX_ACCURACY_M && acc > 0f) {
             lastRejectedForAccuracy = true
             return null
         }
@@ -355,7 +356,8 @@ class RouteSnapper(waypoints: List<Waypoint>) {
                 if (diff > 120.0) score += 90.0
                 else if (diff > 75.0) score += 25.0
             }
-            if (score < bestDist) {
+            if (score < bestDist - 0.01 || (kotlin.math.abs(score - bestDist) <= 0.01 && progress < bestProgress)) {
+                // v6.0: 동점(평행 반대차로)이면 진행이 더 앞선(작은 progress) 구간을 고른다
                 bestDist = score
                 best = i
                 bestT = t
@@ -460,6 +462,10 @@ class GpsMapMatcher {
     companion object {
         /** 경로에서 이만큼 벗어나면 재탐색 대상(m). */
         const val OFF_ROUTE_M = 50.0
+        /** v6.0 P2-01/02: 이 간격(초) 이상의 GPS 공백만 터널 공백으로 보고 스냅 탐색을 넓힌다 */
+        const val GAP_SNAP_MIN_SEC = 5.0
+        /** v6.0 P2-01/02: 공백 중 스냅 탐색 한계 = v·dt·1.5 */
+        const val GAP_SNAP_FACTOR = 1.5
         /** 저속에서 스냅 좌표 흔들림을 줄이는 평활 계수 */
         const val SNAP_SMOOTH_ALPHA = 0.6
         /** v3.4: 이 속도(m/s) 미만이면 정지 상태로 보고 좌표 데드밴드를 적용한다. */
@@ -476,10 +482,15 @@ class GpsMapMatcher {
     var snapper = RouteSnapper(emptyList())
         private set
 
+    /** v6.0 P0-1: 현재 경로선 전체 길이(m) — 경로 끝까지 남은 거리 계산에 쓴다. */
+    val routeLengthM: Double get() = snapper.lengthM
+
     private var haveAccepted = false
     private var smoothedLat = 0.0
     private var smoothedLng = 0.0
     private var lastProgress = -1.0
+    /** v6.0 P2-01/02: 직전 유효 fix 시각(elapsedRealtime ms) — 긴 GPS 공백(터널) 판정용 */
+    private var lastAcceptedTimeMs = 0L
     var lastMatched: MatchedFix? = null
         private set
 
@@ -487,6 +498,7 @@ class GpsMapMatcher {
     fun setRoute(waypoints: List<Waypoint>) {
         snapper = RouteSnapper(waypoints)
         lastProgress = -1.0
+        lastAcceptedTimeMs = 0L
         lastMatched = null
     }
 
@@ -497,6 +509,7 @@ class GpsMapMatcher {
         smoothedLat = 0.0
         smoothedLng = 0.0
         lastProgress = -1.0
+        lastAcceptedTimeMs = 0L
         lastMatched = null
     }
 
@@ -540,8 +553,21 @@ class GpsMapMatcher {
             }
         }
 
+        // v6.0 P2-01/02: 긴 GPS 공백(터널·지하차도, 4초 이상)에만 v·dt·1.5 탐색을 허용하고
+        //               짧은 간격의 급점프는 탐색 한계를 좁혀 차단한다.
+        val dtSec = if (lastAcceptedTimeMs > 0L && accepted.timeMs > lastAcceptedTimeMs)
+            (accepted.timeMs - lastAcceptedTimeMs) / 1000.0 else 0.0
+        val postGap = dtSec >= GAP_SNAP_MIN_SEC
+        val speedForAdvance = max(if (accepted.speedMps > 0f) accepted.speedMps.toDouble() else 10.0, 5.0)
+        val maxAdvance = when {
+            postGap -> max(RouteSnapper.MAX_ADVANCE_M, speedForAdvance * dtSec * GAP_SNAP_FACTOR)
+            dtSec > 0.1 -> min(RouteSnapper.MAX_ADVANCE_M, max(80.0, speedForAdvance * dtSec * 3.0 + 60.0))
+            else -> RouteSnapper.MAX_ADVANCE_M
+        }
+        lastAcceptedTimeMs = accepted.timeMs
         val snap = snapper.snap(
             accepted.lat, accepted.lng,
+            maxAdvanceM = maxAdvance,
             headingDeg = if (filter.headingValid) filter.headingDeg else Double.NaN
         )
         var bearing = filter.currentHeadingDeg()
@@ -596,7 +622,8 @@ class GpsMapMatcher {
             lastProgress = progress
         }
 
-        val offRoute = if (snap != null) cross > OFF_ROUTE_M else false
+        // v6.0 P2-01/02: 공백 직후 첫 fix 는 스냅 지연으로 crossTrack 이 커도 이탈로 보지 않는다
+        val offRoute = if (snap != null && !postGap) cross > OFF_ROUTE_M else false
         val fix = MatchedFix(
             rawLat = accepted.lat,
             rawLng = accepted.lng,
@@ -664,11 +691,16 @@ class GpsMovementGate(
         const val DEFAULT_ROUTE_STABLE_MIN_MOVE_M = 15.0
         /** v3.6: 한 fix 사이에 이보다 크게 뛰면 GPS 순간 점프로 보고 누적 거리에서 뺀다(m). */
         const val MAX_SINGLE_STEP_M = 100.0
+        /** v6.0 P0-6: 5.4km/h 미만 서행(정체)에서도 이동으로 인정하는 최소 속도(m/s) */
+        const val LOW_MOVE_SPEED_MPS = 0.5f
+        /** v6.0 P0-6: 서행 이동으로 인정하기까지 필요한 연속 틱 수 */
+        const val SLOW_MOVE_TICKS = 3
     }
 
     private var prevLat = 0.0
     private var prevLng = 0.0
     private var hasAnchor = false
+    private var slowMovingTicks = 0
 
     /** 출발점부터 누적한 실제 이동 거리(m) */
     var cumulativeM: Double = 0.0
@@ -685,6 +717,7 @@ class GpsMovementGate(
         hasAnchor = false
         cumulativeM = 0.0
         hasMoved = false
+        slowMovingTicks = 0
     }
 
     /** 정밀화된 출발 좌표로 기준점을 직접 잡는다(출발 위치 필터가 수렴했을 때). */
@@ -693,6 +726,7 @@ class GpsMovementGate(
         prevLng = lng
         hasAnchor = true
         cumulativeM = 0.0
+        slowMovingTicks = 0
     }
 
     /**
@@ -714,7 +748,18 @@ class GpsMovementGate(
         prevLat = lat
         prevLng = lng
         val speedOk = speedMps < 0f || speedMps >= moveSpeedMps
-        if (!speedOk) return false
+        // v6.0 P0-6: 5.4km/h 미만 서행도 누적 거리+연속 틱이면 이동으로 인정(정지 GPS 흔들림 0.5m/s 미만은 제외)
+        val slowMoving = speedMps >= LOW_MOVE_SPEED_MPS && speedMps < moveSpeedMps
+        if (slowMoving) slowMovingTicks++ else if (speedMps < LOW_MOVE_SPEED_MPS) slowMovingTicks = 0
+        if (!speedOk) {
+            if (slowMoving && slowMovingTicks >= SLOW_MOVE_TICKS &&
+                (cumulativeM >= minMoveDistanceM || (routeStable && cumulativeM >= routeStableMinMoveM))
+            ) {
+                hasMoved = true
+                return true
+            }
+            return false
+        }
         if (cumulativeM >= minMoveDistanceM) {
             hasMoved = true
             return true
@@ -931,7 +976,7 @@ class SensorFusionKalman {
 
     companion object {
         private const val METERS_PER_DEG_LAT = 111_320.0
-        /** 이보다 나쁜 정확도(m)의 GPS 는 보정하지 않는다. */
+        /** 이보다 나쁜 정확도(m)의 GPS 는 보정하지 않는다 — v6.0 P0-8: 필터·서비스와 같은 30m. */
         const val MAX_GPS_ACCURACY_M = 30f
         /** 속도가 이보다 작으면 진행 방향을 마지막 진행 방향(또는 GPS 방위)으로 본다. */
         const val MIN_HEADING_SPEED_MPS = 0.6
@@ -941,6 +986,8 @@ class SensorFusionKalman {
         /** 센서 값이 비정상일 때 자른다. */
         const val MAX_ACCEL_MPS2 = 6.0
         const val MAX_YAW_RATE_RAD_S = 1.2
+        /** v6.0 P0-7: 한 번의 예측 적분 상한(초) */
+        const val MAX_PREDICT_DT_SEC = 2.0
     }
 
     private var initialized = false
@@ -1024,7 +1071,8 @@ class SensorFusionKalman {
             return doubleArrayOf(lat, lng)
         }
         if (badProvider || badAccuracy) {
-            return currentLatLng() ?: doubleArrayOf(lat, lng)
+            // v6.0 P0-8: 나쁜 fix 에서 IMU 적분값(표류 위치)을 돌려주지 않는다 — 원시 좌표를 그대로 돌려 보류
+            return doubleArrayOf(lat, lng)
         }
         predictTo(timeMs)
         val cosLat = Math.cos(Math.toRadians(originLat))
@@ -1087,8 +1135,10 @@ class SensorFusionKalman {
 
     private fun predictTo(nowMs: Long) {
         if (!initialized) return
-        if (nowMs <= lastTimeMs || lastTimeMs <= 0L) { lastTimeMs = maxOf(lastTimeMs, nowMs); return }
-        val dt = ((nowMs - lastTimeMs) / 1000.0).coerceIn(0.0, 2.0)
+        if (lastTimeMs <= 0L) { lastTimeMs = nowMs; return }
+        if (nowMs <= lastTimeMs) return
+        // v6.0 P0-7: dt 상한은 2.0초 — 급증(시계 점프·오랜 공백)으로 위치가 한 번에 튀지 않게 보정한다
+        val dt = ((nowMs - lastTimeMs) / 1000.0).coerceIn(0.0, MAX_PREDICT_DT_SEC)
         lastTimeMs = nowMs
         if (dt <= 0.0) return
         // 자이로 각속도로 속도 벡터 회전

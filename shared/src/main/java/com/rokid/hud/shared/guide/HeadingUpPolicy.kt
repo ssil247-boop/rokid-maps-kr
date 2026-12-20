@@ -138,6 +138,27 @@ object HeadingUpPolicy {
         return normalizeDeg(prevDeg + signedDeltaDeg(prevDeg, targetDeg) * a)
     }
 
+    /** v6.0 P3-06/G5-04: 안경 방위 평활의 시간 상수(ms) — 그리기 간격(dt) 기준 지수 평활 */
+    const val BEARING_SMOOTH_TAU_MS = 90.0
+
+    /**
+     * v6.0 P3-06/G5-04: **그리기 간격(dtMs) 기반** 방위 평활 — 60fps(16ms)든 1Hz(1000ms)든 같은 시간 상수로 수렴한다.
+     * 기존 프레임 횟수(alpha 0.35) 기준은 AR 루프가 꺼지면 1Hz 그리기에서 90° 회전이 7초나 지연됐다.
+     */
+    fun smoothBearingDegDt(
+        prevDeg: Double,
+        targetDeg: Double,
+        dtMs: Long,
+        tauMs: Double = BEARING_SMOOTH_TAU_MS
+    ): Double {
+        if (!prevDeg.isFinite()) return normalizeDeg(targetDeg)
+        if (!targetDeg.isFinite()) return normalizeDeg(prevDeg)
+        val dt = dtMs.coerceAtLeast(1L).toDouble()
+        val tau = if (tauMs.isFinite() && tauMs > 1.0) tauMs else BEARING_SMOOTH_TAU_MS
+        val alpha = 1.0 - kotlin.math.exp(-dt / tau)
+        return smoothBearingDeg(prevDeg, targetDeg, alpha)
+    }
+
     /** 현재 진행 방위로 화면에 그릴 지도 회전각을 정수 도로(디버그·테스트용). */
     fun rotationRounded(bearingDeg: Double): Int = mapRotationDeg(bearingDeg).roundToInt()
 }

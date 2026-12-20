@@ -41,8 +41,11 @@ data class SpeedCamera(
     /** v2.22: 내장 DB 가 아니라 사용자가 제보한 이동식 카메라인지(30일 로컬 저장) */
     val isMobile: Boolean = false
 ) {
-    /** 같은 카메라를 가리키는 키. 좌표 기준(약 1m 해상도). */
-    val key: String get() = String.format(Locale.US, "%.5f,%.5f", lat, lng)
+    /**
+     * 같은 카메라를 가리키는 키. v6.0 H1-05: 같은 좌표(≈1m)에 일반·구간 시점·종점 카메라가 겹치던 충돌(123그룹 246대)을
+     * 막기 위해 유형(typeMask)·구간 위치(sectionPos)·방향(directionCode)을 함께 넣는다.
+     */
+    val key: String get() = String.format(Locale.US, "%.5f,%.5f,%d,%d,%d", lat, lng, typeMask, sectionPos, directionCode)
     val isSection: Boolean get() = (typeMask and TYPE_SECTION) != 0 || sectionPos != SECTION_NONE
     val isSectionStart: Boolean get() = sectionPos == SECTION_START
     val isSectionEnd: Boolean get() = sectionPos == SECTION_END

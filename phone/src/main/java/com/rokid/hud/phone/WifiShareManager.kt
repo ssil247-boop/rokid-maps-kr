@@ -161,7 +161,7 @@ class WifiShareManager(private val context: Context) {
                 groupSsid = group.networkName
                 groupPassphrase = group.passphrase ?: ""
                 connectedClients = group.clientList?.size ?: 0
-                Log.i(TAG, "Group: SSID=$groupSsid pass=$groupPassphrase clients=$connectedClients")
+                Log.i(TAG, "Group: SSID=$groupSsid pass=${if (groupPassphrase.isEmpty()) "(none)" else "***(" + groupPassphrase.length + ")"} clients=$connectedClients") // v6.0 S4-02: 비번 평문 로그 제거
                 updateState(State.ACTIVE)
             } else {
                 if (state == State.CREATING) {

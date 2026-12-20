@@ -37,6 +37,12 @@ sealed class FieldReportCommand {
      */
     data class CorrectLanePattern(val maneuver: String, val laneNumbers: List<Int>, val code: String) : FieldReportCommand()
     /**
+     * v6.0 사용자 지시 #5: **차선별로 다른 방향 화살표 한 번에 교정** —
+     * 예: `"1,2차선 좌회전 3,4차선 우회전"` → `[(1,2)="L", (3,4)="R"]`.
+     * [segments] 의 각 항목은 (차선 번호 목록, 칸 코드).
+     */
+    data class CorrectLanePatterns(val segments: List<Pair<List<Int>, String>>) : FieldReportCommand()
+    /**
      * v5.2 (#13): 도로 알림 등록/해제 — 공사중(`construction`), 사고(`accident`), 정체(`congestion`),
      * 위험물(`hazard`), 차단(`closure`). 공사중은 안경 HUD 에 공사 그림 아이콘으로 표출된다.
      */
@@ -66,6 +72,12 @@ object VoiceFieldReportParser {
         // 0.5) v5.2 (#13): 차선·회전 방향 교정 — 여러 차선 패턴 포함
         //      예: "현재 직진안내야 차선방향도 1,2,3차선 직진이 맞아" / "4차선 마지막 차선 직좌 표시로 변경해"
         if (isLaneMention(text)) {
+            // v6.0 사용자 지시 #5: 차선별로 다른 방향이 한 문장에 있으면 구간별로 나눠 저장한다
+            val segments = extractLaneSegments(text)
+            val distinctCodes = segments.map { it.second }.filter { it.isNotBlank() }.distinct()
+            if (segments.size >= 2 && distinctCodes.size >= 2) {
+                return FieldReportCommand.CorrectLanePatterns(segments)
+            }
             val code = extractLaneCode(text)
             if (code.isNotBlank()) {
                 val lanes = extractAllLaneNumbers(text)
@@ -81,9 +93,9 @@ object VoiceFieldReportParser {
             }
         }
 
-        // 1) 보호구역 등록/해제 — 어린이 · 노인
-        if (isElderlyZoneMention(text)) return FieldReportCommand.SetElderlyZone(isAffirmative(text))
-        if (isSchoolZoneMention(text)) return FieldReportCommand.SetSchoolZone(isAffirmative(text))
+        // 1) 보호구역 등록/해제 — 어린이 · 노인 (v6.0 P5-11: 부정어를 그 구역 문구 뒤에서만 판정)
+        if (isElderlyZoneMention(text)) return FieldReportCommand.SetElderlyZone(isAffirmativeForZone(text, listOf("노인보호구역", "노인보호", "노인구역", "실버존", "실버구역")))
+        if (isSchoolZoneMention(text)) return FieldReportCommand.SetSchoolZone(isAffirmativeForZone(text, listOf("어린이보호구역", "어린이보호", "보호구역", "스쿨존")))
 
         // 1.2) v5.8 (6): 안경 원터치 + 음성 AR 방향 수정 — "좌회전 방향으로 바꿔" · "우회전으로 수정" · "직진으로 정정"
         parseArDirectionCorrection(text)?.let { return it }
@@ -109,21 +121,42 @@ object VoiceFieldReportParser {
                 return FieldReportCommand.SetSpeedLimit(kmh)
             }
             // 숫자가 없으면 질의로 본다("여기 제한속도" 같은 짧은 말)
-            if (kmh == null) return FieldReportCommand.QuerySpeedLimit
+            // v6.0 P5-11: 범위 밖 숫자(예: 170·5)는 질의가 아니라 "알아듣지 못함"으로 본다
+            if (kmh == null) {
+                if (Regex("""(\d{1,3}|[영공일이삼사오육육칠팔구십백]{2,6})""").containsMatchIn(text)) {
+                    return FieldReportCommand.Unknown(raw.trim())
+                }
+                return FieldReportCommand.QuerySpeedLimit
+            }
         }
 
         return FieldReportCommand.Unknown(raw.trim())
     }
 
-    /** 공백·문장부호를 제거하고 소문자로 만든다. */
+    /**
+     * 공백·문장부호를 제거하고 소문자로 만든다.
+     * v6.0 L5-03/04/05: NFKC 정규화로 전각 숫자(５０)·전각 공백(U+3000)·NFD 자모 분해 한글을먼저 정리한다.
+     */
     fun normalize(raw: String): String {
-        return raw.trim().lowercase()
-            .replace(Regex("""[\s.,!?~'"“”‘’·:;\-]+"""), "")
+        val compat = try {
+            java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFKC)
+        } catch (_: Exception) { raw }
+        return compat.trim().lowercase(java.util.Locale.US)
+            .replace(Regex("""[\s\u3000\u00A0.,!?~'"“”‘’·:;\-]+"""), "")
     }
 
     private fun isCancel(t: String): Boolean =
-        listOf("안내취소", "내비취소", "길안내종료", "내비종료", "경로취소", "안내종료", "내비게이션취소").any { t.contains(it) } ||
-            t == "종료" || t == "취소"
+        listOf("안내취소", "내비취소", "길안내종료", "내비종료", "경로취소", "안내종료", "내비게이션취소",
+            "안내그만", "내비그만", "그만해", "안내중지").any { t.contains(it) } ||
+            t == "종료" || t == "취소" || t == "취소해" || t == "그만"
+
+    /** v6.0 P5-11: 그 구역 문구 뒤쪽에서만 부정어를 찾아 등록/해제를 판정한다. */
+    private fun isAffirmativeForZone(text: String, keywords: List<String>): Boolean {
+        val kw = keywords.firstOrNull { text.contains(it) } ?: return isAffirmative(text)
+        val idx = text.indexOf(kw)
+        val tail = text.substring(idx, minOf(text.length, idx + kw.length + 8))
+        return NEGATIVE_WORDS.none { tail.contains(it) }
+    }
 
     private fun isSchoolZoneMention(t: String): Boolean =
         listOf("어린이보호구역", "어린이보호", "보호구역", "스쿨존").any { t.contains(it) }
@@ -204,19 +237,47 @@ object VoiceFieldReportParser {
      */
     private fun parseArDirectionCorrection(normalized: String): FieldReportCommand.CorrectArDirection? {
         if (isLaneMention(normalized)) return null
-        if (AR_CORRECTION_KEYWORDS.none { normalized.contains(it) }) return null
+        // v6.0 사용자 지시 #1: 수정 동사가 없어도 "화살표 안내 좌회전" · "증강현실 화살표 직진" · "SR/AR 화살표 우회전" 인식
+        val arrowMention = normalized.contains("화살표") || normalized.contains("증강현실") ||
+            normalized.contains("ar") || normalized.contains("sr") || normalized.contains("에이알") || normalized.contains("에스알")
+        val hasCorrection = AR_CORRECTION_KEYWORDS.any { normalized.contains(it) }
+        if (!hasCorrection && !arrowMention) return null
+        // v6.0 P5-12: 유턴은 AR 방향(좌/우/직)으로 단정할 수 없어 거부한다
+        if (normalized.contains("유턴")) return null
         // "안내취소" 같은 명령과 섞이지 않게 방향 단어가 꼭 있어야 한다.
         // v5.9 (2): "현위치 방향 화살표"·"안내 화살표"·"화살표"처럼 화살표를 지칭하고
         //   좌회전/우회전/직진 + 수정/정정/바꿀것 등을 말해도 반영한다(화살표·방향 언급이 있어도 동일).
         val direction = when {
-            normalized.contains("좌회전") || normalized.contains("좌측") || normalized.contains("왼쪽") || normalized.contains("좌로") || normalized.contains("유턴") -> "left"
+            normalized.contains("좌회전") || normalized.contains("좌측") || normalized.contains("왼쪽") || normalized.contains("좌로") -> "left"
             normalized.contains("우회전") || normalized.contains("우측") || normalized.contains("오른쪽") || normalized.contains("우로") -> "right"
             normalized.contains("직진") || normalized.contains("직선") || normalized.contains("직행") -> "straight"
             else -> return null
         }
         // 제한속도 수정(숫자·속도 언급)은 제한속도 명령으로 남겨 둔다.
-        if (isSpeedMention(normalized) && !normalized.contains("방향") && !normalized.contains("화살표") && !normalized.contains("ar")) return null
+        if (isSpeedMention(normalized) && !normalized.contains("방향") && !normalized.contains("화살표") && !arrowMention) return null
         return FieldReportCommand.CorrectArDirection(direction)
+    }
+
+    /**
+     * v6.0 사용자 지시 #5: `"12차선좌회전34차선우회전"`(normalize 후) 처럼 차선 묶음+방향이 이어진 문장을
+     * 구간별 (차선 번호 목록, 칸 코드) 으로 나눈다. 방향 코드가 비는 구간은 버린다.
+     */
+    fun extractLaneSegments(normalized: String): List<Pair<List<Int>, String>> {
+        val out = ArrayList<Pair<List<Int>, String>>()
+        val re = Regex("""(\d{1,6})(?:차선|차로)([가-힣a-z]*)""")
+        for (m in re.findAll(normalized)) {
+            val digits = m.groupValues[1]
+            val tail = m.groupValues[2]
+            val code = extractLaneCode(tail)
+            if (code.isBlank()) continue
+            val n = digits.toIntOrNull()
+            val asList = digits.length >= 3 || (n != null && n > 5 && digits.all { it in '1'..'5' })
+            val lanes = if (asList) {
+                digits.mapNotNull { c -> c.digitToInt().takeIf { it in 1..5 } }.distinct()
+            } else listOfNotNull(n?.takeIf { it in 1..5 })
+            if (lanes.isNotEmpty()) out.add(Pair(lanes, code))
+        }
+        return out
     }
 
     /** 차선 번호 — `"4차선"`→4, `"마지막차선"`→-1, `"첫차선"`→1, `"두번째차로"`→2. 없으면 -1(마지막). */

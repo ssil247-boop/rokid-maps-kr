@@ -90,9 +90,10 @@ class V56UiWiringTest {
     }
 
     @Test
-    fun `도착 시 자동 종료가 자체 내비 도착에서 트리거된다`() {
-        // 자체 내비 도착 이벤트(모의주행 포함)
-        assertTrue(svc.contains("maybeStartAutoExit(AutoExitOnArrivalPolicy.REASON_SELF_NAV)"))
+    fun `v6_0 도착 시 자동 종료는 자체 내비에서 폐지되고 5초 강제 종료를 막는다`() {
+        // v6.0 P0-1: 자체 내비 도착은 강제 5초 자동 종료를 더 이상 트리거하지 않는다(도착 화면 유지)
+        assertFalse(svc.contains("maybeStartAutoExit(AutoExitOnArrivalPolicy.REASON_SELF_NAV)"))
+        assertTrue(svc.contains("if (reason == AutoExitOnArrivalPolicy.REASON_SELF_NAV) return"))
         // v5.8 (7): 순정 알림 기반 도착 트리거는 삭제 — 리스너에 연동 해석 분기가 없다
         assertFalse(listener.contains("AutoExitOnArrivalPolicy.isArrivalText("))
         assertFalse(listener.contains("streamingService?.onMirrorArrivalText("))
@@ -198,11 +199,11 @@ class V56UiWiringTest {
     }
 
     @Test
-    fun `버전이 5_9 versionCode 57 이고 v5_7 보존 항목이 남아 있다`() {
-        assertTrue(phoneGradle.contains("versionCode = 57"))
-        assertTrue(phoneGradle.contains("versionName = \"5.9\""))
-        assertTrue(glassesGradle.contains("versionCode = 57"))
-        assertTrue(glassesGradle.contains("versionName = \"5.9\""))
+    fun `버전이 6_0 versionCode 58 이고 v5_7 보존 항목이 남아 있다`() {
+        assertTrue(phoneGradle.contains("versionCode = 58"))
+        assertTrue(phoneGradle.contains("versionName = \"6.0\""))
+        assertTrue(glassesGradle.contains("versionCode = 58"))
+        assertTrue(glassesGradle.contains("versionName = \"6.0\""))
         // v5.7 안경 상시 대기·v5.5 자동 연결·Wake-on-Connect 그대로
         assertTrue(svc.contains("shouldReleaseAudioForMirror"))
         assertTrue(main.contains("maybeAutoConnectGlassesOnStart("))

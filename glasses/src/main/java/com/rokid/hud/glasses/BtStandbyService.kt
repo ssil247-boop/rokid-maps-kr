@@ -197,11 +197,12 @@ class BtStandbyService : Service() {
                 Log.i(TAG, "Bluetooth 꺼짐/없음 — 대기 소켓을 열지 않고 다음 상태 변경을 기다린다")
                 return
             }
+            // v6.0 X4-01: 보안(인증) 대기 소켓 우선 — 실패할 때만 insecure 폴백(둘 다 본드 기기만 처리)
             val socket = try {
-                adapter.listenUsingInsecureRfcommWithServiceRecord(SERVICE_NAME, SPP_UUID)
+                adapter.listenUsingRfcommWithServiceRecord(SERVICE_NAME + "_S", SPP_UUID)
             } catch (e: Exception) {
-                Log.w(TAG, "insecure 대기 소켓 실패: ${e.message}")
-                try { adapter.listenUsingRfcommWithServiceRecord(SERVICE_NAME + "_S", SPP_UUID) } catch (e2: Exception) {
+                Log.w(TAG, "secure 대기 소켓 실패: ${e.message}")
+                try { adapter.listenUsingInsecureRfcommWithServiceRecord(SERVICE_NAME, SPP_UUID) } catch (e2: Exception) {
                     Log.w(TAG, "대기 소켓 열기 실패: ${e2.message}")
                     null
                 }
@@ -229,7 +230,15 @@ class BtStandbyService : Service() {
                 Log.w(TAG, "accept 실패: ${e.message}")
                 break
             }
+            // v6.0 X4-01: 본드(페어링)된 기기(폰)만 HUD 를 깨운다 — 근처 임의 기기의 반복 연결로 화면 깨짐 방지
+            val bonded = try {
+                accepted.remoteDevice?.bondState == android.bluetooth.BluetoothDevice.BOND_BONDED
+            } catch (_: Exception) { false }
             try { accepted.close() } catch (_: Exception) {}
+            if (!bonded) {
+                Log.w(TAG, "대기 소켓 연결 거부 — 페어링되지 않은 기기")
+                continue
+            }
             onConnectionAccepted()
         }
     }

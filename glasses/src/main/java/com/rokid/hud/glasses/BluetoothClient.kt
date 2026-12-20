@@ -58,6 +58,8 @@ class BluetoothClient(
     private var apkExpectedChunks: Int = 0
     private var apkExpectedSha: String = ""
     private var apkReceivedChunks: Int = 0
+    /** v6.0 U6-02: 조각 index 가 연속되지 않으면 이유를 기록하고 검증 단계에서 실패로 처리한다. */
+    private var apkIndexError: String = ""
 
     fun start() {
         if (running) return
@@ -145,15 +147,16 @@ class BluetoothClient(
 
     @SuppressLint("MissingPermission")
     private fun tryConnect(device: BluetoothDevice): BluetoothSocket? {
+        // v6.0 S4-01: 폰 서버가 보안(RFCOMM 인증) 소켓만 열므로 secure 를 먼저 시도한다(폴백 insecure 유지).
         val methods = listOf<() -> BluetoothSocket>(
-            { device.createInsecureRfcommSocketToServiceRecord(SPP_UUID) },
             { device.createRfcommSocketToServiceRecord(SPP_UUID) },
+            { device.createInsecureRfcommSocketToServiceRecord(SPP_UUID) },
             {
                 val m = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
                 m.invoke(device, 1) as BluetoothSocket
             }
         )
-        val labels = listOf("insecure SPP", "secure SPP", "channel 1 fallback")
+        val labels = listOf("secure SPP", "insecure SPP", "channel 1 fallback")
         for (i in methods.indices) {
             try {
                 val s = methods[i]()
@@ -451,6 +454,7 @@ class BluetoothClient(
                 apkExpectedChunks = parsed.msg.totalChunks
                 apkExpectedSha = parsed.msg.sha256
                 apkReceivedChunks = 0
+                apkIndexError = ""
                 val file = File(context.cacheDir, UPDATE_FILE_NAME)
                 apkFile = file
                 apkOutputStream = try {
@@ -468,13 +472,21 @@ class BluetoothClient(
             }
             is ParsedMessage.ApkChunk -> {
                 try {
-                    val bytes = Base64.decode(parsed.msg.data, Base64.DEFAULT)
-                    apkOutputStream?.write(bytes)
-                    apkReceivedChunks++
-                    if (apkReceivedChunks % 20 == 0 || apkReceivedChunks == apkExpectedChunks) {
-                        onApkProgress?.invoke(apkReceivedChunks, apkExpectedChunks)
+                    if (parsed.msg.index != apkReceivedChunks) {
+                        if (apkIndexError.isEmpty()) {
+                            apkIndexError = "조각 순서가 맞지 않습니다 (${parsed.msg.index}≠${apkReceivedChunks})"
+                            Log.w(TAG, "APK chunk index error: $apkIndexError")
+                        }
+                    } else {
+                        val bytes = Base64.decode(parsed.msg.data, Base64.DEFAULT)
+                        apkOutputStream?.write(bytes)
+                        apkReceivedChunks++
+                        if (apkReceivedChunks % 20 == 0 || apkReceivedChunks == apkExpectedChunks) {
+                            onApkProgress?.invoke(apkReceivedChunks, apkExpectedChunks)
+                        }
                     }
                 } catch (e: Exception) {
+                    apkIndexError = "조각 처리 실패: ${e.message}"
                     Log.w(TAG, "APK chunk ${parsed.msg.index} failed: ${e.message}")
                 }
             }
@@ -643,6 +655,16 @@ class BluetoothClient(
         apkExpectedChunks = 0
         apkExpectedSha = ""
         apkReceivedChunks = 0
+        val indexError = apkIndexError
+        apkIndexError = ""
+
+        if (indexError.isNotEmpty()) {
+            Log.w(TAG, "APK receive failed: $indexError")
+            try { file?.delete() } catch (_: Exception) {}
+            sendApkResult(false, indexError)
+            onApkFailed?.invoke("$indexError — 다시 받아 주세요")
+            return
+        }
 
         if (file == null || !file.exists() || file.length() <= 0L) {
             Log.w(TAG, "APK file missing after receive")

@@ -46,8 +46,16 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     /** 위 콜백이 오지 않아도 이 시각이 지나면 플래그를 풀어 주는 안전장치. */
     @Volatile private var noticeUntilMs = 0L
 
+    /** v6.0 S6-02: 통화·벨소리 중인가 — 이 동안은 TTS 를 내보내지 않는다. */
+    private fun inCallOrRinging(): Boolean {
+        val m = try { audioManager.mode } catch (_: Exception) { AudioManager.MODE_NORMAL }
+        return m == AudioManager.MODE_IN_CALL || m == AudioManager.MODE_RINGTONE
+    }
+
     private val scoReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, intent: Intent) {
+            // v6.0 A6-02/S6-05: A2DP 방송이 SCO 상태를 false 로 덮지 않게 SCO 액션만 처리한다
+            if (intent.action != AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED) return
             val state = intent.getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, -1)
             Log.i(TAG, "SCO state: $state")
             scoConnected = (state == AudioManager.SCO_AUDIO_STATE_CONNECTED)
@@ -67,11 +75,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     fun init() {
         tts = TextToSpeech(context, this)
 
-        val filter = IntentFilter().apply {
-            addAction(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
-            addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
-        }
-        context.registerReceiver(scoReceiver, filter)
+        // v6.0 A6-02: SCO 리시버와 A2DP 리시버의 액션을 분리한다
+        context.registerReceiver(scoReceiver, IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED))
         context.registerReceiver(a2dpReceiver, IntentFilter(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED))
 
         resolveGlassesDevice()
@@ -172,6 +177,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     fun speakDrivingAnnouncement(text: String) {
         if (mirrorAudioYielded()) return
         if (!ttsReady) return
+        if (inCallOrRinging()) return // v6.0 S6-02: 통화·벨소리 중에는 길안내 TTS 를 내보내지 않는다
         if (text.isBlank()) return
         lastSpokenInstruction = text
         ensureAudioRouted()
@@ -182,6 +188,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     fun speakAlert(text: String) {
         if (mirrorAudioYielded()) return
         if (!ttsReady) return
+        if (inCallOrRinging()) return // v6.0 S6-02: 통화·벨소리 중에는 길안내 TTS 를 내보내지 않는다
         ensureAudioRouted()
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "overspeed_alert")
     }
@@ -196,6 +203,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     fun speakGuidanceNotice(text: String, appendAfterCurrent: Boolean = false) {
         if (mirrorAudioYielded()) return
         if (!ttsReady) return
+        if (inCallOrRinging()) return // v6.0 S6-02: 통화·벨소리 중에는 길안내 TTS 를 내보내지 않는다
         if (text.isBlank()) return
         ensureAudioRouted()
         noticePlaying = true
@@ -236,6 +244,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     fun speakWalkAnnouncement(text: String) {
         if (mirrorAudioYielded()) return
         if (!ttsReady) return
+        if (inCallOrRinging()) return // v6.0 S6-02: 통화·벨소리 중에는 길안내 TTS 를 내보내지 않는다
         if (text.isBlank()) return
         // 중복 방지는 문장을 만든 쪽(WalkVoiceAnnouncer)이 스텝·단계별로 한다 —
         // 여기서 문장이 같다고 막으면 연속 두 번 우회전 같은 정당한 안내까지 사라진다.
@@ -248,6 +257,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     fun speakSummary(text: String) {
         if (mirrorAudioYielded()) return
         if (!ttsReady) return
+        if (inCallOrRinging()) return // v6.0 S6-02: 통화·벨소리 중에는 길안내 TTS 를 내보내지 않는다
         ensureAudioRouted()
         tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "route_summary")
     }
@@ -260,6 +270,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     fun speakTransit(text: String) {
         if (mirrorAudioYielded()) return
         if (!ttsReady) return
+        if (inCallOrRinging()) return // v6.0 S6-02: 통화·벨소리 중에는 길안내 TTS 를 내보내지 않는다
         if (text.isBlank()) return
         ensureAudioRouted()
         val queue = if (GuidanceAudioPolicy.isAutoBoardingVoice(text) &&
@@ -280,6 +291,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     fun speakTransitArrival(text: String) {
         if (mirrorAudioYielded()) return
         if (!ttsReady) return
+        if (inCallOrRinging()) return // v6.0 S6-02: 통화·벨소리 중에는 길안내 TTS 를 내보내지 않는다
         if (text.isBlank()) return
         ensureAudioRouted()
         val queue = if (GuidanceAudioPolicy.transitArrivalQueue() == GuidanceAudioPolicy.Queue.ADD) {
@@ -462,7 +474,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
             }
             // v4.4: SCO 플래그가 이미 꺼져 있어도 남아 있는 통화 모드(MODE_IN_COMMUNICATION)를
             //       반드시 되돌린다 — 재부팅이 필요했던 미디어 서버 꼬임 재발 방지.
-            if (audioManager.mode != AudioManager.MODE_NORMAL) {
+            // v6.0 A6-01/S6-03: 통화(MODE_IN_CALL)·벨소리(RINGTONE) 중에는 절대 덮어쓰지 않는다
+            if (audioManager.mode == AudioManager.MODE_IN_COMMUNICATION) {
                 audioManager.mode = AudioManager.MODE_NORMAL
                 Log.i(TAG, "Audio mode restored to NORMAL")
             }

@@ -18,7 +18,7 @@ class IndoorParkingGuard {
         /** 저속·정체로 보는 속도 기준(m/s) */
         const val LOW_SPEED_MPS = 2.5f
         /** OSM 주차장/지하·다층 주차장 반경(m) */
-        const val OSM_PARKING_RADIUS_M = 25.0
+        const val OSM_PARKING_RADIUS_M = 70.0 // v6.0 P0-10: 중심점 25m → 70m(대형·아파트 지하주차장 내부까지)
         /** OSM 건물 반경(m) — 도로 바로 옆 건물 오탐을 줄이려 좁게 */
         const val OSM_BUILDING_RADIUS_M = 14.0
         /** v5.9 (7): 야외 주차장 과차단 완화 — 주차장·건물 안에서 보는 최대 속도(m/s) 8.0 → 6.0(약 21.6km/h) */
@@ -36,7 +36,9 @@ class IndoorParkingGuard {
         /** 차단해야 하는 턴바이턴 음성 안내에 흔히 나오는 말. */
         private val TURN_WORDS = listOf(
             "회전", "유턴", "직진입니다", "진입하세요", "분기", "출구", "차선",
-            "경로를 벗어", "재탐색", "방향 안내", "지하차도", "고속도로"
+            "경로를 벗어", "재탐색", "방향 안내", "지하차도", "고속도로",
+            // v6.0 P0-10: 주차장 진출입로 안내도 차단 대상에 추가
+            "갈림길", "진입로", "진출"
         )
         /** 차단하면 안 되는 안내(시작·도착·종료·구간단속·톨게이트·보호구역·위험구간). */
         private val KEEP_WORDS = listOf(
@@ -84,7 +86,8 @@ class IndoorParkingGuard {
         val slowEnoughForIndoorPlace = !speedKnown || speedMps < OSM_INDOOR_MAX_SPEED_MPS
         // v5.9 (7): 야외 평면 주차장(OSM parking=surface 등)은 실내가 아니므로 회전·출차 안내를 막지 않는다.
         val nearOutdoorParking = parkingDistM in 0.0..OSM_PARKING_RADIUS_M && !parkingCovered && slowEnoughForIndoorPlace
-        val nearParking = parkingDistM in 0.0..OSM_PARKING_RADIUS_M && parkingCovered && slowEnoughForIndoorPlace
+        // v6.0 P0-10: 덮인(지하·다층·건물 내) 주차장은 속도와 무관하게 차단한다(25~30km/h 출차 중 차단 해제 방지)
+        val nearParking = parkingDistM in 0.0..OSM_PARKING_RADIUS_M && parkingCovered
         val nearBuilding = buildingDistM in 0.0..OSM_BUILDING_RADIUS_M && slowEnoughForIndoorPlace
         val poorGpsIndoor = !nearOutdoorParking && accuracyM > ACCURACY_INDOOR_M &&
             (lowSpeed || !speedKnown || speedMps < OSM_INDOOR_MAX_SPEED_MPS)

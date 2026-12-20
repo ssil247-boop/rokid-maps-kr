@@ -161,8 +161,8 @@ object NavProgressBarPolicy {
 
     /** 거리 문구 — 1km 미만은 10m 반올림 `120m`, 이상은 `1.2km`. */
     fun formatDistanceM(m: Double): String {
-        if (m >= 1000.0) return String.format("%.1fkm", m / 1000.0)
+        if (m >= 1000.0) return String.format(java.util.Locale.US, "%.1fkm", m / 1000.0)
         val r = ((m / 10.0).roundToInt() * 10)
-        return if (r >= 1000) String.format("%.1fkm", r / 1000.0) else "${r}m"
+        return if (r >= 1000) String.format(java.util.Locale.US, "%.1fkm", r / 1000.0) else "${r}m"
     }
 }

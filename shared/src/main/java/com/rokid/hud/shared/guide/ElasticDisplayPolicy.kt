@@ -64,4 +64,20 @@ object ElasticDisplayPolicy {
     /** 거리(m)가 차선변경 유도 범위 안인가. */
     fun withinLaneChangeRange(speedKmh: Double, distM: Double): Boolean =
         distM.isFinite() && distM >= 0.0 && distM <= laneChangeRangeM(speedKmh)
+
+    /**
+     * v6.0 P0-4: 안내 방향(stateManeuver)을 **탄력 거리 안에서만** 회전으로 보낸다 — 밖은 "straight".
+     * 4.6km 전부터 좌회전 화살표가 3분할 중앙을 차지하던 문제를 막는다.
+     * 도착·출발·직진 등 회전이 아닌 방향은 그대로 두고, 거리를 모르면(음수·NaN) 기존표현을 유지한다.
+     */
+    fun gatedManeuverForDisplay(maneuver: String, distM: Double, speedKmh: Double): String {
+        if (maneuver.isBlank()) return maneuver
+        val m = maneuver.lowercase(java.util.Locale.US)
+        if (m.contains("arrive") || m.contains("depart") || m.contains("start") ||
+            m.contains("straight") || m.contains("continue")) return maneuver
+        if (!distM.isFinite() || distM < 0.0) return maneuver
+        val lane = m.contains("slight") || m.contains("keep") || m.contains("merge") || m.contains("lane")
+        val within = if (lane) withinLaneChangeRange(speedKmh, distM) else withinTurnRange(speedKmh, distM)
+        return if (within) maneuver else "straight"
+    }
 }

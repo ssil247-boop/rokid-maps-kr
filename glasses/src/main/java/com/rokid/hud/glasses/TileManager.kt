@@ -58,6 +58,10 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
         private const val USER_AGENT = "RokidHudMaps/1.0 (Android; Rokid Glasses)"
         /** 메모리 캐시 상한(Byte) — 도보 타일은 1.6배 해상도라 장당 4배 가까이 커져 바이트 기준으로 센다. */
         private const val CACHE_BYTES = 40L * 1024 * 1024
+        /** v6.0 O6-02: 폰 응답이 유실된 pending 타일은 이 시간이 지나면 만료하고 다시 요청한다. */
+        private const val PENDING_TTL_MS = 12_000L
+        /** v6.0 S6-17: 타일 응답 크기 상한(초과 시 폐기). */
+        private const val MAX_TILE_BYTES = 256 * 1024
         /** 도보 타일 윤곽선을 뽑을 때 원본을 늘리는 배율(화면 확대 배율과 같게 둔다). */
         private val WALK_OUTLINE_SCALE = HudRenderPolicy.WALK_MAP_SCALE
 
@@ -79,11 +83,13 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
         }
     }
 
+    /** v6.0 O6-01: maxSize(Byte)와 sizeOf(Byte) 단위를 일치 — 실효 40MB(기존 1,024배=약 41GB 오류). */
     private val cache = object : LruCache<String, Bitmap>(CACHE_BYTES.toInt()) {
-        override fun sizeOf(key: String, value: Bitmap) = (value.byteCount / 1024).coerceAtLeast(1)
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount.coerceAtLeast(1)
     }
 
-    private val pending = ConcurrentHashMap<String, Boolean>()
+    /** 키 → 요청 시각(ms). v6.0 O6-02: 응답 유실·BT 끊김 시 만료 후 재요청. */
+    private val pending = ConcurrentHashMap<String, Long>()
     private val executor = Executors.newFixedThreadPool(4)
 
     // v2.11: 이전 버전이 저장한 원본 타일(키 없는 CartoDB 안내 이미지 등)을 재사용하지 않도록 캐시 폴더를 분리한다.
@@ -101,7 +107,10 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
         val key = tileKey(zoom, x, y, majorOnly)
         cache.get(key)?.let { return it }
 
-        if (pending.putIfAbsent(key, true) == null) {
+        val now = System.currentTimeMillis()
+        val prev = pending.putIfAbsent(key, now)
+        val stale = prev != null && now - prev > PENDING_TTL_MS
+        if (prev == null || (stale && pending.replace(key, prev!!, now))) {
             // Check disk cache first (on background thread)
             executor.submit {
                 val diskBytes = diskCache.get(zoom, x, y)
@@ -154,6 +163,11 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
                 pending.remove(key)
             }
         }
+    }
+
+    /** v6.0 O6-02: 블루투스 연결이 끊겼을 때 대기 중인 타일을 모두 비워 재연결 후 다시 요청되게 한다. */
+    fun clearPending() {
+        pending.clear()
     }
 
     fun updateCacheSize(mb: Int) {
@@ -215,7 +229,7 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
         try {
             for (template in TILE_URLS) {
                 try {
-                    val url = URL(String.format(template, zoom, x, y))
+                    val url = URL(String.format(java.util.Locale.US, template, zoom, x, y))
                     val conn = url.openConnection() as HttpURLConnection
                     conn.setRequestProperty("User-Agent", USER_AGENT)
                     conn.connectTimeout = 8000
@@ -223,7 +237,8 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
 
                     try {
                         if (conn.responseCode == 200) {
-                            val inputBytes = conn.inputStream.readBytes()
+                            // v6.0 S6-17: 상한을 넘는 응답은 읽지 않고 폐기한다
+                            val inputBytes = readCapped(conn.inputStream, MAX_TILE_BYTES) ?: continue
                             val bmp = BitmapFactory.decodeByteArray(inputBytes, 0, inputBytes.size)
                             if (bmp != null) {
                                 storeTile(key, bmp, majorOnly)
@@ -242,6 +257,25 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
         } finally {
             pending.remove(key)
         }
+    }
+
+    /** v6.0 S6-17: 최대 [maxBytes] 까지만 읽는다. 넘으면 null. */
+    private fun readCapped(input: java.io.InputStream, maxBytes: Int): ByteArray? {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        try {
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) return null
+                out.write(buf, 0, n)
+            }
+        } finally {
+            try { input.close() } catch (_: Exception) {}
+        }
+        return out.toByteArray()
     }
 
     fun shutdown() {

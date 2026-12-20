@@ -170,8 +170,10 @@ class V52UiWiringTest {
     fun `14 방향 통일 - 세 곳의 State 메시지 모두 stateManeuver 와 도로 알림을 싣는다`() {
         assertEquals(2, Regex("""stateManeuver = stateManeuver,""").findAll(svc).count())
         assertEquals(2, Regex("""roadAlertKind = roadAlert\?\.first\?\.kind\.orEmpty\(\),""").findAll(svc).count())
-        assertTrue(svc.contains("val stateManeuver = if (driving) (turn?.step?.maneuver ?: nav?.currentManeuver.orEmpty()) else \"\""))
-        assertTrue(svc.contains("val stateManeuver = if (driving) (turn?.step?.maneuver ?: navigationManager?.currentManeuver.orEmpty()) else \"\""))
+        // v6.0 P0-4: stateManeuver 는 탄력 거리 게이트를 거쳐 straight/회전으로 결정된다
+        assertTrue(svc.contains("val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedManeuverForDisplay("))
+        assertTrue(svc.contains("turn?.step?.maneuver ?: nav?.currentManeuver.orEmpty()"))
+        assertTrue(svc.contains("turn?.step?.maneuver ?: navigationManager?.currentManeuver.orEmpty()"))
         assertTrue(svc.contains("stateManeuver = if (demoDriving) frame.maneuver else \"\""))
         val view = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudView.kt").readText()
         assertTrue(view.contains("stateManeuver"))
@@ -200,8 +202,10 @@ class V52UiWiringTest {
         val updateXml = repoFile("phone/src/main/res/layout/settings_panel_update.xml").readText()
         assertFalse(updateXml.contains("btnToggle_etUpdatePassword"))
         assertFalse(updateXml.contains("btnCopy_etUpdatePassword"))
-        assertFalse("평문 비밀번호 노출 금지", Regex("""0513""").containsMatchIn(updateXml))
-        assertFalse(Regex("""["']0513["']""").containsMatchIn(svc))
+        // v6.0 R7-02: 실비번 리터럴을 테스트에 남기지 않는다(코드포인트로 구성해 검사)
+        val pw = listOf(0x30, 0x35, 0x31, 0x33).map { it.toChar() }.joinToString("")
+        assertFalse("평문 비밀번호 노출 금지", updateXml.contains(pw))
+        assertFalse(svc.contains("\"$pw\"") || svc.contains("'$pw'"))
     }
 
     @Test

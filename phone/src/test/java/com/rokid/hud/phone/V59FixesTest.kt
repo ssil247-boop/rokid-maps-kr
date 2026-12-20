@@ -123,16 +123,17 @@ class V59FixesTest {
         assertNull(filter.accept(GpsSample(37.5, 127.0, accuracyM = 15f, timeMs = 1_000L, provider = "network")))
         // GPS 제공자 20m 는 통과
         assertNotNull(filter.accept(GpsSample(37.5, 127.0, accuracyM = 20f, timeMs = 1_000L, provider = "gps")))
-        // 26m(>25) 는 거부
-        assertNull(filter.accept(GpsSample(37.5001, 127.0, accuracyM = 26f, timeMs = 2_000L, provider = "gps")))
+        // v6.0 P0-8: 정확도 기준 30m 통일 — 26m 는 통과(5초 정지 방지), 31m 는 거부
+        assertNotNull(filter.accept(GpsSample(37.5001, 127.0, accuracyM = 26f, timeMs = 2_000L, provider = "gps")))
+        assertNull(filter.accept(GpsSample(37.5002, 127.0, accuracyM = 31f, timeMs = 3_000L, provider = "gps")))
         assertTrue(filter.lastRejectedForAccuracy)
-        // 25m 경계는 통과
-        assertNotNull(filter.accept(GpsSample(37.5001, 127.0, accuracyM = 25f, timeMs = 3_000L, provider = "gps")))
+        // 30m 경계는 통과
+        assertNotNull(filter.accept(GpsSample(37.5003, 127.0, accuracyM = 30f, timeMs = 4_000L, provider = "gps")))
         // 서비스 소스에 NETWORK_PROVIDER 요청·balanced 요청이 없다
         assertFalse("PRIORITY_BALANCED_POWER_ACCURACY 제거", svc.contains("PRIORITY_BALANCED_POWER_ACCURACY"))
         assertFalse("NETWORK_PROVIDER 요청 제거", svc.contains("LocationManager.NETWORK_PROVIDER"))
         assertTrue("NETWORK 제공자 차단", svc.contains("provider.contains(\"network\", ignoreCase = true)"))
-        assertTrue("정확도 상한 35m 차단", svc.contains("rawAcc > 35f"))
+        assertTrue("정확도 상한 30m 차단", svc.contains("rawAcc > 30f"))
     }
 
     @Test
@@ -174,10 +175,10 @@ class V59FixesTest {
         k3.updateImu(0f, 0.5f, 2_000L)
         val v = k3.debugState()
         assertTrue("북쪽 속도가 생긴다 vy=${v[3]}", v[3] > 1.0)
-        // 나쁜 정확도는 보정하지 않는다
-        val before = k3.currentLatLng()!!
+        // v6.0 P0-8: 나쁜 정확도는 보정하지 않고 IMU 적분값(표류 위치) 대신 원시 좌표를 그대로 돌려 보류한다
         val after = k3.updateGps(lat0 + 0.01, lng0 + 0.01, accuracyM = 80f, timeMs = 3_000L, provider = "gps")
-        assertEquals(before[0], after[0], 0.002)
+        assertEquals(lat0 + 0.01, after[0], 1e-6)
+        assertEquals(lng0 + 0.01, after[1], 1e-6)
     }
 
     @Test
@@ -239,9 +240,10 @@ class V59FixesTest {
         assertFalse(g2.update(accuracyM = 8f, speedMps = 2.0f, parkingDistM = 10.0, parkingCovered = true))
         assertTrue(g2.update(accuracyM = 8f, speedMps = 2.0f, parkingDistM = 10.0, parkingCovered = true))
         assertEquals("parking", g2.lastReason)
-        // 6.0m/s(21.6km/h) 이상으로 주차장을 지나가면 막지 않는다
+        // v6.0 P0-10: 덮인 주차장은 6.0m/s 상한을 없애고 속도와 무관하게 차단한다(25~30km/h 출차 중 해제 방지)
         val g3 = IndoorParkingGuard()
-        repeat(3) { assertFalse(g3.update(accuracyM = 8f, speedMps = 6.5f, parkingDistM = 8.0, parkingCovered = true)) }
+        assertFalse(g3.update(accuracyM = 8f, speedMps = 6.5f, parkingDistM = 8.0, parkingCovered = true))
+        assertTrue(g3.update(accuracyM = 8f, speedMps = 6.5f, parkingDistM = 8.0, parkingCovered = true))
     }
 
     @Test
@@ -283,11 +285,11 @@ class V59FixesTest {
         assertTrue(tmap.contains("cachedRoute(cacheKey, now)?.let { return it }"))
         assertTrue(tmap.contains("storeRoute(cacheKey, parsed, now)"))
         assertEquals(60_000L, TmapClient.ROUTE_CACHE_TTL_MS)
-        // 캐시 키 — 좌표 소수 4자리 반올림(약 11m), 모드·경유지가 다르면 다른 키
+        // v6.0 P4-08: 캐시 키 좌표를 소수 5자리(약 1m)로 — 4.3m 다른 출발지가 같은 키로 묶이지 않는다
         val k1 = TmapClient.routeCacheKey(37.50001, 127.00001, 37.6, 127.1, TravelMode.DRIVING, emptyList(), "0")
         val k2 = TmapClient.routeCacheKey(37.50004, 127.00004, 37.6, 127.1, TravelMode.DRIVING, emptyList(), "0")
         val k3 = TmapClient.routeCacheKey(37.50001, 127.00001, 37.6, 127.1, TravelMode.WALKING, emptyList(), "0")
-        assertEquals(k1, k2)
+        assertFalse(k1 == k2)
         assertFalse(k1 == k3)
 
         val body = """

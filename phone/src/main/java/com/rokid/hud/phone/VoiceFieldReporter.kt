@@ -203,7 +203,8 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
                 am.isBluetoothScoOn = false
                 am.stopBluetoothSco()
             }
-            am.mode = AudioManager.MODE_NORMAL
+            // v6.0 A6-01: 통화(MODE_IN_CALL)·벨소리 모드 파괴 방지 — MODE_IN_COMMUNICATION 만 되돌린다
+            if (am.mode == AudioManager.MODE_IN_COMMUNICATION) am.mode = AudioManager.MODE_NORMAL
         } catch (_: Exception) {
         }
     }

@@ -138,32 +138,32 @@ object SeoulSignalApi {
         val rows = rowsOf(body)
         if (rows.isEmpty()) return null
         val candidatesRows = rows.filter { it.optString("itstId", "").isNotBlank() }.ifEmpty { rows }
-        val row = candidatesRows.maxByOrNull { trsmUtcTimeMs(it) ?: Long.MIN_VALUE } ?: return null
-        val sentAt = trsmUtcTimeMs(row)
-        if (sentAt != null) {
-            val age = nowMs - sentAt
-            if (age > MAX_DATA_AGE_MS) return null
-        }
-        val ageSec = if (sentAt != null) ((nowMs - sentAt).coerceAtLeast(0L) / 1000L) else 0L
         val dir = directionPrefix(headingDeg)
         val primary = movementKey(maneuver)
         // 우선 선택한 신호 → 없으면 직진 → 좌회전 순으로 대체
         val candidates = listOf(primary, "Stsg", "Ltsg", "Utsg").distinct()
-        for (mov in candidates) {
-            val stat = optStringNullable(row, dir + mov + "StatNm")
-            val state = SignalDisplayPolicy.stateFromStatusName(stat)
-            if (state.isEmpty()) continue
-            val cs = optDoubleNullable(row, dir + mov + "RmdrCs")
-            val remain = if (cs != null && cs >= 0.0) {
-                ((cs / 10.0).roundToInt() - ageSec.toInt()).coerceAtLeast(0)
-            } else -1
-            return SignalReading(
-                state = state,
-                remainSec = remain,
-                label = movementLabel(mov),
-                estimated = false,
-                source = "seoul"
-            )
+        // v6.0 P5-06: 최신 행에 상태가 비어 있으면 **최신순으로 내려가며 유효한 상태가 있는 첫 행**을 채택한다
+        val sorted = candidatesRows.sortedByDescending { trsmUtcTimeMs(it) ?: Long.MIN_VALUE }
+        for (row in sorted) {
+            val sentAt = trsmUtcTimeMs(row)
+            if (sentAt != null && nowMs - sentAt > MAX_DATA_AGE_MS) continue
+            val ageSec = if (sentAt != null) ((nowMs - sentAt).coerceAtLeast(0L) / 1000L) else 0L
+            for (mov in candidates) {
+                val stat = optStringNullable(row, dir + mov + "StatNm")
+                val state = SignalDisplayPolicy.stateFromStatusName(stat)
+                if (state.isEmpty()) continue
+                val cs = optDoubleNullable(row, dir + mov + "RmdrCs")
+                val remain = if (cs != null && cs >= 0.0) {
+                    ((cs / 10.0).roundToInt() - ageSec.toInt()).coerceAtLeast(0)
+                } else -1
+                return SignalReading(
+                    state = state,
+                    remainSec = remain,
+                    label = movementLabel(mov),
+                    estimated = false,
+                    source = "seoul"
+                )
+            }
         }
         return null
     }

@@ -502,7 +502,7 @@
     android:id="@+id/switchTurnAlert"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:thumbTint="#FF9800"
+    android:thumbTint="@color/switch_thumb_tint"
     android:trackTint="@color/switch_track_tint" />
     </LinearLayout>
 
@@ -619,7 +619,7 @@
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
     android:checked="true"
-    android:thumbTint="#FF5252"
+    android:thumbTint="@color/switch_thumb_tint"
     android:trackTint="@color/switch_track_tint" />
     </LinearLayout>
 
@@ -658,7 +658,7 @@
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
     android:checked="true"
-    android:thumbTint="#FFD54F"
+    android:thumbTint="@color/switch_thumb_tint"
     android:trackTint="@color/switch_track_tint" />
     </LinearLayout>
 
@@ -1079,9 +1079,18 @@
     android:layout_marginTop="8dp"
     android:background="@drawable/bg_search" />
 
+    <!-- v6.0 R7-03: 오피넷 인증키도 다른 API 키처럼 가림 + 👁️ 보기 / 📋 복사 -->
+    <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
+    android:layout_marginTop="6dp">
+
     <EditText
     android:id="@+id/etOpinetKey"
-    android:layout_width="match_parent"
+    android:layout_weight="1"
+    android:layout_width="0dp"
     android:layout_height="42dp"
     android:hint="오피넷 인증키 (선택 — 없으면 가격 미표시)"
     android:inputType="text"
@@ -1090,8 +1099,40 @@
     android:paddingHorizontal="12dp"
     android:textColor="#FFFFFF"
     android:textColorHint="#757575"
-    android:textSize="13sp"
-    android:layout_marginTop="6dp" />
+    android:textSize="13sp" />
+
+    <Button
+        android:id="@+id/btnToggle_etOpinetKey"
+        android:layout_width="wrap_content"
+        android:layout_height="42dp"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:layout_marginStart="4dp"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:text="👁️ 보기"
+        android:backgroundTint="#2A2A2A"
+        android:textColor="#B9F6CA"
+        android:textSize="11sp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp" />
+
+    <Button
+        android:id="@+id/btnCopy_etOpinetKey"
+        android:layout_width="wrap_content"
+        android:layout_height="42dp"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:layout_marginStart="4dp"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp"
+        android:text="📋 복사"
+        android:backgroundTint="#2A2A2A"
+        android:textColor="#FFCC80"
+        android:textSize="11sp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp" />
+    </LinearLayout>
 
     <LinearLayout
     android:layout_width="match_parent"
@@ -1348,7 +1389,7 @@
     android:id="@+id/switchWifiShare"
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:thumbTint="#448AFF"
+    android:thumbTint="@color/switch_thumb_tint"
     android:trackTint="@color/switch_track_tint" />
     </LinearLayout>
 

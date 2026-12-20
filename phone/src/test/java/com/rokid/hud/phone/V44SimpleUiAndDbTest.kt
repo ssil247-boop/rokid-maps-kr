@@ -171,7 +171,8 @@ class V44SimpleUiAndDbTest {
         val src = repoFile("phone/src/main/java/com/rokid/hud/phone/MainActivity.kt").readText()
         assertTrue("서비스 시작 예외 방어", src.contains("try {\n            ContextCompat.startForegroundService(this, intent)"))
         val audio = repoFile("phone/src/main/java/com/rokid/hud/phone/BluetoothAudioRouter.kt").readText()
-        assertTrue("남아 있는 통화 모드 복원", audio.contains("if (audioManager.mode != AudioManager.MODE_NORMAL)"))
+        // v6.0 A6-01: 통화(MODE_IN_CALL)·벨소리 모드를 덮지 않고 MODE_IN_COMMUNICATION 만 복원한다
+        assertTrue("남아 있는 통화 모드 복원", audio.contains("if (audioManager.mode == AudioManager.MODE_IN_COMMUNICATION)"))
     }
 
     @Test

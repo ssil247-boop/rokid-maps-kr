@@ -35,6 +35,10 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- v6.0 A5-01: Android 11+ 패키지 가시성 — TTS 엔진 조회 필수 -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
 
         <!-- v5.8 (7): 순정 내비 원스톱 자동 연동 삭제 — 패키지·딥링크 스킴 queries 제거(백업: backup/v5.7-mirror-nav) -->
     </queries>

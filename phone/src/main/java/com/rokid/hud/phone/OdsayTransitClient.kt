@@ -58,10 +58,16 @@ object OdsayTransitClient {
         } finally {
             conn.disconnect()
         }
-        return parseRoutes(body, toLat, toLng)
+        return parseRoutes(body, toLat, toLng, fromLat, fromLng)
     }
 
-    private fun parseRoutes(body: String, destLat: Double, destLng: Double): List<RouteResult> {
+    private fun parseRoutes(
+        body: String,
+        destLat: Double,
+        destLng: Double,
+        fromLat: Double = Double.NaN,
+        fromLng: Double = Double.NaN
+    ): List<RouteResult> {
         val json = JSONObject(body)
         json.optJSONObject("error")?.let { err ->
             throw RuntimeException("ODsay 오류: ${err.optString("message", err.optString("code", "알 수 없음"))}")
@@ -74,7 +80,7 @@ object OdsayTransitClient {
         for (i in 0 until paths.length()) {
             val path = paths.optJSONObject(i) ?: continue
             try {
-                out.add(parsePath(path, destLat, destLng))
+                out.add(parsePath(path, destLat, destLng, fromLat, fromLng))
             } catch (e: Exception) {
                 android.util.Log.w("OdsayTransitClient", "대중교통 경로 $i 파싱 실패: ${e.message}")
             }
@@ -83,7 +89,13 @@ object OdsayTransitClient {
         return out
     }
 
-    private fun parsePath(path: JSONObject, destLat: Double, destLng: Double): RouteResult {
+    private fun parsePath(
+        path: JSONObject,
+        destLat: Double,
+        destLng: Double,
+        fromLat: Double = Double.NaN,
+        fromLng: Double = Double.NaN
+    ): RouteResult {
         val info = path.optJSONObject("info") ?: JSONObject()
         val totalDistance = info.optDouble("totalDistance", 0.0)
         val totalDuration = info.optDouble("totalTime", 0.0) * 60.0 // minutes -> seconds
@@ -103,12 +115,26 @@ object OdsayTransitClient {
             val type = sp.optInt("trafficType", 3)
             val dist = sp.optDouble("distance", 0.0)
             val sec = sp.optDouble("sectionTime", 0.0) * 60.0 // minutes -> seconds
-            val startLat = sp.optDouble("startY", 0.0)
-            val startLng = sp.optDouble("startX", 0.0)
-            val endLat = sp.optDouble("endY", lastLat)
-            val endLng = sp.optDouble("endX", lastLng)
+            // v6.0 W1-04/05: ODsay 도보 subPath 는 start/end 좌표가 없다 — 없으면 앞 구간 끝·다음 승차점·출발지·목적지로 잇는다
+            val startLatOpt = optCoord(sp, "startY")
+            val startLngOpt = optCoord(sp, "startX")
+            val endLatOpt = optCoord(sp, "endY")
+            val endLngOpt = optCoord(sp, "endX")
+            val startLat = startLatOpt ?: prevLat
+            val startLng = startLngOpt ?: prevLng
+            var endLat = endLatOpt ?: lastLat
+            var endLng = endLngOpt ?: lastLng
 
             if (type == 3) {
+                // 도보 구간의 시작점: 앞 구간 끝(prev) → 없으면 경로 출발지(from)
+                val walkStartLat = startLatOpt ?: (if (prevLat != 0.0 || prevLng != 0.0) prevLat else fromLat.takeIf { it.isFinite() } ?: 0.0)
+                val walkStartLng = startLngOpt ?: (if (prevLat != 0.0 || prevLng != 0.0) prevLng else fromLng.takeIf { it.isFinite() } ?: 0.0)
+                // 도보 구간의 끝: 다음 승차 구간 시작점 → 없으면(마지막 도보) 목적지
+                val nextStart = nextRideStart(subPaths, i + 1)
+                val walkEndLat = endLatOpt ?: nextStart?.first ?: (if (destLat != 0.0 || destLng != 0.0) destLat else prevLat)
+                val walkEndLng = endLngOpt ?: nextStart?.second ?: (if (destLat != 0.0 || destLng != 0.0) destLng else prevLng)
+                endLat = walkEndLat
+                endLng = walkEndLng
                 if (dist > 0 || sec > 0) {
                     val mins = (sec / 60.0).toInt().coerceAtLeast(1)
                     val nextBoard = nextRideBoardName(subPaths, i + 1)
@@ -124,20 +150,21 @@ object OdsayTransitClient {
                             maneuver = "straight",
                             distance = dist,
                             duration = sec,
-                            locationLat = if (prevLat != 0.0 || prevLng != 0.0) prevLat else startLat,
-                            locationLng = if (prevLat != 0.0 || prevLng != 0.0) prevLng else startLng,
+                            locationLat = walkStartLat,
+                            locationLng = walkStartLng,
                             transitType = "WALK",
-                            walkEndLat = endLat,
-                            walkEndLng = endLng
+                            walkEndLat = walkEndLat,
+                            walkEndLng = walkEndLng
                         )
                     )
                 }
-                if (startLat != 0.0 || startLng != 0.0) addWp(waypoints, startLat, startLng)
-                if (endLat != 0.0 || endLng != 0.0) addWp(waypoints, endLat, endLng)
+                if (walkStartLat != 0.0 || walkStartLng != 0.0) addWp(waypoints, walkStartLat, walkStartLng)
+                if (walkEndLat != 0.0 || walkEndLng != 0.0) addWp(waypoints, walkEndLat, walkEndLng)
             } else {
                 val transitType = if (type == 1) "SUBWAY" else "BUS"
                 val typeKo = SummaryBuilder.transitTypeKo(transitType)
-                val lineName = extractLineName(sp.optJSONArray("lane"), typeKo)
+                // v6.0 W1-07: ODsay 지하철 응답의 lane 은 배열이 아니라 객체일 수 있다
+                val lineName = extractLineName(sp.opt("lane"), typeKo)
                 // v3.4: 지하철 방면 — ODsay `way`(예: 인천) 또는 wayCode(1=상행, 2=하행).
                 val direction = sp.optString("way", "").trim().ifBlank {
                     when (sp.optInt("wayCode", 0)) {
@@ -155,13 +182,15 @@ object OdsayTransitClient {
                 if (stations != null) {
                     for (si in 0 until stations.length()) {
                         val st = stations.getJSONObject(si)
-                        val lat = st.optString("y", "").toDoubleOrNull() ?: continue
-                        val lng = st.optString("x", "").toDoubleOrNull() ?: continue
-                        addWp(waypoints, lat, lng)
+                        // v6.0 W1-08: 좌표가 없는 역도 목록에 남겨 정거장 수가 어긋나지 않게 한다(거리 계산에서만 0 좌표 제외)
+                        val lat = st.optString("y", "").toDoubleOrNull()
+                        val lng = st.optString("x", "").toDoubleOrNull()
                         val stationName = st.optString("stationName", "").trim()
+                        val hasCoord = lat != null && lng != null && lat.isFinite() && lng.isFinite() && (lat != 0.0 || lng != 0.0)
+                        if (hasCoord) addWp(waypoints, lat!!, lng!!)
                         if (stationName.isNotBlank()) {
                             val order = st.optInt("index", si + 1)
-                            transitStops.add(TransitStop(stationName, lat, lng, order - 1))
+                            transitStops.add(TransitStop(stationName, if (hasCoord) lat!! else 0.0, if (hasCoord) lng!! else 0.0, order - 1))
                         }
                     }
                 }
@@ -203,8 +232,31 @@ object OdsayTransitClient {
             }
         }
 
-        steps.add(NavigationStep("목적지 도착", "arrive", 0.0, 0.0, lastLat, lastLng))
+        // v6.0 W1-04/05: 도착 스텝·웨이포인트 끝은 하차역이 아니라 실제 목적지 좌표
+        val finalLat = if (destLat.isFinite() && (destLat != 0.0 || destLng != 0.0)) destLat else lastLat
+        val finalLng = if (destLng.isFinite() && (destLat != 0.0 || destLng != 0.0)) destLng else lastLng
+        addWp(waypoints, finalLat, finalLng)
+        steps.add(NavigationStep("목적지 도착", "arrive", 0.0, 0.0, finalLat, finalLng))
         return RouteResult(decimate(waypoints), steps, totalDistance, totalDuration, TravelMode.TRANSIT.key, fareWon = fareWon)
+    }
+
+    /** v6.0 W1-04: JSONObject 좌표 필드 — 없거나 0·NaN 이면 null. */
+    private fun optCoord(o: JSONObject, key: String): Double? {
+        if (!o.has(key) || o.isNull(key)) return null
+        val d = o.optDouble(key, Double.NaN)
+        return if (d.isFinite() && d != 0.0) d else null
+    }
+
+    /** v6.0 W1-04: 다음 승차(비도보) 구간의 시작 좌표. */
+    private fun nextRideStart(subPaths: JSONArray, from: Int): Pair<Double, Double>? {
+        for (i in from until subPaths.length()) {
+            val sp = subPaths.optJSONObject(i) ?: continue
+            if (sp.optInt("trafficType", 3) == 3) continue
+            val lat = optCoord(sp, "startY") ?: continue
+            val lng = optCoord(sp, "startX") ?: continue
+            return Pair(lat, lng)
+        }
+        return null
     }
 
     private fun nextRideBoardName(subPaths: JSONArray, from: Int): String {
@@ -217,9 +269,13 @@ object OdsayTransitClient {
         return ""
     }
 
-    private fun extractLineName(lane: JSONArray?, fallback: String): String {
-        if (lane == null || lane.length() == 0) return fallback
-        val l = lane.getJSONObject(0)
+    private fun extractLineName(lane: Any?, fallback: String): String {
+        val l: JSONObject? = when (lane) {
+            is JSONArray -> if (lane.length() > 0) lane.optJSONObject(0) else null
+            is JSONObject -> lane
+            else -> null
+        }
+        if (l == null) return fallback
         val name = l.optString("name", "").ifBlank { l.optString("busNo", "") }
         return name.ifBlank { fallback }
     }

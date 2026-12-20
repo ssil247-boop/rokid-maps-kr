@@ -37,15 +37,18 @@ sealed class ParsedMessage {
 
 object ProtocolCodec {
 
+    private fun fin(v: Double, fallback: Double = 0.0): Double = if (v.isFinite()) v else fallback
+
     fun encodeState(msg: StateMessage): String = JSONObject().apply {
         put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.STATE)
-        put(ProtocolConstants.FIELD_LATITUDE, msg.latitude)
-        put(ProtocolConstants.FIELD_LONGITUDE, msg.longitude)
-        put(ProtocolConstants.FIELD_BEARING, msg.bearing.toDouble())
-        put(ProtocolConstants.FIELD_SPEED, msg.speed.toDouble())
-        put(ProtocolConstants.FIELD_ACCURACY, msg.accuracy.toDouble())
+        // v6.0 P5-04: NaN/Infinity 는 org.json 이 JSONException 을 던져 상태 1건이 통째로 유실되므로 먼저 유한값으로 바꾼다
+        put(ProtocolConstants.FIELD_LATITUDE, fin(msg.latitude))
+        put(ProtocolConstants.FIELD_LONGITUDE, fin(msg.longitude))
+        put(ProtocolConstants.FIELD_BEARING, fin(msg.bearing.toDouble()))
+        put(ProtocolConstants.FIELD_SPEED, fin(msg.speed.toDouble(), -1.0))
+        put(ProtocolConstants.FIELD_ACCURACY, fin(msg.accuracy.toDouble()))
         put(ProtocolConstants.FIELD_SPEED_LIMIT, msg.speedLimitKmh)
-        put(ProtocolConstants.FIELD_DIST_NEXT_STEP, msg.distToNextStep)
+        put(ProtocolConstants.FIELD_DIST_NEXT_STEP, fin(msg.distToNextStep, -1.0))
         put(ProtocolConstants.FIELD_OVERSPEED, msg.overSpeed)
         if (msg.transitStopInfo.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_STOP_INFO, msg.transitStopInfo)
         if (msg.travelMode.isNotEmpty()) put(ProtocolConstants.FIELD_TRAVEL_MODE, msg.travelMode)
@@ -53,7 +56,7 @@ object ProtocolCodec {
         if (msg.cameraDistM >= 0) put(ProtocolConstants.FIELD_CAMERA_DIST, msg.cameraDistM)
         if (msg.cameraLimitKmh > 0) put(ProtocolConstants.FIELD_CAMERA_LIMIT, msg.cameraLimitKmh)
         if (msg.sectionRemainingM >= 0) put(ProtocolConstants.FIELD_SECTION_REM, msg.sectionRemainingM)
-        if (msg.sectionAvgKmh >= 0f) put(ProtocolConstants.FIELD_SECTION_AVG, msg.sectionAvgKmh.toDouble())
+        if (msg.sectionAvgKmh >= 0f && msg.sectionAvgKmh.isFinite()) put(ProtocolConstants.FIELD_SECTION_AVG, msg.sectionAvgKmh.toDouble())
         if (msg.schoolZoneDistM >= 0) put(ProtocolConstants.FIELD_SCHOOL_DIST, msg.schoolZoneDistM)
         if (msg.schoolZoneName.isNotEmpty()) put(ProtocolConstants.FIELD_SCHOOL_NAME, msg.schoolZoneName)
         if (msg.inSchoolZone) put(ProtocolConstants.FIELD_IN_SCHOOL_ZONE, true)
@@ -94,17 +97,17 @@ object ProtocolCodec {
         // v3.9: 도보 중앙 AR 화살표 — 표시 여부와 목표 상대 각도
         if (msg.walkArActive) {
             put(ProtocolConstants.FIELD_WALK_AR_ACTIVE, true)
-            put(ProtocolConstants.FIELD_WALK_AR_REL, msg.walkArRelativeBearing.toDouble())
+            put(ProtocolConstants.FIELD_WALK_AR_REL, fin(msg.walkArRelativeBearing.toDouble()))
         }
         // v4.0: 차량 중앙 AR 안내 — 표시 여부·모드·차선변경 방향·회전 상대 각도
         if (msg.driveArActive) {
             put(ProtocolConstants.FIELD_DRIVE_AR_ACTIVE, true)
             if (msg.driveArMode.isNotEmpty()) put(ProtocolConstants.FIELD_DRIVE_AR_MODE, msg.driveArMode)
             if (msg.driveArLaneDir != 0) put(ProtocolConstants.FIELD_DRIVE_AR_LANE_DIR, msg.driveArLaneDir)
-            put(ProtocolConstants.FIELD_DRIVE_AR_REL, msg.driveArRelativeBearing.toDouble())
+            put(ProtocolConstants.FIELD_DRIVE_AR_REL, fin(msg.driveArRelativeBearing.toDouble()))
         }
         // v4.0: 코너 카메라 보조 AR 보정 각도 — 0이 아니면 싣는다
-        if (msg.cameraAssistOffsetDeg != 0f) {
+        if (msg.cameraAssistOffsetDeg != 0f && msg.cameraAssistOffsetDeg.isFinite()) {
             put(ProtocolConstants.FIELD_CAMERA_ASSIST_OFFSET, msg.cameraAssistOffsetDeg.toDouble())
         }
         // v4.1: 교차로 통과 후 카메라 차선폭·중심 보정 — 기본값(1.0·0.0)이 아니면 싣는다

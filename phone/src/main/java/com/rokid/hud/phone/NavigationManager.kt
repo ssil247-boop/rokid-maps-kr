@@ -226,11 +226,14 @@ class NavigationManager(
     /** v5.1: 경로 계산 백그라운드 스레드가 통째로 바꾸므로 가시성 보장(@Volatile) */
     @Volatile var steps: List<NavigationStep> = emptyList()
         private set
-    private var routeWaypoints: List<Waypoint> = emptyList()
-    private var lastRouteResult: RouteResult? = null
+    /** v6.0 C5-03: 경로 스레드가 통째로 교체하므로 가시성 보장 */
+    @Volatile private var routeWaypoints: List<Waypoint> = emptyList()
+    @Volatile private var lastRouteResult: RouteResult? = null
     @Volatile var currentStepIndex = 0
         private set
-    private var lastRerouteTime = 0L
+    @Volatile private var lastRerouteTime = 0L
+    /** v6.0 P0-1: 도착 2중 게이트(핀+경로끝+감속/정차 확인) */
+    private val arrivalGate = ArrivalGatePolicy.Tracker()
 
     // ── 최근 위치(자동 도보 내비 판정용) ──────────────────────────────────
     @Volatile private var lastLat = 0.0
@@ -677,6 +680,8 @@ class NavigationManager(
         walkVoice.reset()
         stepVoice.reset()
         preArrivalAnnounced = false
+        arrivalGate.reset()
+        lastRerouteTime = 0L
         resetGuidanceTurn()
         movementGate.reset()
         walkMovementGate.reset()
@@ -718,6 +723,8 @@ class NavigationManager(
         walkVoice.reset()
         stepVoice.reset()
         preArrivalAnnounced = false
+        arrivalGate.reset()
+        lastRerouteTime = 0L
         resetGuidanceTurn()
         movementGate.reset()
         walkMovementGate.reset()
@@ -773,6 +780,8 @@ class NavigationManager(
         walkVoice.reset()
         stepVoice.reset()
         preArrivalAnnounced = false
+        arrivalGate.reset()
+        lastRerouteTime = 0L
         resetGuidanceTurn()
         movementGate.reset()
         walkMovementGate.reset()
@@ -825,6 +834,8 @@ class NavigationManager(
         val fix = matcher.onFix(sample)
         if (fix != null) lastFix = fix
         if (!isNavigating || steps.isEmpty()) return
+        // v6.0 R5-01: 경유지를 지나면 목록에서 소거(재탐색 회귀 방지)
+        prunePassedWaypoints()
 
         // 이후 판단(도착·스텝 전진·거리·음성·이탈)은 모두 매칭된 위치를 쓴다.
         val posLat = lastFix?.lat ?: lat
@@ -862,9 +873,8 @@ class NavigationManager(
         }
 
         val distToDest = haversineM(posLat, posLng, destLat, destLng)
-        // v3.6: 등록된 집·회사 부근이면 도착 반경을 100m 로 넓히고 전용 도착 문구를 읽는다.
+        // v3.6: 등록된 집·회사 부근이면 전용 도착 문구를 읽는다. (v6.0: 반경 15m/60m + 2중 게이트)
         val arrivalSlot = arrivalSlotForDestination()
-        val arrivalRadius = ArrivalSpeechPolicy.arrivalRadiusM(arrivalSlot)
         val arrivalStepThreshold = if (arrivalSlot != null) 3 else 2
         // v5.9 (6): 목적지 약 100m 전 사전 도착 안내 — 실제 도착 처리 전에 한 번만 읽는다.
         if (ArrivalSpeechPolicy.shouldAnnouncePreArrival(distToDest, arrivalSlot, preArrivalAnnounced)) {
@@ -875,7 +885,19 @@ class NavigationManager(
                 else callback.onStepVoiceAnnouncement(preText)
             }
         }
-        if (distToDest < arrivalRadius && currentStepIndex >= steps.size - arrivalStepThreshold) {
+        // v6.0 P0-1: 핀+경로끝 2중 조건 + 감속/정차 2틱 확인(일반 15m·감속 / 집·회사 60m·정차)
+        val remainingRouteM = lastFix?.let { f ->
+            if (f.progressM >= 0.0) matcher.routeLengthM - f.progressM else Double.NaN
+        } ?: Double.NaN
+        val stepNearEnd = currentStepIndex >= steps.size - arrivalStepThreshold
+        val arrivalConfirmed = arrivalGate.onFix(
+            distToPinM = distToDest,
+            remainingRouteM = remainingRouteM,
+            speedMps = speedNow.toDouble(),
+            isHomeWork = arrivalSlot != null,
+            stepNearEnd = stepNearEnd
+        )
+        if (arrivalConfirmed) {
             isNavigating = false
             walkingSubNav = false
             resetTransitTracking()
@@ -1193,6 +1215,29 @@ class NavigationManager(
         )
     }
 
+    /** v6.0 R5-05: 경유지 좌표가 유한하고 한국 범위(33~39 / 124~132) 안인지. */
+    private fun isValidWaypointCoord(lat: Double, lng: Double): Boolean =
+        lat.isFinite() && lng.isFinite() && lat in 33.0..39.0 && lng in 124.0..132.0 &&
+            !(lat == 0.0 && lng == 0.0)
+
+    /**
+     * v6.0 R5-01: 지나온 경유지를 자동 소거한다 — 재탐색 때 지나온 경유지로 되돌아가던 회귀 방지.
+     * 경로선 위 누적 진행 거리(progress)가 경유지 위치보다 20m 이상 앞서면 통과로 본다.
+     */
+    private fun prunePassedWaypoints() {
+        if (viaWaypoints.isEmpty()) return
+        val fix = lastFix ?: return
+        if (fix.progressM < 0.0) return
+        val remaining = viaWaypoints.filter { wp ->
+            val wpProg = matcher.snapper.progressOf(wp.latitude, wp.longitude)
+            wpProg != null && wpProg > fix.progressM - 20.0
+        }
+        if (remaining.size != viaWaypoints.size) {
+            viaWaypoints = remaining
+            mainHandler.post { if (isNavigating) callback.onWaypointsChanged(remaining.size, "") }
+        }
+    }
+
     private fun calculateRoute(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double) {
         routeGen++
         val gen = routeGen
@@ -1212,7 +1257,8 @@ class NavigationManager(
                 applyRouteCalculationResult(choice.result, gen, fromLat, fromLng)
             } catch (e: Exception) {
                 Log.e(TAG, "Route calculation failed", e)
-                mainHandler.post { callback.onNavigationError(e.message ?: "경로를 계산하지 못했습니다.") }
+                // v6.0 R5-02: 늦게 실패한 옛 요청의 오류 콜백이 새 경로 화면을 닫지 않게 gen 검사
+                mainHandler.post { if (gen == routeGen) callback.onNavigationError(e.message ?: "경로를 계산하지 못했습니다.") }
             }
         }.start()
     }
@@ -1223,9 +1269,16 @@ class NavigationManager(
      */
     fun setWaypoints(via: List<Waypoint>): Boolean {
         if (via.size > MaxWaypoints) return false
-        viaWaypoints = via
-        if (!isNavigating) return true
+        // v6.0 R5-05: 경유지 좌표 검증(NaN·한국 밖·40m 내 중복 거부) + 비주행 모드에서 저장값을 바꾸지 않는다
+        val valid = ArrayList<Waypoint>()
+        for (w in via) {
+            if (!isValidWaypointCoord(w.latitude, w.longitude)) return false
+            if (valid.any { haversineM(it.latitude, it.longitude, w.latitude, w.longitude) <= 40.0 }) return false
+            valid.add(w)
+        }
+        if (!isNavigating) { viaWaypoints = valid; return true }
         if (travelMode != TravelMode.DRIVING) return false
+        viaWaypoints = valid
         val fromLat = if (lastLat != 0.0 || lastLng != 0.0) lastLat else routeWaypoints.firstOrNull()?.latitude ?: 0.0
         val fromLng = if (lastLat != 0.0 || lastLng != 0.0) lastLng else routeWaypoints.firstOrNull()?.longitude ?: 0.0
         if (fromLat == 0.0 && fromLng == 0.0) return true
@@ -1792,7 +1845,7 @@ class NavigationManager(
                 val keys = RouteApiSettings.load(context)
                 when {
                     subway && keys.hasSeoulSubway ->
-                        PublicTransitArrivalClient.subwayArrivalInfo(boardStop, line, keys.seoulSubwayKey)
+                        PublicTransitArrivalClient.subwayArrivalInfo(boardStop, line, keys.seoulSubwayKey, suggestedDir)
                     !subway && keys.hasDataGoKr ->
                         PublicTransitArrivalClient.busArrivalInfo(stopLat, stopLng, line, keys.dataGoKrKey)
                     else -> null
@@ -2021,10 +2074,10 @@ class NavigationManager(
     private fun rideLabel(step: NavigationStep): String = SummaryBuilder.rideLabel(step)
 
     private fun formatDistShort(m: Double): String =
-        if (m >= 1000) String.format("%.1fkm", m / 1000.0) else "${m.roundToInt()}m"
+        if (m >= 1000) String.format(java.util.Locale.US, "%.1fkm", m / 1000.0) else "${m.roundToInt()}m"
 
     private fun formatDistSpoken(m: Double): String =
-        if (m >= 1000) String.format("%.1f킬로미터", m / 1000.0) else "${m.roundToInt()}미터"
+        if (m >= 1000) String.format(java.util.Locale.US, "%.1f킬로미터", m / 1000.0) else "${m.roundToInt()}미터"
 
     /** 버스 정류장 이름의 부가 정보("역삼역.역삼동", "강남역(중)")를 잘라 표시를 짧게 만든다. */
     private fun cleanStopName(raw: String): String = TransitStopVoiceRules.cleanName(raw)

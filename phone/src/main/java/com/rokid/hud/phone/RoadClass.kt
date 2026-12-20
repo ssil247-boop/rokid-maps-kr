@@ -152,7 +152,9 @@ object HighwayClassifier {
      */
     fun effectiveSpeedLimitKmh(measuredKmh: Int, roadClass: RoadClass): Int {
         if (!roadClass.isHighway) return measuredKmh
-        return if (measuredKmh in 80..130) measuredKmh else HIGHWAY_DEFAULT_SPEED_LIMIT_KMH
+        // v6.0 H1-07: 도시고속화도로·구간단속의 70km/h 제한이 100으로 덮이던 문제 — 측정값 70~130은 신뢰한다.
+        //   (50·30 같은 램프·옆 골목 오인만 기본 100으로 보정)
+        return if (measuredKmh in 70..130) measuredKmh else HIGHWAY_DEFAULT_SPEED_LIMIT_KMH
     }
 
     // ── 음성 안내 거리 (사전 안내 / 시점 안내) ─────────────────────────────

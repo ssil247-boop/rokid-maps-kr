@@ -31,10 +31,11 @@ class IndoorParkingGuardV39Test {
 
     @Test
     fun `도로에서 건물 옆을 빠르게 지나갈 때는 차단하지 않는다`() {
+        // v6.0 P0-10: 덮인 주차장은 속도 무관 차단 대상이므로, 이 테스트는 건물만 있는 경우로 확인한다
         val g = IndoorParkingGuard()
         repeat(5) {
             assertFalse(
-                g.update(accuracyM = 6f, speedMps = 12.0f, parkingDistM = 10.0, buildingDistM = 8.0)
+                g.update(accuracyM = 6f, speedMps = 12.0f, parkingDistM = -1.0, buildingDistM = 8.0)
             )
         }
         assertFalse(g.isActive)

@@ -213,6 +213,8 @@ class LaneBranchDiagramView @JvmOverloads constructor(
         if (paint.measureText(text) <= maxW) return text
         var end = text.length
         while (end > 1 && paint.measureText(text.substring(0, end) + "…") > maxW) end--
+        // v6.0 L5-07: 서로게이트 쌍 중간 절단 방지
+        if (end > 0 && Character.isHighSurrogate(text[end - 1])) end--
         return text.substring(0, end) + "…"
     }
 }

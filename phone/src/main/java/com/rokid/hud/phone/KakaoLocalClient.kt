@@ -77,13 +77,17 @@ object KakaoLocalClient {
         val out = ArrayList<SearchResult>(docs.length())
         for (i in 0 until docs.length()) {
             val d = docs.optJSONObject(i) ?: continue
-            val name = d.optString("place_name", "").trim()
+            val rawName = d.optString("place_name", "").trim()
+            val name = if (rawName.length > 100) rawName.take(99) + "…" else rawName
             val lat = d.optString("y", "").toDoubleOrNull() ?: continue
             val lng = d.optString("x", "").toDoubleOrNull() ?: continue
+            // v6.0 S1-01/S1-02: NaN·(0,0)·한국 밖 좌표는 버린다
+            if (!lat.isFinite() || !lng.isFinite()) continue
+            if (lat !in 33.0..39.0 || lng !in 124.0..132.0) continue
             if (name.isBlank()) continue
             val road = d.optString("road_address_name", "").trim()
             val addr = if (road.isNotBlank()) road else d.optString("address_name", "").trim()
-            val display = if (addr.isNotBlank()) "$name, $addr" else name
+            val display = if (addr.isNotBlank()) { val full = "$name, $addr"; if (full.length > 120) full.take(119) + "…" else full } else name
             val category = d.optString("category_name", "").trim().split(">").lastOrNull()?.trim().orEmpty()
             out.add(SearchResult(display, lat, lng, category))
         }

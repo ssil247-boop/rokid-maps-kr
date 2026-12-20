@@ -226,6 +226,7 @@ object StepVoiceRules {
 
     /** 사전 안내 거리 문구 — `300미터`, `500미터`, `1킬로미터`, `1.2킬로미터`. */
     fun advanceDistancePhrase(meters: Double): String {
+        if (!meters.isFinite()) return "" // v6.0 P5-03
         val rounded = (meters / 100.0).roundToInt() * 100.0
         if (rounded >= 1000.0) {
             return if (rounded % 1000.0 == 0.0) {

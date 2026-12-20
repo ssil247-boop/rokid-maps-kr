@@ -53,7 +53,9 @@ object CrashRecorder {
             val entry = formatEntry(System.currentTimeMillis(), threadName, throwable)
             val file = File(context.applicationContext.filesDir, FILE_NAME)
             val old = if (file.exists()) file.readText() else ""
-            val merged = trimToMax(old + if (old.isEmpty() || old.endsWith("\n")) "" else "\n" + entry)
+            val sep = if (old.isEmpty() || old.endsWith("\n")) "" else "\n"
+            // v6.0 B5-01: Kotlin '+' 가 if 보다 우선해 entry 가 버려지던 우선순위 버그 수정
+            val merged = trimToMax(old + sep + entry)
             file.writeText(merged)
         } catch (e: Throwable) {
             Log.w(TAG, "크래시 기록 실패: ${e.message}")
@@ -74,7 +76,7 @@ object CrashRecorder {
     fun trimToMax(text: String, maxBytes: Int = MAX_BYTES): String {
         if (text.toByteArray(Charsets.UTF_8).size <= maxBytes) return text
         val parts = text.split("═══").drop(1)
-        if (parts.isEmpty()) return text.takeLast(maxBytes)
+        if (parts.isEmpty()) return takeLastBytesUtf8(text, maxBytes)
         val kept = ArrayDeque<String>()
         var size = 0
         for (p in parts.asReversed()) {
@@ -84,7 +86,18 @@ object CrashRecorder {
             size += entryBytes
         }
         val out = kept.joinToString("")
-        return if (out.toByteArray(Charsets.UTF_8).size <= maxBytes) out else out.takeLast(maxBytes)
+        return if (out.toByteArray(Charsets.UTF_8).size <= maxBytes) out else takeLastBytesUtf8(out, maxBytes)
+    }
+
+    /** v6.0 B5-03: UTF-8 바이트 상한으로 뒤에서 잘라낸다 — 멀티바이트(한글) 경계를 깨지 않는다. */
+    internal fun takeLastBytesUtf8(text: String, maxBytes: Int): String {
+        if (maxBytes <= 0) return ""
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        if (bytes.size <= maxBytes) return text
+        var start = bytes.size - maxBytes
+        // UTF-8 연속 바이트(10xxxxxx)는 건너뛰고 선행 바이트에서 시작한다
+        while (start < bytes.size && (bytes[start].toInt() and 0xC0) == 0x80) start++
+        return String(bytes, start, bytes.size - start, Charsets.UTF_8)
     }
 
     /** 저장된 기록 전체(최신이 아래). 없으면 빈 문자열. */
