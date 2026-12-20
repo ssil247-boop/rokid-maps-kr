@@ -2116,6 +2116,10 @@ class MainActivity : AppCompatActivity() {
         etSeoulTDataKey = findViewById(R.id.etSeoulTDataKey)
         etSeoulSignalItstId = findViewById(R.id.etSeoulSignalItstId)
         etPoliceSignalKey = findViewById(R.id.etPoliceSignalKey)
+        // v6.0.1 긴급 핫픽스: wireApiKeyRevealAndCopy() 가 setupApiSettingsUi() 안에서 즉시 etOpinetKey 를
+        // 읽는다 — 예전에는 이 findViewById 가 아래(주유소 설정 블록)에 있어 앱 시작 즉시
+        // UninitializedPropertyAccessException 으로 크래시했다. 다른 API 키 뷰와 함께 먼저 초기화한다.
+        etOpinetKey = findViewById(R.id.etOpinetKey)
         etSponsorUrl = findViewById(R.id.etSponsorUrl)
         btnSaveApiKeys = findViewById(R.id.btnSaveApiKeys)
         setupApiSettingsUi()
@@ -2145,7 +2149,6 @@ class MainActivity : AppCompatActivity() {
         seekHudOffset = findViewById(R.id.seekHudOffset)
         hudOffsetText = findViewById(R.id.hudOffsetText)
         spinnerFuelKind = findViewById(R.id.spinnerFuelKind)
-        etOpinetKey = findViewById(R.id.etOpinetKey)
         switchShowFuelPrices = findViewById(R.id.switchShowFuelPrices)
         btnSaveFuelSettings = findViewById(R.id.btnSaveFuelSettings)
         fuelStatusText = findViewById(R.id.fuelStatusText)
@@ -4702,7 +4705,9 @@ class MainActivity : AppCompatActivity() {
                     seoulSubwayKey = etSeoulSubwayKey.text.toString(),
                     seoulTDataKey = etSeoulTDataKey.text.toString(),
                     policeSignalKey = etPoliceSignalKey.text.toString(),
-                    seoulSignalItstId = etSeoulSignalItstId.text.toString()
+                    seoulSignalItstId = etSeoulSignalItstId.text.toString(),
+                    // v6.0.1 긴급 핫픽스: 누락 시 API 키 저장 때 암호화 저장된 오피넷 키가 "" 로 덮여 사라졌다
+                    opinetKey = etOpinetKey.text.toString()
                 )
             )
             RouteApiSettings.saveSponsorUrl(this, etSponsorUrl.text.toString())
