@@ -26,7 +26,8 @@ class HudV35Test {
         assertEquals(HudRenderPolicy.TripleIconMode.BUS, HudRenderPolicy.tripleIconMode("bus", "transit"))
         assertEquals(HudRenderPolicy.TripleIconMode.SUBWAY, HudRenderPolicy.tripleIconMode("subway", "transit"))
         // 대소문자·별칭
-        assertEquals(HudRenderPolicy.TripleIconMode.SUBWAY, HudRenderPolicy.tripleIconMode("TRAIN", "transit"))
+        // v6.2: 기차(TRAIN)는 별도 TRAIN 아이콘 모드
+        assertEquals(HudRenderPolicy.TripleIconMode.TRAIN, HudRenderPolicy.tripleIconMode("TRAIN", "transit"))
         assertEquals(HudRenderPolicy.TripleIconMode.SUBWAY, HudRenderPolicy.tripleIconMode("rail", ""))
         assertEquals(HudRenderPolicy.TripleIconMode.WALK, HudRenderPolicy.tripleIconMode("walk", ""))
         assertEquals(HudRenderPolicy.TripleIconMode.CAR, HudRenderPolicy.tripleIconMode("car", ""))

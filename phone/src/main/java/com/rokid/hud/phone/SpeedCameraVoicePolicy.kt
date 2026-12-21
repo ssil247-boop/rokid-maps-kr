@@ -33,11 +33,13 @@ object SpeedCameraVoicePolicy {
         }
     }
 
-    /** 단속 종류 이름 — `신호과속 단속 구간` · `과속 단속 구간` · `구간단속 구간` · `이동식 단속 카메라`. */
-    fun kindLabel(isSignal: Boolean, isSection: Boolean, isMobile: Boolean): String = when {
+    /** 단속 종류 이름 — v6.2 S-07: typeMask 비트로 과속·신호·둘 다를 구분한다.
+     *  (신호단속 전용 58.6%까지 "신호과속 단속 구간"으로 읽던 문제 수정) */
+    fun kindLabel(isSignal: Boolean, isSection: Boolean, isMobile: Boolean, hasSpeedBit: Boolean = true): String = when {
         isMobile -> "이동식 단속 카메라"
-        isSignal -> "신호과속 단속 구간"
         isSection -> "구간단속 구간"
+        isSignal && hasSpeedBit -> "신호·과속 단속 구간"
+        isSignal && !hasSpeedBit -> "신호 단속 구간"
         else -> "과속 단속 구간"
     }
 
@@ -64,8 +66,9 @@ object SpeedCameraVoicePolicy {
         }
         val signal = (typeMask and SpeedCamera.TYPE_SIGNAL) != 0
         val section = isSection || (typeMask and SpeedCamera.TYPE_SECTION) != 0
+        val speedBit = (typeMask and SpeedCamera.TYPE_SPEED) != 0 || section || typeMask == 0
         val limitPart = if (limitKmh > 0) "시속 ${limitKmh}킬로미터 " else ""
-        return "약 ${d} 앞에 ${limitPart}${kindLabel(signal, section, false)}입니다."
+        return "약 ${d} 앞에 ${limitPart}${kindLabel(signal, section, false, speedBit)}입니다."
     }
 
     /** 카메라 한 곳의 600m 예고 문장 — [SpeedCamera] 그대로 받는 편의 함수. */

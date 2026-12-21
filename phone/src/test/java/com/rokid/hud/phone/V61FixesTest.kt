@@ -70,21 +70,25 @@ class V61FixesTest {
     @Test
     fun `N_01 속도 미상 -1 은 정지가 아니라 위치 변화 2m 이하일 때만 정지로 센다`() {
         assertFalse("속도 미상은 정지로 보지 않는다", ArrivalGatePolicy.isSlowOrStopped(-1.0, false))
-        assertTrue(ArrivalGatePolicy.isSlowOrStopped(2.0, false))
+        // v6.2: 일반 정지 기준 1.2m/s — 2.0m/s 는 아직 통과 중
+        assertFalse(ArrivalGatePolicy.isSlowOrStopped(2.0, false))
+        assertTrue(ArrivalGatePolicy.isSlowOrStopped(1.0, false))
 
         // hasSpeed=false 기기: 50km/h(1초 13.9m) 통과 중 핀 10m·경로끝 5m — 2틱 조기 도착 금지
         val pass = ArrivalGatePolicy.Tracker()
         var any = false
         for (i in 0 until 5) {
-            any = pass.onFix(10.0, 5.0, -1.0, false, true, 37.5 + i * 13.9 / mLat, 127.0, 8.0, 1_000L * (i + 1)) || any
+            any = pass.onFix(8.0, 5.0, -1.0, false, true, 37.5 + i * 13.9 / mLat, 127.0, 8.0, 1_000L * (i + 1)) || any
         }
         assertFalse("속도 미상 50km/h 통과 5틱은 도착 아님", any)
 
-        // 같은 위치(이동 ≤2m)면 정지로 보고 2틱 뒤 확정
+        // 같은 위치(이동 ≤2m)면 정지로 보고 1.5초 유지 뒤 확정(v6.2)
         val stopped = ArrivalGatePolicy.Tracker()
-        assertFalse(stopped.onFix(10.0, 5.0, -1.0, false, true, 37.5, 127.0, 8.0, 1_000L))
-        assertFalse(stopped.onFix(10.0, 5.0, -1.0, false, true, 37.5, 127.0, 8.0, 2_000L))
-        assertTrue(stopped.onFix(10.0, 5.0, -1.0, false, true, 37.5 + 1.0 / mLat, 127.0, 8.0, 3_000L))
+        assertFalse(stopped.onFix(8.0, 5.0, -1.0, false, true, 37.5, 127.0, 8.0, 1_000L))
+        assertFalse(stopped.onFix(8.0, 5.0, -1.0, false, true, 37.5, 127.0, 8.0, 2_000L))
+        // v6.2: 후보 진입(2초) 뒤 1.5초 유지 필요 → 3.0초는 아직, 4.1초에 확정
+        assertFalse(stopped.onFix(8.0, 5.0, -1.0, false, true, 37.5 + 1.0 / mLat, 127.0, 8.0, 3_000L))
+        assertTrue(stopped.onFix(8.0, 5.0, -1.0, false, true, 37.5 + 1.0 / mLat, 127.0, 8.0, 3_700L))
     }
 
     // ── N-02: +28m GPS 점프 2틱 확정 방지 ───────────────────────────────────
@@ -98,11 +102,13 @@ class V61FixesTest {
         assertFalse(t.onFix(2.0, 3.0, 2.0, false, true, jumpLat, 127.0, 8.0, 2_000L))
         assertFalse("점프가 두 틱 이어져도 앵커가 유지돼 거부", t.onFix(2.0, 3.0, 2.0, false, true, jumpLat, 127.0, 8.0, 3_000L))
 
-        // 점프 없이 실제로 접근하면 정상 확정된다
+        // 점프 없이 실제로 접근해 8m 안에서 1.5초 이상 정지하면 정상 확정된다(v6.2)
         val ok = ArrivalGatePolicy.Tracker()
-        assertFalse(ok.onFix(16.0, 20.0, 2.0, false, true, 37.5 + 16.0 / mLat, 127.0, 8.0, 1_000L))
-        assertFalse(ok.onFix(14.0, 18.0, 2.0, false, true, 37.5 + 14.0 / mLat, 127.0, 8.0, 2_000L))
-        assertTrue(ok.onFix(12.0, 16.0, 2.0, false, true, 37.5 + 12.0 / mLat, 127.0, 8.0, 3_000L))
+        assertFalse(ok.onFix(20.0, 20.0, 1.0, false, true, 37.5 + 20.0 / mLat, 127.0, 8.0, 1_000L))
+        assertFalse(ok.onFix(12.0, 12.0, 1.0, false, true, 37.5 + 12.0 / mLat, 127.0, 8.0, 2_000L))
+        assertFalse(ok.onFix(8.0, 8.0, 1.0, false, true, 37.5 + 8.0 / mLat, 127.0, 8.0, 3_000L))
+        assertFalse(ok.onFix(8.0, 8.0, 1.0, false, true, 37.5 + 8.0 / mLat, 127.0, 8.0, 3_500L))
+        assertTrue(ok.onFix(8.0, 8.0, 1.0, false, true, 37.5 + 8.0 / mLat, 127.0, 8.0, 4_600L))
 
         // 허용치 계산 자체
         assertTrue(ArrivalGatePolicy.isGpsJump(28.0, 2.0, 1.0, 8.0))
@@ -115,8 +121,10 @@ class V61FixesTest {
         val start = nav.indexOf("val arrivalConfirmed = arrivalGate.onFix(")
         assertTrue(start >= 0)
         val block = nav.substring(start, minOf(nav.length, start + 600))
-        assertTrue(block.contains("posLat = posLat"))
-        assertTrue(block.contains("posLng = posLng"))
+        // v6.2: 데드밴드 고정 좌표 대신 raw 좌표 + 오프도로 거리
+        assertTrue(block.contains("posLat = rawLat"))
+        assertTrue(block.contains("posLng = rawLng"))
+        assertTrue(block.contains("pinOffRoadM = pinOffRoadM"))
         assertTrue(block.contains("accuracyM = "))
         assertTrue(block.contains("timeMs = nowMs"))
     }
@@ -361,7 +369,7 @@ class V61FixesTest {
         assertFalse(ExternalCallAudioPolicy.isBlocked(ExternalCallAudioPolicy.MODE_NORMAL, true, false))
 
         val router = repoFile("phone/src/main/java/com/rokid/hud/phone/BluetoothAudioRouter.kt").readText()
-        assertTrue(router.contains("ExternalCallAudioPolicy.isBlocked(m, ownCommunicationRoute = own, externalVoipSeen = externalVoipMode)"))
+        assertTrue(router.contains("ExternalCallAudioPolicy.isBlocked(") && router.contains("treatUnownedCommunicationAsStale = stalePossible"))
         assertTrue(router.contains("AudioManager.OnModeChangedListener"))
         assertTrue(router.contains("ownCommunicationMode"))
         assertTrue(router.contains("externalVoipMode"))

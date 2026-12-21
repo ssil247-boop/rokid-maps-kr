@@ -22,6 +22,14 @@ object MapDefaultCenterPolicy {
         return true
     }
 
+    /** v6.2 A1: GPS fix 를 받아들일 한국 권역(대략) — 울릉·독도·제주 포함. */
+    val KOREA_LAT_RANGE = 33.0..39.0
+    val KOREA_LNG_RANGE = 124.0..132.0
+
+    /** v6.2 A1: GPS fix 좌표가 한국 권역 안인가 — (0,0)·해외 좌표로 14,000km 오류가 생기지 않게. */
+    fun isInKorea(lat: Double, lng: Double): Boolean =
+        isValid(lat, lng) && lat in KOREA_LAT_RANGE && lng in KOREA_LNG_RANGE
+
     /** 후보 중 첫 번째 유효 좌표, 모두 없으면 공개 기본 좌표(인천광역시청). */
     fun pick(vararg candidates: Pair<Double, Double>?): Pair<Double, Double> {
         for (c in candidates) {

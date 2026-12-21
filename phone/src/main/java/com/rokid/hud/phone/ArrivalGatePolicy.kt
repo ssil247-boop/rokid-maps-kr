@@ -24,18 +24,24 @@ package com.rokid.hud.phone
  */
 object ArrivalGatePolicy {
 
-    /** 일반 목적지 핀 반경(m) — 기존 30m → 15m */
-    const val DEFAULT_RADIUS_M = 15.0
+    /** v6.2: 일반 목적지 핀 반경(m) — 15m → 8m(조기 도착 방지) */
+    const val DEFAULT_RADIUS_M = 8.0
     /** 등록된 집·회사 핀 반경(m) — 기존 100m → 60m */
     const val HOME_WORK_RADIUS_M = 60.0
-    /** 일반 목적지 경로 끝 반경(m) — 경로선 누적 거리 기준 */
-    const val ROUTE_END_DEFAULT_M = 25.0
+    /** 일반 목적지 경로 끝 반경(m) — v6.2: 25m → 12m(도로 끝에 닿았을 때만) */
+    const val ROUTE_END_DEFAULT_M = 12.0
     /** 집·회사 경로 끝 반경(m) */
     const val ROUTE_END_HOME_WORK_M = 70.0
-    /** 일반 감속 기준(m/s) — 약 14.4km/h */
-    const val SLOW_SPEED_MPS = 4.0
+    /** v6.2: 일반 정지 기준(m/s) — 약 4.3km/h(기존 14.4km/h 서행에서 정지로) */
+    const val SLOW_SPEED_MPS = 1.2
     /** 집·회사 정차 기준(m/s) — 약 5.4km/h */
     const val STOP_SPEED_MPS = 1.5
+    /** v6.2: 후보 진입 뒤 이만큼(ms) 정지를 유지해야 확정한다 */
+    const val MIN_STOP_HOLD_MS = 1_500L
+    /** v6.2: 이보다 나쁜 정확도(m)의 fix 는 반경을 좁히고 확인 틱·유지 시간을 더 요구한다 */
+    const val TRUST_ACCURACY_M = 15.0
+    /** v6.2: 핀 오프도로 거리 허용 상한(m) */
+    const val PIN_OFF_ROAD_MAX_M = 30.0
     /** 일반 연속 확인 틱 수 */
     const val DEFAULT_CONFIRM_TICKS = 2
     /** 집·회사 연속 확인 틱 수 */
@@ -59,8 +65,35 @@ object ArrivalGatePolicy {
     fun routeEndRadiusM(isHomeWork: Boolean): Double =
         if (isHomeWork) ROUTE_END_HOME_WORK_M else ROUTE_END_DEFAULT_M
 
-    fun requiredTicks(isHomeWork: Boolean): Int =
-        if (isHomeWork) HOME_WORK_CONFIRM_TICKS else DEFAULT_CONFIRM_TICKS
+    /**
+     * v6.2: 핀 오프도로 거리(도로 중심선→핀)를 고려한 핀 반경.
+     *  - 일반: 8m 기준, 핀이 도로에서 오프도로면 `오프도로+3m` 까지 인정(상한 30m).
+     *    예: 핀이 도로에서 8m 옆이면 11m → 경로 끝에 닿았을 때만 확정된다.
+     *  - 정확도가 15m 보다 나쁘면 반경을 절반으로 좁혀 불확실한 fix 의 우연한 확정을 막는다.
+     */
+    fun pinRadiusM(
+        isHomeWork: Boolean,
+        pinOffRoadM: Double = 0.0,
+        accuracyM: Double = Double.NaN
+    ): Double {
+        var r = if (isHomeWork) HOME_WORK_RADIUS_M else {
+            if (pinOffRoadM.isFinite() && pinOffRoadM > 0.0) {
+                (pinOffRoadM + 3.0).coerceIn(DEFAULT_RADIUS_M, PIN_OFF_ROAD_MAX_M)
+            } else DEFAULT_RADIUS_M
+        }
+        if (!isHomeWork && accuracyM.isFinite() && accuracyM > TRUST_ACCURACY_M) r *= 0.5
+        return r
+    }
+
+    /** v6.2: 정확도가 나쁜 fix 는 확인 틱·정지 유지 시간을 더 요구한다. */
+    fun requiredTicks(isHomeWork: Boolean, accuracyM: Double = Double.NaN): Int {
+        val base = if (isHomeWork) HOME_WORK_CONFIRM_TICKS else DEFAULT_CONFIRM_TICKS
+        return if (accuracyM.isFinite() && accuracyM > TRUST_ACCURACY_M) base + 2 else base
+    }
+
+    /** v6.2: 정지를 이만큼 유지해야 하는지(ms) — 정확도가 나쁘면 더 길게. */
+    fun requiredHoldMs(accuracyM: Double = Double.NaN): Long =
+        if (accuracyM.isFinite() && accuracyM > TRUST_ACCURACY_M) 3_000L else MIN_STOP_HOLD_MS
 
     /**
      * 속도가 감속/정차 기준 안인가.
@@ -96,8 +129,10 @@ object ArrivalGatePolicy {
      */
     class Tracker {
         private var slowTicks = 0
-        /** 마지막으로 확인된 연속 감속/정차 틱 수(테스트·진단용) */
+        /** 마지막으로 확인된 연속 정지 틱 수(테스트·진단용) */
         val confirmedTicks: Int get() = slowTicks
+        /** v6.2: 후보 진입 시각(ms) — 최소 정지 유지 시간 판정용 */
+        private var candidateSinceMs = 0L
 
         // v6.1 N-02: 직전 유효 fix 앵커 — 점프가 의심되는 틱은 앵커를 갱신하지 않는다.
         private var anchorLat = Double.NaN
@@ -106,6 +141,7 @@ object ArrivalGatePolicy {
 
         fun reset() {
             slowTicks = 0
+            candidateSinceMs = 0L
             anchorLat = Double.NaN
             anchorLng = Double.NaN
             anchorTimeMs = 0L
@@ -132,7 +168,9 @@ object ArrivalGatePolicy {
             posLat: Double = Double.NaN,
             posLng: Double = Double.NaN,
             accuracyM: Double = Double.NaN,
-            timeMs: Long = 0L
+            timeMs: Long = 0L,
+            /** v6.2: 도로 중심선(경로 끝)에서 목적지 핀까지 오프도로 거리(m). 모르면 0 */
+            pinOffRoadM: Double = 0.0
         ): Boolean {
             if (!distToPinM.isFinite() || distToPinM < 0.0) { slowTicks = 0; return false }
             if (!isPlausibleSpeed(speedMps)) { slowTicks = 0; return false }
@@ -167,11 +205,12 @@ object ArrivalGatePolicy {
                 anchorTimeMs = timeMs
             }
 
-            val withinPin = distToPinM <= radiusM(isHomeWork)
+            val withinPin = distToPinM <= pinRadiusM(isHomeWork, pinOffRoadM, accuracyM)
             val withinRouteEnd = remainingRouteM.isFinite() && remainingRouteM >= 0.0 &&
                 remainingRouteM <= routeEndRadiusM(isHomeWork)
             if (!withinPin || !withinRouteEnd || !stepNearEnd) {
                 slowTicks = 0
+                candidateSinceMs = 0L
                 return false
             }
 
@@ -184,10 +223,17 @@ object ArrivalGatePolicy {
             if (!stopped) {
                 // 아직 빠르다(통과 중) — 확인 틱을 새로 센다
                 slowTicks = 0
+                candidateSinceMs = 0L
                 return false
             }
+            if (slowTicks == 0) candidateSinceMs = timeMs
             slowTicks++
-            return slowTicks >= requiredTicks(isHomeWork)
+            if (slowTicks < requiredTicks(isHomeWork, accuracyM)) return false
+            // v6.2: 최소 정지 유지 시간(시각을 모르는 옛 호출은 유지 시간 검사 생략)
+            if (timeMs > 0L && candidateSinceMs > 0L) {
+                return timeMs - candidateSinceMs >= requiredHoldMs(accuracyM)
+            }
+            return true
         }
     }
 }

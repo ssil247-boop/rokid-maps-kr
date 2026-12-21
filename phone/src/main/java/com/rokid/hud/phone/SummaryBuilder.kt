@@ -10,6 +10,8 @@ import kotlin.math.roundToInt
 object SummaryBuilder {
 
     private const val MAX_POINTS = 8
+    /** v6.2 P1-1 (T20): 대중교통 다환승(파주→랕끝 9구간)을 뒤에서 잘라내지 않도록 더 많은 포인트를 허용한다. */
+    private const val TRANSIT_MAX_POINTS = 16
     private const val MIN_TURN_SPACING_M = 80.0
     /** 여정 요약에서 이보다 짧은 도보는 눈에 거슬리지 않게 생략한다. */
     private const val CHAIN_MIN_WALK_M = 20.0
@@ -108,8 +110,9 @@ object SummaryBuilder {
             )
         )
 
-        return if (points.size <= MAX_POINTS) points
-        else points.take(MAX_POINTS - 1) + points.last()
+        val maxPoints = if (mode == TravelMode.TRANSIT) TRANSIT_MAX_POINTS else MAX_POINTS
+        return if (points.size <= maxPoints) points
+        else points.take(maxPoints - 1) + points.last()
     }
 
     // ── 대중교통 여정 한 줄 요약 ────────────────────────────────────────
@@ -229,7 +232,8 @@ object SummaryBuilder {
 
     fun transitTypeKo(type: String): String = when (type.uppercase()) {
         "SUBWAY", "RAIL" -> "지하철"
-        "BUS", "EXPRESSBUS" -> "버스"
+        "EXPRESSBUS" -> "고속버스"
+        "BUS" -> "버스"
         "TRAIN" -> "기차"
         "AIRPLANE" -> "항공"
         "FERRY" -> "해운"

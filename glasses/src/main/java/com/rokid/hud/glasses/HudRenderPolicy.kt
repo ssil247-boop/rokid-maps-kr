@@ -1102,7 +1102,7 @@ object HudRenderPolicy {
     //  지하철은 지하철 아이콘으로 바꾸고, 정류장/역 실시간 도착을 안경 HUD 글자로도 보여 줘."
 
     /** 하단 3분할 왼쪽 아이콘 종류 — 승용차 · 사람(도보) · 버스 · 지하철 */
-    enum class TripleIconMode { CAR, WALK, BUS, SUBWAY, BICYCLE }
+    enum class TripleIconMode { CAR, WALK, BUS, SUBWAY, BICYCLE, TRAIN }
 
     /**
      * v3.5: 지금 구간에 맞는 아이콘 모드.
@@ -1114,7 +1114,8 @@ object HudRenderPolicy {
             "driving", "car", "drive" -> return TripleIconMode.CAR
             "walking", "walk" -> return TripleIconMode.WALK
             "bus" -> return TripleIconMode.BUS
-            "subway", "train", "rail", "metro" -> return TripleIconMode.SUBWAY
+            "train", "ktx", "srt" -> return TripleIconMode.TRAIN
+            "subway", "rail", "metro" -> return TripleIconMode.SUBWAY
             // v5.3: 자전거 이동수단
             "bicycle", "bike", "cycle" -> return TripleIconMode.BICYCLE
         }
@@ -1147,13 +1148,16 @@ object HudRenderPolicy {
     // ── v5.3: 대중교통 승차 안내 · 고속도로·IC/JC 안내 ───────────────────────
 
     /**
-     * v5.3: 3분할 가운데 맨 아래 한 줄에 무엇을 띄울지 — 승차 안내(정류장 도착 시 `🚏 … 72번 버스 탑승`)가
-     * 있으면 그것을 먼저, 없으면 기존 실시간 도착(`72번 · 3분 후 도착`)을 보여 준다.
+     * v5.3 → v6.2 G05: 3분할 가운데 맨 아래 한 줄에 무엇을 띄울지.
+     *  v6.2: 승차 배너(`…탑승`)가 실시간 도착(`72번 · 3분 후 도착`)을 가리지 않게,
+     *        실시간 도착이 있으면 그것을 먼저 보여 준다. 도착 정보가 없으면 승차 배너.
      */
     fun tripleTransitBannerText(transitBoardText: String?, transitArrivalText: String?): String {
         val board = transitBoardText?.trim().orEmpty()
+        val arrival = transitArrivalText?.trim().orEmpty()
+        if (arrival.isNotEmpty() && (board.isEmpty() || board.contains("탑승"))) return arrival
         if (board.isNotEmpty()) return board
-        return transitArrivalText?.trim().orEmpty()
+        return arrival
     }
 
     /** v5.3: 3분할 도로명 줄에 띄울 고속도로·IC/JC 안내 — 없으면 빈 문자열이어야 기존 도로명 줄을 쓴다. */
@@ -2680,6 +2684,45 @@ object HudRenderPolicy {
     /** v5.4: 연동 HUD 상단 우측 배터리 영역 (left, top, right, bottom) — `84%` + 배터리 글리프. */
     fun mirrorBatteryRect(w: Float, h: Float): FloatArray =
         floatArrayOf(w - 88f, 10f, w - 8f, 34f)
+
+    // ── v6.2: 내비 중 안경 배터리 상단 우측 16px 승격 ──────────────────────
+
+    /** v6.2: 상단 우측 배터리 글자 크기(px) — 기존 3분할 상태줄 9px → 16px */
+    const val TOP_BATTERY_TEXT_SIZE = 16f
+    /** v6.2: 상단 우측 배터리 표시 영역(px) — 16px 글자 + 배터리 글리프가 들어갈 높이 24px */
+    const val TOP_BATTERY_HEIGHT = 24f
+    const val TOP_BATTERY_MARGIN = 8f
+
+    /**
+     * v6.2: 내비 안내 중(3분할 포함) 상단 우측 배터리 영역 (left, top, right, bottom).
+     * 3분할 상단 2/3 빈 공간의 오른쪽 끝에 둔다 — 하단 3분할 요소·AR 영역과 겹침 0.
+     * 배터리 미수신·오래됨이면 같은 영역에 `--%` 표시.
+     */
+    fun tripleBatteryRect(w: Float, h: Float): FloatArray {
+        val width = 96f
+        return floatArrayOf(w - TOP_BATTERY_MARGIN - width, TOP_BATTERY_MARGIN, w - TOP_BATTERY_MARGIN, TOP_BATTERY_MARGIN + TOP_BATTERY_HEIGHT)
+    }
+
+    /** v6.2: 상단 우측 배터리 글자 — 잔량 0~100 이고 5분 이내 갱신이면 `84%`, 아니면 `--%` */
+    fun topBatteryLabel(level: Int, updatedAtMs: Long, nowMs: Long): String {
+        if (level !in 0..100) return "--%"
+        if (updatedAtMs > 0L && nowMs - updatedAtMs > 300_000L) return "--%"
+        return "${level}%"
+    }
+
+    /** v6.2: 상단 배터리가 오래됐거나 없음인지(흐리게 그림) */
+    fun topBatteryStale(level: Int, updatedAtMs: Long, nowMs: Long): Boolean =
+        level !in 0..100 || (updatedAtMs > 0L && nowMs - updatedAtMs > 300_000L)
+
+    /** v6.2: 상단 배터리 영역이 3분할 요소·AR 영역과 겹치지 않는지(480×640 등 대형 시뮬용 검사). */
+    fun tripleBatteryNoOverlap(w: Float, h: Float, laneCount: Int = 4): Boolean {
+        val bat = tripleBatteryRect(w, h)
+        if (bat[0] < -0.01f || bat[2] > w + 0.01f || bat[1] < -0.01f || bat[3] > h + 0.01f) return false
+        val others = tripleElementRects(w, h, laneCount).map { it.second } +
+            listOf(walkArRect(w, h), driveArRect(w, h) as FloatArray?
+        ).filterNotNull()
+        return others.none { rectsIntersect(bat, it) }
+    }
 
     /** v5.4: 연동 HUD 보조 차선 힌트 영역 — 가운데 60%(상단 칩 아래 ~ 하단 3분할 위). */
     fun mirrorLaneHintRect(w: Float, h: Float): FloatArray {

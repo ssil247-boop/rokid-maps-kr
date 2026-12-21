@@ -165,6 +165,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var hudOffsetText: TextView
     private lateinit var spinnerFuelKind: Spinner
     private lateinit var etOpinetKey: EditText
+    /** v6.2: 음성 피드백 비공개 GitHub 저장소·토큰 */
+    private lateinit var etFeedbackRepo: EditText
+    private lateinit var etFeedbackToken: EditText
     private lateinit var switchShowFuelPrices: Switch
     private lateinit var btnSaveFuelSettings: Button
     private lateinit var fuelStatusText: TextView
@@ -2120,6 +2123,8 @@ class MainActivity : AppCompatActivity() {
         // 읽는다 — 예전에는 이 findViewById 가 아래(주유소 설정 블록)에 있어 앱 시작 즉시
         // UninitializedPropertyAccessException 으로 크래시했다. 다른 API 키 뷰와 함께 먼저 초기화한다.
         etOpinetKey = findViewById(R.id.etOpinetKey)
+        etFeedbackRepo = findViewById(R.id.etFeedbackRepo)
+        etFeedbackToken = findViewById(R.id.etFeedbackToken)
         etSponsorUrl = findViewById(R.id.etSponsorUrl)
         btnSaveApiKeys = findViewById(R.id.btnSaveApiKeys)
         setupApiSettingsUi()
@@ -4689,6 +4694,9 @@ class MainActivity : AppCompatActivity() {
         etSeoulSignalItstId.setText(keys.seoulSignalItstId)
         etPoliceSignalKey.setText(keys.policeSignalKey)
         etSponsorUrl.setText(RouteApiSettings.loadSponsorUrl(this))
+        // v6.2: 음성 피드백 비공개 저장소·토큰
+        etFeedbackRepo.setText(FeedbackSettings.loadRepo(this))
+        etFeedbackToken.setText(FeedbackSettings.loadToken(this))
         btnSaveApiKeys.setOnClickListener {
             val provider = providers.getOrElse(spinnerRoutingProvider.selectedItemPosition) { RoutingProvider.AUTO }
             RouteApiSettings.save(
@@ -4711,6 +4719,8 @@ class MainActivity : AppCompatActivity() {
                 )
             )
             RouteApiSettings.saveSponsorUrl(this, etSponsorUrl.text.toString())
+            // v6.2: 음성 피드백 설정 저장(EncryptedSharedPreferences)
+            FeedbackSettings.save(SecurePrefsFactory.getOrCreate(this), etFeedbackRepo.text.toString(), etFeedbackToken.text.toString())
             etSponsorUrl.setText(RouteApiSettings.loadSponsorUrl(this))
             hideKeyboard()
             Toast.makeText(this, "API 키를 저장했습니다", Toast.LENGTH_SHORT).show()
@@ -4740,7 +4750,8 @@ class MainActivity : AppCompatActivity() {
             etSeoulTDataKey to "etSeoulTDataKey",
             etSeoulSignalItstId to "etSeoulSignalItstId",
             etPoliceSignalKey to "etPoliceSignalKey",
-            etOpinetKey to "etOpinetKey"
+            etOpinetKey to "etOpinetKey",
+            etFeedbackToken to "etFeedbackToken"
         )
         apiKeyFields = fields
         for ((edit, name) in fields) {

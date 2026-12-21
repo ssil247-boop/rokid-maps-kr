@@ -14,10 +14,17 @@ object ExternalCallAudioPolicy {
     const val MODE_IN_CALL = 2
     const val MODE_IN_COMMUNICATION = 3
 
-    fun isBlocked(mode: Int, ownCommunicationRoute: Boolean, externalVoipSeen: Boolean): Boolean = when (mode) {
+    fun isBlocked(
+        mode: Int,
+        ownCommunicationRoute: Boolean,
+        externalVoipSeen: Boolean,
+        /** v6.2: 우리가 잡지 않은 MODE_IN_COMMUNICATION(이전 프로세스 잔류·스테일)을 통화로 보지 않는다 */
+        treatUnownedCommunicationAsStale: Boolean = false
+    ): Boolean = when (mode) {
         MODE_IN_CALL, MODE_RINGTONE -> true
         // 외부 VoIP 통화이거나, 우리가 잡은 SCO/TTS 라우팅이 아닌 통화 모드면 통화로 본다
-        MODE_IN_COMMUNICATION -> externalVoipSeen || !ownCommunicationRoute
+        // v6.2: 스테일 모드 가능성이 있으면 외부 VoIP 래치가 있을 때만 차단한다.
+        MODE_IN_COMMUNICATION -> externalVoipSeen || (!ownCommunicationRoute && !treatUnownedCommunicationAsStale)
         else -> false
     }
 }

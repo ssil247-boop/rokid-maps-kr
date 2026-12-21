@@ -632,8 +632,11 @@ object TmapClient {
         14, 15 -> "uturn"
         in 101..106, in 111..116 -> "ramp"
         71, 72 -> "fork"
-        12, 16, 17, 44, 75, 76, 118, 138, 139, 140 -> "left"
-        13, 18, 19, 43, 73, 74, 117, 131, 132, 133, 134, 135, 136, 137, 141, 142 -> "right"
+        // v6.2 P1-05: 16/17(8·10시 급좌회전)은 운전에서도 sharp_left, 18/19 는 sharp_right 로 유지한다.
+        16, 17 -> "sharp_left"
+        18, 19 -> "sharp_right"
+        12, 44, 75, 76, 118, 138, 139, 140 -> "left"
+        13, 43, 73, 74, 117, 131, 132, 133, 134, 135, 136, 137, 141, 142 -> "right"
         else -> "straight"
     }
 
@@ -675,8 +678,11 @@ object TmapClient {
         }
         return when (turnType) {
             11, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63 -> "직진"
-            12, 16, 17 -> "좌회전"
-            13, 18, 19 -> "우회전"
+            // v6.2 P1-05: 급회전(16/17 좌, 18/19 우)은 운전 안내에서도 “급좌회전/급우회전”으로 말한다.
+            16, 17 -> "급좌회전"
+            18, 19 -> "급우회전"
+            12 -> "좌회전"
+            13 -> "우회전"
             14, 15 -> "U턴"
             43, 117 -> "오른쪽"
             44, 118 -> "왼쪽"
@@ -799,6 +805,15 @@ object TmapClient {
             } else {
                 val route = leg.optString("route", "").ifBlank { "대중교통" }
                 val transitType = normalizeTransitMode(mode)
+                // v6.2 P1-1 (T04): 기차 type 코드를 차종명으로 보존한다(1 KTX · 11 SRT · 12 무궁화호 등).
+                val trainKind = if (transitType == "TRAIN") trainTypeName(leg.optInt("type", -1)) else ""
+                val routeLabel = when {
+                    transitType == "TRAIN" && trainKind.isNotBlank() &&
+                        (route.isBlank() || route == "대중교통" || route == kindLabelFallback(transitType)) -> trainKind
+                    else -> route
+                }
+                // v6.2 P1-4 (T05): service=0(운행 종료) 구간 표시
+                val serviceEnded = leg.optString("service", "1").trim() == "0"
                 val typeKo = SummaryBuilder.transitTypeKo(transitType)
                 val stations = leg.optJSONObject("passStopList")?.optJSONArray("stations")
                 parseLineString(leg.optJSONObject("passShape")?.optString("linestring", "") ?: "", waypoints)
@@ -821,7 +836,8 @@ object TmapClient {
                 addWp(waypoints, endLat, endLng)
                 val stopCount = if (stations != null && stations.length() > 1) stations.length() - 1 else 0
                 val instruction = buildString {
-                    append(typeKo).append(" ").append(route).append(" 승차")
+                    if (serviceEnded) append("운행 종료 · ")
+                    append(typeKo).append(" ").append(routeLabel).append(" 승차")
                     if (startName.isNotBlank() || endName.isNotBlank()) {
                         append(" — ").append(startName).append(" → ").append(endName)
                     }
@@ -838,7 +854,7 @@ object TmapClient {
                         locationLat = startLat,
                         locationLng = startLng,
                         transitType = transitType,
-                        transitLine = route,
+                        transitLine = routeLabel,
                         boardStop = startName,
                         alightStop = endName,
                         stopCount = stopCount,
@@ -859,11 +875,30 @@ object TmapClient {
 
     private fun normalizeTransitMode(mode: String): String = when (mode.uppercase()) {
         "SUBWAY" -> "SUBWAY"
-        "BUS", "EXPRESSBUS" -> "BUS"
+        // v6.2 P1-1 (T02): 고속·시외버스(EXPRESSBUS)를 시내버스와 띄지 않고 보존한다.
+        "BUS" -> "BUS"
+        "EXPRESSBUS" -> "EXPRESSBUS"
         "TRAIN" -> "TRAIN"
         "AIRPLANE" -> "AIRPLANE"
         "FERRY" -> "FERRY"
         else -> mode.uppercase()
+    }
+
+    /** v6.2: TMAP 기차 type 코드 → 차종명(모르면 빈 문자열). */
+    internal fun trainTypeName(type: Int): String = when (type) {
+        1, 5 -> "KTX"
+        11, 8 -> "SRT"
+        12 -> "무궁화호"
+        15, 6 -> "ITX-새마을"
+        16, 7 -> "ITX-청춘"
+        else -> ""
+    }
+
+    private fun kindLabelFallback(type: String): String = when (type) {
+        "TRAIN" -> "기차"
+        "SUBWAY" -> "지하철"
+        "BUS" -> "버스"
+        else -> "대중교통"
     }
 
     private fun firstNonBlank(vararg values: String): String =

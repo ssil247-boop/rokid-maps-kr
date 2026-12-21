@@ -200,6 +200,8 @@ data class StateMessage(
     val roadAlertKind: String = "",
     val roadAlertText: String = "",
     val roadAlertDistM: Int = -1,
+    /** v6.2 G11: 폰 배터리 잔량(0~100, 모르면 -1) — 안경 HUD에 함께 표시한다(프로토콜 `pbat`, 생략). */
+    val phoneBatteryPct: Int = -1,
     /** v5.2: 신호 정보가 계획표(TOD) 추정값인지 — true 면 HUD·폰 배지에 `추정`을 함께 표시한다. */
     val signalEstimated: Boolean = false,
     /** v5.2: 신호 정보 출처 — `seoul`(서울 T Data 실시간) | `incheon_tod`(인천 경찰청 TOD 추정) */
@@ -371,7 +373,9 @@ data class SettingsMessage(
     /** v4.3: 카메라 보조 AR 스위치(폰 설정, 기본 OFF) — 안경 카메라 차선 정렬 동작 조건 */
     val cameraAssistEnabled: Boolean = false,
     /** v5.7: 안경 상시 대기 ON/OFF(폰 설정, 기본 ON) — 안경 부팅 시 BtStandbyService 시작 여부 */
-    val glassesStandby: Boolean = true
+    val glassesStandby: Boolean = true,
+    /** v6.2 H01: 폰 TTS 가 말하는 중인지 — true 면 안경 자체 TTS 는 같은 안내를 두 번 읽지 않는다 */
+    val phoneTtsActive: Boolean = true
 )
 
 data class WifiCredsMessage(

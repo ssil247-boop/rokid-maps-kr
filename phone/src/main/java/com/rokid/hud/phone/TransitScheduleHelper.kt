@@ -35,13 +35,17 @@ object TransitScheduleHelper {
         var cumSec = 0.0
         var changed = false
         val steps = result.steps.map { step ->
+            // v6.2 P1-3 (T10): 시각표가 없는 기차·고속버스 구간에 `지금+도보시간`을 출발 시각으로 **지어내지 않는다**.
+            //   API 가 준 시각이 있으면 그대로 정리만 하고, 없으면 빈 문자열로 둔다(예정 시각 미상).
+            val noFabrication = step.transitType.uppercase() in setOf("TRAIN", "RAIL", "EXPRESSBUS")
             val depart = if (isRide(step)) {
-                step.departTime.takeIf { it.isNotBlank() }?.let(::normalizeClock) ?: formatClock(nowMs + (cumSec * 1000).toLong())
+                step.departTime.takeIf { it.isNotBlank() }?.let(::normalizeClock)
+                    ?: if (noFabrication) "" else formatClock(nowMs + (cumSec * 1000).toLong())
             } else step.departTime
             val durSec = step.duration.coerceAtLeast(0.0)
             val arrive = if (isRide(step)) {
                 step.arriveTime.takeIf { it.isNotBlank() }?.let(::normalizeClock)
-                    ?: formatClock(nowMs + ((cumSec + durSec) * 1000).toLong())
+                    ?: if (noFabrication && depart.isBlank()) "" else formatClock(nowMs + ((cumSec + durSec) * 1000).toLong())
             } else step.arriveTime
             cumSec += durSec
             if (depart != step.departTime || arrive != step.arriveTime) changed = true
@@ -95,7 +99,16 @@ object TransitScheduleHelper {
         val isAm = text.contains("오전") || text.contains("AM", true) || text.contains("am")
         if (isPm && hour < 12) hour += 12
         if (isAm && hour == 12) hour = 0
+        // v6.2 P1-3 (T11): 24:10 같은 자정 넘김을 00:10 으로 정규화한다(하루 넘침 표기는 별도 없음).
+        if (hour >= 24) hour %= 24
         return String.format(Locale.US, "%02d:%s", hour, minute)
+    }
+
+    /** v6.2: 자정을 넘어가는 도착 시각인지 — 출발보다 작으면 다음 날. (T11 일부) */
+    fun crossesMidnight(depart: String, arrive: String): Boolean {
+        val d = depart.split(":").getOrNull(0)?.toIntOrNull() ?: return false
+        val a = arrive.split(":").getOrNull(0)?.toIntOrNull() ?: return false
+        return arrive.isNotBlank() && a < d
     }
 
     fun formatClock(epochMs: Long): String =

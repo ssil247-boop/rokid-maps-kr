@@ -43,12 +43,14 @@ object PublicTransitArrivalClient {
             val stop = nearestBusStop(lat, lng, key) ?: return null
             val arrivals = busArrivalsAt(stop.first, stop.second, key)
             if (arrivals.isEmpty()) return null
-            val wanted = routeDigits(routeName).trimStart('0')
+            val wanted = normalizeBusRoute(routeName)
             // 노선 번호가 일치하는 도착 정보만 사용한다(다른 노선 정보를 잘못 보여주지 않도록).
-            val exact = arrivals.filter { wanted.isNotEmpty() && routeDigits(it.first).trimStart('0') == wanted }
+            // v6.2 P2-11/B01: 11-1 ≠ 111, N26 ≠ 26 — 숫자만 뽑지 않고 하이픈·영문을 보존한다.
+            val exact = arrivals.filter { wanted.isNotEmpty() && normalizeBusRoute(it.first) == wanted }
             val match = (if (exact.isNotEmpty()) exact else {
-                // "간선 402" 처럼 접두어가 붙은 경우: 3자리 이상일 때만 부분 일치 허용
-                if (wanted.length >= 3) arrivals.filter { routeDigits(it.first).contains(wanted) } else emptyList()
+                if (wanted.length >= 3 && wanted.all { it.isDigit() }) {
+                    arrivals.filter { normalizeBusRoute(it.first).contains(wanted) }
+                } else emptyList()
             }).minByOrNull { it.third } ?: return null
             val seconds = match.third
             val stopsLeft = match.second
@@ -97,10 +99,12 @@ object PublicTransitArrivalClient {
             val stop = nearestBusStop(lat, lng, key) ?: return null
             val arrivals = busArrivalsAt(stop.first, stop.second, key)
             if (arrivals.isEmpty()) return null
-            val wanted = routeDigits(routeName).trimStart('0')
-            val exact = arrivals.filter { wanted.isNotEmpty() && routeDigits(it.first).trimStart('0') == wanted }
+            val wanted = normalizeBusRoute(routeName)
+            val exact = arrivals.filter { wanted.isNotEmpty() && normalizeBusRoute(it.first) == wanted }
             val match = (if (exact.isNotEmpty()) exact else {
-                if (wanted.length >= 3) arrivals.filter { routeDigits(it.first).contains(wanted) } else emptyList()
+                if (wanted.length >= 3 && wanted.all { it.isDigit() }) {
+                    arrivals.filter { normalizeBusRoute(it.first).contains(wanted) }
+                } else emptyList()
             }).minByOrNull { it.third } ?: return null
             TransitArrivalInfo(
                 kind = "bus",
@@ -322,4 +326,17 @@ object PublicTransitArrivalClient {
             conn.disconnect()
         }
     }
+}
+
+/**
+ * v6.2 P2-11 (B01): **버스 노선번호 정규화** — 지선 `11-1` 과 간선 `111`, 심야 `N26` 과 일반 `26` 이
+ * 같은 노선으로 충돌하던 문제를 고친다.
+ *  - 앞의 한글 접두어(`간선`·`지선`·`광역`·`심야` 등)를 떼고 숫자·영문·하이픈을 그대로 보존한다.
+ *  - 공백·대소문자를 정리하고 앞의 0 은 뺘다.
+ */
+internal fun normalizeBusRoute(name: String): String {
+    val tokens = name.trim().uppercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val withDigit = tokens.firstOrNull { tok -> tok.any { it.isDigit() } } ?: name
+    val cleaned = withDigit.replace(Regex("[^0-9A-Z\\-]"), "").trim('-')
+    return cleaned.trimStart('0').ifEmpty { cleaned }
 }

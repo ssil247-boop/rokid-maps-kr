@@ -7,17 +7,24 @@ import android.media.ToneGenerator
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import java.io.ByteArrayOutputStream
+import java.io.File
 
 /**
  * v3.9: **안경테 1회 터치 → 음성 제보·보정** 듣기 담당.
  *
  * - 짧은 비프([ToneGenerator]) 뒤 Android `SpeechRecognizer`(ko-KR)로 한 문장을 듣는다.
- * - 인식 결과 문장을 [Listener.onResult] 로 넘기면 서비스가 [VoiceFieldReportParser] 로 해석한다.
- * - 안경 HUD 에는 `🎤 음성 제보 대기 중...` 이 뜨도록 서비스가 `voice_prompt` 를 보낸다.
+ * - 인식 결과 문장을 [Listener.onResult] 로 넘기면 서비스가 [VoiceFieldReportParser] 로 해석한다(즉시 반영).
+ * - v6.2 (사용자 지시 3): 즉시 반영 여부와 무관하게 **모든 음성 시도**를 피드백으로 보관한다.
+ *   · STT 텍스트 + 메타 JSON(좌표·속도·제한속도·도로·상태·로그) → `filesDir/fieldreports/feedback_{ts}.json`
+ *   · SpeechRecognizer 가 원시 PCM(`onBufferReceived`)을 주면 `.m4a` 로 인코딩해 함께 저장
+ *   · ⚙️ 설정에 비공개 GitHub 저장소(`owner/repo`)·토큰이 있으면 `feedback/` 폴더로 자동 업로드
+ * - v6.2: 자체 SCO 는 [OwnAudioModeGuard] 로 공유해 라우터가 외부 VoIP 통화로 오인하지 않게 한다.
  */
 class VoiceFieldReporter(private val context: Context, private val listener: Listener) {
 
@@ -29,6 +36,8 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
     companion object {
         private const val TAG = "VoiceFieldReporter"
         private const val MAX_LISTEN_MS = 12_000L
+        /** v6.2: 저장할 원시 PCM 상한(16kHz mono 16-bit × 10초) */
+        private const val MAX_PCM_BYTES = 16_000 * 2 * 10
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -36,6 +45,18 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
     private var listening = false
     private var tone: ToneGenerator? = null
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private var ownSco = false
+
+    /** v6.2: 서비스가 채워 주는 피드백 메타(좌표·속도·제한속도·도로·모드 등). */
+    var metaProvider: (() -> VoiceFeedbackMeta)? = null
+    /** v6.2: 최근 로그 꼬리(CrashRecorder/주행 로그) 제공자. */
+    var logTailProvider: (() -> String)? = null
+    val uploader = VoiceFeedbackUploader(context)
+    /** v6.2: 마지막으로 저장한 피드백 JSON 파일(테스트·진단용). */
+    @Volatile var lastFeedbackFile: File? = null
+        private set
+
+    private var pcmBuffer: ByteArrayOutputStream? = null
 
     val isListening: Boolean get() = listening
 
@@ -67,6 +88,7 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
     private fun beginListening(sr: SpeechRecognizer) {
         if (listening) return
         listening = true
+        pcmBuffer = ByteArrayOutputStream()
         startSco()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -115,6 +137,7 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         recognizer = null
         try { tone?.release() } catch (_: Exception) {}
         tone = null
+        try { uploader.shutdown() } catch (_: Exception) {}
     }
 
     private fun ensureRecognizer(): SpeechRecognizer? {
@@ -136,7 +159,18 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         override fun onReadyForSpeech(params: Bundle?) {}
         override fun onBeginningOfSpeech() {}
         override fun onRmsChanged(rmsdB: Float) {}
-        override fun onBufferReceived(buffer: ByteArray?) {}
+
+        /** v6.2: 엔진이 원시 오디오 버퍼를 넘겨 주면 모아 둔다(안 되면 오디오 없이 텍스트·메타만 저장). */
+        override fun onBufferReceived(buffer: ByteArray?) {
+            val b = buffer ?: return
+            val out = pcmBuffer ?: return
+            val remain = MAX_PCM_BYTES - out.size()
+            if (remain <= 0) return
+            try {
+                out.write(b, 0, minOf(remain, b.size))
+            } catch (_: Exception) {}
+        }
+
         override fun onEndOfSpeech() {}
         override fun onEvent(eventType: Int, params: Bundle?) {}
         override fun onPartialResults(partialResults: Bundle?) {}
@@ -153,6 +187,7 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "마이크 권한이 필요합니다"
                     else -> "음성 인식을 하지 못했습니다"
                 }
+                saveFeedback(sttText = "", command = "Unknown", applied = false, note = "error=$error $msg")
                 listener.onError(msg)
             }
         }
@@ -166,26 +201,63 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
                 val texts = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
                 val best = texts.firstOrNull().orEmpty().trim()
                 if (best.isBlank()) {
+                    saveFeedback(sttText = "", command = "Unknown", applied = false, note = "blank result")
                     listener.onError("음성을 듣지 못했습니다")
                 } else {
                     Log.i(TAG, "음성 제보 인식: $best")
+                    // v6.2: 즉시 반영 결과와 무관하게 모든 시도를 피드백으로 저장·업로드한다.
+                    val cmd = VoiceFieldReportParser.parse(best)
+                    saveFeedback(
+                        sttText = best,
+                        command = cmd.javaClass.simpleName,
+                        applied = cmd !is FieldReportCommand.Unknown,
+                        note = ""
+                    )
                     listener.onResult(best)
                 }
             }
         }
     }
 
-    private fun startSco() {
-        // v5.5: 순정 내비 알림 연동 ON 이면 MODE_IN_COMMUNICATION·SCO 를 잡지 않는다 — 오디오 완전 양보
-        if (MirrorNavPolicy.shouldReleaseAudioForMirror(
-                try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false })) {
-            stopSco()
-            return
+    /** v6.2: 피드백 패키지(.m4a + JSON)를 로컬에 저장하고, 설정돼 있으면 비공개 저장소로 업로드한다. */
+    fun saveFeedback(sttText: String, command: String, applied: Boolean, note: String) {
+        try {
+            val base = metaProvider?.invoke() ?: VoiceFeedbackMeta(System.currentTimeMillis())
+            val meta = base.copy(sttText = sttText, command = command, applied = applied, note = note)
+            val dir = File(context.filesDir, VoiceFeedbackPolicy.DIR_NAME).apply { mkdirs() }
+            val epoch = meta.epochMs.takeIf { it > 0 } ?: System.currentTimeMillis()
+
+            var audioFile: File? = null
+            val pcm = pcmBuffer?.toByteArray()
+            pcmBuffer = null
+            if (pcm != null && pcm.size >= 3_200) { // 최소 0.1초 분량
+                val out = File(dir, VoiceFeedbackPolicy.fileNameOf(epoch, "m4a"))
+                if (M4aAudioEncoder.encodePcmToM4a(pcm, out)) audioFile = out
+            }
+            val json = VoiceFeedbackPolicy.buildJson(meta, audioFile != null, logTailProvider?.invoke().orEmpty())
+            val jf = File(dir, VoiceFeedbackPolicy.fileNameOf(epoch, "json"))
+            jf.writeText(json, Charsets.UTF_8)
+            VoiceFeedbackPolicy.pruneLocal(dir)
+            lastFeedbackFile = jf
+            uploader.uploadAsync(epoch, json, audioFile)
+        } catch (e: Exception) {
+            Log.w(TAG, "피드백 저장 실패: ${e.message}")
         }
+    }
+
+    private fun startSco() {
+        // v6.2: 순정 내비 연동 삭제(v5.8) 이후 잔류 MirrorNavSetting 로 음성을 막지 않는다 — 항상 진행.
+        //       자체 SCO 는 OwnAudioModeGuard 로 공유하고 실제 통화·벨소리 모드는 덮지 않는다.
         val am = audioManager ?: return
         try {
             if (am.isBluetoothScoAvailableOffCall) {
+                if (!OwnAudioModeGuard.canTakeCommunicationMode(am.mode)) {
+                    Log.i(TAG, "SCO skipped — call/ringtone mode (mode=${am.mode})")
+                    return
+                }
                 am.mode = AudioManager.MODE_IN_COMMUNICATION
+                OwnAudioModeGuard.acquire(SystemClock.elapsedRealtime())
+                ownSco = true
                 am.startBluetoothSco()
                 am.isBluetoothScoOn = true
             }
@@ -193,7 +265,7 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         }
     }
 
-    /** v5.5: 오디오 완전 양보 — 잡혀 있던 SCO·통화 모드를 즉시 `MODE_NORMAL` 로 해제한다. */
+    /** v5.5: 오디오 완전 양호 — 잡혀 있던 SCO·통화 모드를 즉시 `MODE_NORMAL` 로 해제한다. */
     fun yieldAudio() = stopSco()
 
     private fun stopSco() {
@@ -206,6 +278,11 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
             // v6.0 A6-01: 통화(MODE_IN_CALL)·벨소리 모드 파괴 방지 — MODE_IN_COMMUNICATION 만 되돌린다
             if (am.mode == AudioManager.MODE_IN_COMMUNICATION) am.mode = AudioManager.MODE_NORMAL
         } catch (_: Exception) {
+        } finally {
+            if (ownSco) {
+                ownSco = false
+                OwnAudioModeGuard.release(SystemClock.elapsedRealtime())
+            }
         }
     }
 }

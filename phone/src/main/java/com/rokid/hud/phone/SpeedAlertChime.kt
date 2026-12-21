@@ -2,86 +2,102 @@ package com.rokid.hud.phone
 
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.AudioTrack
-import android.media.ToneGenerator
+import android.media.SoundPool
 import android.os.Handler
 import android.os.Looper
+import android.media.ToneGenerator
 import android.util.Log
 
 /**
- * v4.6: TMAP 벤치마킹 **`띵동~` 과속 경고음 재생기** — [SpeedAlertChimeSynth] 가 만든 순수 합성 PCM 을
- * [AudioTrack] 으로 울린다.
+ * v4.6 → v6.2: **과속 경고음 재생기**.
  *
- * - [playDdingDong] : 제한속도 초과(허용 마진 반영) 시 2음 `띵(E5) → 동~(C5)`.
- * - **오디오 세션 안전**: 재생이 끝나면([durationMs] + 250ms) 곧바로 `AudioTrack` 을 stop·release 하고,
- *   새 재생 전에도 이전 트랙을 먼저 정리한다. 서비스 `onDestroy`·`disconnectAndStop`·안내 종료에서 [release].
- * - AudioTrack 생성·재생이 실패하면(기기·오디오 정책 문제) [ToneGenerator.TONE_PROP_BEEP2] 한 번으로 대체한다.
- * - 경고음은 음악·TTS 위에 겹쳐 들리도록 `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE` 로 재생한다
- *   (TTS 안내와 같은 오디오 정책·볼륨).
+ * v6.2 (사용자 확정 2026-12-21 11:25): 실시간 합성음(`AudioTrack`)을 폐기하고
+ * 앱 `res/raw/speed_alert_silk.wav` 에 내장한 **`1-A 실크 딩동` 자체 제작 오리지널 음원**을
+ * [SoundPool] 로 재생한다.
+ *
+ * - 경고음은 **음성 안내 설정과 분리된 별도 채널** — `voiceGuidanceEnabled` 가 OFF 여도 울린다.
+ *   (서비스의 차임 게이트가 `driving` 만 보고 동작한다)
+ * - `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE` · `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` 로 짧게 재생하고 끝나면 정리한다.
+ * - SoundPool 로딩 실패·재생 실패 시에만 [ToneGenerator] 단조 벨로 안전하게 대체한다.
+ * - v5.8 부터 순정 내비 연동이 삭제됐으므로 `MirrorNavSetting` 잔류값은 보지 않는다(항상 재생).
  */
 class SpeedAlertChime(private val context: Context) {
 
     companion object {
         private const val TAG = "SpeedAlertChime"
-
-        /** PCM 재생이 끝난 뒤 AudioTrack 을 정리하기까지의 여유(ms) */
-        private const val RELEASE_MARGIN_MS = 250L
+        /** v6.2: SoundPool 로딩이 늦을 때 기다리는 최대 시간(ms) */
+        private const val LOAD_WAIT_MS = 1_500L
     }
 
     private val handler = Handler(Looper.getMainLooper())
-    private var audioTrack: AudioTrack? = null
     private var toneGenerator: ToneGenerator? = null
-    private var releaseRunnable: Runnable? = null
     private var focusRequest: android.media.AudioFocusRequest? = null
     private val audioManager: AudioManager? =
         context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
-    /** 지금 살아 있는 AudioTrack 이 있는지(테스트·디버그용). */
-    val hasActiveTrack: Boolean get() = audioTrack != null
+    private val soundPool: SoundPool = SoundPool.Builder()
+        .setMaxStreams(2)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+        )
+        .build()
+
+    @Volatile private var silkSampleId: Int = 0
+    @Volatile private var silkLoaded: Boolean = false
+    @Volatile private var silkFailed: Boolean = false
+    @Volatile private var playing: Boolean = false
+    private var activeStreamId: Int = 0
+
+    /** 지금 재생 중인 차임이 있는지(테스트·디버그용). */
+    val hasActiveTrack: Boolean get() = playing
 
     /** 오디오 포커스를 잡고 있는지(테스트·디버그용). */
     val hasAudioFocus: Boolean get() = focusRequest != null
 
-    /** v5.5: 순정 내비 알림 연동 ON 이면 경고음·오디오 포커스를 모두 양보한다. */
-    private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror(
-        try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false }
-    )
-
-    /** `띵동~` 2음 차임 재생 — 제한속도 초과 시(쿨다운은 [SpeedAlertGate] 가 관리). */
-    fun playDdingDong() {
-        play(
-            SpeedAlertChimeSynth.ddingDongPcm(),
-            SpeedAlertChimeSynth.durationMs(SpeedAlertChimeSynth.ddingDongNotes())
-        )
+    init {
+        try {
+            silkSampleId = soundPool.load(context.applicationContext, R.raw.speed_alert_silk, 1)
+            soundPool.setOnLoadCompleteListener { _, sampleId, status ->
+                if (sampleId == silkSampleId) {
+                    silkLoaded = status == 0
+                    silkFailed = status != 0
+                    if (status != 0) Log.w(TAG, "실크 딩동 로딩 실패 status=$status — 대체음 사용")
+                }
+            }
+        } catch (e: Exception) {
+            silkFailed = true
+            Log.w(TAG, "SoundPool 준비 실패: ${e.message}")
+        }
     }
 
-    /** v5.2 (#10): 제한속도 초과 시 긴박감 있는 반복 `띵동~` (두 번 연속). */
-    fun playUrgentDdingDong() {
-        play(
-            SpeedAlertChimeSynth.urgentDdingDongPcm(),
-            SpeedAlertChimeSynth.durationMs(SpeedAlertChimeSynth.urgentDdingDongNotes())
-        )
-    }
+    /** v5.5 → v6.2: 순정 내비 연동 잔류 설정으로 음소거하지 않는다 — 항상 false. */
+    private fun mirrorAudioYielded(): Boolean = false
 
-    /** v5.2 (#10): 600m 단속구간 사전 예고음 — 올라가는 `띠링~` (과속 `띵동~` 과 구분). */
-    fun playAdvanceChime() {
-        play(
-            SpeedAlertChimeSynth.advancePcm(),
-            SpeedAlertChimeSynth.durationMs(SpeedAlertChimeSynth.advanceNotes())
-        )
-    }
+    /** 과속 `1-A 실크 딩동` 재생 — 제한속도 초과 시(쿨다운은 SpeedAlertGate 가 관리). */
+    fun playDdingDong() = playSilk()
 
-    /** v5.2 (#10): 감속·초과 해제 시 **즉시 정지** — 재생 중이던 차임을 바로 끊고 포커스를 반납한다. */
+    /** v5.2 (#10): 과속 유지 반복 — 실크 딩동을 조금 빠르게(rate 1.12) 울린다. */
+    fun playUrgentDdingDong() = playSilk(rate = 1.12f)
+
+    /** v5.2 (#10): 600m 단속구간 사전 예고음 — 같은 음원을 낮게(rate 0.9·volume 0.7) 울려 구분한다. */
+    fun playAdvanceChime() = playSilk(rate = 0.9f, volume = 0.7f)
+
+    /** 감속·초과 해제 시 **즉시 정지** — 재생 중인 차임을 바로 끊고 포커스를 반납한다. */
     fun stopNow() {
-        releaseTrack()
+        try {
+            if (activeStreamId != 0) soundPool.stop(activeStreamId)
+        } catch (_: Exception) {}
+        activeStreamId = 0
+        playing = false
         abandonAudioFocus()
     }
 
-    /** 오디오 포커스(TRANS가 아닌 짧은 duck) 요청 — 실패해도 재생은 계속한다. */
+    /** 오디오 포커스(짧은 duck) 요청 — 실패해도 재생은 계속한다. */
     private fun requestAudioFocus() {
-        // v5.5: 연동 ON 이면 오디오 포커스를 절대 잡지 않는다 — 순정 내비 음성 100% 양보
         if (mirrorAudioYielded()) return
         val am = audioManager ?: return
         try {
@@ -105,7 +121,6 @@ class SpeedAlertChime(private val context: Context) {
                 if (am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK) ==
                     AudioManager.AUDIOFOCUS_REQUEST_GRANTED
                 ) {
-                    // 레거시 API — 해제 플래그 대신 null 이 아닌 더미 요청 대신 별도 표시 없이 재생
                     focusRequest = null
                 }
             }
@@ -128,47 +143,38 @@ class SpeedAlertChime(private val context: Context) {
         focusRequest = null
     }
 
-    private fun play(pcm: ShortArray, durationMs: Int) {
-        if (pcm.isEmpty()) return
-        // v5.5: 연동 ON 이면 합성 경고음도 울리지 않는다(소리 중복 0건 · 오디오 완전 양보)
+    private fun playSilk(rate: Float = 1f, volume: Float = 1f) {
         if (mirrorAudioYielded()) return
-        try {
-            releaseTrack()
-            requestAudioFocus()
-            val attributes = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            val format = AudioFormat.Builder()
-                .setSampleRate(SpeedAlertChimeSynth.SAMPLE_RATE)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                .build()
-            val track = AudioTrack(
-                attributes,
-                format,
-                pcm.size * 2,
-                AudioTrack.MODE_STATIC,
-                AudioManager.AUDIO_SESSION_ID_GENERATE
-            )
-            if (track.state != AudioTrack.STATE_INITIALIZED) {
-                track.release()
-                throw IllegalStateException("AudioTrack 초기화 실패(state=${track.state})")
+        if (silkFailed) { playFallback(); return }
+        if (silkLoaded && silkSampleId != 0) {
+            try {
+                requestAudioFocus()
+                activeStreamId = soundPool.play(silkSampleId, volume, volume, 1, 0, rate)
+                if (activeStreamId != 0) {
+                    playing = true
+                    Log.d(TAG, "실크 딩동 재생 stream=$activeStreamId rate=$rate")
+                    handler.postDelayed({
+                        playing = false
+                        abandonAudioFocus()
+                    }, 2_600L)
+                    return
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "SoundPool 재생 실패 — 대체음: ${e.message}")
             }
-            track.write(pcm, 0, pcm.size)
-            track.play()
-            audioTrack = track
-            val runnable = Runnable { releaseTrack(); abandonAudioFocus() }
-            releaseRunnable = runnable
-            handler.postDelayed(runnable, durationMs + RELEASE_MARGIN_MS)
-            Log.d(TAG, "띵동~ 경고음 재생 ${durationMs}ms (${pcm.size} samples)")
-        } catch (e: Exception) {
-            Log.w(TAG, "AudioTrack 띵동~ 실패 — ToneGenerator 대체: ${e.message}")
             playFallback()
+        } else {
+            // 아직 로딩 중이면 잠깐 기다렸다 한 번 재시도, 그래도 안 되면 대체음
+            handler.postDelayed({
+                if (silkLoaded && silkSampleId != 0) playSilk(rate, volume) else if (silkFailed) playFallback()
+            }, 250L)
+            handler.postDelayed({
+                if (!silkLoaded && !silkFailed) { silkFailed = true; playFallback() }
+            }, LOAD_WAIT_MS)
         }
     }
 
-    /** AudioTrack 을 못 쓸 때만 — 짧은 단조 벨 한 번. */
+    /** SoundPool 을 못 쓸 때만 — 짧은 단조 벨 한 번. */
     private fun playFallback() {
         if (mirrorAudioYielded()) return
         try {
@@ -179,24 +185,14 @@ class SpeedAlertChime(private val context: Context) {
         }
     }
 
-    /** 재생 중인 AudioTrack 을 바로 정리한다(재생 종료 시각·안내 종료·서비스 종료 공용). */
-    fun releaseTrack() {
-        releaseRunnable?.let { handler.removeCallbacks(it) }
-        releaseRunnable = null
-        val track = audioTrack ?: return
-        audioTrack = null
-        try {
-            if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop()
-        } catch (_: Exception) {}
-        try {
-            track.release()
-        } catch (_: Exception) {}
-    }
+    /** 재생 중인 차임을 바로 정리한다. */
+    fun releaseTrack() = stopNow()
 
     /** 서비스가 끝날 때·안내가 끝날 때 정리한다. */
     fun release() {
-        releaseTrack()
+        stopNow()
         abandonAudioFocus()
+        try { soundPool.release() } catch (_: Exception) {}
         try {
             toneGenerator?.release()
         } catch (_: Exception) {}

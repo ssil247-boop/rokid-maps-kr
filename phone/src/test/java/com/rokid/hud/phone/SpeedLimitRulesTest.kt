@@ -65,12 +65,13 @@ class SpeedLimitRulesTest {
         assertNull(chooseBestWay(listOf(WaySpeedCandidate(45.0, "primary", 50))))
         assertNull(chooseBestWay(listOf(WaySpeedCandidate(5.0, "primary", -1))))
 
-        // 실제로 이면도로 위라면 이면도로를 고른다.
+        // v6.2 P2-01: 주차장 통로(service) 2~3m 가 30m 옆 본선을 덮지 않는다 — service 페널티 상향
         val onService = listOf(
             WaySpeedCandidate(distanceM = 3.0, highway = "service", speedKmh = 20),
             WaySpeedCandidate(distanceM = 30.0, highway = "primary", speedKmh = 60)
         )
-        assertEquals(20, chooseBestWay(onService)?.speedKmh)
-        assertNotNull(chooseBestWay(onService))
+        assertEquals(60, chooseBestWay(onService)?.speedKmh)
+        // service 도로뿐이면 그 값을 그대로 쓴다
+        assertEquals(20, chooseBestWay(listOf(WaySpeedCandidate(distanceM = 3.0, highway = "service", speedKmh = 20)))?.speedKmh)
     }
 }

@@ -181,8 +181,10 @@ object TransitArrivalRules {
             val t = stepTransitType.trim().uppercase()
             return when {
                 t == "WALK" -> "walking"
-                t == "SUBWAY" || t == "RAIL" || t == "TRAIN" || t == "METRO" -> "subway"
-                t.contains("SUB") || t.contains("TRAIN") || t.contains("RAIL") -> "subway"
+                // v6.2 P1-1 (T03): KTX·기차는 지하철이 아니라 `train` 아이콘 모드로 보낸다.
+                t == "TRAIN" || t == "RAIL" || t.contains("TRAIN") -> "train"
+                t == "SUBWAY" || t == "METRO" -> "subway"
+                t.contains("SUB") -> "subway"
                 else -> "bus"
             }
         }

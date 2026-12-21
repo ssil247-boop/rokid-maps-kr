@@ -209,9 +209,10 @@ class V58FixesTest {
 
     @Test
     fun `5 AR 화살표는 속도별 탄력 거리(40km 와 50m)에서만 좌회전으로 전환한다`() {
-        // v5.9 (1): 40km/h → 4.5초 × 40km/h = 50m
+        // v6.2: 40km/h 최소 80m + 0.5초 전방 예측
         val range = com.rokid.hud.shared.guide.ElasticDisplayPolicy.turnRangeM(40.0)
-        assertEquals(50.0, range, 1e-9)
+        assertEquals(80.0, range, 1e-9)
+        val pred40 = 40.0 / 3.6 * com.rokid.hud.shared.guide.ElasticDisplayPolicy.FORWARD_PREDICT_SEC
         val r100 = DriveArArrowPolicy.compute(
             driving = true, navigating = true, switchOn = true, indoorParking = false, arrived = false, hasFix = true,
             maneuver = "left", distToTurnM = 100.0, targetBearingDeg = 270f, headingDeg = 0f, speedKmh = 40f
@@ -224,7 +225,7 @@ class V58FixesTest {
         assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, rNear.mode)
         val rOver = DriveArArrowPolicy.compute(
             driving = true, navigating = true, switchOn = true, indoorParking = false, arrived = false, hasFix = true,
-            maneuver = "left", distToTurnM = range + 0.1, targetBearingDeg = 270f, headingDeg = 0f, speedKmh = 40f
+            maneuver = "left", distToTurnM = range + pred40 + 0.1, targetBearingDeg = 270f, headingDeg = 0f, speedKmh = 40f
         )
         assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, rOver.mode)
         // 직진 구간(maneuver straight)은 늘 직진 화살표

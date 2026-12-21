@@ -53,6 +53,15 @@ object CautionZonePolicy {
     /** 경로 곡률로 급커브를 찾을 때의 최소 꺾임각(도)과 구간 창 거리(m). */
     const val CURVE_MIN_ANGLE_DEG = 45.0
     const val CURVE_WINDOW_M = 60.0
+    /** v6.2 P1-04: 산악 헤어핀 — 윈도 안 **누적 방위 변화** 기준(정점각 단독 판정 폐지) */
+    const val HAIRPIN_CUMULATIVE_DEG = 60.0
+    const val HAIRPIN_WINDOW_M = 60.0
+    /** v6.2 P1-04: 곡률반경 이하면 헤어핀 후보(m) */
+    const val HAIRPIN_RADIUS_M = 25.0
+    /** v6.2 P1-04: 병합 거리(m) — 80m→25m(연속 헤어핀 5개를 각각 안내) */
+    const val CURVE_MERGE_M = 25.0
+    /** v6.2 P1-04: 정점 하나의 꺾임만으로 급커브를 볼 때의 최소 각도(보통 90° 교차로 꺾임 제외) */
+    const val SINGLE_VERTEX_MIN_DEG = 120.0
 
     /** 전방으로 보는 좌우 반각(도) */
     const val AHEAD_HALF_ANGLE_DEG = 80.0
@@ -102,29 +111,55 @@ object CautionZonePolicy {
         windowM: Double = CURVE_WINDOW_M
     ): List<CautionZone> {
         if (waypoints.size < 3) return emptyList()
+        val n = waypoints.size
+        val segLen = DoubleArray(n - 1) { i ->
+            haversineM(waypoints[i].latitude, waypoints[i].longitude, waypoints[i + 1].latitude, waypoints[i + 1].longitude)
+        }
+        val segBearing = FloatArray(n - 1) { i ->
+            bearingDeg(waypoints[i].latitude, waypoints[i].longitude, waypoints[i + 1].latitude, waypoints[i + 1].longitude)
+        }
         val out = ArrayList<CautionZone>()
-        for (i in 1 until waypoints.size - 1) {
-            val a = waypoints[i - 1]
+        for (i in 1 until n - 1) {
+            // 5m 안쪽 마이크로 지그재그는 노이즈
+            if (segLen[i - 1] < 5.0 && segLen[i] < 5.0) continue
+            // v6.2 P1-04: 완도 안 누적 방위 변화(뒤쪽 window/2 + 앞쪽 window/2).
+            //   반경 20m 헤어핀(정점 20°씩 9개, 세그먼트 6.9m) → 누적 ~180° 검지(기존 0회).
+            val half = maxOf(windowM, HAIRPIN_WINDOW_M) / 2.0
+            var from = i - 1
+            var len = 0.0
+            while (from > 0 && len + segLen[from] <= half) { len += segLen[from]; from-- }
+            var to = i
+            len = 0.0
+            while (to < n - 2 && len + segLen[to] <= half) { len += segLen[to]; to++ }
+            var cumulative = 0.0
+            var vertexTurn = 0.0
+            var turns = 0
+            for (k in from until to) {
+                val d = angleDiffDeg(segBearing[k], segBearing[k + 1]).toDouble()
+                cumulative += d
+                if (abs(d) >= 8.0) turns++
+                if (k == i - 1) vertexTurn = d
+            }
+            val singleVertex = turns <= 1
+            val tight = segLen[i - 1] <= 25.0 && segLen[i] <= 25.0
+            val sharp = if (singleVertex) {
+                // 정점 40m 짜리 보통 90° 교차로 꺾임은 급커브로 보지 않는다(120° 이상만).
+                abs(vertexTurn) >= SINGLE_VERTEX_MIN_DEG
+            } else {
+                abs(cumulative) >= maxOf(minAngleDeg, HAIRPIN_CUMULATIVE_DEG) ||
+                    (tight && abs(vertexTurn) >= 40.0)
+            }
+            if (!sharp) continue
             val b = waypoints[i]
-            val c = waypoints[i + 1]
-            val d1 = haversineM(a.latitude, a.longitude, b.latitude, b.longitude)
-            val d2 = haversineM(b.latitude, b.longitude, c.latitude, c.longitude)
-            if (d1 < 5.0 || d2 < 5.0) continue
-            if (d1 > windowM * 2 || d2 > windowM * 2) continue
-            val b1 = bearingDeg(a.latitude, a.longitude, b.latitude, b.longitude)
-            val b2 = bearingDeg(b.latitude, b.longitude, c.latitude, c.longitude)
-            val diff = angleDiffDeg(b1, b2)
-            if (abs(diff) >= minAngleDeg) {
-                val id = idOf(CautionKind.SHARP_CURVE, b.latitude, b.longitude)
-                if (out.none { it.id == id }) {
-                    out.add(CautionZone(id, CautionKind.SHARP_CURVE, b.latitude, b.longitude))
-                }
+            val id = idOf(CautionKind.SHARP_CURVE, b.latitude, b.longitude)
+            if (out.none { it.id == id }) {
+                out.add(CautionZone(id, CautionKind.SHARP_CURVE, b.latitude, b.longitude))
             }
         }
-        // 80m 안에 붙어 있는 급커브는 하나로 묶는다(연속 커브 안내가 겹치지 않게).
+        // v6.2 P1-04: 25m 안에 붙어 있는 급커브만 하나로 묶는다(연속 70m 헤어핀은 각각 유지).
         val merged = ArrayList<CautionZone>()
         for (z in out) {
-            val near = merged.firstOrNull { haversineM(it.lat, it.lng, z.lat, z.lng) < 80.0 }
+            val near = merged.firstOrNull { haversineM(it.lat, it.lng, z.lat, z.lng) < CURVE_MERGE_M }
             if (near == null) merged.add(z)
         }
         return merged

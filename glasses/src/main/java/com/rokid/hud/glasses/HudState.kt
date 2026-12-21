@@ -81,6 +81,12 @@ data class HudState(
     val allSteps: List<StepInfo> = emptyList(),
     val currentStepIndex: Int = 0,
     val batteryLevel: Int = -1,
+    /** v6.2: 배터리 잔량을 마지막으로 받은 시각(ms, 0이면 모름) — 5분 이상 오래되면 `--%` 표시 */
+    val batteryUpdatedAtMs: Long = 0L,
+    /** v6.2 G11: 폰 배터리 잔량(0~100, 모르면 -1) — 안경 상단 우측에 함께 표시 */
+    val phoneBatteryPct: Int = -1,
+    /** v6.2 H01: 폰 TTS 가 말하는 중인지 — true 면 안경 자체 TTS 는 이중 발화하지 않는다 */
+    val phoneTtsActive: Boolean = true,
     val btConnected: Boolean = false,
     val wifiConnected: Boolean = false,
     val speedLimitKmh: Int = -1,

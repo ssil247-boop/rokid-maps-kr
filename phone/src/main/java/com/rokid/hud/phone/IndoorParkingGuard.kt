@@ -15,6 +15,8 @@ class IndoorParkingGuard {
     companion object {
         /** 실내 GPS 로 보는 정확도 기준(m) */
         const val ACCURACY_INDOOR_M = 25f
+        /** v6.2 P1-01: 나쁜 GPS 만으로 실내로 판정할 때 허용하는 정지 속도(m/s) — 7.2km/h 주행 오판 방지 */
+        const val GPS_INDOOR_STOP_SPEED_MPS = 1.0f
         /** 저속·정체로 보는 속도 기준(m/s) */
         const val LOW_SPEED_MPS = 2.5f
         /** OSM 주차장/지하·다층 주차장 반경(m) */
@@ -94,8 +96,11 @@ class IndoorParkingGuard {
             (isActive || slowEnoughForIndoorPlace || accuracyM > ACCURACY_INDOOR_M)
         val nearParking = coveredParkingAllowed
         val nearBuilding = buildingDistM in 0.0..OSM_BUILDING_RADIUS_M && slowEnoughForIndoorPlace
+        // v6.2 P1-01: 오지 임도·계곡에서 정확도 28m·7.2km/h(2m/s) 2틱 → 실내 주차장 오판(턴 안내 전면 차단) 수정.
+        //  - 정확도 나쁜 주행 중 fix 만으로 실내로 판정하지 않는다 — 전자 정지(≤1m/s)일 때만 본다.
+        //  - 그마저도 지침만 보여 주고(lastReason=indoor_gps) 턴 안내는 막지 않는다([shouldBlockSpeech]).
         val poorGpsIndoor = !nearOutdoorParking && accuracyM > ACCURACY_INDOOR_M &&
-            (lowSpeed || !speedKnown || speedMps < OSM_INDOOR_MAX_SPEED_MPS)
+            (speedKnown && speedMps < GPS_INDOOR_STOP_SPEED_MPS)
 
         val reason = when {
             nearParking -> "parking"
@@ -125,8 +130,9 @@ class IndoorParkingGuard {
         return isActive
     }
 
-    /** 이 음성 문장을 지금 막아야 하는가. */
-    fun shouldBlockSpeech(text: String): Boolean = isActive && isTurnGuidance(text)
+    /** 이 음성 문장을 지금 막아야 하는가 — v6.2: indoor_gps 추정만으로는 턴 안내를 막지 않는다. */
+    fun shouldBlockSpeech(text: String): Boolean =
+        isActive && lastReason != "indoor_gps" && isTurnGuidance(text)
 
     /** 안내가 끝나거나 새 경로를 시작할 때 초기화. */
     fun reset() {

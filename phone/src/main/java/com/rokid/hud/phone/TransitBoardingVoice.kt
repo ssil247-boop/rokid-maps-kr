@@ -27,6 +27,10 @@ object TransitBoardingRules {
     fun isSubway(step: NavigationStep): Boolean =
         step.transitType.uppercase().let { it == "SUBWAY" || it == "RAIL" || it == "TRAIN" || it == "METRO" }
 
+    /** v6.2: 기차(KTX·SRT·무궁화 등) 승차 구간인지 — "지하철"이 아니라 "기차"로 호칭한다. */
+    fun isTrain(step: NavigationStep): Boolean =
+        step.transitType.uppercase().let { it == "TRAIN" || it == "RAIL" }
+
     /** 정류장/역 표기 — 버스는 `정류장`, 지하철은 `역`. */
     fun unit(step: NavigationStep): String = TransitStopVoiceRules.unit(isSubway(step))
 
@@ -60,29 +64,31 @@ object TransitBoardingRules {
         return raw
     }
 
-    /** 승차 대상(타세요): 버스 `72번 버스`, 지하철 `1호선 인천 방면 지하철` */
+    /** 승차 대상(타세요): 버스 `72번 버스`, 지하철 `1호선 인천 방면 지하철`, 기차 `KTX … 기차` */
     fun vehicleName(step: NavigationStep): String {
         if (!isSubway(step)) return SummaryBuilder.rideLabel(step)
         val line = lineLabel(step)
         val dir = directionName(step)
+        val noun = if (isTrain(step)) "기차" else "지하철"
         return when {
-            line.isBlank() && dir.isBlank() -> "지하철"
-            line.isBlank() -> "$dir 방면 지하철"
-            dir.isBlank() -> "$line 지하철"
-            else -> "$line $dir 방면 지하철"
+            line.isBlank() && dir.isBlank() -> noun
+            line.isBlank() -> "$dir 방면 $noun"
+            dir.isBlank() -> "$line $noun"
+            else -> "$line $dir 방면 $noun"
         }
     }
 
-    /** 승차 대상(탑승하세요): 버스 `72번 버스`, 지하철 `1호선 인천 방면 열차` */
+    /** 승차 대상(탑승하세요): 버스 `72번 버스`, 지하철 `1호선 인천 방면 열차`, 기차 `KTX … 열차` */
     fun boardingName(step: NavigationStep): String {
         if (!isSubway(step)) return SummaryBuilder.rideLabel(step)
         val line = lineLabel(step)
         val dir = directionName(step)
+        val train = isTrain(step)
         return when {
-            line.isBlank() && dir.isBlank() -> "열차"
-            line.isBlank() -> "$dir 방면 열차"
-            dir.isBlank() -> "$line 열차"
-            else -> "$line $dir 방면 열차"
+            line.isBlank() && dir.isBlank() -> if (train) "기차" else "열차"
+            line.isBlank() -> "$dir 방면 " + if (train) "기차" else "열차"
+            dir.isBlank() -> "$line " + if (train) "기차" else "열차"
+            else -> "$line $dir 방면 " + if (train) "열차" else "열차"
         }
     }
 

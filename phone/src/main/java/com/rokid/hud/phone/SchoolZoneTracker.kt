@@ -46,10 +46,14 @@ class SchoolZoneTracker(private val warnDistM: Int = 300) {
         }
         var inside: Pair<SchoolZone, Double>? = null
         var ahead: Pair<SchoolZone, Double>? = null
+        // v6.2 S-05: 150m 안에 여러 보호구역이 중첩(부산 4중첩 등)될 때 가장 가까운 구역이 바뀌면
+        //  이름이 8회 깜빡였다 — 현재 래치된 구역이 아직 반경 안이면 그 구역을 유지한다.
+        var latchedInside: Pair<SchoolZone, Double>? = null
         for (z in zones) {
             val d = AheadGeometry.haversineM(lat, lng, z.lat, z.lng)
             if (d <= z.radiusM) {
                 if (inside == null || d < inside.second) inside = z to d
+                if (z.key == currentKey && latchedInside == null) latchedInside = z to d
                 continue
             }
             if (d > warnDistM) continue
@@ -57,7 +61,7 @@ class SchoolZoneTracker(private val warnDistM: Int = 300) {
             if (ahead == null || d < ahead.second) ahead = z to d
         }
 
-        val insideZone = inside
+        val insideZone = latchedInside ?: inside
         if (insideZone != null) {
             val zone = insideZone.first
             val wasInZone = inZone

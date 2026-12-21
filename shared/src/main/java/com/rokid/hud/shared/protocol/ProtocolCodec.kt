@@ -148,6 +148,8 @@ object ProtocolCodec {
         if (msg.roadAlertKind.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_ALERT_KIND, msg.roadAlertKind)
         if (msg.roadAlertText.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_ALERT_TEXT, msg.roadAlertText)
         if (msg.roadAlertDistM >= 0) put(ProtocolConstants.FIELD_ROAD_ALERT_DIST, msg.roadAlertDistM)
+        // v6.2: 폰 배터리 잔량(모르면 생략)
+        if (msg.phoneBatteryPct in 0..100) put(ProtocolConstants.FIELD_PHONE_BATTERY, msg.phoneBatteryPct)
         // v5.2: 신호 정보 추정 여부·출처
         if (msg.signalEstimated) put(ProtocolConstants.FIELD_SIGNAL_ESTIMATED, true)
         if (msg.signalSource.isNotEmpty()) put(ProtocolConstants.FIELD_SIGNAL_SOURCE, msg.signalSource)
@@ -311,6 +313,8 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, msg.cameraAssistEnabled)
         // v5.7: 안경 상시 대기 ON/OFF
         put(ProtocolConstants.FIELD_GLASSES_STANDBY, msg.glassesStandby)
+        // v6.2 H01: 폰 TTS 발화 중 여부(기본 true — 안경 자체 TTS 와 이중 발화 방지)
+        put(ProtocolConstants.FIELD_PHONE_TTS_ACTIVE, msg.phoneTtsActive)
     }.toString()
 
     fun encodeWifiCreds(msg: WifiCredsMessage): String = JSONObject().apply {
@@ -568,6 +572,7 @@ object ProtocolCodec {
                         roadAlertKind = json.optString(ProtocolConstants.FIELD_ROAD_ALERT_KIND, ""),
                         roadAlertText = json.optString(ProtocolConstants.FIELD_ROAD_ALERT_TEXT, ""),
                         roadAlertDistM = json.optInt(ProtocolConstants.FIELD_ROAD_ALERT_DIST, -1),
+                        phoneBatteryPct = json.optInt(ProtocolConstants.FIELD_PHONE_BATTERY, -1),
                         signalEstimated = json.optBoolean(ProtocolConstants.FIELD_SIGNAL_ESTIMATED, false),
                         signalSource = json.optString(ProtocolConstants.FIELD_SIGNAL_SOURCE, ""),
                         // v5.3: 대중교통 승차 안내 · 고속도로·IC/JC 안내 한 줄 — 없으면 빈 문자열
@@ -668,7 +673,8 @@ object ProtocolCodec {
                         driveArArrow = json.optBoolean(ProtocolConstants.FIELD_DRIVE_AR_ARROW, true),
                         arTurnOnlyEnabled = json.optBoolean(ProtocolConstants.FIELD_AR_TURN_ONLY, false),
                         cameraAssistEnabled = json.optBoolean(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, false),
-                        glassesStandby = json.optBoolean(ProtocolConstants.FIELD_GLASSES_STANDBY, true)
+                        glassesStandby = json.optBoolean(ProtocolConstants.FIELD_GLASSES_STANDBY, true),
+                        phoneTtsActive = json.optBoolean(ProtocolConstants.FIELD_PHONE_TTS_ACTIVE, true)
                     )
                 )
                 ProtocolConstants.MessageType.WIFI_CREDS -> ParsedMessage.WifiCreds(

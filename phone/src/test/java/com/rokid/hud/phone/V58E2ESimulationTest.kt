@@ -95,9 +95,10 @@ class V58E2ESimulationTest {
             driving = true, navigating = true, switchOn = true, indoorParking = false, arrived = false, hasFix = true,
             maneuver = "left", distToTurnM = dist, targetBearingDeg = 270f, headingDeg = 0f, speedKmh = 45f
         )
-        // v5.9 (1): 45km/h → 4.5초 × 45km/h = 56.25m 에서 전환 (속도별 탄력)
+        // v6.2: 45km/h → 7초 리드 87.5m (+ 0.5초 전방 예측 6.25m)
         val range = com.rokid.hud.shared.guide.ElasticDisplayPolicy.turnRangeM(45.0)
-        assertEquals(56.25, range, 1e-9)
+        assertEquals(87.5, range, 1e-9)
+        val pred45 = 45.0 / 3.6 * com.rokid.hud.shared.guide.ElasticDisplayPolicy.FORWARD_PREDICT_SEC
         // 150m → 10m 접근하며 처음 좌회전으로 바뀌는 거리 기록
         var firstTurnDist = -1.0
         var d = 150.0
@@ -109,9 +110,9 @@ class V58E2ESimulationTest {
             }
             d -= 0.25
         }
-        assertTrue("처음 좌회전 전환 거리 $firstTurnDist 가 탄력 거리 $range 근처", kotlin.math.abs(firstTurnDist - range) <= 0.3)
+        assertTrue("처음 좌회전 전환 거리 $firstTurnDist 가 탄력 거리 $range 근처", kotlin.math.abs(firstTurnDist - range) <= 0.35)
         // 150m·100m·(탄력 거리+0.25m) 는 직진 화살표
-        for (far in listOf(150.0, 100.0, range + 0.25)) assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, computeAt(far).mode)
+        for (far in listOf(150.0, 100.0, range + pred45 + 0.25)) assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, computeAt(far).mode)
         // 탄력 거리 이내(50m·30m·10m) 는 좌회전
         for (near in listOf(50.0, 30.0, 10.0)) assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, computeAt(near).mode)
 

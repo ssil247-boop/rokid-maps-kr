@@ -28,8 +28,8 @@ class ArrivalSpeechPolicyTest {
     }
 
     @Test
-    fun `v6_0 도착 인정 반경은 일반 15m 집과 회사 60m 이다`() {
-        assertEquals(15.0, ArrivalSpeechPolicy.arrivalRadiusM(null), 1e-9)
+    fun `v6_2 도착 인정 반경은 일반 8m 집과 회사 60m 이다`() {
+        assertEquals(8.0, ArrivalSpeechPolicy.arrivalRadiusM(null), 1e-9)
         assertEquals(60.0, ArrivalSpeechPolicy.arrivalRadiusM(HomeWorkSlot.HOME), 1e-9)
         assertEquals(60.0, ArrivalSpeechPolicy.arrivalRadiusM(HomeWorkSlot.WORK), 1e-9)
         // 목적지가 등록 좌표 120m 안이면 집·회사로 본다

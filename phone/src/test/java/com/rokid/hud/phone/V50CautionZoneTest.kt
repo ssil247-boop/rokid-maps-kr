@@ -29,12 +29,19 @@ class V50CautionZoneTest {
     // ── 1. 급커브 검출 ───────────────────────────────────────────────────
 
     @Test
-    fun `웨이포인트 꺾임각이 45도 이상인 곳을 급커브로 찾는다`() {
-        // 북쪽으로 가다가 북동쪽으로 60° 꺾이는 경로
-        val pts = listOf(
+    fun `v6_2 웨이포인트가 120도 이상 꺾이거나 누적 60도 헤어핀인 곳을 급커브로 찾는다`() {
+        // v6.2 P1-04: 정점 하나만 58° 꺾인 보통 교차로는 급커브가 아니다 — 120° 이상만
+        val gentle = listOf(
             Waypoint(37.5000, 127.0000),
             Waypoint(37.5010, 127.0000),
             Waypoint(37.5015, 127.0010)
+        )
+        assertTrue("58° 단일 꺾임은 급커브 아님", CautionZonePolicy.sharpCurvesFromWaypoints(gentle).isEmpty())
+        // 북쪽으로 가다가 남동쪽(147°)으로 147° 꺾이는 급커브
+        val pts = listOf(
+            Waypoint(37.5000, 127.0000),
+            Waypoint(37.5010, 127.0000),
+            Waypoint(37.50045, 127.00045)
         )
         val curves = CautionZonePolicy.sharpCurvesFromWaypoints(pts)
         assertTrue(curves.isNotEmpty())

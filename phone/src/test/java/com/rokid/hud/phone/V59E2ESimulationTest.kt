@@ -45,7 +45,8 @@ class V59E2ESimulationTest {
         val fast = firstTurnDistance(100f)
         assertEquals(ElasticDisplayPolicy.turnRangeM(30.0), slow, 0.15)
         assertEquals(ElasticDisplayPolicy.turnRangeM(100.0), fast, 0.15)
-        assertTrue("고속이 더 먼저 준비: slow=$slow fast=$fast", fast > slow * 3.0)
+        // v6.2: 최소 80m 로 인해 저속/고속 비가 3배에서 약 2.4배로 줄었다
+        assertTrue("고속이 더 먼저 준비: slow=$slow fast=$fast", fast > slow * 2.0)
         // 차선 안내: 50km/h 200m 앞은 아직, 100km/h 200m 앞은 이미 표시
         assertFalse(ElasticDisplayPolicy.withinLaneRange(50.0, 200.0))
         assertTrue(ElasticDisplayPolicy.withinLaneRange(100.0, 200.0))

@@ -47,6 +47,10 @@ data class SpeedCamera(
      */
     val key: String get() = String.format(Locale.US, "%.5f,%.5f,%d,%d,%d", lat, lng, typeMask, sectionPos, directionCode)
     val isSection: Boolean get() = (typeMask and TYPE_SECTION) != 0 || sectionPos != SECTION_NONE
+    /** v6.2 S-07/S-14: 과속 단속 비트(과속·신호+과속·구간·이동식)가 있는 카메라만 제한속도 단속 기준으로 본다. */
+    val hasSpeedEnforcement: Boolean get() = isMobile || (typeMask and TYPE_SPEED) != 0 || isSection
+    /** v6.2 S-07: 신호 단속 전용(과속 비트 없음) 카메라인지 */
+    val isSignalOnly: Boolean get() = !isMobile && (typeMask and TYPE_SIGNAL) != 0 && (typeMask and TYPE_SPEED) == 0 && !isSection
     val isSectionStart: Boolean get() = sectionPos == SECTION_START
     val isSectionEnd: Boolean get() = sectionPos == SECTION_END
 

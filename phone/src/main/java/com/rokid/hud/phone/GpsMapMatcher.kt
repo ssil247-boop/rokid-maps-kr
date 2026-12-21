@@ -37,7 +37,11 @@ data class GpsSample(
     val hasBearing: Boolean = false,
     val timeMs: Long = 0L,
     /** v5.9 (6): 위치 제공자(`gps`·`fused`·`network`·`passive`) — 기지국·Wi-Fi 위치(네트워크) 혼입 차단용 */
-    val provider: String = ""
+    val provider: String = "",
+    /** v6.2: 속도 정확도(m/s) — 1.5m/s 보다 나쁘면 도플러 속도를 믿지 않는다(모르면 NaN) */
+    val speedAccuracyMps: Float = Float.NaN,
+    /** v6.2: 방위 정확도(도) — 30° 보다 나쁘면 방위를 버린다(모르면 NaN) */
+    val bearingAccuracyDeg: Float = Float.NaN
 )
 
 /** 경로선 위로 스냅한 결과. */
@@ -93,14 +97,23 @@ class GpsFixFilter {
     companion object {
         /** v6.0 P0-8: 정확도 기준을 30m 로 통일(서비스 35m·칼만 30m·필터 25m 혼용 해소). */
         const val MAX_ACCURACY_M = 30f
+        /** v6.2 P1-C1: 도보 안내 중 정확도 완화 기준(m) — 도심 빌딩·고가·역·지하상가 35~60m 허용 */
+        const val MAX_ACCURACY_WALK_M = 60f
         /** v5.9 (6): 기지국·Wi-Fi 기반 저정밀 위치 제공자 이름 조각 — 아예 받지 않는다. */
         const val NETWORK_PROVIDER_HINT = "network"
         /** 정차(저속) 판정 속도(m/s) — 이보다 느리면 방위를 고정한다. */
         const val STOP_SPEED_MPS = 1.2f
-        /** 사람이 낼 수 있는 최대 이동 속도(m/s) — 55m/s ≈ 200km/h. */
-        const val MAX_SPEED_MPS = 55.0
-        /** v6.1 N-15: 이보다 긴 시간 간격은 시간축 혼합/재획득으로 보고 dt 계산을 리셋한다(ms) */
-        const val MAX_TIME_AXIS_GAP_MS = 180_000L
+        /** 사람이 낼 수 있는 최대 이동 속도(m/s) — v6.2 P0: 55→100m/s(360km/h). KTX 250~300km/h 순항을 수용한다. */
+        const val MAX_SPEED_MPS = 100.0
+        /** v6.1 N-15: 시간축 혼합/재획득으로 보는 큰 간격(ms) — 24시간 넘게 앞으로 점프하면 epoch 혼합으로 본다.
+         *  v6.2 P1-03: 180초를 넘는 **정상적인 앞쪽 공백**(장대터널·카페리)은 공백으로 인정한다. */
+        const val MAX_TIME_AXIS_GAP_MS = 24L * 60 * 60 * 1000
+        /** v6.2 P1-03: 시간축이 뒤로 가거나(음수) 24시간 넘게 앞으로 뛴 경우만 시간축 혼합으로 본다. */
+        fun isTimeAxisJump(prevMs: Long, nextMs: Long): Boolean {
+            if (prevMs <= 0L || nextMs <= 0L) return false
+            if (nextMs < prevMs) return true
+            return nextMs - prevMs > MAX_TIME_AXIS_GAP_MS
+        }
         /** 정차 중 허용하는 좌표 흔들림(m) — 정확도와 무관하게 이보다 크면 튄 값. */
         const val STOP_JUMP_M = 12.0
         /** 방위 평활 계수(이동 중) — 1이면 그대로, 작을수록 부드럽다. */
@@ -132,6 +145,10 @@ class GpsFixFilter {
     var lastRejectedForAccuracy = false
         private set
 
+    /** v6.2: 연속으로 거부된 fix 수 — 2틱 이상이면 서비스가 gpsQuality 를 POOR 로 내려 시간 추정으로 폴백 */
+    var consecutiveRejects = 0
+        private set
+
     fun reset() {
         lastLat = 0.0
         lastLng = 0.0
@@ -140,22 +157,32 @@ class GpsFixFilter {
         headingDeg = Double.NaN
         headingValid = false
         lastRejectedForAccuracy = false
+        consecutiveRejects = 0
     }
 
     /**
      * fix 하나를 검사한다.
+     * @param maxAccuracyM v6.2: 도보 안내 중에는 [MAX_ACCURACY_WALK_M] 60m 로 완화한다.
      * @return 표시에 쓸 fix(좌표·방위·속도). 걸러야 하면 null.
      */
-    fun accept(sample: GpsSample): GpsSample? {
+    fun accept(sample: GpsSample, maxAccuracyM: Float = MAX_ACCURACY_M): GpsSample? {
+        val result = acceptInternal(sample, maxAccuracyM)
+        if (result == null) consecutiveRejects++ else consecutiveRejects = 0
+        return result
+    }
+
+    private fun acceptInternal(sample: GpsSample, maxAccuracyM: Float): GpsSample? {
         lastRejectedForAccuracy = false
         if (!sample.lat.isFinite() || !sample.lng.isFinite()) return null
         if (sample.lat == 0.0 && sample.lng == 0.0) return null
+        // v6.2 A1: 좌표가 한국 권역 밖이면 거부한다(대서양 (0,0)·해외 좌표로 14,000km 오류 방지)
+        if (!MapDefaultCenterPolicy.isInKorea(sample.lat, sample.lng)) return null
         // v5.9 (6): NETWORK_PROVIDER(기지국·Wi-Fi) 위치는 정밀 내비에 쓰지 않는다.
         if (sample.provider.contains(NETWORK_PROVIDER_HINT, ignoreCase = true)) return null
 
         val acc = sample.accuracyM
         // v6.0 P0-9: 첫 fix 도 정확도 게이트를 통과해야 한다(80m 첫 fix 로 offRoute·다음 fix 거부 방지)
-        if (acc > MAX_ACCURACY_M && acc > 0f) {
+        if (acc > maxAccuracyM && acc > 0f) {
             lastRejectedForAccuracy = true
             return null
         }
@@ -163,14 +190,18 @@ class GpsFixFilter {
         val dtSec = if (hasLast && sample.timeMs > lastTimeMs) {
             ((sample.timeMs - lastTimeMs) / 1000.0).coerceAtLeast(0.001)
         } else 0.0
-        // v6.1 N-15: 시간축 혼합(단조 시계 ↔ epoch)이면 dt 가 천문학적이 된다 — 시간 간격이 비정상이면 앵커를 리셋한다
-        val axisJump = hasLast && (sample.timeMs < lastTimeMs || sample.timeMs - lastTimeMs > MAX_TIME_AXIS_GAP_MS)
+        // v6.1 N-15 → v6.2 P1-03: 시간축이 뒤로 가거나 24시간 넘게 뛴 경우(단조 시계 ↔ epoch 혼합)만 앵커를 리셋한다.
+        //   180초 넘는 정상적인 앞쪽 공백(장대터널·카페리)은 dt 를 그대로 써 공백 후 재획득을 허용한다.
+        val axisJump = hasLast && isTimeAxisJump(lastTimeMs, sample.timeMs)
         if (axisJump) { hasLast = false }
         if (hasLast && dtSec > 0.0) {
             val moved = haversineM(lastLat, lastLng, sample.lat, sample.lng)
-            val reportedSpeed = if (sample.speedMps >= 0f) sample.speedMps.toDouble() else 15.0
-            val speed = if (sample.speedMps > 0f) sample.speedMps.toDouble() else moved / dtSec
-            // 비현실적 순간 점프
+            // v6.2 A2: 속도 정확도가 1.5m/s 보다 나쁘면 신고 속도를 믿지 않고 이동량/dt 로 대신한다.
+            val speedReliable = sample.speedMps >= 0f &&
+                !(sample.speedAccuracyMps.isFinite() && sample.speedAccuracyMps > 1.5f)
+            val reportedSpeed = if (speedReliable) sample.speedMps.toDouble() else moved / dtSec
+            val speed = if (speedReliable) sample.speedMps.toDouble() else moved / dtSec
+            // 비현실적 순간 점프(v6.2: 100m/s = 360km/h 까지 허용 — KTX 순항)
             if (moved / dtSec > MAX_SPEED_MPS && moved > 40.0) return null
             // 정차 중 좌표 흔들림
             if (speed < STOP_SPEED_MPS && moved > max(STOP_JUMP_M, (acc * 1.5).toDouble())) return null
@@ -188,14 +219,16 @@ class GpsFixFilter {
         }
 
         val speed = when {
-            sample.speedMps >= 0f -> sample.speedMps
+            sample.speedMps >= 0f && !(sample.speedAccuracyMps.isFinite() && sample.speedAccuracyMps > 1.5f) -> sample.speedMps
             hasLast && dtSec > 0.0 -> (haversineM(lastLat, lastLng, sample.lat, sample.lng) / dtSec).toFloat()
             else -> -1f
         }
 
         // ── 진행 방위 ────────────────────────────────────────────────
         var bearing = sample.bearingDeg.toDouble()
-        var hasNewBearing = sample.hasBearing && bearing.isFinite()
+        // v6.2 A2: 방위 정확도가 30° 보다 나쁘면 방위를 버린다.
+        val bearingTrust = !(sample.bearingAccuracyDeg.isFinite() && sample.bearingAccuracyDeg > 30f)
+        var hasNewBearing = sample.hasBearing && bearing.isFinite() && bearingTrust
         lastBearingHeld = speed < STOP_SPEED_MPS
         if (speed < STOP_SPEED_MPS) {
             // 정차·저속: GPS 방위는 노이즈이므로 쓰지 않는다.
@@ -529,7 +562,14 @@ class GpsMapMatcher {
      * @param routeWaypoints 지금 안내 중인 경로선(경로가 바뀌면 [setRoute] 로 알린다)
      * @return 표시용 위치. 필터에서 걸러졌으면 null(직전 표시 유지).
      */
-    fun onFix(sample: GpsSample, routeWaypoints: List<Waypoint>? = null): MatchedFix? {
+    fun onFix(
+        sample: GpsSample,
+        routeWaypoints: List<Waypoint>? = null,
+        /** v6.2: 도보 안내 중 정확도 완화(60m) */
+        maxAccuracyM: Float = GpsFixFilter.MAX_ACCURACY_M,
+        /** v6.2 P1-02: 페리(도선) 항로 구간 — 50m 이탈 대신 이탈 판정을 보류한다 */
+        ferryMode: Boolean = false
+    ): MatchedFix? {
         if (routeWaypoints != null && routeWaypoints !== snapper.waypoints) {
             if (routeWaypoints.size != snapper.waypoints.size ||
                 (routeWaypoints.isNotEmpty() && snapper.waypoints.isNotEmpty() && routeWaypoints.first() != snapper.waypoints.first())
@@ -538,7 +578,7 @@ class GpsMapMatcher {
                 lastProgress = -1.0
             }
         }
-        val accepted = filter.accept(sample) ?: return null
+        val accepted = filter.accept(sample, maxAccuracyM) ?: return null
         val stopped = accepted.speedMps in 0f..GpsFixFilter.STOP_SPEED_MPS
 
         // v3.4: 실내·정지 좌표 데드밴드 — 제자리에서의 미세한 흔들림(정확도 범위 안)은 무시하고
@@ -568,13 +608,16 @@ class GpsMapMatcher {
         //               짧은 간격의 급점프는 탐색 한계를 좁혀 차단한다.
         val dtSec = if (lastAcceptedTimeMs > 0L && accepted.timeMs > lastAcceptedTimeMs)
             (accepted.timeMs - lastAcceptedTimeMs) / 1000.0 else 0.0
-        // v6.1 N-15: 시간축이 뒤로 가거나 비정상적으로 크게 점프하면(단조 시계 ↔ epoch 혼합) 공백 허용을 쓰지 않는다
-        val axisJump = lastAcceptedTimeMs > 0L &&
-            (accepted.timeMs < lastAcceptedTimeMs || accepted.timeMs - lastAcceptedTimeMs > GpsFixFilter.MAX_TIME_AXIS_GAP_MS)
+        // v6.1 N-15 → v6.2 P1-03: 시간축 혼합(뒤로 가거나 24시간 넘게 뛴 경우)만 공백 허용을 막는다.
+        //   180초 넘는 정상적인 앞쪽 공백(장대터널·카페리 선내)은 postGap=true 로 재획득한다.
+        val axisJump = lastAcceptedTimeMs > 0L && GpsFixFilter.isTimeAxisJump(lastAcceptedTimeMs, accepted.timeMs)
         val postGap = dtSec >= GAP_SNAP_MIN_SEC && !axisJump
         val speedForAdvance = max(if (accepted.speedMps > 0f) accepted.speedMps.toDouble() else 10.0, 5.0)
         val maxAdvance = when {
-            postGap -> max(RouteSnapper.MAX_ADVANCE_M, speedForAdvance * dtSec * GAP_SNAP_FACTOR)
+            postGap -> {
+                // v6.2 P1-03: 30분(26km) 공백 뒤에도 경로 끝까지 재획득할 수 있게 공백 탐색 상한을 넉넉히 둔다.
+                min(max(RouteSnapper.MAX_ADVANCE_M, speedForAdvance * dtSec * GAP_SNAP_FACTOR), max(5_000.0, snapper.lengthM))
+            }
             dtSec > 0.1 && !axisJump -> {
                 // v6.1 N-14: 짧은 간격(dt≤3s) 탐색 상한을 (신고 속도·dt + 정확도·1.5)×1.5 로 조이고 하한 80m 를 없앤다.
                 //   단 웨이포인트 간격이 큰 경로(고속도로 등)에서 다음 구간에 닿지 못하지 않도록
@@ -656,7 +699,8 @@ class GpsMapMatcher {
         }
 
         // v6.0 P2-01/02: 공백 직후 첫 fix 는 스냅 지연으로 crossTrack 이 커도 이탈로 보지 않는다
-        val offRoute = if (snap != null && !postGap) cross > OFF_ROUTE_M else false
+        // v6.2 P1-02: 페리(도선) 항로 구간에서는 50m 이탈 판정을 보류한다(항로 400m 편위로 15초마다 재탐색 방지).
+        val offRoute = if (snap != null && !postGap && !ferryMode) cross > OFF_ROUTE_M else false
         val fix = MatchedFix(
             rawLat = accepted.lat,
             rawLng = accepted.lng,
@@ -713,7 +757,10 @@ class GpsMapMatcher {
 class GpsMovementGate(
     private val moveSpeedMps: Float = DEFAULT_MOVE_SPEED_MPS,
     private val minMoveDistanceM: Double = DEFAULT_MIN_MOVE_M,
-    private val routeStableMinMoveM: Double = DEFAULT_ROUTE_STABLE_MIN_MOVE_M
+    private val routeStableMinMoveM: Double = DEFAULT_ROUTE_STABLE_MIN_MOVE_M,
+    /** v6.2 P1-C3: 저속 서행 인정 속도(m/s) — 기본 0.5, 도보 0.3 */
+    private val lowMoveSpeedMps: Float = LOW_MOVE_SPEED_MPS,
+    private val slowMoveTicks: Int = SLOW_MOVE_TICKS
 ) {
     companion object {
         /** v3.6: 출발 검증 최소 속도(m/s) — 약 5.4km/h */
@@ -728,6 +775,17 @@ class GpsMovementGate(
         const val LOW_MOVE_SPEED_MPS = 0.5f
         /** v6.0 P0-6: 서행 이동으로 인정하기까지 필요한 연속 틱 수 */
         const val SLOW_MOVE_TICKS = 3
+        /** v6.2 P1-C3: 도보 출발 게이트 — 0.8m/s·8m(경로 안정 5m)·저속 0.3m/s(느린 걸음 1.1km/h) */
+        const val WALK_MOVE_SPEED_MPS = 0.8f
+        const val WALK_MIN_MOVE_M = 8.0
+        const val WALK_ROUTE_STABLE_MIN_MOVE_M = 5.0
+        const val WALK_LOW_MOVE_SPEED_MPS = 0.3f
+        fun walk(): GpsMovementGate = GpsMovementGate(
+            moveSpeedMps = WALK_MOVE_SPEED_MPS,
+            minMoveDistanceM = WALK_MIN_MOVE_M,
+            routeStableMinMoveM = WALK_ROUTE_STABLE_MIN_MOVE_M,
+            lowMoveSpeedMps = WALK_LOW_MOVE_SPEED_MPS
+        )
     }
 
     private var prevLat = 0.0
@@ -782,10 +840,10 @@ class GpsMovementGate(
         prevLng = lng
         val speedOk = speedMps < 0f || speedMps >= moveSpeedMps
         // v6.0 P0-6: 5.4km/h 미만 서행도 누적 거리+연속 틱이면 이동으로 인정(정지 GPS 흔들림 0.5m/s 미만은 제외)
-        val slowMoving = speedMps >= LOW_MOVE_SPEED_MPS && speedMps < moveSpeedMps
-        if (slowMoving) slowMovingTicks++ else if (speedMps < LOW_MOVE_SPEED_MPS) slowMovingTicks = 0
+        val slowMoving = speedMps >= lowMoveSpeedMps && speedMps < moveSpeedMps
+        if (slowMoving) slowMovingTicks++ else if (speedMps < lowMoveSpeedMps) slowMovingTicks = 0
         if (!speedOk) {
-            if (slowMoving && slowMovingTicks >= SLOW_MOVE_TICKS &&
+            if (slowMoving && slowMovingTicks >= slowMoveTicks &&
                 (cumulativeM >= minMoveDistanceM || (routeStable && cumulativeM >= routeStableMinMoveM))
             ) {
                 hasMoved = true
@@ -1085,8 +1143,11 @@ class SensorFusionKalman {
         if (!lat.isFinite() || !lng.isFinite() || (lat == 0.0 && lng == 0.0)) return doubleArrayOf(lat, lng)
         val badProvider = provider.contains("network", ignoreCase = true)
         val badAccuracy = accuracyM > 0f && accuracyM > MAX_GPS_ACCURACY_M
+        // v6.2 S-17/G-05: 첫 초기화도 정확도 게이트를 통과해야 한다(80m 첫 fix 로 초기화하던 문제)
+        if (badProvider || badAccuracy) {
+            return doubleArrayOf(lat, lng)
+        }
         if (!initialized) {
-            if (badProvider) return doubleArrayOf(lat, lng)
             originLat = lat
             originLng = lng
             x = 0.0; y = 0.0

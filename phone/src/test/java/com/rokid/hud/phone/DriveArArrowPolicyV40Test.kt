@@ -57,9 +57,10 @@ class DriveArArrowPolicyV40Test {
     fun `v5_9 속도별 탄력 거리 안에서만 turn_left turn_right 로 방향이 정해진다`() {
         assertEquals(60.0, DriveArArrowPolicy.TURN_ENTRY_RANGE_M, 1e-9)
         assertEquals(60.0, DriveArArrowPolicy.TURN_IMMINENT_RANGE_M, 1e-9)
-        // v5.9 (1): 40km/h → 4.5초 × 40km/h = 50m
+        // v6.2: 40km/h → 7초 리드 = 77.8m 이나 최소 80m
         val range = com.rokid.hud.shared.guide.ElasticDisplayPolicy.turnRangeM(40.0)
-        assertEquals(50.0, range, 1e-9)
+        assertEquals(80.0, range, 1e-9)
+        val pred40 = 40.0 / 3.6 * com.rokid.hud.shared.guide.ElasticDisplayPolicy.FORWARD_PREDICT_SEC
         // 우회전 경계 안(45m) → turn_right, laneDir +1 (교차로 회전은 turn_* 모드)
         val right = compute(maneuver = "right", dist = range - 5.0, target = 100f, heading = 90f)
         assertTrue(right.active)
@@ -74,9 +75,9 @@ class DriveArArrowPolicyV40Test {
         assertEquals(-1, left.laneDir)
         assertEquals(-20f, left.relativeBearingDeg, 0.001f)
         // 경계 밖이면 직진 화살표 유지
-        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = range + 0.1).mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = range + pred40 + 0.1).mode)
         assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = 150.0).mode)
-        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "left", dist = 80.0).mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "left", dist = 110.0).mode)
         // 완만한 꺾임·차선 유지는 9초 리드 거리(40km/h → 100m) 안에서 lane_* 유도
         val laneRange = com.rokid.hud.shared.guide.ElasticDisplayPolicy.laneChangeRangeM(40.0)
         assertEquals(100.0, laneRange, 1e-9)
@@ -95,7 +96,7 @@ class DriveArArrowPolicyV40Test {
 
     @Test
     fun `회전이 멀거나 이미 지났으면 다시 직진 셰브론이다`() {
-        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = 60.1).mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = 120.0).mode)
         assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = 400.0).mode)
         assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = -1.0).mode)
         assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute(maneuver = "right", dist = -5.0).mode)

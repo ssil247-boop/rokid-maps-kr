@@ -821,17 +821,21 @@ class VoiceNavigator(
 
     // ── SCO / 오디오 ─────────────────────────────────────────────────────
 
+    private var ownSco = false
+
     private fun startScoForRecognition() {
-        // v5.5: 순정 내비 알림 연동 ON 이면 MODE_IN_COMMUNICATION·SCO 를 잡지 않는다 — 오디오 완전 양보
-        if (MirrorNavPolicy.shouldReleaseAudioForMirror(
-                try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false })) {
-            stopScoForSpeech()
-            return
-        }
+        // v6.2: 순정 내비 연동 삭제(v5.8) 이후 잔류 MirrorNavSetting 로 음성 인식을 막지 않는다 — 항상 진행.
+        //       자체 SCO 는 OwnAudioModeGuard 로 공유해 라우터가 외부 VoIP 통화로 오인하지 않게 한다.
         val am = audioManager ?: return
         try {
             if (am.isBluetoothScoAvailableOffCall) {
+                if (!OwnAudioModeGuard.canTakeCommunicationMode(am.mode)) {
+                    Log.i(TAG, "SCO skipped — call/ringtone mode (mode=${am.mode})")
+                    return
+                }
                 am.mode = AudioManager.MODE_IN_COMMUNICATION
+                OwnAudioModeGuard.acquire(android.os.SystemClock.elapsedRealtime())
+                ownSco = true
                 am.startBluetoothSco()
                 am.isBluetoothScoOn = true
             }
@@ -852,7 +856,13 @@ class VoiceNavigator(
             }
             // v6.0 A6-01: 통화(MODE_IN_CALL)·벨소리 모드 파괴 방지 — MODE_IN_COMMUNICATION 만 되돌린다
             if (am.mode == AudioManager.MODE_IN_COMMUNICATION) am.mode = AudioManager.MODE_NORMAL
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        } finally {
+            if (ownSco) {
+                ownSco = false
+                OwnAudioModeGuard.release(android.os.SystemClock.elapsedRealtime())
+            }
+        }
     }
 
     private fun stopSco() = stopScoForSpeech()

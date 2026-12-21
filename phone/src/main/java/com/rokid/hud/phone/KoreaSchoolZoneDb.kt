@@ -27,8 +27,13 @@ data class SchoolZone(
     val kind: Int = KIND_OTHER,
     val radiusM: Int = 150
 ) {
-    /** 같은 구역을 가리키는 키. 좌표 기준(약 1m 해상도). */
-    val key: String get() = String.format(java.util.Locale.US, "%.5f,%.5f", lat, lng)
+    /**
+     * 같은 구역을 가리키는 키. 좌표 기준(약 1m 解放도) — v6.2 S-12: 동일 좌표·다른 이름 구역
+     * (例: 원량초/욕지초)도 각각 안내되도록 이름을 포함한다.
+     */
+    val key: String get() = String.format(java.util.Locale.US, "%.5f,%.5f|%s", lat, lng, name)
+    /** 좌표만의 키(같은 위치·다른 이름을 묶어 이름을 병합할 때) */
+    val coordKey: String get() = String.format(java.util.Locale.US, "%.5f,%.5f", lat, lng)
 
     /** 화면·음성에 쓰는 시설종류 이름. */
     val kindLabel: String

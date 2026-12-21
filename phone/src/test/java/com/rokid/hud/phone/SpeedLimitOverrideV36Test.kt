@@ -97,8 +97,9 @@ class SpeedLimitOverrideV36Test {
     }
 
     @Test
-    fun `제보 제한속도는 학교보호구역보다도 최우선으로 적용된다`() {
+    fun `v6_2 제보 제한속도는 일반 도로에선 최우선이지만 학교보호구역보다는 낮다`() {
         val resolver = SpeedLimitResolver()
+        // v6.2 P1-C2: 학교보호구역 안에서는 사용자·공용 제보가 30 상한을 덮지 못한다
         val choice = resolver.resolve(
             SpeedLimitInputs(
                 inSchoolZone = true,
@@ -110,8 +111,14 @@ class SpeedLimitOverrideV36Test {
                 userOverrideKmh = 80
             )
         )
-        assertEquals(80, choice.limitKmh)
-        assertEquals(SpeedLimitSource.USER_OVERRIDE, choice.source)
+        assertEquals(30, choice.limitKmh)
+        assertEquals(SpeedLimitSource.SCHOOL_ZONE, choice.source)
+        // 학교구역이 아니면 제보가 최우선(카메라 60보다 위)
+        val normalOverride = resolver.resolve(
+            SpeedLimitInputs(cameraAheadLimitKmh = 60, osmLimitKmh = 50, userOverrideKmh = 80)
+        )
+        assertEquals(80, normalOverride.limitKmh)
+        assertEquals(SpeedLimitSource.USER_OVERRIDE, normalOverride.source)
 
         // 제보가 없으면 기존 규칙(학교구역 30) 그대로
         val normal = resolver.resolve(SpeedLimitInputs(inSchoolZone = true, osmLimitKmh = 50))

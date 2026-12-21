@@ -79,6 +79,8 @@ class HudStreamingService : Service() {
         /** 과속 시 상세 음성 안내 없이 '띠링띠링' 경고음만 울리는 설정(v2.14). MainActivity 의 PREFS_HUD/PREF_OVERSPEED_CHIME_ONLY 와 같은 이름. */
         private const val PREFS_HUD = "rokid_hud_prefs"
         private const val PREF_OVERSPEED_CHIME_ONLY = "overspeed_chime_only"
+        /** v6.2 7: 과속 경고음(1-A 실크 딩동) 별도 스위치 — 음성 안내 설정과 독립(기본 ON) */
+        const val PREF_OVERSPEED_CHIME_ENABLED = "overspeed_chime_enabled"
         /** v2.22: 과속 경고 허용 속도(제한속도 +N km/h) — 폰 설정 선택지 +0/+10/+15/+20, 기본 +10 */
         const val PREF_OVERSPEED_TOLERANCE = "overspeed_tolerance_kmh"
         /** v2.22: 선택지에 없는 값이 저장돼 있을 때(예전 기본 3) 쓰는 기본 허용 속도 */
@@ -297,6 +299,8 @@ class HudStreamingService : Service() {
     private var sectionLimitKmh: Int = -1
     /** v2.22: 안경 HUD 에 실어 보내는 구간단속 평균 속도(km/h) — 구간 밖이면 -1 */
     @Volatile private var sectionAvgKmh: Float = -1f
+    /** v6.2 S-11: 구간단속 시점을 통과한 순간의 경로 진행거리(m) — 곡선 구간 평균속도 보정용 */
+    private var sectionStartProgressM: Double = -1.0
 
     // ── v3.9: 구간단속 안내 강화 · 톨게이트 요금 · 도로표지판 · 주차장/건물 내 안내 차단 ──
     /** v3.9: 구간단속 1km·500m 등 주요 지점 남은 거리 1회 음성(중복 방지) */
@@ -447,8 +451,15 @@ class HudStreamingService : Service() {
     private var lastCameraChimeMs: Long = 0L
     /** v2.24: 티맵 스타일 과속 경고음(AudioTrack PCM 합성, 실패 시 ToneGenerator 대체) */
     private val warningChime by lazy { TmapWarningChime(applicationContext) }
-    /** v4.6: TMAP 벤치마킹 `띵동~` 2음 차임(SpeedAlertChimeSynth PCM · AudioTrack 해제 보장) */
+    /** v4.6 → v6.2: 1-A 실크 딩동 오리지널 음원 SoundPool 재생기 */
     private val speedAlertChime by lazy { SpeedAlertChime(applicationContext) }
+    /** v6.2 A6: GnssStatus 위성수·CN0 보조 모니터 */
+    private val gnssMonitor = GnssQualityMonitor()
+    private var gnssCallback: android.location.GnssStatus.Callback? = null
+    /** v6.2 W02: StepsList 창 마지막 전송 시작 인덱스 */
+    private var stepsWindowStart: Int = -1
+    /** v6.2 P1-9: 세션 이어하기 복원 1회 시도 플래그 */
+    private var sessionRestoreTried: Boolean = false
     /** v4.6: `띵동~` 쿨다운(5초)·감속 리셋 게이지 */
     private val speedAlertGate = SpeedAlertGate()
     /** v4.6: 카메라별 600m 사전 예고 1회 기록 */
@@ -524,9 +535,9 @@ class HudStreamingService : Service() {
             Log.i(TAG, "좌표 없음 — 위치 수신 재등록")
             restartLocationUpdates()
         }
-        // v4.4: 시스템이 서비스를 죽였을 때 상태를 잃은 채 자동 재시작하지 않는다(START_NOT_STICKY).
-        // 사용자가 다시 '스트리밍 시작'을 누르면 onStartCommand 가 처음부터 초기화한다.
-        return START_NOT_STICKY
+        // v4.4 → v6.2 P1-9: 내비 안내 중에는 START_STICKY — 시스템이 서비스를 정리해도 다시 뜨고
+        //            SessionStateStore 에 저장한 목적지로 이어서 안내한다. 안내 중이 아니면 기존대로 NOT_STICKY.
+        return if (navigationManager?.isNavigating == true) android.app.Service.START_STICKY else START_NOT_STICKY
     }
 
     /**
@@ -634,6 +645,7 @@ class HudStreamingService : Service() {
         systemLocationListener = null
         systemLocationManager = null
         stopWalkCompassSensor()
+        stopGnssMonitor()
         try { serverSocket?.close() } catch (_: Exception) {}
         try { secureServerSocket?.close() } catch (_: Exception) {}
         for (s in clientSessions) {
@@ -699,6 +711,7 @@ class HudStreamingService : Service() {
         systemLocationListener = null
         systemLocationManager = null
         stopWalkCompassSensor()
+        stopGnssMonitor()
         closeBluetoothSockets()
         try { wakeLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
         wakeLock = null
@@ -737,6 +750,7 @@ class HudStreamingService : Service() {
                 sendRoute(result.waypoints, result.totalDistance, result.totalDuration, result.mode, PhoneNavMapPolicy.walkRangesOf(result), result.trafficRanges)
                 sendStepsList()
                 sendSummary(result)
+                saveSessionSnapshot()
                 uiCallback?.onRouteCalculated(result)
                 // v3.4: 대중교통 출발 도보 구간처럼 도보 안내가 바로 시작되면 위치 요청을 도보용으로 바꾼다.
                 refreshLocationTuningIfNeeded()
@@ -745,7 +759,12 @@ class HudStreamingService : Service() {
                 // v4.1: 스텝이 넘어갔다 = 직전 교차로를 통과했다 — 교차로(직진·좌회전·우회전)면 10초 재보정 창 시작
                 noteCornerPassed(lastSentStepManeuver)
                 sendStep(step)
-                sendStepsList()
+                // v6.2 W02: 스텝마다 전체 StepsList(64KB)를 재전송하지 않는다 — 창 경계를 넘었을 때만 다시 보낸다.
+                val navNow = navigationManager
+                if (navNow != null && StepsListWindowPolicy.shouldResend(stepsWindowStart, navNow.steps.size, navNow.currentStepIndex)) {
+                    sendStepsList()
+                }
+                saveSessionSnapshot()
                 broadcastStateNow()
                 refreshLocationTuningIfNeeded()
                 uiCallback?.onStepChanged(step)
@@ -890,7 +909,51 @@ class HudStreamingService : Service() {
                     mainHandler.postDelayed({ broadcastVoicePrompt("idle", "") }, 2_500L)
                 }
             }
-        })
+        }).also { reporter ->
+            // v6.2 (사용자 지시 3): 피드백 메타(좌표·속도·제한속도·도로·상태)와 최근 로그를 채워 준다.
+            reporter.metaProvider = { buildVoiceFeedbackMeta() }
+            reporter.logTailProvider = { feedbackLogTail() }
+        }
+    }
+
+    /** v6.2: 음성 피드백에 함께 저장할 당시 주행 상황(비식별 메타). */
+    private fun buildVoiceFeedbackMeta(): VoiceFeedbackMeta {
+        val nav = navigationManager
+        val pos = nav?.displayState()
+        val speedKmh = (if (lastSpeed >= 0f) lastSpeed else 0f) * 3.6
+        return try {
+            VoiceFeedbackMeta(
+                epochMs = System.currentTimeMillis(),
+                lat = pos?.lat ?: lastLat,
+                lng = pos?.lng ?: lastLng,
+                speedKmh = speedKmh.toDouble(),
+                speedLimitKmh = currentLimitKmh,
+                roadName = nav?.currentRoadName?.ifBlank { tmapRoadName }.orEmpty(),
+                maneuver = nav?.currentManeuver.orEmpty(),
+                distToNextM = nav?.let { it.getDisplayDistanceToNextStep(pos?.lat ?: lastLat, pos?.lng ?: lastLng) } ?: -1.0,
+                travelMode = nav?.activeModeKey.orEmpty(),
+                appVersion = BuildConfig.VERSION_NAME
+            )
+        } catch (_: Exception) {
+            VoiceFeedbackMeta(epochMs = System.currentTimeMillis(), appVersion = BuildConfig.VERSION_NAME)
+        }
+    }
+
+    /** v6.2: 피드백 JSON 에 붙일 최근 로그 꼬리(CrashRecorder 파일 + 최근 주행 이벤트). */
+    private fun feedbackLogTail(): String {
+        val sb = StringBuilder()
+        try {
+            val f = java.io.File(filesDir, "crash_log.txt")
+            if (f.exists() && f.length() > 0) {
+                val text = f.readText()
+                sb.append("[crash_log tail]\n").append(text.takeLast(1500)).append("\n")
+            }
+        } catch (_: Exception) {}
+        sb.append("[state] limit=$currentLimitKmh cameraDist=$cameraDistM cameraLimit=$cameraLimitKmh ")
+            .append("sectionRem=${sectionRemainingM} schoolZone=$inSchoolZone zoneDist=$schoolZoneDistM ")
+            .append("gpsQuality=${gpsQualityKey()} accuracy=${lastAccuracy} lastFixAgeMs=")
+            .append(if (lastFixWallMs > 0) System.currentTimeMillis() - lastFixWallMs else -1)
+        return sb.toString()
     }
 
     private fun initVoiceNavigator() {
@@ -1021,6 +1084,7 @@ class HudStreamingService : Service() {
         // v2.23: 안내가 진행 중이었으면 "길안내를 마칩니다."를 한 번 읽는다(announce=false면 소리 없이).
         // v2.24: 도착으로 예약된 자동 정리도 함께 취소한다(중복 정리 방지).
         arrivalPolicy.onNavigationStopped()
+        SessionStateStore.clear(applicationContext)
         navigationManager?.stopNavigation(announce)
         modeArbiter.onRealStopped()
         // v4.1: 교차로 통과 후 차선 보정 창 초기화
@@ -1540,6 +1604,10 @@ class HudStreamingService : Service() {
         val stale = lastFixWallMs > 0 && System.currentTimeMillis() - lastFixWallMs > GPS_STALE_MS
         if (stale) return GpsQuality.POOR
         if (lastAccuracy > GPS_POOR_ACCURACY_M) return GpsQuality.POOR
+        // v6.2 P0-1 (T13): 속도 필터에 연속 2틱 거부되면(KTX 300km/h 등) POOR 로 내려 시간 기반 추정으로 전환한다.
+        if (navigationManager?.matcherConsecutiveRejects() ?: 0 >= 2) return GpsQuality.POOR
+        // v6.2 A6: GnssStatus 위성수·CN0 가 약하면 POOR
+        if (gnssMonitor.isPoor()) return GpsQuality.POOR
         return GpsQuality.GOOD
     }
 
@@ -1970,7 +2038,13 @@ class HudStreamingService : Service() {
                 realtime = it.realtime, landmark = it.landmark, lanes = it.lanes
             )
         }
-        val listMsg = StepsListMessage(stepInfos, nav.currentStepIndex)
+        // v6.2 W01/W02: 150스텝이 넘으면 현재 위치 기준 창만 보낸다(64KB → ~16KB, 매 스텝 재전송 없음).
+        val total = stepInfos.size
+        val start = StepsListWindowPolicy.windowStart(total, nav.currentStepIndex)
+        val end = StepsListWindowPolicy.windowEnd(total, start)
+        val window = if (start == 0 && end == total) stepInfos else stepInfos.subList(start, end)
+        stepsWindowStart = if (StepsListWindowPolicy.needsWindow(total)) start else -1
+        val listMsg = StepsListMessage(window, (nav.currentStepIndex - start).coerceAtLeast(0))
         cachedStepsListMsg = listMsg
         broadcast(ProtocolCodec.encodeStepsList(listMsg))
     }
@@ -2751,6 +2825,7 @@ class HudStreamingService : Service() {
                 onLocationUpdate(loc)
             }
         }
+        startGnssMonitor()
 
         val fine = ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val coarse = ActivityCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -2777,11 +2852,12 @@ class HudStreamingService : Service() {
         val walking = isWalkingGuidance
         val fineGranularity = if (fine) Granularity.GRANULARITY_FINE else Granularity.GRANULARITY_PERMISSION_LEVEL
         val highInterval = if (walking) LOCATION_WALK_INTERVAL_MS else LOCATION_HIGH_ACCURACY_INTERVAL_MS
+        // v6.2 A3: 최소 간격 500ms · 지연 0ms(2Hz 가능 기기에서 양자화 절반) · 첫 fix 지연 방지(wait=false)
         val highAccuracy = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, highInterval)
-            .setMinUpdateIntervalMillis(if (walking) LOCATION_WALK_MIN_INTERVAL_MS else LOCATION_HIGH_ACCURACY_INTERVAL_MS / 2)
-            .setMaxUpdateDelayMillis(highInterval * 2)
+            .setMinUpdateIntervalMillis(500L)
+            .setMaxUpdateDelayMillis(0L)
             .setMinUpdateDistanceMeters(0f)
-            .setWaitForAccurateLocation(walking)
+            .setWaitForAccurateLocation(false)
             .setGranularity(fineGranularity)
             .build()
 
@@ -3142,7 +3218,8 @@ class HudStreamingService : Service() {
             rawManeuver = rawManeuver,
             roadAlertKind = roadAlert?.first?.kind.orEmpty(),
             roadAlertText = roadAlert?.first?.text.orEmpty(),
-            roadAlertDistM = roadAlert?.second ?: -1
+            roadAlertDistM = roadAlert?.second ?: -1,
+            phoneBatteryPct = phoneBatteryPct()
         ).let { WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(it)) }
     }
 
@@ -3341,9 +3418,15 @@ class HudStreamingService : Service() {
         // v5.9 (6): 기지국·Wi-Fi(NETWORK) 위치와 너무 부정확한 fix 는 아예 반영하지 않는다.
         val provider = loc.provider.orEmpty()
         if (provider.contains("network", ignoreCase = true)) return
+        // v6.2 A1: (0,0)·NaN·해외 좌표는 첫 fix 포함 거부 — (0,0)→서울 14,023km 오류 원천 차단.
+        val rawLat0 = loc.latitude
+        val rawLng0 = loc.longitude
+        if (!rawLat0.isFinite() || !rawLng0.isFinite()) return
+        if (!MapDefaultCenterPolicy.isInKorea(rawLat0, rawLng0)) return
         val rawAcc = if (loc.hasAccuracy()) loc.accuracy else 0f
-        // v6.0 P0-8: 정확도 기준을 GpsFixFilter 와 같은 30m 로 통일(기존 25/30/35m 혼용)
-        if (lastFixWallMs > 0L && rawAcc > 30f) return
+        // v6.0 P0-8 → v6.2: 정확도 기준 30m(도보 60m), **첫 fix 포함** 거부. 첫 유효 fix 전에는 상태를 보내지 않는다.
+        val walkingNow = navigationManager?.activeModeKey == TravelMode.WALKING.key || isWalkingGuidance
+        if (rawAcc > 30f && (rawAcc > GpsFixFilter.MAX_ACCURACY_WALK_M || !walkingNow)) return
         // v5.9 (6): 가속도·자이로 칼만 퓨전 — GPS 측정을 센서 예측으로 보정한 좌표를 쓴다.
         // v6.0 P0-7: GNSS 시각(loc.time) 대신 단조 시계(elapsedRealtimeNanos)로 IMU·GPS 시간축을 통일한다
         // v6.1 N-15: elapsedRealtimeNanos==0 이면 벽시계(epoch) 대신 단조 시계(elapsedRealtime)로 폴백 —
@@ -3368,6 +3451,8 @@ class HudStreamingService : Service() {
         lastAccuracy = loc.accuracy
         if (loc.time > 0) lastFixTimeMs = loc.time
         lastFixWallMs = System.currentTimeMillis()
+        // v6.2: 저장된 안내 세션이 있으면 첫 유효 fix 뒤 이어서 시작
+        if (!sessionRestoreTried && navigationManager?.isNavigating != true) maybeRestoreSession()
         // 대중교통 정류장 추적을 먼저 갱신해 같은 주기의 상태 메시지에 최신 정보를 담는다.
         // GPS 품질이 GOOD일 때만 GPS 기반 정류장 매칭을 하고, POOR/NONE이면 시간 기반 추정이 우선한다.
         navigationManager?.onLocationUpdate(
@@ -3377,7 +3462,10 @@ class HudStreamingService : Service() {
             bearingDeg = if (loc.hasBearing()) loc.bearing else -1f,
             hasBearing = loc.hasBearing(),
             // v6.0 P0-7: 시간축을 elapsedRealtime(ms) 로 통일
-            timeMs = fixElapsedMs
+            timeMs = fixElapsedMs,
+            // v6.2 A2: 속도·방위 정확도 가중
+            speedAccuracyMps = if (loc.hasSpeedAccuracy()) loc.speedAccuracyMetersPerSecond else Float.NaN,
+            bearingAccuracyDeg = if (loc.hasBearingAccuracy()) loc.bearingAccuracyDegrees else Float.NaN
         )
         // v2.27: 화면·안경·거리는 **경로선에 스냅된 위치**를 쓴다(원시 GPS 오차 15~30m 흡수).
         val pos = navigationManager?.displayState()
@@ -3422,10 +3510,10 @@ class HudStreamingService : Service() {
         // v4.6: TMAP 벤치마킹 `띵동~` 과속 경고음 — 제한속도(+허용 마진) 초과 또는 단속구간 제한 초과가
         //       이어지면 즉시 1회 → 5초 간격으로 울리고, 허용 범위로 내려오면 리셋한다.
         //       폰 '음성 안내' 설정이 OFF 면 무음(게이트도 리셋).
-        if (driving && voiceGuidanceEnabled) {
+        // v6.2 1·7: 과속 경고음(1-A 실크 딩동)은 음성 안내 토글(voiceGuidanceEnabled)과 분리된 별도 채널이다.
+        if (driving) {
             val overNow = overSpeed || cameraZoneSpeeding
-            // v5.4: playSpeedAlertChime() 내부에서 연동 모드 ON 이면 음소거한다(소리 중복 0건).
-            if (speedAlertGate.onTick(overNowMs, overNow)) {
+            if (isOverspeedChimeEnabled() && speedAlertGate.onTick(overNowMs, overNow)) {
                 playSpeedAlertChime()
             } else if (!overNow) {
                 // v5.2 (#10): 감속해 허용 범위로 내려오면 재생 중인 경고음·오디오 포커스를 즉시 해제
@@ -3560,7 +3648,8 @@ class HudStreamingService : Service() {
                 rawManeuver = rawManeuver,
                 roadAlertKind = roadAlert?.first?.kind.orEmpty(),
                 roadAlertText = roadAlert?.first?.text.orEmpty(),
-                roadAlertDistM = roadAlert?.second ?: -1)
+                roadAlertDistM = roadAlert?.second ?: -1,
+                phoneBatteryPct = phoneBatteryPct())
         )))).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }
@@ -3608,9 +3697,12 @@ class HudStreamingService : Service() {
         // v5.7: warnedKeys 재무장을 1000m 거리 기준으로 판정할 수 있게 요청 반경을 재무장 거리보다 조금 크게(1200m) 넓혔다.
         val zones = effectiveSchoolZonesNear(loc.latitude, loc.longitude, SchoolZoneTracker.REARM_RANGE_M + 200.0)
         if (zones.isEmpty()) {
+            // v6.2 S-09: 조기 반환 시에도 트래커를 비운다(재방문 시 firstWarn 누락·상태 불일치 방지).
             schoolZoneDistM = -1
             schoolZoneName = ""
             inSchoolZone = false
+            schoolZoneTracker.clear()
+            limitDropCoachKey = ""
             return
         }
         val heading = lastHeadingDeg
@@ -3630,9 +3722,11 @@ class HudStreamingService : Service() {
         //            (실DB 반경 150m → 중심 151~300m 접근 구간에서 1회 발동)
         if (SchoolZoneCoachPolicy.shouldCoach(st.inZone, st.distanceM, st.zone.radiusM)) {
             val key = "sz_drop_${st.zone.lat}_${st.zone.lng}"
-            if (limitDropCoachKey != key && currentLimitKmh > SpeedLimitResolver.SCHOOL_ZONE_LIMIT_KMH) {
+            // v6.2 S-06/S-21: 하드코딩 30 대신 지금 해석되는 보호구역 제한속도(20 보호구역 포함)를 쓴다.
+            val zoneLimit = schoolZoneEffectiveLimitKmh()
+            if (limitDropCoachKey != key && currentLimitKmh > zoneLimit) {
                 limitDropCoachKey = key
-                announceGuidance("잠시 후 제한속도 30킬로 보호구역입니다.")
+                announceGuidance("잠시 후 제한속도 ${zoneLimit}킬로 보호구역입니다.")
             }
         }
         // 구역 안에 이미 들어갔으면 다음 접근 때 다시 코치할 수 있게 래치를 풀어 둔다
@@ -4616,6 +4710,7 @@ class HudStreamingService : Service() {
             if (t > 0) t else speedLimitClient.getCachedSpeedLimit(lat, lng)
         }
         sectionLimitKmh = limit
+        sectionStartProgressM = navigationManager?.routeProgressM() ?: -1.0
         sectionTracker.start(lat, lng, trackerLen, limit, now)
         sectionRemainingM = if (sectionLengthKnown) trackerLen else -1
         sectionAvgKmh = -1f
@@ -4628,7 +4723,12 @@ class HudStreamingService : Service() {
     /** 구간단속 구간 안이면 시점에서 이동한 거리로 종점까지 남은 거리·평균 속도를 갱신한다. */
     private fun updateActiveSection(lat: Double, lng: Double, now: Long) {
         if (!sectionTracker.isActive) return
-        val progress = sectionTracker.update(lat, lng, now)
+        // v6.2 S-11: 경로 진행거리 차이를 함께 넘겨 곡선 구간 평균속도 과소 계산(-10%)을 고친다.
+        val nowProgress = navigationManager?.routeProgressM() ?: -1.0
+        val pathDelta = if (sectionStartProgressM >= 0.0 && nowProgress >= sectionStartProgressM) {
+            nowProgress - sectionStartProgressM
+        } else Double.NaN
+        val progress = sectionTracker.update(lat, lng, now, pathDelta)
         if (progress == null) {
             clearActiveSection()
             return
@@ -4748,7 +4848,9 @@ class HudStreamingService : Service() {
                 angle <= CAMERA_AHEAD_HALF_ANGLE_DEG && forward > 0.0 &&
                     lateral <= CAMERA_LATERAL_BASE_M &&
                     // 현재 도로명과 카메라 도로명이 다르면(교차 도로) 가까울 때만 인정한다.
-                    !(cam.roadNameHash != 0 && tmapRoadHash != 0 && cam.roadNameHash != tmapRoadHash && d > 70.0)
+                    !(cam.roadNameHash != 0 && tmapRoadHash != 0 && cam.roadNameHash != tmapRoadHash && d > 70.0) &&
+                    // v6.2 P1-A2: directionCode 로 반대방향 카메라를 걸러 낸다
+                    SpeedLimitResolver.cameraDirectionMatches(cam, lat, lng, heading, allCameras)
             } else {
                 // 방위를 모르면 거리가 줄어드는 카메라만 전방으로 본다.
                 prevD != null && d < prevD - 0.5
@@ -4775,9 +4877,11 @@ class HudStreamingService : Service() {
         val cameraAhead = speedLimitResolver.cameraAheadLimit(
             allCameras, lat, lng, heading, CAMERA_LIMIT_RANGE_M
         )
-        cameraAheadLimitKmh = if (bestDist <= CAMERA_LIMIT_RANGE_M && best.maxspeedKmh > 0) best.maxspeedKmh else cameraAhead
+        // v6.2 S-14: 신호전용(과속 비트 없는) 카메라의 maxspeed 는 제한속도 후보로 쓰지 않는다.
+        cameraAheadLimitKmh = if (bestDist <= CAMERA_LIMIT_RANGE_M && best.maxspeedKmh > 0 && best.hasSpeedEnforcement) best.maxspeedKmh else cameraAhead
         val limit = when {
-            best.maxspeedKmh > 0 -> best.maxspeedKmh
+            best.maxspeedKmh > 0 && best.hasSpeedEnforcement -> best.maxspeedKmh
+            best.maxspeedKmh > 0 && best.isSignalOnly -> best.maxspeedKmh  // 표시용 도로 제한으로만
             sectionTracker.isActive && sectionLimitKmh > 0 -> sectionLimitKmh
             else -> effectiveSpeedLimitKmh(lat, lng)
         }
@@ -4802,7 +4906,9 @@ class HudStreamingService : Service() {
         // v4.6: 과속 중이면 지나갈 때까지(또는 감속할 때까지) TMAP식 `띵동~` 2음 차임을
         //       5초 간격으로 울린다 — 반복음은 아래 통합 게이트(onLocationUpdate)가 맡는다.
         val speedKmh = speedMps * 3.6f
-        val speeding = limit > 0 && speedKmh > limit + OVERSPEED_TOLERANCE_KMH_F
+        // v6.2 S-08: 카메라존 과속 임계도 사용자 허용 마진(overspeedToleranceKmh)을 따른다(3km/h 고정 제거)
+        // v6.2 S-14: 과속 단속 비트가 없는 신호전용 카메라는 과속 경고음 대상이 아니다.
+        val speeding = best.hasSpeedEnforcement && limit > 0 && speedKmh > limit + overspeedToleranceKmh()
         cameraZoneSpeeding = speeding
         if (!speeding) lastCameraChimeMs = 0L
     }
@@ -5044,7 +5150,9 @@ class HudStreamingService : Service() {
     /** v5.4: 연동 설정이 바뀌면 즉시 안경 상태를 갱신하고 보조 차선 조회를 예약한다. */
     fun onExternalNavSettingChanged() {
         // v5.5: 연동 ON 으로 바뀌면 잡혀 있던 통화 모드·오디오 포커스·TTS·경고음을 즉시 해제한다
-        if (MirrorNavPolicy.shouldReleaseAudioForMirror(MirrorNavSetting.loadCached(applicationContext))) {
+        // v6.2 B-C: 순정 내비 연동 삭제(v5.8) — 잔류 MirrorNavSetting 값(true)으로 오디오를 양보하지 않는다.
+        //            (복원용 정책 호출은 남기되 절대 실행되지 않게 false && 로 막는다)
+        if (false && MirrorNavPolicy.shouldReleaseAudioForMirror(MirrorNavSetting.loadCached(applicationContext))) {
             releaseAudioForMirror()
         }
         mainHandler.post {
@@ -5200,6 +5308,106 @@ class HudStreamingService : Service() {
             kotlin.math.cos(Math.toRadians(lat1)) * kotlin.math.cos(Math.toRadians(lat2)) *
             kotlin.math.sin(dLng / 2) * kotlin.math.sin(dLng / 2)
         return r * 2 * kotlin.math.asin(kotlin.math.sqrt(a))
+    }
+
+    /** v6.2 1·7: 과속 경고음 별도 스위치(기본 ON) — 음성 안내 토글과 무관하게 동작한다. */
+    private fun isOverspeedChimeEnabled(): Boolean =
+        getSharedPreferences(PREFS_HUD, MODE_PRIVATE).getBoolean(PREF_OVERSPEED_CHIME_ENABLED, true)
+
+    /** v6.2 S-06: 지금 위치의 보호구역 제한속도 — 법정 30 상한 안에서 20 보호구역·전방 카메라 값을 반영. */
+    private fun schoolZoneEffectiveLimitKmh(): Int {
+        val candidates = listOf(cameraAheadLimitKmh, sectionLimitKmh).filter { it in 10..SpeedLimitResolver.SCHOOL_ZONE_LIMIT_KMH }
+        return candidates.minOrNull() ?: SpeedLimitResolver.SCHOOL_ZONE_LIMIT_KMH
+    }
+
+    /** v6.2 G11: 폰 배터리 잔량(%) — BatteryManager 속성(추가 권한 없음). 모르면 -1. */
+    private fun phoneBatteryPct(): Int {
+        return try {
+            val bm = getSystemService(Context.BATTERY_SERVICE) as? android.os.BatteryManager ?: return -1
+            val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (pct in 0..100) pct else -1
+        } catch (_: Exception) { -1 }
+    }
+
+    /** v6.2 A6: GnssStatus 위성 상태 콜백 등록(위치 권한만 있으면 동작, 추가 권한 없음). */
+    private fun startGnssMonitor() {
+        if (gnssCallback != null) return
+        try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager ?: return
+            val cb = object : android.location.GnssStatus.Callback() {
+                override fun onSatelliteStatusChanged(status: android.location.GnssStatus) {
+                    try {
+                        var used = 0; var cn0Sum = 0f; var cn0Count = 0
+                        for (i in 0 until status.satelliteCount) {
+                            if (status.usedInFix(i)) {
+                                used++
+                                val cn0 = status.getCn0DbHz(i)
+                                if (cn0 > 0f) { cn0Sum += cn0; cn0Count++ }
+                            }
+                        }
+                        gnssMonitor.onGnssStatus(used, if (cn0Count > 0) cn0Sum / cn0Count else Float.NaN, System.currentTimeMillis())
+                    } catch (_: Exception) {}
+                }
+            }
+            val ok = try { lm.registerGnssStatusCallback(cb, android.os.Handler(Looper.getMainLooper())) } catch (_: Exception) { false }
+            if (ok) gnssCallback = cb
+        } catch (_: Exception) {}
+    }
+
+    private fun stopGnssMonitor() {
+        val cb = gnssCallback ?: return
+        gnssCallback = null
+        try {
+            (getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager)?.unregisterGnssStatusCallback(cb)
+        } catch (_: Exception) {}
+        gnssMonitor.reset()
+    }
+
+    // ── v6.2 P1-9: 일시정지·이어하기 ─────────────────────────────────────────
+
+    /** v6.2: 안내 일시정지 — 스텝 전진·음성·재탐색을 멈추고 상태를 저장한다. */
+    fun pauseNavigation(): Boolean {
+        val ok = navigationManager?.pauseNavigation() ?: false
+        if (ok) saveSessionSnapshot()
+        return ok
+    }
+
+    /** v6.2: 안내 재개 */
+    fun resumeNavigation(): Boolean {
+        val ok = navigationManager?.resumeNavigation() ?: false
+        if (ok) saveSessionSnapshot()
+        return ok
+    }
+
+    /** v6.2: 현재 안내 세션을 저장한다(서비스가 정리돼도 이어하기 가능). */
+    private fun saveSessionSnapshot() {
+        try {
+            val nav = navigationManager ?: return
+            if (!nav.isNavigating) return
+            SessionStateStore.save(
+                applicationContext, destinationLat, destinationLng, destinationName,
+                nav.activeModeKey, nav.currentStepIndex, nav.isPaused
+            )
+        } catch (_: Exception) {}
+    }
+
+    /** v6.2: 첫 유효 fix 가 들어온 뒤 저장된 세션이 있으면 이어서 안내를 시작한다(1회). */
+    private fun maybeRestoreSession() {
+        if (sessionRestoreTried) return
+        if (navigationManager?.isNavigating == true || isDemoRunning()) return
+        if (!hasLocationFix) return
+        sessionRestoreTried = true
+        try {
+            val saved = SessionStateStore.load(applicationContext) ?: return
+            if (!saved.active) return
+            // 너무 오래된(24시간 넘은) 세션은 되살리지 않는다.
+            if (saved.updatedAtMs > 0 && System.currentTimeMillis() - saved.updatedAtMs > 24L * 3600_000L) {
+                SessionStateStore.clear(applicationContext); return
+            }
+            val mode = TravelMode.fromKey(saved.modeKey)
+            Log.i(TAG, "저장된 안내 세션 이어하기: mode=${saved.modeKey} step=${saved.stepIndex}")
+            startNavigation(saved.destLat, saved.destLng, mode, destName = saved.destName)
+        } catch (_: Exception) {}
     }
 
     private fun buildNotification(): Notification {

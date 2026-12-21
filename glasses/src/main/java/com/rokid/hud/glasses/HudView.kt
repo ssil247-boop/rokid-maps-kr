@@ -2888,6 +2888,8 @@ class HudView @JvmOverloads constructor(
         // v3.0: 하단 3분할에서는 상단 2/3 를 비우기 위해 상태줄을 맨 아래 1줄(9px)로 내린다.
         if (usesTripleLayout()) {
             drawTripleStatusLine(canvas, w)
+            // v6.2: 안경 배터리 잔량을 상단 우측 16px 로 승격 — 내비 안내 중에도 잘 보이게 한다.
+            if (!state.mirrorMode) drawTopRightBattery(canvas, w)
             return
         }
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -2989,6 +2991,8 @@ class HudView @JvmOverloads constructor(
     }
 
     private fun formatDistance(meters: Double): String {
+        // v6.2 A1: 비정상적으로 큰 거리(예: (0,0)→서울 14,000km)·NaN 은 `--`
+        if (!meters.isFinite() || meters > 2_000_000) return "--"
         if (meters < 1) return ""
         return if (state.useImperial) {
             val feet = meters * 3.28084
@@ -4066,9 +4070,33 @@ class HudView @JvmOverloads constructor(
             HudRenderPolicy.TripleIconMode.WALK -> drawTripleWalkIcon(canvas, cx, cy, size)
             HudRenderPolicy.TripleIconMode.BUS -> drawTripleBusIcon(canvas, cx, cy, size)
             HudRenderPolicy.TripleIconMode.SUBWAY -> drawTripleSubwayIcon(canvas, cx, cy, size)
+            // v6.2 P1-1: 기차(KTX·SRT) 아이콘
+            HudRenderPolicy.TripleIconMode.TRAIN -> drawTripleTrainIcon(canvas, cx, cy, size)
             // v5.3: 자전거 아이콘 — 두 바퀴 + 프레임
             HudRenderPolicy.TripleIconMode.BICYCLE -> drawTripleBikeIcon(canvas, cx, cy, size)
         }
+    }
+
+    /** v6.2: 기차 아이콘 — 둥근 앞면 + 앞유리 + 레일 + 바퀴(단색 #00FF66). */
+    private fun drawTripleTrainIcon(canvas: Canvas, cx: Float, cy: Float, size: Float) {
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            style = Paint.Style.STROKE
+            strokeWidth = 1.8f
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
+        val left = cx - size * 0.40f
+        val right = cx + size * 0.40f
+        val top = cy - size * 0.40f
+        val bottom = cy + size * 0.16f
+        canvas.drawRoundRect(RectF(left, top, right, bottom), 4f, 4f, p)
+        val wy = top + (bottom - top) * 0.40f
+        canvas.drawLine(left + size * 0.16f, wy, right - size * 0.16f, wy, p)
+        canvas.drawLine(left + size * 0.12f, bottom + size * 0.20f, right - size * 0.12f, bottom + size * 0.20f, p)
+        canvas.drawLine(left + size * 0.06f, bottom + size * 0.32f, right - size * 0.06f, bottom + size * 0.32f, p)
+        canvas.drawCircle(left + size * 0.22f, bottom + size * 0.04f, size * 0.08f, p)
+        canvas.drawCircle(right - size * 0.22f, bottom + size * 0.04f, size * 0.08f, p)
     }
 
     /** v5.3: 자전거 아이콘 — 같은 지름의 두 바퀴 + 안장·핸들·프레임(단색 #00FF66). */
@@ -4922,37 +4950,69 @@ class HudView @JvmOverloads constructor(
         val wifi = if (state.wifiConnected) "WiFi:연결" else "WiFi:--"
         canvas.drawText(wifi, x, y, p)
         x += p.measureText(wifi) + 6f
-        // v5.2 (#9): 안경 배터리 잔량 — 미수신이면 `--%`
-        p.color = if (state.batteryLevel in 0..100) hudGreen else hudDimGreen
-        val bat = if (state.batteryLevel in 0..100) "${state.batteryLevel}%" else "--%"
-        drawBatteryGlyph(canvas, x, y, p.color, state.batteryLevel)
-        x += 11f
-        canvas.drawText(bat, x, y, p)
-        x += p.measureText(bat) + 6f
+        // v6.2: 배터리 잔량은 상단 우측 16px 로 승격했다 — 하단 9px 줄에서는 뺀다.
         val gps = gpsStatusLabel()
         p.color = if (gps == GPS_BAD) hudBrightGreen else hudDimGreen
         canvas.drawText(gps, x, y, p)
     }
 
 
+    // ── v6.2: 상단 우측 안경·폰 배터리 (16px) ──────────────────────────────
+
+    /** v6.2: 내비 안내 중 상단 우측에 안경 배터리(16px)와 폰 배터리를 그린다. */
+    private fun drawTopRightBattery(canvas: Canvas, w: Float) {
+        val rect = HudRenderPolicy.tripleBatteryRect(w, height.toFloat())
+        val now = System.currentTimeMillis()
+        val stale = HudRenderPolicy.topBatteryStale(state.batteryLevel, state.batteryUpdatedAtMs, now)
+        val low = state.batteryLevel in 0..20
+        val blinkOn = !low || HudRenderPolicy.speedEmphasisBright(now)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = HudRenderPolicy.TOP_BATTERY_TEXT_SIZE
+            textAlign = Paint.Align.RIGHT
+            color = when {
+                stale -> hudDimGreen
+                low && blinkOn -> hudBrightGreen
+                else -> hudGreen
+            }
+        }
+        val baseline = rect[1] + HudRenderPolicy.TOP_BATTERY_TEXT_SIZE + 1f
+        val label = HudRenderPolicy.topBatteryLabel(state.batteryLevel, state.batteryUpdatedAtMs, now)
+        canvas.drawText(label, rect[2], baseline, p)
+        val labelW = p.measureText(label)
+        val glyphRight = rect[2] - labelW - 4f
+        val scale = HudRenderPolicy.TOP_BATTERY_TEXT_SIZE / 16f
+        drawBatteryGlyph(canvas, glyphRight - 13f * scale, baseline, p.color, if (stale) 0 else state.batteryLevel, scale)
+        // v6.2 G11: 폰 배터리 잔량 — 작은 보조 글자로 배터리 아래에 표시
+        if (state.phoneBatteryPct in 0..100) {
+            val pp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                typeface = Typeface.MONOSPACE
+                textSize = 11f
+                textAlign = Paint.Align.RIGHT
+                color = if (state.phoneBatteryPct <= 20) hudBrightGreen else hudDimGreen
+            }
+            canvas.drawText("폰 ${state.phoneBatteryPct}%", rect[2], baseline + 14f, pp)
+        }
+    }
+
     // ── v5.2 (#9) 배터리 글리프 · (#13) 공사중 그림 아이콘 알림 칩 ──────────────
 
     /** v5.2 (#9): 단색 녹색 배터리 아이콘 — [left]는 아이콘 왼쪽, [baselineY]는 글자 기준선. */
-    private fun drawBatteryGlyph(canvas: Canvas, left: Float, baselineY: Float, color: Int, pct: Int) {
+    private fun drawBatteryGlyph(canvas: Canvas, left: Float, baselineY: Float, color: Int, pct: Int, scale: Float = 1f) {
         val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeWidth = 1.1f
+            strokeWidth = 1.1f * scale
             this.color = color
         }
         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; this.color = color }
-        val top = baselineY - 8.2f
-        val bottom = baselineY - 0.6f
-        val right = left + 9.4f
-        canvas.drawRoundRect(left, top, right, bottom, 1.2f, 1.2f, stroke)
-        canvas.drawRect(right, top + 2.0f, right + 1.7f, bottom - 2.0f, fill)
+        val top = baselineY - 8.2f * scale
+        val bottom = baselineY - 0.6f * scale
+        val right = left + 9.4f * scale
+        canvas.drawRoundRect(left, top, right, bottom, 1.2f * scale, 1.2f * scale, stroke)
+        canvas.drawRect(right, top + 2.0f * scale, right + 1.7f * scale, bottom - 2.0f * scale, fill)
         val level = pct.coerceIn(0, 100) / 100f
-        val innerRight = left + 1.4f + (right - left - 2.8f) * level
-        if (level > 0f) canvas.drawRect(left + 1.4f, top + 1.4f, innerRight, bottom - 1.4f, fill)
+        val innerRight = left + 1.4f * scale + (right - left - 2.8f * scale) * level
+        if (level > 0f) canvas.drawRect(left + 1.4f * scale, top + 1.4f * scale, innerRight, bottom - 1.4f * scale, fill)
     }
 
     /**

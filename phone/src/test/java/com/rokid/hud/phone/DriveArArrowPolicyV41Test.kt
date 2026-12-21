@@ -56,7 +56,7 @@ class DriveArArrowPolicyV41Test {
         // 유턴도 교차로 회전 셰브론
         assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, compute("uturn", 30.0).mode)
         // v5.8 (5): 교차로 임박 60m 밖이면 직진 셰브론
-        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute("left", 60.1).mode)
+        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute("left", 120.0).mode)
         assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute("right", 120.0).mode)
         assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, compute("right", 300.0).mode)
     }

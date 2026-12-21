@@ -624,10 +624,32 @@ class NavigationManager(
      * v3.6 부터는 차량 25m + 1.5m/s(또는 도로 매칭 안정화)로 강화했다.
      */
     private val movementGate = GpsMovementGate()
-    /** v3.6: 도보는 걷는 속도(약 1.3m/s)를 고려해 기존 기준(12m·0.8m/s)을 그대로 쓴다. */
-    private val walkMovementGate = GpsMovementGate(
-        moveSpeedMps = GpsMapMatcher.DEADBAND_SPEED_MPS, minMoveDistanceM = 12.0, routeStableMinMoveM = 8.0
-    )
+    /** v3.6: 도보는 걷는 속도(약 1.3m/s)를 고려한 별도 게이트 — v6.2 P1-C3: 0.8m/s·8m·느린 걸음 0.3m/s */
+    private val walkMovementGate = GpsMovementGate.walk()
+
+    /** v6.2: 도로 중심선(경로 끝)에서 목적지 핀까지 오프도로 거리(m) — 도착 반경 계산에 쓴다. */
+    @Volatile private var pinOffRoadM: Double = 0.0
+
+    /** v6.2: 일시정지 상태 — 스텝 전진·음성·재탐색을 멈추고 위치·화면 갱신만 계속한다. */
+    @Volatile var isPaused: Boolean = false; private set
+
+    fun pauseNavigation(): Boolean {
+        if (!isNavigating) return false
+        isPaused = true
+        return true
+    }
+
+    fun resumeNavigation(): Boolean {
+        if (!isNavigating) return false
+        isPaused = false
+        return true
+    }
+
+    /** v6.2: 현재 경로 진행 거리(m) — 구간단속 곡선 경로 거리 보정 등에 쓴다. */
+    fun routeProgressM(): Double = lastFix?.progressM ?: -1.0
+
+    /** v6.2 P0-1(T13): GPS 필터가 연속으로 거부한 fix 수 — 2 이상이면 POOR 로 내려 시간 추정으로 전환한다. */
+    fun matcherConsecutiveRejects(): Int = matcher.filter.consecutiveRejects
     /** v3.6: 출발 순간 정확도 나쁜 점프·네트워크 좌표를 걸러 연속 수렴한 고정밀 출발 좌표를 고른다. */
     private val departureFilter = DeparturePositionFilter()
     /** v3.6: 출발 지점 반경에서 저속·방위 불안정 시 유턴 안내를 막는 별도 가드. */
@@ -665,6 +687,17 @@ class NavigationManager(
         /** v3.6: `자주 가는 경로` 모드인지 */
         frequentMode: Boolean = false
     ) {
+        // v6.2 S-16: 직접 호출(위젯·음성 등)로 (0,0)·국외 좌표가 들어오면 마지막 유효 위치로 대체하고,
+        //            둘 다 없으면 안내를 시작하지 않는다.
+        val safeStartLat = if (MapDefaultCenterPolicy.isInKorea(currentLat, currentLng)) currentLat else lastLat
+        val safeStartLng = if (MapDefaultCenterPolicy.isInKorea(currentLat, currentLng)) currentLng else lastLng
+        if (!MapDefaultCenterPolicy.isInKorea(safeStartLat, safeStartLng) ||
+            !MapDefaultCenterPolicy.isInKorea(destLat, destLng)
+        ) {
+            mainHandler.post { callback.onNavigationError("현재 위치를 확인하지 못해 길안내를 시작할 수 없습니다.") }
+            return
+        }
+        isPaused = false
         this.destLat = destLat
         this.destLng = destLng
         this.travelMode = mode
@@ -688,13 +721,13 @@ class NavigationManager(
         departureFilter.reset()
         departureUturnGuard.reset()
         routeSummaryGate.onNavigationStarted()
-        startAnchorLat = currentLat
-        startAnchorLng = currentLng
+        startAnchorLat = safeStartLat
+        startAnchorLng = safeStartLng
         departureAnchored = false
         onRouteStableFixes = 0
         lastFix = null
         matcher.reset()
-        calculateRoute(currentLat, currentLng, destLat, destLng)
+        calculateRoute(safeStartLat, safeStartLng, destLat, destLng)
     }
 
     /**
@@ -766,6 +799,7 @@ class NavigationManager(
         // v2.23: 안내가 진행 중이었을 때만 종료 안내를 한 번 읽는다(미시작 상태·연속 두 번 정지는 말하지 않는다).
         val endText = guidanceVoice.onGuidanceEnded()
         isNavigating = false
+        isPaused = false
         walkingSubNav = false
         walkFetchInFlight = false
         routeGen++
@@ -811,12 +845,17 @@ class NavigationManager(
         /** v2.27: GPS 가 방위를 실제로 주는지 */
         hasBearing: Boolean = false,
         /** v2.27: fix 시각(ms). 0이면 지금 시각 */
-        timeMs: Long = 0L
+        timeMs: Long = 0L,
+        /** v6.2 A2: 속도·방위 정확도(모르면 NaN/-1) */
+        speedAccuracyMps: Float = Float.NaN,
+        bearingAccuracyDeg: Float = Float.NaN
     ) {
         lastLat = lat
         lastLng = lng
         lastAccuracy = accuracy
         lastSpeed = speed
+        // v6.2 A1: 비정상 좌표는 매칭·안내에 쓰지 않는다.
+        if (!MapDefaultCenterPolicy.isInKorea(lat, lng)) return
 
         // v2.27: 원시 좌표 대신 **경로선 위로 스냅한 위치**를 쓴다.
         //  - 정확도 나쁜 fix·순간 점프는 버린다(직전 표시 유지)
@@ -829,11 +868,18 @@ class NavigationManager(
             speedMps = speed,
             bearingDeg = if (bearingDeg >= 0f) bearingDeg else 0f,
             hasBearing = hasBearing,
-            timeMs = nowMs
+            timeMs = nowMs,
+            speedAccuracyMps = speedAccuracyMps,
+            bearingAccuracyDeg = bearingAccuracyDeg
         )
-        val fix = matcher.onFix(sample)
+        // v6.2 P1-C1: 도보 안내 중에는 정확도 60m 까지 받아들인다(도심 35m+ 전량 거부 해소).
+        // v6.2 P1-02: 페리(도선) 구간에서는 50m 이탈 판정을 보류한다.
+        val walkMaxAcc = if (travelMode == TravelMode.WALKING || isWalkingGuidance) GpsFixFilter.MAX_ACCURACY_WALK_M else GpsFixFilter.MAX_ACCURACY_M
+        val fix = matcher.onFix(sample, maxAccuracyM = walkMaxAcc, ferryMode = isFerryLeg())
         if (fix != null) lastFix = fix
         if (!isNavigating || steps.isEmpty()) return
+        // v6.2: 일시정지 중엔 스텝 전진·음성·재탐색을 하지 않는다(위치·화면만 갱신).
+        if (isPaused) return
         // v6.0 R5-01: 경유지를 지나면 목록에서 소거(재탐색 회귀 방지)
         prunePassedWaypoints()
 
@@ -886,6 +932,7 @@ class NavigationManager(
             }
         }
         // v6.0 P0-1: 핀+경로끝 2중 조건 + 감속/정차 2틱 확인(일반 15m·감속 / 집·회사 60m·정차)
+        // v6.2: 반경 8m·정지 1.2m/s·1.5초 유지·정확도 가중, 데드밴드 고정 대신 raw 좌표로 핀 거리 계산.
         val remainingRouteM = lastFix?.let { f ->
             if (f.progressM >= 0.0) matcher.routeLengthM - f.progressM else Double.NaN
         } ?: Double.NaN
@@ -897,10 +944,12 @@ class NavigationManager(
             isHomeWork = arrivalSlot != null,
             stepNearEnd = stepNearEnd,
             // v6.1 N-01/N-02: 속도 미상(-1) 정지 판정은 위치 변화(≤2m), GPS 점프 틱 거부는 직전 fix 대비 이동량으로
-            posLat = posLat,
-            posLng = posLng,
+            // v6.2: 데드밴드로 고정된 스냅 좌표 대신 raw 좌표를 넘긴다.
+            posLat = rawLat,
+            posLng = rawLng,
             accuracyM = (lastFix?.accuracyM ?: accuracy).toDouble(),
-            timeMs = nowMs
+            timeMs = nowMs,
+            pinOffRoadM = pinOffRoadM
         )
         if (arrivalConfirmed) {
             isNavigating = false
@@ -972,8 +1021,9 @@ class NavigationManager(
         // v2.27: 경로 이탈은 **스냅 후 옆으로 벗어난 거리**(crossTrack)로 판단한다(예: 50m+).
         // 원시 좌표의 15~30m 오차로는 재탐색하지 않고, 스냅이 불가능할 때만 옛 기준을 쓴다.
         val fixNow = lastFix
+        // v6.2 P1-02: 페리(도선) 항로에서는 이탈 시 재탐색하지 않는다(15초마다 480회 시도 방지).
         val offRoute = if (fixNow != null) fixNow.offRoute else nearestRouteDistance(posLat, posLng) > OFF_ROUTE_RADIUS_M
-        if (offRoute) {
+        if (offRoute && !isFerryLeg()) {
             val now = System.currentTimeMillis()
             if (now - lastRerouteTime > REROUTE_COOLDOWN_MS) {
                 lastRerouteTime = now
@@ -981,6 +1031,19 @@ class NavigationManager(
                 mainHandler.post { callback.onRerouting() }
                 calculateRoute(posLat, posLng, destLat, destLng)
             }
+        }
+    }
+
+    /** v6.2 P1-02: 지금 스텝(또는 다음 스텝)이 페리·도선 구간인지 */
+    private fun isFerryLeg(): Boolean {
+        val cur = steps.getOrNull(currentStepIndex)
+        val nxt = steps.getOrNull(currentStepIndex + 1)
+        return listOfNotNull(cur, nxt).any {
+            val t = it.transitType.uppercase()
+            t == "FERRY" || t == "SHIP" ||
+                it.instruction.contains("도선") || it.instruction.contains("페리") ||
+                it.instruction.contains("항로") || it.instruction.contains("여객선") ||
+                it.instruction.contains("카페리")
         }
     }
 
@@ -1301,6 +1364,10 @@ class NavigationManager(
         prependInitialWalkStep(result, fromLat, fromLng)?.let { result = it }
         routeWaypoints = result.waypoints
         lastRouteResult = result
+        // v6.2: 도로 중심선 끝(경로 마지막 점)에서 목적지 핀까지 오프도로 거리 — 도착 반경 계산용
+        pinOffRoadM = result.waypoints.lastOrNull()?.let {
+            haversineM(it.latitude, it.longitude, destLat, destLng)
+        } ?: 0.0
         steps = result.steps
         currentStepIndex = 0
         // v3.6: 자주 가는 경로 이력에 이번 주행 경로를 기록한다(차량·세션당 1회).
@@ -1501,6 +1568,8 @@ class NavigationManager(
      * 대중교통 승차 구간을 시간 기반으로 추정 중이면 남은 승차 거리 추정값을 돌려준다.
      */
     fun getDisplayDistanceToNextStep(lat: Double, lng: Double): Double {
+        // v6.2 A1: (0,0)·해외 좌표로 (0,0)→서울 14,023km 같은 거리오류가 나오지 않게
+        if (!MapDefaultCenterPolicy.isInKorea(lat, lng)) return -1.0
         if (timeBasedTransit) timeBasedRemainingDistanceM()?.let { return it }
         return getDistanceToNextStep(lat, lng)
     }

@@ -133,7 +133,7 @@ class V59FixesTest {
         assertFalse("PRIORITY_BALANCED_POWER_ACCURACY 제거", svc.contains("PRIORITY_BALANCED_POWER_ACCURACY"))
         assertFalse("NETWORK_PROVIDER 요청 제거", svc.contains("LocationManager.NETWORK_PROVIDER"))
         assertTrue("NETWORK 제공자 차단", svc.contains("provider.contains(\"network\", ignoreCase = true)"))
-        assertTrue("정확도 상한 30m 차단", svc.contains("rawAcc > 30f"))
+        assertTrue("정확도 상한 30m 차단(도보 60m)", svc.contains("rawAcc > 30f") && svc.contains("MAX_ACCURACY_WALK_M"))
     }
 
     @Test
@@ -215,7 +215,8 @@ class V59FixesTest {
         assertFalse(ArrivalSpeechPolicy.shouldAnnouncePreArrival(100.1, null, false))
         // 이미 안내했거나 실제 도착 반경 안이면 안내하지 않는다
         assertFalse(ArrivalSpeechPolicy.shouldAnnouncePreArrival(80.0, null, true))
-        assertFalse(ArrivalSpeechPolicy.shouldAnnouncePreArrival(10.0, null, false))
+        // v6.2: 도착 반경 8m — 5m 는 도착 반경 안(사전 안내 안 함), 10m 는 사전 안내 대상
+        assertFalse(ArrivalSpeechPolicy.shouldAnnouncePreArrival(5.0, null, false))
         // 내비 소스 계약
         assertTrue(nav.contains("ArrivalSpeechPolicy.shouldAnnouncePreArrival(distToDest, arrivalSlot, preArrivalAnnounced)"))
         assertTrue(nav.contains("private var preArrivalAnnounced = false"))
@@ -415,7 +416,8 @@ class V59FixesTest {
     fun `10 API 키 입력줄은 라벨을 위로 분리하고 기존 ID·보기·복사·마스킹을 유지한다`() {
         val ids = listOf(
             "etTmapKey", "etKakaoKey", "etOdsayKey", "etGoogleKey", "etNaverId", "etNaverSecret",
-            "etDataGoKrKey", "etSeoulSubwayKey", "etSeoulTDataKey", "etSeoulSignalItstId", "etPoliceSignalKey"
+            "etDataGoKrKey", "etSeoulSubwayKey", "etSeoulTDataKey", "etSeoulSignalItstId", "etPoliceSignalKey",
+            "etFeedbackToken"
         )
         for (id in ids) {
             assertTrue("EditText $id", apiXml.contains("android:id=\"@+id/$id\""))
@@ -424,7 +426,9 @@ class V59FixesTest {
         }
         // 11개 키 입력줄의 hint 는 짧게, 설명은 위 라벨 TextView 로 옮겼다
         assertTrue(apiXml.contains("android:hint=\"값 입력\""))
-        assertEquals(11, Regex("android:hint=\"값 입력\"").findAll(apiXml).count())
+        // v6.2: 음성 피드백 토큰 입력줄 추가(11 → 12)
+        assertEquals(12, Regex("android:hint=\"값 입력\"").findAll(apiXml).count())
+        assertTrue(apiXml.contains("android:id=\"@+id/etFeedbackRepo\""))
         assertTrue(apiXml.contains("android:text=\"TMAP appKey (한국 차량·도보·대중교통)\""))
         assertTrue(apiXml.contains("android:textColor=\"#A5D6A7\""))
         // 다른 ID·후원·저장 버튼 유지

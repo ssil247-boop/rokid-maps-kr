@@ -33,6 +33,11 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         private const val TAG = "HudActivity"
         private const val ROKID_DOUBLE_BACK_ACTION = "com.rokid.glass.homekey.doubleback"
         private const val EXIT_ON_STOP_DELAY_MS = 400L
+        /** v6.2 G10/P1-6: 내비 안내 중 다른 앱(카메라 등)으로 잠시 전환해도 HUD를 닫지 않는 유예 시간(ms) */
+        private const val NAV_EXIT_ON_STOP_DELAY_MS = 300_000L
+        /** v6.2 H03: 더블탭 종료 확인을 기다리는 시간(ms) */
+        private const val EXIT_CONFIRM_WINDOW_MS = 2_500L
+        private const val EXIT_CONFIRM_MESSAGE = "종료하려면 한 번 더 터치"
         private const val CLOSING_MESSAGE_DURATION_MS = 1800L
         private const val CLOSING_MESSAGE = "Balni 내비를 종료합니다"
         /** v2.22: 이 잔량(%) 이하이면 배터리 부족 안내 */
@@ -73,7 +78,7 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
             val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
             val pct = if (scale > 0) (level * 100) / scale else -1
-            hudView.state = hudView.state.copy(batteryLevel = pct)
+            hudView.state = hudView.state.copy(batteryLevel = pct, batteryUpdatedAtMs = System.currentTimeMillis())
             glassesBatteryPct = pct
             // v2.22: 20% 이하면 한 번 알리고, 25% 이상으로 회복하면 다시 무장한다.
             if (pct in 0..LOW_BATTERY_ALERT_PCT && !lowBatteryAlerted) {
@@ -223,7 +228,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         hudView.tileManager = tileManager
 
         hudView.onLayoutToggle = { toggleLayout() }
-        hudView.onDoubleTap = { shutdownApp() }
+        // v6.2 H03: 비·장갑 오터치로 바로 종료되지 않게 더블탭 종료는 한 번 더 확인한다.
+        hudView.onDoubleTap = { requestExitWithConfirm() }
         hudView.onSingleTap = { handleSingleTap() }
         hudView.onLongPressAction = { handleLongPress() }
         // v2.22: 터치패드 앞/뒤 스와이프 — 메뉴 항목 이동, 음성 검색 결과 넘기기
@@ -264,7 +270,9 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     // Preserve locally-sourced fields that BT state doesn't carry
                     hudView.state = displayState.copy(
                         batteryLevel = hudView.state.batteryLevel,
-                        wifiConnected = hudView.state.wifiConnected
+                        batteryUpdatedAtMs = hudView.state.batteryUpdatedAtMs,
+                        wifiConnected = hudView.state.wifiConnected,
+                        phoneTtsActive = displayState.phoneTtsActive
                     )
                     // v6.0 2단계: 밝기 프로필 — 터널·야간에는 화면 밝기를 낮춘다(WRITE_SETTINGS 불필요)
                     applyBrightnessProfile(displayState.structureKind)
@@ -303,7 +311,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     if (newState.tileCacheSizeMb != hudView.state.tileCacheSizeMb) {
                         tileManager.updateCacheSize(newState.tileCacheSizeMb)
                     }
-                    if (newState.ttsEnabled && ttsReady
+                    // v6.2 H01: 폰 TTS 가 말하는 중이면 안경 자체 TTS 는 같은 안내를 두 번 읽지 않는다.
+                    if (newState.ttsEnabled && !newState.phoneTtsActive && ttsReady
                         && newState.instruction.isNotBlank()
                         && newState.instruction != lastSpokenInstruction
                     ) {
@@ -360,8 +369,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private val doubleBackReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == ROKID_DOUBLE_BACK_ACTION) {
-                Log.i(TAG, "Double-tap back broadcast received — shutting down")
-                shutdownApp()
+                Log.i(TAG, "Double-tap back broadcast received — request exit")
+                requestExitWithConfirm()
             }
         }
     }
@@ -386,12 +395,14 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onStop() {
         super.onStop()
         if (launchingExternalActivity || isFinishing) return
+        // v6.2 G10/P1-6: 내비 안내 중에는 카메라 등 다른 앱으로 잠시 전환해도 HUD 를 바로 닫지 않는다(5분 유예).
+        val delay = if (isNavigating(hudView.state)) NAV_EXIT_ON_STOP_DELAY_MS else EXIT_ON_STOP_DELAY_MS
         val runnable = Runnable {
             Log.i(TAG, "App moved to background — shutting down")
             shutdownApp(showMessage = false)
         }
         exitWhenStoppedRunnable = runnable
-        mainHandler.postDelayed(runnable, EXIT_ON_STOP_DELAY_MS)
+        mainHandler.postDelayed(runnable, delay)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
@@ -406,8 +417,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 return true
             }
             if (event.keyCode == KeyEvent.KEYCODE_ENTER) {
-                Log.i(TAG, "Touchpad double-tap (KEYCODE_ENTER) — shutting down")
-                shutdownApp()
+                Log.i(TAG, "Touchpad double-tap (KEYCODE_ENTER) — request exit")
+                requestExitWithConfirm()
                 return true
             }
         }
@@ -560,6 +571,30 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun toggleLayout() {
         hudView.state = hudView.state.toggleLayout()
+    }
+
+    /** v6.2 H03: 더블탭 종료 확인 — 첫 탐에는 “ 한 번 더" 안내, 2.5초 안에 한 번 더 탐하면 종료. */
+    private var exitConfirmArmedUntil = 0L
+    private var exitNoticeRevertRunnable: Runnable? = null
+
+    private fun requestExitWithConfirm(showMessage: Boolean = true) {
+        if (isShuttingDown) return
+        val now = System.currentTimeMillis()
+        if (now <= exitConfirmArmedUntil) {
+            exitConfirmArmedUntil = 0L
+            shutdownApp(showMessage)
+            return
+        }
+        exitConfirmArmedUntil = now + EXIT_CONFIRM_WINDOW_MS
+        exitNoticeRevertRunnable?.let { mainHandler.removeCallbacks(it) }
+        hudView.state = hudView.state.copy(closingMessage = EXIT_CONFIRM_MESSAGE)
+        val revert = Runnable {
+            if (!isShuttingDown && hudView.state.closingMessage == EXIT_CONFIRM_MESSAGE) {
+                hudView.state = hudView.state.copy(closingMessage = null)
+            }
+        }
+        exitNoticeRevertRunnable = revert
+        mainHandler.postDelayed(revert, EXIT_CONFIRM_WINDOW_MS)
     }
 
     private fun shutdownApp(showMessage: Boolean = true) {

@@ -45,10 +45,12 @@ object HudAdaptivePolicy {
     fun isPriorityAnnouncement(text: String): Boolean {
         val t = text.trim()
         if (t.isEmpty()) return false
-        return t.startsWith("지금") || t.contains(" 지금") ||
-            t.startsWith("곧") || t.contains(" 곧") ||
-            t.startsWith("바로") || t.contains(" 바로") ||
-            t.contains("임박") || t.contains("잠시 후") || t.contains("잠시후")
+        // v6.2 S-10: "지금" 단독 시작은 "지금은 …아니라…" 같은 설명·부정 문장까지 우선 차단하므로
+        //   실제 임박 행동 문형("지금 바로/지금 좌회전/지금 우회전/지금 유턴/지금 진입/지금 출발/지금 직진/지금 회전")만 인정한다.
+        val nowImminent = Regex("지금\\s*(바로|좌회전|우회전|유턴|진입|출발|직진|회전|차선|합류|분기)").containsMatchIn(t)
+        val soon = Regex("(^|\\s)곧\\s*\\S").containsMatchIn(t) ||
+            Regex("(^|\\s)바로\\s*(진입|출발|좌회전|우회전|유턴|회전)").containsMatchIn(t)
+        return nowImminent || soon || t.contains("임박") || t.contains("잠시 후") || t.contains("잠시후")
     }
 
     /** v6.0 TTS 게이트 — 같은 문장 중복 차단(20초) + 일반 안내 최소 간격(1.5초). */

@@ -25,24 +25,26 @@ class V60FixesTest {
 
     // ── P0-1: 도착 2중 게이트 ────────────────────────────────────────────────
     @Test
-    fun `P0_1 일반 목적지는 15m + 경로끝 + 감속 2틱이어야 도착이다`() {
+    fun `v6_2 P0_1 일반 목적지는 8m + 경로끝 12m + 정지(1_2m_s) 1_5초 유지여야 도착이다`() {
         val t = ArrivalGatePolicy.Tracker()
-        // 핀 20m → 아직 아님
-        assertFalse(t.onFix(20.0, 5.0, 2.0, false, true))
-        // 10m·경로끝 5m·감속(3m/s) 1틱 차 → 아직
-        assertFalse(t.onFix(10.0, 5.0, 3.0, false, true))
-        // 2틱 연속 → 도착 확정
-        assertTrue(t.onFix(10.0, 5.0, 3.0, false, true))
+        // 핀 9m(>8m) → 아직 아님
+        assertFalse(t.onFix(9.0, 5.0, 1.0, false, true, timeMs = 1_000L))
+        // 8m·경로끝 5m·정지(1.0m/s) 1틱 차 → 아직
+        assertFalse(t.onFix(8.0, 5.0, 1.0, false, true, timeMs = 1_100L))
+        // 2틱째(1초 뒤) → 틱은 찼지만 1.5초 유지 전이라 아직
+        assertFalse(t.onFix(8.0, 5.0, 1.0, false, true, timeMs = 2_100L))
+        // 1.5초 이상 유지 → 도착 확정
+        assertTrue(t.onFix(8.0, 5.0, 1.0, false, true, timeMs = 2_700L))
 
         // 통과(빠른 속도 15m/s)는 반복해도 도착 아님
         val fast = ArrivalGatePolicy.Tracker()
-        repeat(5) { assertFalse(fast.onFix(10.0, 5.0, 15.0, false, true)) }
-        // 경로 끝이 아직 멀면(40m > 25m) 핀 10m 여도 아님
+        repeat(5) { assertFalse(fast.onFix(8.0, 5.0, 15.0, false, true)) }
+        // 경로 끝이 아직 멀면(40m > 12m) 핀 8m 여도 아님
         val routeEnd = ArrivalGatePolicy.Tracker()
-        repeat(4) { assertFalse(routeEnd.onFix(10.0, 40.0, 1.0, false, true)) }
+        repeat(4) { assertFalse(routeEnd.onFix(8.0, 40.0, 1.0, false, true)) }
         // 마지막 스텝 부근이 아니면 아님
         val stepFar = ArrivalGatePolicy.Tracker()
-        repeat(4) { assertFalse(stepFar.onFix(10.0, 5.0, 1.0, false, stepNearEnd = false)) }
+        repeat(4) { assertFalse(stepFar.onFix(8.0, 5.0, 1.0, false, stepNearEnd = false)) }
     }
 
     @Test
@@ -61,7 +63,8 @@ class V60FixesTest {
 
     @Test
     fun `P0_1 도착 반경 상수와 강제 5초 자동종료 제거가 배선돼 있다`() {
-        assertEquals(15.0, ArrivalSpeechPolicy.DEFAULT_ARRIVAL_RADIUS_M, 1e-9)
+        // v6.2: 일반 도착 반경 15m → 8m
+        assertEquals(8.0, ArrivalSpeechPolicy.DEFAULT_ARRIVAL_RADIUS_M, 1e-9)
         assertEquals(60.0, ArrivalSpeechPolicy.HOME_WORK_ARRIVAL_RADIUS_M, 1e-9)
         val svc = repoFile("phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt").readText()
         assertTrue(svc.contains("if (reason == AutoExitOnArrivalPolicy.REASON_SELF_NAV) return"))
@@ -295,9 +298,14 @@ class V60FixesTest {
 
     @Test
     fun `P5_09 OSM maxspeed 시간조건 문자열을 속도로 오인하지 않는다`() {
-        assertEquals(60, parseMaxspeed("60 @ (09:00-18:00)"))
-        assertEquals(50, parseMaxspeed("50 @ (22:00-06:00)"))
+        // v6.2 P1-A3: 시각 조건은 시각을 모르면 종일 적용하지 않고, 시각이 있으면 창 안에서만 적용한다
+        assertEquals(-1, parseMaxspeed("60 @ (09:00-18:00)"))
+        assertEquals(60, parseMaxspeedAt("60 @ (09:00-18:00)", 10))
+        assertEquals(-1, parseMaxspeedAt("60 @ (09:00-18:00)", 20))
+        assertEquals(50, parseMaxspeedAt("50 @ (22:00-06:00)", 23))
+        assertEquals(-1, parseMaxspeedAt("50 @ (22:00-06:00)", 12))
         assertEquals(50, parseMaxspeed("KR:urban"))
+        assertEquals(30, parseMaxspeed("KR:zone30"))
         assertEquals(-1, parseMaxspeed("none"))
     }
 
@@ -398,6 +406,7 @@ class V60FixesTest {
         val svc = repoFile("phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt").readText()
         assertTrue(svc.contains("nowMs - lastStateBroadcastMs in 0 until 300L"))
         assertTrue(svc.contains("HudAdaptivePolicy.TtsGate()"))
-        assertTrue(svc.contains("잠시 후 제한속도 30킬로 보호구역입니다."))
+        // v6.2 S-06: 20 보호구역 등 실제 해석된 제한속도를 안내 문구에 넣는다
+        assertTrue(svc.contains("잠시 후 제한속도 \${zoneLimit}킬로 보호구역입니다."))
     }
 }

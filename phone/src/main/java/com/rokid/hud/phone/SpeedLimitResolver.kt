@@ -124,17 +124,67 @@ class SpeedLimitResolver {
         const val CAMERA_LATERAL_SLOPE = 0.28
         /** OSM 과 TMAP 이 이만큼 어긋나면 OSM(진행 방위 일치)을 채택한다. */
         const val OSM_TMAP_DISAGREE_KMH = 20
+        /** v6.2: 이 만큼(±m) 안이면 좌우 구분 없이 일치로 본다 */
+        const val CAMERA_CENTER_BAND_M = 4.0
+        /** v6.2: 반대편 형제 카메라를 찾는 최대 거리(m) */
+        const val CAMERA_SIBLING_RANGE_M = 60.0
+
+        /** v6.2: 진행 방향 기준 좌우 부호 있는 측방 거리(m, +오른쪽). */
+        fun signedLateralM(lat: Double, lng: Double, headingDeg: Float, camLat: Double, camLng: Double): Double {
+            val d = haversineM(lat, lng, camLat, camLng)
+            val b = bearingDeg(lat, lng, camLat, camLng).toFloat()
+            val angle = ((b - headingDeg) % 360f + 540f) % 360f - 180f
+            return d * sin(Math.toRadians(angle.toDouble()))
+        }
+
+        /**
+         * v6.2 P1-A2: 카메라 directionCode 와 진행 방향 일치 여부(보수적).
+         *  - 0(미기재)·3(양방향) → 일치.
+         *  - 우리 진행 방향의 왼쪽(측방 < -4m)에 있고 같은 도로·같은 근처(60m 안) 오른쪽에
+         *    다른 directionCode 형제 카메라가 있으면 반대방향 카메라로 본다.
+         */
+        fun cameraDirectionMatches(
+            cam: SpeedCamera,
+            lat: Double,
+            lng: Double,
+            headingDeg: Float?,
+            allCameras: List<SpeedCamera>
+        ): Boolean {
+            if (cam.directionCode == 0 || cam.directionCode == 3) return true
+            if (headingDeg == null || !headingDeg.isFinite()) return true
+            val latSide = signedLateralM(lat, lng, headingDeg, cam.lat, cam.lng)
+            if (latSide >= -CAMERA_CENTER_BAND_M) return true
+            val hasOppositeOnRight = allCameras.any { other ->
+                other !== cam && other.directionCode != 0 && other.directionCode != 3 &&
+                    other.directionCode != cam.directionCode &&
+                    (cam.roadNameHash == 0 || other.roadNameHash == 0 || cam.roadNameHash == other.roadNameHash) &&
+                    haversineM(cam.lat, cam.lng, other.lat, other.lng) <= CAMERA_SIBLING_RANGE_M &&
+                    signedLateralM(lat, lng, headingDeg, other.lat, other.lng) > CAMERA_CENTER_BAND_M
+            }
+            return !hasOppositeOnRight
+        }
     }
 
-    /** 입력을 우선순위대로 판정한다. */
+    /** 입력을 우선순위대로 판정한다.
+     *  v6.2 (P1-A1·S-06): 보호구역·구간단속이 사용자/공용 승인 정정보다 우선한다.
+     *   - 어린이보호구역 안: 법정 30km/h 가 상한이고, 20km/h 보호구역·전방 카메라·OSM 등에
+     *     20 같은 더 낮은 제한이 있으면 그 값을 따른다(정정 50이 30을 덮지 못함).
+     *   - 구간단속 구간 안: 구간 제한속도(정정이 덮지 못함).
+     */
     fun resolve(input: SpeedLimitInputs): SpeedLimitChoice {
-        // v3.6: 사용자가 직접 제보한 제한속도가 있으면 최우선으로 적용한다 — 같은 지점/도로를 다시 지날 때도 유지된다.
-        if (input.userOverrideKmh in 5..180) {
-            return SpeedLimitChoice(input.userOverrideKmh, SpeedLimitSource.USER_OVERRIDE)
+        if (input.inSchoolZone) {
+            val candidates = listOf(
+                input.cameraAheadLimitKmh, input.osmLimitKmh, input.tmapLimitKmh, input.userOverrideKmh
+            ).filter { it in 10..SCHOOL_ZONE_LIMIT_KMH }
+            val zoneLimit = (candidates.minOrNull() ?: SCHOOL_ZONE_LIMIT_KMH)
+            return SpeedLimitChoice(zoneLimit, SpeedLimitSource.SCHOOL_ZONE)
         }
-        if (input.inSchoolZone) return SpeedLimitChoice(SCHOOL_ZONE_LIMIT_KMH, SpeedLimitSource.SCHOOL_ZONE)
         if (input.sectionActive && input.sectionLimitKmh > 0) {
             return SpeedLimitChoice(input.sectionLimitKmh, SpeedLimitSource.SECTION)
+        }
+        // v3.6: 사용자가 직접 제보한 제한속도 — 보호구역·구간단속 밖에서 최우선
+        if (input.userOverrideKmh in 5..180) {
+            return SpeedLimitChoice(input.userOverrideKmh, SpeedLimitSource.USER_OVERRIDE)
         }
         if (input.cameraAheadLimitKmh > 0) {
             return SpeedLimitChoice(input.cameraAheadLimitKmh, SpeedLimitSource.CAMERA_AHEAD)
@@ -172,6 +222,8 @@ class SpeedLimitResolver {
         var bestLimit = -1
         for (cam in cameras) {
             if (cam.maxspeedKmh !in 5..160) continue
+            // v6.2 S-14: 과속 단속 비트가 없는 신호전용 카메라의 maxspeed 는 도로 제한속도로 덮지 않는다
+            if (!cam.hasSpeedEnforcement) continue
             val d = haversineM(lat, lng, cam.lat, cam.lng)
             if (d > rangeM || d >= bestDist) continue
             if (headingDeg != null) {
@@ -182,6 +234,8 @@ class SpeedLimitResolver {
                 val ahead = angle <= CAMERA_AHEAD_HALF_ANGLE_DEG && forward > 0.0 &&
                     lateral <= CAMERA_LATERAL_BASE_M
                 if (!ahead) continue
+                // v6.2 P1-A2: 카메라 directionCode 를 보고 반대방향 카메라는 건너뛴다
+                if (!cameraDirectionMatches(cam, lat, lng, headingDeg, cameras)) continue
             }
             bestDist = d
             bestLimit = cam.maxspeedKmh

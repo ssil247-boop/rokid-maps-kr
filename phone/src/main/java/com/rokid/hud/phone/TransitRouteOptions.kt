@@ -101,17 +101,21 @@ object TransitRouteOptionBuilder {
         }
     }
 
-    /** 승차 구간의 수단 구성으로 모드 분류 (🚌 버스 / 🚇 지하철 / 🚌🚇 버스+지하철). */
+    /** 승차 구간의 수단 구성으로 모드 분류 (v6.2: 기차·고속버스 분리) */
     fun category(rides: List<NavigationStep>): Pair<String, String> {
-        val hasBus = rides.any {
-            it.transitType.equals("BUS", true) || it.transitType.equals("EXPRESSBUS", true)
-        }
-        val hasSubway = rides.any {
-            it.transitType.equals("SUBWAY", true) || it.transitType.equals("RAIL", true) ||
-                it.transitType.equals("TRAIN", true)
-        }
+        val hasExpress = rides.any { it.transitType.equals("EXPRESSBUS", true) }
+        val hasBus = rides.any { it.transitType.equals("BUS", true) }
+        val hasSubway = rides.any { it.transitType.equals("SUBWAY", true) || it.transitType.equals("METRO", true) }
+        val hasTrain = rides.any { it.transitType.equals("TRAIN", true) || it.transitType.equals("RAIL", true) }
+        val kinds = listOf(hasBus || hasExpress, hasSubway, hasTrain).count { it }
         return when {
-            hasBus && hasSubway -> "MIXED" to "🚌🚇 버스+지하철"
+            kinds >= 2 -> "MIXED" to listOfNotNull(
+                if (hasBus || hasExpress) "🚌 버스" else null,
+                if (hasSubway) "🚇 지하철" else null,
+                if (hasTrain) "🚆 기차" else null
+            ).joinToString("+")
+            hasTrain -> "TRAIN" to "🚆 기차"
+            hasExpress -> "EXPRESSBUS" to "🚌 고속버스"
             hasBus -> "BUS" to "🚌 버스"
             hasSubway -> "SUBWAY" to "🚇 지하철"
             rides.isNotEmpty() -> "OTHER" to "🚌 대중교통"

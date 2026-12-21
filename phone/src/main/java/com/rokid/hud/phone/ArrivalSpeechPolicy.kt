@@ -15,8 +15,8 @@ package com.rokid.hud.phone
  */
 object ArrivalSpeechPolicy {
 
-    /** v6.0 P0-1: 일반 도착 인정 반경(m) — 30m → 15m(핀+경로끝 2중 게이트와 함께) */
-    const val DEFAULT_ARRIVAL_RADIUS_M = 15.0
+    /** v6.0 P0-1 → v6.2: 일반 도착 인정 반경(m) 30m → 15m → 8m(핀+경로끝 2중 게이트와 함께) */
+    const val DEFAULT_ARRIVAL_RADIUS_M = 8.0
     /** 등록된 집·회사 도착 인정 반경(m) — v6.0: 100m → 60m + 정차 확인. */
     const val HOME_WORK_ARRIVAL_RADIUS_M = 60.0
     /** 목적지가 등록된 집·회사와 이만큼 가까우면 그곳으로 목적지로 본다(m). */

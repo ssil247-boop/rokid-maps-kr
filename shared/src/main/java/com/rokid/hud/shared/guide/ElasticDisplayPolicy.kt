@@ -19,10 +19,14 @@ object ElasticDisplayPolicy {
 
     /** 속도를 모를 때 가정하는 도심 주행 속도(km/h) */
     const val DEFAULT_SPEED_KMH = 50.0
-    /** 교차로 방향(AR) 전환을 준비하는 시간(초) */
-    const val TURN_LEAD_SEC = 4.5
-    const val TURN_MIN_RANGE_M = 30.0
-    const val TURN_MAX_RANGE_M = 160.0
+    /** v6.2: 교차로 방향(AR) 전환을 준비하는 시간(초) — 4.5 → 7.0초(교차로 진입 전 여유 있게 미리 표시) */
+    const val TURN_LEAD_SEC = 7.0
+    /** v6.2: 저속·정체에서도 교차로 80m 전부터는 AR 화살표를 유지한다(기존 30m) */
+    const val TURN_MIN_RANGE_M = 80.0
+    /** v6.2: 고속에서도 220m 이상 멀리 띄우지 않는다(원거리 4~5km 직진은 그대로 숨김) */
+    const val TURN_MAX_RANGE_M = 220.0
+    /** v6.2: 1Hz GPS 양자화·전송 지연 보상용 전방 예측 시간(초) — 최대 0.5초 앞선 거리로 게이트 판정 */
+    const val FORWARD_PREDICT_SEC = 0.5
     /** 차선 안내를 띄우기 시작하는 시간(초) */
     const val LANE_LEAD_SEC = 8.0
     const val LANE_MIN_RANGE_M = 60.0
@@ -51,9 +55,17 @@ object ElasticDisplayPolicy {
     fun laneChangeRangeM(speedKmh: Double): Double =
         leadRangeM(speedKmh, LANE_CHANGE_LEAD_SEC, LANE_CHANGE_MIN_RANGE_M, LANE_CHANGE_MAX_RANGE_M)
 
-    /** 거리(m)가 교차로 방향 전환 범위 안인가. 거리를 모르면(-1·NaN) false. */
+    /** v6.2: 0.5초 뒤 예상 거리(m) = 현재 거리 − 속도×0.5초. 이미 지났으면 0으로 둔다. */
+    fun predictedDistM(distM: Double, speedKmh: Double): Double {
+        if (!distM.isFinite()) return distM
+        val v = if (speedKmh.isFinite() && speedKmh > 0.0) effectiveSpeedKmh(speedKmh) / 3.6 else 0.0
+        return (distM - v * FORWARD_PREDICT_SEC).coerceAtLeast(0.0)
+    }
+
+    /** 거리(m)가 교차로 방향 전환 범위 안인가. 거리를 모르면(-1·NaN) false.
+     *  v6.2: 전방 0.5초 예측 거리로 판정해 1Hz 지연을 보상한다. */
     fun withinTurnRange(speedKmh: Double, distM: Double): Boolean =
-        distM.isFinite() && distM >= 0.0 && distM <= turnRangeM(speedKmh)
+        distM.isFinite() && distM >= 0.0 && predictedDistM(distM, speedKmh) <= turnRangeM(speedKmh)
 
     /** 거리(m)가 차선 안내 범위 안인가. 거리를 모르면(-1·NaN) true(기존처럼 표시). */
     fun withinLaneRange(speedKmh: Double, distM: Double): Boolean {
@@ -77,7 +89,7 @@ object ElasticDisplayPolicy {
             m.contains("straight") || m.contains("continue")) return maneuver
         if (!distM.isFinite() || distM < 0.0) return maneuver
         val lane = m.contains("slight") || m.contains("keep") || m.contains("merge") || m.contains("lane")
-        val within = if (lane) withinLaneChangeRange(speedKmh, distM) else withinTurnRange(speedKmh, distM)
+        val within = if (lane) withinLaneChangeRange(speedKmh, predictedDistM(distM, speedKmh)) else withinTurnRange(speedKmh, distM)
         return if (within) maneuver else "straight"
     }
 }

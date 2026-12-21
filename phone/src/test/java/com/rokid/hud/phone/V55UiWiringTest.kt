@@ -109,52 +109,54 @@ class V55UiWiringTest {
     // ── 3. 오디오 완전 양보 ──────────────────────────────────────────────────
 
     @Test
-    fun `오디오를 잡는 네 곳 모두 연동 ON 이면 MODE_IN_COMMUNICATION 과 포커스를 잡지 않는다`() {
+    fun `v6_2 순정 연동 양보 잔류값을 제거하고 오디오 라우팅 래치를 막는다`() {
         assertTrue(policy.contains("fun shouldReleaseAudioForMirror(mirrorOn: Boolean): Boolean = mirrorOn"))
-        // BluetoothAudioRouter — 모든 speak·connectAudio·startSco 가드 + releaseForMirror
-        assertTrue(btRouter.contains("private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror("))
+        // v6.2 B-C: mirrorAudioYielded 는 항상 false — 잔류 MirrorNavSetting(true) 값으로 TTS·차임을 음소거하지 않는다
+        assertTrue(btRouter.contains("private fun mirrorAudioYielded(): Boolean = false"))
         assertTrue(btRouter.contains("fun releaseForMirror()"))
         assertTrue(btRouter.contains("if (mirrorAudioYielded()) return"))
-        val btConnect = btRouter.substring(btRouter.indexOf("fun connectAudio()"), btRouter.indexOf("fun speakDrivingAnnouncement"))
-        assertTrue(btConnect.contains("if (mirrorAudioYielded())"))
-        val btSco = btRouter.substring(btRouter.indexOf("private fun startSco()"), btRouter.indexOf("private fun stopSco()"))
-        assertTrue(btSco.contains("if (mirrorAudioYielded()) return"))
-        assertTrue(btSco.contains("AudioManager.MODE_IN_COMMUNICATION"))
-        // 각 speak 함수 첫 줄 가드
+        // v6.2 (사용자 지시 1): 자체 SCO 모드 래치 방지 — OwnAudioModeGuard
+        assertTrue(btRouter.contains("OwnAudioModeGuard.isExternalVoipTransition("))
+        assertTrue(btRouter.contains("OwnAudioModeGuard.isHeld()"))
+        assertTrue(btRouter.contains("fun diagnosticsLine(): String"))
+        assertTrue(btRouter.contains("fun ttsGateReason(): String"))
+        assertTrue(btRouter.contains("AudioManager.OnModeChangedListener"))
+        assertTrue(btRouter.contains("ownCommunicationMode"))
+        assertTrue(btRouter.contains("externalVoipMode"))
+        assertTrue(btRouter.contains("if (inCallOrRinging()) return"))
+        // 각 speak 함수의 미러 가드 + 진단 로그
         for (fn in listOf("speakDrivingAnnouncement", "speakAlert", "speakGuidanceNotice", "speakWalkAnnouncement",
             "speakSummary", "speakTransit", "speakTransitArrival")) {
             val idx = btRouter.indexOf("fun $fn(")
             assertTrue("$fn 위치", idx >= 0)
-            val body = btRouter.substring(idx, idx + 220)
-            assertTrue("$fn 가드", body.contains("if (mirrorAudioYielded()) return"))
+            val body = btRouter.substring(idx, idx + 520)
+            assertTrue("$fn 가드", body.contains("if (mirrorAudioYielded())"))
+            assertTrue("$fn 통화 가드", body.contains("if (inCallOrRinging())"))
         }
-        // VoiceNavigator — SCO 시작 가드 + yieldAudio
+        // VoiceNavigator — 자체 SCO 잡기/풀기 + OwnAudioModeGuard (MirrorNavSetting 제거)
         assertTrue(voiceNav.contains("fun yieldAudio() = stopScoForSpeech()"))
         val vnSco = voiceNav.substring(voiceNav.indexOf("private fun startScoForRecognition()"), voiceNav.indexOf("fun yieldAudio()"))
-        assertTrue(vnSco.contains("MirrorNavPolicy.shouldReleaseAudioForMirror("))
-        assertTrue(vnSco.contains("MirrorNavSetting.loadCached(context)"))
-        assertTrue(vnSco.contains("stopScoForSpeech()"))
+        assertTrue(vnSco.contains("OwnAudioModeGuard.canTakeCommunicationMode("))
         assertTrue(vnSco.contains("AudioManager.MODE_IN_COMMUNICATION"))
-        // VoiceFieldReporter — SCO 시작 가드 + yieldAudio
+        assertTrue(vnSco.contains("am.startBluetoothSco()"))
+        assertFalse("v6.2: VoiceNavigator 에서 MirrorNavSetting 제거", vnSco.contains("MirrorNavSetting.loadCached"))
+        // VoiceFieldReporter — SCO 시작 + OwnAudioModeGuard
         assertTrue(voiceReport.contains("fun yieldAudio() = stopSco()"))
         val vrSco = voiceReport.substring(voiceReport.indexOf("private fun startSco()"), voiceReport.indexOf("fun yieldAudio()"))
-        assertTrue(vrSco.contains("MirrorNavPolicy.shouldReleaseAudioForMirror("))
+        assertTrue(vrSco.contains("OwnAudioModeGuard.canTakeCommunicationMode("))
         assertTrue(vrSco.contains("AudioManager.MODE_IN_COMMUNICATION"))
-        // SpeedAlertChime — requestAudioFocus·play 가드
-        assertTrue(speedChime.contains("private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror("))
-        val reqFocus = speedChime.substring(speedChime.indexOf("private fun requestAudioFocus()"), speedChime.indexOf("private fun abandonAudioFocus()"))
-        assertTrue(reqFocus.contains("if (mirrorAudioYielded()) return"))
-        val play = speedChime.substring(speedChime.indexOf("private fun play(pcm"), speedChime.indexOf("private fun playFallback()"))
-        assertTrue(play.contains("if (mirrorAudioYielded()) return"))
+        assertFalse("v6.2: VoiceFieldReporter 에서 MirrorNavSetting 제거", vrSco.contains("MirrorNavSetting.loadCached"))
+        // SpeedAlertChime — 미러 가드 false + 포커스/재생 분리
+        assertTrue(speedChime.contains("private fun mirrorAudioYielded(): Boolean = false"))
+        assertTrue(speedChime.contains("SoundPool"))
+        assertTrue(speedChime.contains("R.raw.speed_alert_silk"))
         assertTrue(speedChime.contains("requestAudioFocus"))
         assertTrue(speedChime.contains("abandonAudioFocus"))
-        // TmapWarningChime 도 방어
-        assertTrue(tmapChime.contains("MirrorNavPolicy.shouldReleaseAudioForMirror("))
-        // 서비스: 연동 설정 변경 시 즉시 해제
+        // TmapWarningChime 도 잔류값 제거
+        assertTrue(tmapChime.contains("private fun mirrorAudioYielded(): Boolean = false"))
+        // 서비스: 복원용 호출은 남되 절대 실행되지 않게 false && 로 막는다
         assertTrue(svc.contains("fun releaseAudioForMirror()"))
-        assertTrue(svc.contains("MirrorNavPolicy.shouldReleaseAudioForMirror(MirrorNavSetting.loadCached(applicationContext))"))
-        val settingChanged = svc.substring(svc.indexOf("fun onExternalNavSettingChanged()"), svc.indexOf("fun releaseAudioForMirror()"))
-        assertTrue(settingChanged.contains("releaseAudioForMirror()"))
+        assertTrue(svc.contains("if (false && MirrorNavPolicy.shouldReleaseAudioForMirror(MirrorNavSetting.loadCached(applicationContext)))"))
         val releaseFn = svc.substring(svc.indexOf("fun releaseAudioForMirror()"), svc.indexOf("fun releaseAudioForMirror()") + 500)
         assertTrue(releaseFn.contains("voiceNavigator?.yieldAudio()"))
         assertTrue(releaseFn.contains("voiceFieldReporter?.yieldAudio()"))
@@ -268,9 +270,9 @@ class V55UiWiringTest {
         assertTrue(svc.contains("internal fun applyMirrorOverlay("))
         assertTrue(svc.contains("internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {\n        // v5.8 (7)"))
         // 버전
-        assertTrue(phoneGradle.contains("versionCode = 60"))
-        assertTrue(phoneGradle.contains("versionName = \"6.1\""))
-        assertTrue(glassesGradle.contains("versionCode = 60"))
-        assertTrue(glassesGradle.contains("versionName = \"6.1\""))
+        assertTrue(phoneGradle.contains("versionCode = 61"))
+        assertTrue(phoneGradle.contains("versionName = \"6.2\""))
+        assertTrue(glassesGradle.contains("versionCode = 61"))
+        assertTrue(glassesGradle.contains("versionName = \"6.2\""))
     }
 }

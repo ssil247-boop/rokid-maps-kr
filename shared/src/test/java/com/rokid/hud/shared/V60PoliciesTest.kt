@@ -27,8 +27,10 @@ class V60PoliciesTest {
         // 거리를 모르면 기존 표현 유지
         assertEquals("right", ElasticDisplayPolicy.gatedManeuverForDisplay("right", -1.0, 50.0))
         // 속도가 높을수록 더 일찍 표시(100km/h → 125m)
+        // v6.2: 100km/h 전환 범위 194.4m + 0.5초 예측 13.9m = 208.3m
         assertEquals("right", ElasticDisplayPolicy.gatedManeuverForDisplay("right", 110.0, 100.0))
-        assertEquals("straight", ElasticDisplayPolicy.gatedManeuverForDisplay("right", 140.0, 100.0))
+        assertEquals("right", ElasticDisplayPolicy.gatedManeuverForDisplay("right", 200.0, 100.0))
+        assertEquals("straight", ElasticDisplayPolicy.gatedManeuverForDisplay("right", 230.0, 100.0))
     }
 
     // ── P4-05/P4-10: 교통 혼잡도 정규화·범위 절단 ────────────────────────────

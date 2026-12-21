@@ -20,11 +20,11 @@ class V61PoliciesTest {
 
     // ── N-03: 표시용 gatedManeuver 와 차선 강조용 rawManeuver 분리 ─────────────
     @Test
-    fun `N_03 50kmh 80m 좌회전에서 표시는 straight 여도 차선 강조는 left 를 유지한다`() {
-        // 턴 게이트: 50km/h 전환 거리 ≈ 62.5m → 80m 는 게이트 밖(straight)
-        assertEquals("straight", ElasticDisplayPolicy.gatedManeuverForDisplay("left", 80.0, 50.0))
-        // 차선 그림 범위: 50km/h 111m → 80m 는 차선 표시 범위 안
-        assertTrue(ElasticDisplayPolicy.withinLaneRange(50.0, 80.0))
+    fun `N_03 50kmh 110m 좌회전에서 표시는 straight 여도 차선 강조는 left 를 유지한다`() {
+        // v6.2: 턴 게이트 전환 거리 97.2m(+0.5초 예측 6.9m) → 110m 는 게이트 밖(straight)
+        assertEquals("straight", ElasticDisplayPolicy.gatedManeuverForDisplay("left", 110.0, 50.0))
+        // 차선 그림 범위: 50km/h 111.1m → 110m 는 차선 표시 범위 안
+        assertTrue(ElasticDisplayPolicy.withinLaneRange(50.0, 110.0))
         // 안경은 rawManeuver("left")를 차선 강조에 쓴다 → 'L' 유지
         assertEquals("L", LaneGuidePolicy.emphasizedCell("L", "left"))
         assertEquals("L", LaneGuidePolicy.emphasizedCell("L", "left"))

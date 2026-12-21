@@ -107,7 +107,8 @@ class V57FixesTest {
         assertEquals(50, resolver.cameraAheadLimit(listOf(SpeedCamera(okLat, okLng, 50)), lat0, lng0, 0f))
         // 소스 계약: 거리 비례 측방 허용 제거 + best 우선
         assertTrue(resolverSrc.contains("lateral <= CAMERA_LATERAL_BASE_M\n"))
-        assertTrue(svc.contains("if (bestDist <= CAMERA_LIMIT_RANGE_M && best.maxspeedKmh > 0) best.maxspeedKmh else cameraAhead"))
+        // v6.2 S-14: 과속 단속 비트가 있는 카메라만 제한속도 후보로
+        assertTrue(svc.contains("if (bestDist <= CAMERA_LIMIT_RANGE_M && best.maxspeedKmh > 0 && best.hasSpeedEnforcement) best.maxspeedKmh else cameraAhead"))
     }
 
     // ── 1-D. 순정 알림 파서 km/h 형식 ────────────────────────────────────────

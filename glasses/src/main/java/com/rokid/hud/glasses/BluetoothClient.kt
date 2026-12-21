@@ -297,6 +297,7 @@ class BluetoothClient(
                     // v5.6: 도착 후 자동 종료 카운트다운 배너 · 종료 신호
                     autoExitText = parsed.msg.autoExitText,
                     autoExitNow = parsed.msg.autoExitNow,
+                    phoneBatteryPct = parsed.msg.phoneBatteryPct,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }
@@ -425,7 +426,9 @@ class BluetoothClient(
                     driveArArrow = parsed.msg.driveArArrow,
                     // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치
                     arTurnOnlyEnabled = parsed.msg.arTurnOnlyEnabled,
-                    cameraAssistEnabled = parsed.msg.cameraAssistEnabled
+                    cameraAssistEnabled = parsed.msg.cameraAssistEnabled,
+                    // v6.2 H01: 폰 TTS 발화 중 여부 — 안경 자체 TTS 이중 발화 방지
+                    phoneTtsActive = parsed.msg.phoneTtsActive
                 )
                 // v5.7: 폰의 `안경 상시 대기 ON/OFF` 를 안경 설정에 반영하고 대기 서비스를 켜거나 끈다.
                 try {

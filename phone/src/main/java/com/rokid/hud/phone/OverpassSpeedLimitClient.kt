@@ -105,7 +105,7 @@ class OverpassSpeedLimitClient {
     private fun querySpeedLimit(lat: Double, lng: Double) {
         try {
             val query = "[out:json][timeout:8];way(around:$WAY_QUERY_RADIUS_M,$lat,$lng)" +
-                "[highway][maxspeed];out tags geom;"
+                "[highway][~\"^(maxspeed|maxspeed:conditional|maxspeed:forward|maxspeed:backward|zone:maxspeed|source:maxspeed)$\"~\".\"];out tags geom;"
             val body = postOverpass(query)
             if (body != null) {
                 val candidates = parseOverpassCandidates(body, lat, lng)
@@ -226,8 +226,9 @@ class OverpassSpeedLimitClient {
      * Overpass 응답에서 **운전 가능한 도로 후보 목록**을 뽑는다.
      * 후보마다 현재 위치에서의 최단 거리·도로 등급·제한속도와 함께 **가장 가까운 선분의 방위**를 담는다
      * (진행 방위 가중치는 고를 때 [chooseBestWay] 가 계산한다).
+     * v6.2 P1-A3: conditional/zone/source/forward·backward 제한속도와 일방통행 방향, 사유지 제외를 반영한다.
      */
-    internal fun parseOverpassCandidates(body: String, lat: Double, lng: Double): List<WaySpeedCandidate> {
+    internal fun parseOverpassCandidates(body: String, lat: Double, lng: Double, hourOfDay: Int? = null): List<WaySpeedCandidate> {
         val json = JSONObject(body)
         val elements = json.optJSONArray("elements") ?: return emptyList()
         val candidates = ArrayList<WaySpeedCandidate>()
@@ -238,11 +239,21 @@ class OverpassSpeedLimitClient {
             if (!isDrivableHighway(highway)) continue
             val access = tags.optString("access", "").lowercase()
             val motor = tags.optString("motor_vehicle", "").lowercase()
-            if (access == "no" || access == "private" || motor == "no") continue
-            val rawSpeed = tags.optString("maxspeed", "").ifBlank {
-                tags.optString("maxspeed:forward", "").ifBlank { tags.optString("maxspeed:backward", "") }
-            }
-            val speedKmh = parseMaxspeed(rawSpeed)
+            val vehicle = tags.optString("vehicle", "").lowercase()
+            if (access == "no" || access == "private" || motor == "no" || motor == "private" ||
+                vehicle == "no" || vehicle == "private"
+            ) continue
+            // v6.2 P1-A3: maxspeed → conditional(시간대) → zone:maxspeed → source:maxspeed 순으로 찾는다.
+            val baseSpeed = parseMaxspeed(tags.optString("maxspeed", ""))
+            val condSpeed = parseMaxspeedAt(tags.optString("maxspeed:conditional", ""), hourOfDay)
+            val zoneSpeed = parseMaxspeed(tags.optString("zone:maxspeed", ""))
+            val sourceSpeed = parseMaxspeed(tags.optString("source:maxspeed", ""))
+            val fwdSpeed = parseMaxspeed(tags.optString("maxspeed:forward", ""))
+            val bwdSpeed = parseMaxspeed(tags.optString("maxspeed:backward", ""))
+            val fallback = listOf(condSpeed, baseSpeed, zoneSpeed, sourceSpeed, fwdSpeed, bwdSpeed).firstOrNull { it > 0 } ?: -1
+            val speedForward = listOf(fwdSpeed, condSpeed, baseSpeed, zoneSpeed, sourceSpeed).firstOrNull { it > 0 } ?: -1
+            val speedBackward = listOf(bwdSpeed, condSpeed, baseSpeed, zoneSpeed, sourceSpeed).firstOrNull { it > 0 } ?: -1
+            val speedKmh = if (speedForward > 0) speedForward else fallback
             if (speedKmh <= 0) continue
             val geometry = el.optJSONArray("geometry") ?: continue
             val pts = ArrayList<Pair<Double, Double>>(geometry.length())
@@ -255,10 +266,21 @@ class OverpassSpeedLimitClient {
             }
             if (pts.isEmpty()) continue
             // v5.7: 꼭짓점(node) 거리가 아니라 **각 선분까지의 수선거리 최소값**과 그 선분 방위를 쓴다.
-            //   노드 간격이 100m 안팎인 도로를 노드 중간에서 달려도 후보가 탈락하지 않는다.
+            //   노드 간격이 100m 안팎인 도로를 노드 중간에서 달리도 후보가 탈락하지 않는다.
             val (minDist, segBearing) = nearestOnGeometry(lat, lng, pts)
             if (minDist > WAY_QUERY_RADIUS_M) continue
-            candidates.add(WaySpeedCandidate(minDist, highway, speedKmh, segBearing, pts))
+            val onewayRaw = tags.optString("oneway", "").lowercase().trim()
+            val oneway = onewayRaw in setOf("yes", "1", "true", "-1")
+            val parkingAisle = tags.optString("service", "").lowercase() == "parking_aisle"
+            candidates.add(
+                WaySpeedCandidate(
+                    minDist, highway, speedKmh, segBearing, pts,
+                    speedForwardKmh = if (speedForward > 0) speedForward else speedKmh,
+                    speedBackwardKmh = if (speedBackward > 0) speedBackward else speedKmh,
+                    oneway = oneway,
+                    parkingAisle = parkingAisle
+                )
+            )
         }
         return candidates
     }
@@ -330,7 +352,12 @@ internal data class WaySpeedCandidate(
     val highway: String,
     val speedKmh: Int,
     val wayBearingDeg: Double = Double.NaN,
-    val geometry: List<Pair<Double, Double>> = emptyList()
+    val geometry: List<Pair<Double, Double>> = emptyList(),
+    /** v6.2: 진행 방향(선분 A→B) 제한속도와 반대 방향 제한속도 */
+    val speedForwardKmh: Int = speedKmh,
+    val speedBackwardKmh: Int = speedKmh,
+    val oneway: Boolean = false,
+    val parkingAisle: Boolean = false
 )
 
 /** 운전에 쓰는 도로 등급인지(보도·자전거도로·계단 등 제외). */
@@ -353,7 +380,8 @@ internal fun highwayPenalty(highway: String): Double = when (highway.lowercase()
     "tertiary", "tertiary_link" -> 4.0
     "unclassified", "residential" -> 8.0
     "living_street" -> 10.0
-    "service" -> 12.0
+    // v6.2 P2-01: 주차장 통로(service)가 2m 거리로 20m 옆 본선을 덮지 않게 페널티를 크게 올린다(12→30)
+    "service" -> 30.0
     else -> 15.0
 }
 
@@ -385,7 +413,7 @@ internal fun chooseBestWay(
     if (candidates.isEmpty()) return null
     val hasCurrent = !lat.isNaN() && !lng.isNaN()
     data class Scored(val candidate: WaySpeedCandidate, val distanceM: Double, val bearingDeg: Double)
-    return candidates
+    val best = candidates
         .map { c ->
             if (hasCurrent && c.geometry.isNotEmpty()) {
                 val (d, b) = nearestOnGeometry(lat, lng, c.geometry)
@@ -396,9 +424,37 @@ internal fun chooseBestWay(
         }
         .filter { it.distanceM <= 40.0 && it.candidate.speedKmh > 0 && highwayPenalty(it.candidate.highway) < 100.0 }
         .minByOrNull {
-            it.distanceM + highwayPenalty(it.candidate.highway) + headingPenalty(it.bearingDeg, headingDeg)
-        }
-        ?.candidate
+            it.distanceM + highwayPenalty(it.candidate.highway) + headingPenalty(it.bearingDeg, headingDeg) +
+                onewayPenalty(it.candidate, it.bearingDeg, headingDeg) +
+                (if (it.candidate.parkingAisle) 60.0 else 0.0)
+        } ?: return null
+    val bestCand = best.candidate
+    val bestBearing = if (hasCurrent && bestCand.geometry.isNotEmpty()) {
+        val (_, b) = nearestOnGeometry(lat, lng, bestCand.geometry)
+        if (b.isNaN()) bestCand.wayBearingDeg else b
+    } else bestCand.wayBearingDeg
+    return bestCand.copy(speedKmh = directedSpeedKmh(bestCand, bestBearing, headingDeg))
+}
+
+/**
+ * v6.2 P1-A3: 진행 방향에 따른 제한속도 — forward/backward 가 다르면 진행 방향과 나란한 쪽을 긁는다.
+ * (선분 방위는 A→B. 진행 방향과의 축 차이 ≤ 90° 이면 forward, 아니면 backward.)
+ */
+internal fun directedSpeedKmh(candidate: WaySpeedCandidate, wayBearingDeg: Double, headingDeg: Double?): Int {
+    if (candidate.speedForwardKmh == candidate.speedBackwardKmh) return candidate.speedKmh
+    if (headingDeg == null || wayBearingDeg.isNaN()) return candidate.speedKmh
+    var diff = ((headingDeg - wayBearingDeg) % 360.0 + 360.0) % 360.0
+    if (diff > 180.0) diff -= 360.0
+    val alignedForward = kotlin.math.abs(diff) <= 90.0
+    return if (alignedForward) candidate.speedForwardKmh else candidate.speedBackwardKmh
+}
+
+/** v6.2 P1-A3: 일방통행 도로를 진행 방향 반대로 선택하면 큰 페널티(사실상 제외). */
+internal fun onewayPenalty(candidate: WaySpeedCandidate, wayBearingDeg: Double, headingDeg: Double?): Double {
+    if (!candidate.oneway || headingDeg == null || wayBearingDeg.isNaN()) return 0.0
+    var diff = ((headingDeg - wayBearingDeg) % 360.0 + 360.0) % 360.0
+    if (diff > 180.0) diff -= 360.0
+    return if (kotlin.math.abs(diff) <= 90.0) 0.0 else 500.0
 }
 
 /**
@@ -420,13 +476,41 @@ internal fun headingPenalty(wayBearingDeg: Double, headingDeg: Double?): Double 
  *  - "50;60"(복수 표기) → 더 낮은 제한 50
  *  - "none", "signals", "variable", "walk" → -1
  */
-internal fun parseMaxspeed(value: String): Int {
+internal fun parseMaxspeed(value: String): Int = parseMaxspeedAt(value, null)
+
+/**
+ * v6.2 P1-A3: `@ (22:00-06:00)` 같은 시간 조건을 반영해 제한속도를 해석한다.
+ *  - 시간 조건이 없으면 그대로 [parseMaxspeed] 와 같다.
+ *  - 시간 조건이 있고 [hourOfDay] 가 null 이면 종일 적용하지 않고 -1(모름).
+ *  - 시간 조건 안이면 속도를, 밖이면 -1.
+ */
+internal fun parseMaxspeedAt(value: String, hourOfDay: Int?): Int {
+    val raw = value.trim().lowercase()
+    val atIdx = raw.indexOf('@')
+    if (atIdx >= 0) {
+        val cond = raw.substring(atIdx + 1)
+        val window = Regex("(\\d{1,2})(?::\\d{2})?\\s*-\\s*(\\d{1,2})(?::\\d{2})?").find(cond)
+        val hour = hourOfDay ?: return -1
+        if (window != null) {
+            val start = window.groupValues[1].toIntOrNull() ?: 0
+            val end = window.groupValues[2].toIntOrNull() ?: 24
+            val inside = if (start <= end) hour in start until end else (hour >= start || hour < end)
+            if (!inside) return -1
+        }
+    }
+    return parseMaxspeedCore(raw)
+}
+
+/** v6.2: 소문자·시간절 제거 후 값 파싱(내부 공통). */
+internal fun parseMaxspeedCore(rawValue: String): Int {
     // v6.0 P5-09: 시간 조건절 '@ (09:00-18:00)' 을 먼저 제거 — 시각 숫자(9·18)를 속도로 오인하지 않게
-    val trimmed = value.trim().lowercase().replace(Regex("""@.*$"""), "").trim()
+    val trimmed = rawValue.trim().lowercase().replace(Regex("""@.*$"""), "").trim()
     if (trimmed.isEmpty()) return -1
     when (trimmed) {
         "none", "signals", "variable", "implicit", "walk" -> return -1
-        "kr:urban", "kr:urban_zone", "kr:zone30" -> return 50
+        // v6.2 P1-A3: KR:zone30 → 30 (50 오매핑 수정)
+        "kr:zone30" -> return 30
+        "kr:urban", "kr:urban_zone" -> return 50
         "kr:rural" -> return 60
         "kr:expressway", "kr:motorway", "kr:highway" -> return 100
         "kr:living_street" -> return 20

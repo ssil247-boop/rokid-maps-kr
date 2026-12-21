@@ -158,8 +158,9 @@ class TransitArrivalRulesTest {
         assertEquals("bus", TransitArrivalRules.iconModeFor("transit", false, "BUS"))
         assertEquals("bus", TransitArrivalRules.iconModeFor("transit", false, "EXPRESSBUS"))
         assertEquals("subway", TransitArrivalRules.iconModeFor("transit", false, "SUBWAY"))
-        assertEquals("subway", TransitArrivalRules.iconModeFor("transit", false, "TRAIN"))
-        assertEquals("subway", TransitArrivalRules.iconModeFor("transit", false, "RAIL"))
+        // v6.2: 기차(KTX·SRT)는 별도 train 아이콘 모드
+        assertEquals("train", TransitArrivalRules.iconModeFor("transit", false, "TRAIN"))
+        assertEquals("train", TransitArrivalRules.iconModeFor("transit", false, "RAIL"))
         // 환승 대기 등 승차 스텝이 도보로 표시되면 walking
         assertEquals("walking", TransitArrivalRules.iconModeFor("transit", true, "SUBWAY"))
     }

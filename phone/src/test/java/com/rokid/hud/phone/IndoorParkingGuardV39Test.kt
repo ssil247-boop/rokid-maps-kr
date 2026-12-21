@@ -46,12 +46,15 @@ class IndoorParkingGuardV39Test {
     }
 
     @Test
-    fun `GPS 정확도가 25m보다 나쁘고 저속 - 정체면 실내로 판정한다`() {
+    fun `v6_2 GPS 정확도가 나쁘고 사실상 정지(1m_s 미만)면 실내 GPS 로 지침만 보여 준다`() {
         val g = IndoorParkingGuard()
-        // 정확도 40m + 저속(1m/s) 2회 → 차단
-        assertFalse(g.update(accuracyM = 40f, speedMps = 1.0f))
-        assertTrue(g.update(accuracyM = 40f, speedMps = 1.0f))
+        // v6.2 P1-01: 주행 중(7.2km/h=2m/s)에는 실내로 보지 않고, 정지(0.5m/s)일 때만 indoor_gps 지침
+        repeat(3) { assertFalse("주행 중 오판 방지", g.update(accuracyM = 28f, speedMps = 2.0f)) }
+        assertFalse(g.update(accuracyM = 40f, speedMps = 0.5f))
+        assertTrue(g.update(accuracyM = 40f, speedMps = 0.5f))
         assertEquals("indoor_gps", g.lastReason)
+        // v6.2: indoor_gps 추정만으로 턴 안내 음성을 차단하지 않는다
+        assertFalse(g.shouldBlockSpeech("좌회전입니다"))
         // 정확도가 25m 이하로 회복되고 도로를 달리면 실외로
         assertTrue(g.update(accuracyM = 10f, speedMps = 12.0f))
         assertTrue(g.update(accuracyM = 10f, speedMps = 12.0f))

@@ -14,10 +14,16 @@ import org.junit.Test
 class V53GlassesTest {
 
     @Test
-    fun `승차 안내가 있으면 실시간 도착 대신 승차 배너를 보여 준다`() {
+    fun `v6_2 실시간 도착이 있으면 승차 배너보다 실시간 도착을 보여 준다`() {
+        // v6.2 G05: 승차 배너가 실시간 도착을 가리지 않는다
+        assertEquals(
+            "72번 · 3분 후 도착",
+            HudRenderPolicy.tripleTransitBannerText("🚏 시청앞 정류장 · 72번 버스 탑승", "72번 · 3분 후 도착")
+        )
+        // 실시간 도착이 없으면 승차 배너
         assertEquals(
             "🚏 시청앞 정류장 · 72번 버스 탑승",
-            HudRenderPolicy.tripleTransitBannerText("🚏 시청앞 정류장 · 72번 버스 탑승", "72번 · 3분 후 도착")
+            HudRenderPolicy.tripleTransitBannerText("🚏 시청앞 정류장 · 72번 버스 탑승", "")
         )
         // 승차 안내가 없으면 기존 실시간 도착 한 줄
         assertEquals("72번 · 3분 후 도착", HudRenderPolicy.tripleTransitBannerText("", "72번 · 3분 후 도착"))
@@ -53,7 +59,8 @@ class V53GlassesTest {
         assertEquals(HudRenderPolicy.TripleIconMode.WALK, HudRenderPolicy.tripleIconMode("walking", "walking"))
         assertEquals(HudRenderPolicy.TripleIconMode.BUS, HudRenderPolicy.tripleIconMode("bus", "transit"))
         assertEquals(HudRenderPolicy.TripleIconMode.SUBWAY, HudRenderPolicy.tripleIconMode("subway", "transit"))
-        assertEquals(HudRenderPolicy.TripleIconMode.values().size, 5)
+        // v6.2: TRAIN 아이콘 모드 추가
+        assertEquals(HudRenderPolicy.TripleIconMode.values().size, 6)
     }
 
     @Test

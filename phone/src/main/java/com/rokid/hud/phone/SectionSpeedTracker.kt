@@ -51,11 +51,14 @@ class SectionSpeedTracker {
     /**
      * 위치가 들어올 때마다 남은 거리·평균 속도를 갱신한다.
      * 종점을 250m 넘게 지나거나, 구간 길이에 비해 너무 오래 걸리면(정체·우회) 구간 추적을 끝낸다.
+     * v6.2 S-11: [pathTravelledM] (경로 진행거리 차이)을 함께 받으면 직선거리 대신 큰 값을 쓴다 —
+     *             90° 곡선 구간단속에서 평균 속도가 -10% 과소 계산되던 문제 수정.
      * @return 구간 안이면 [Progress], 구간을 벗어났으면 null.
      */
-    fun update(lat: Double, lng: Double, nowMs: Long): Progress? {
+    fun update(lat: Double, lng: Double, nowMs: Long, pathTravelledM: Double = Double.NaN): Progress? {
         if (!active) return null
-        val travelled = AheadGeometry.haversineM(startLat, startLng, lat, lng)
+        val straight = AheadGeometry.haversineM(startLat, startLng, lat, lng)
+        val travelled = if (pathTravelledM.isFinite() && pathTravelledM >= straight) pathTravelledM else straight
         if (travelled > maxTravelledM) maxTravelledM = travelled
         val elapsedMs = (nowMs - startMs).coerceAtLeast(0L)
         val remaining = lengthM - travelled

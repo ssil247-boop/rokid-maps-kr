@@ -156,6 +156,10 @@ object ProtocolConstants {
     const val FIELD_STATE_MANEUVER = "mvS"
     /** v6.1 N-03: 탄력 게이트 전 원래 안내 방향(차선 강조·요약 전용) — 없으면 생략 */
     const val FIELD_RAW_MANEUVER = "mvR"
+    /** v6.2: 폰 배터리 잔량(StateMessage, 0~100, 모르면 생략) */
+    const val FIELD_PHONE_BATTERY = "pbat"
+    /** v6.2: 폰 TTS 발화 중 여부(SettingsMessage) */
+    const val FIELD_PHONE_TTS_ACTIVE = "ptts"
     /** v5.8: 안경 원터치 + 음성 AR 방향 수정 — `left`|`right`|`straight` (없으면 생략) */
     const val FIELD_AR_DIRECTION_OVERRIDE = "arDir"
     /** v5.2: 도로 알림(사용자 제보/교정) — 종류(`construction`|`accident`|`congestion`|`hazard`|`closure`|`elderly_zone`|`school_zone` 등)·문구·남은 거리(m). 없으면 생략 */

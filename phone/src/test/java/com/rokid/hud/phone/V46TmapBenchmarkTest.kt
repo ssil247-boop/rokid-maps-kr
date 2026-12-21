@@ -44,7 +44,8 @@ class V46TmapBenchmarkTest {
             limitKmh = 50,
             typeMask = SpeedCamera.TYPE_SPEED or SpeedCamera.TYPE_SIGNAL
         )
-        assertEquals("약 600미터 앞에 시속 50킬로미터 신호과속 단속 구간입니다.", text)
+        // v6.2 S-14: 신호+과속 → "신호·과속 단속 구간"
+        assertEquals("약 600미터 앞에 시속 50킬로미터 신호·과속 단속 구간입니다.", text)
     }
 
     @Test
@@ -55,10 +56,11 @@ class V46TmapBenchmarkTest {
         assertEquals("약 600미터 앞에 시속 80킬로미터 과속 단속 구간입니다.", SpeedCameraVoicePolicy.advanceText(cam))
         // 신호 비트만 있어도 신호과속 문구
         val sig = SpeedCamera(lat = 37.5, lng = 127.0, maxspeedKmh = 50, typeMask = SpeedCamera.TYPE_SIGNAL)
-        assertTrue(SpeedCameraVoicePolicy.advanceText(sig).contains("신호과속 단속 구간"))
+        // v6.2: 신호 비트만 있는 신호전용 카메라는 "신호 단속 구간"
+        assertTrue(SpeedCameraVoicePolicy.advanceText(sig).contains("신호 단속 구간"))
         // 신호 + 과속 비트
         val both = sig.copy(typeMask = SpeedCamera.TYPE_SPEED or SpeedCamera.TYPE_SIGNAL)
-        assertTrue(SpeedCameraVoicePolicy.advanceText(both).contains("신호과속 단속 구간"))
+        assertTrue(SpeedCameraVoicePolicy.advanceText(both).contains("신호·과속 단속 구간"))
     }
 
     @Test
@@ -68,7 +70,7 @@ class V46TmapBenchmarkTest {
             SpeedCameraVoicePolicy.advanceText(limitKmh = 0, typeMask = SpeedCamera.TYPE_SPEED)
         )
         assertEquals(
-            "약 600미터 앞에 신호과속 단속 구간입니다.",
+            "약 600미터 앞에 신호 단속 구간입니다.",
             SpeedCameraVoicePolicy.advanceText(limitKmh = -1, typeMask = SpeedCamera.TYPE_SIGNAL)
         )
         assertEquals(
@@ -248,8 +250,10 @@ class V46TmapBenchmarkTest {
         val svc = repoFile("phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt").readText()
         // sendSettings 의 ttsEnabled → voiceGuidanceEnabled
         assertTrue(svc.contains("voiceGuidanceEnabled = ttsEnabled"))
-        // 게이트 호출은 voiceGuidanceEnabled 일 때만, OFF 면 reset (v5.2 #10: 감속 시 차임 즉시 정지 포함)
-        assertTrue(svc.contains("if (driving && voiceGuidanceEnabled)"))
+        // v6.2 1·7: 과속 경고음은 음성 안내 토글과 분리된 별도 채널 — driving 이면 울린다
+        assertTrue(svc.contains("if (driving) {"))
+        assertTrue(svc.contains("isOverspeedChimeEnabled() && speedAlertGate.onTick(overNowMs, overNow)"))
+        assertTrue(svc.contains("PREF_OVERSPEED_CHIME_ENABLED"))
         assertTrue(svc.contains("val overNow = overSpeed || cameraZoneSpeeding"))
         assertTrue(svc.contains("speedAlertGate.onTick(overNowMs, overNow)"))
         assertTrue(svc.contains("playSpeedAlertChime()"))
