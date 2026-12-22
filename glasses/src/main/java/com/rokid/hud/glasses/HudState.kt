@@ -104,6 +104,8 @@ data class HudState(
     val subwayTextBig: Boolean = false,
     val subwayVoice: Boolean = true,
     val btConnected: Boolean = false,
+    /** v6.4.1: BT 소켓은 붙었지만 3초 안에 폰의 유효 JSON 응답이 없어 닫은 상태 — `서버 미응답` 표시 */
+    val btHandshakeFailed: Boolean = false,
     val wifiConnected: Boolean = false,
     val speedLimitKmh: Int = -1,
     val distToNextStep: Double = -1.0,

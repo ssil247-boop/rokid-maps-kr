@@ -92,30 +92,59 @@ object GuideResyncPolicy {
  */
 object HudLinkStatusPolicy {
 
-    enum class IdleState { DISCONNECTED, PHONE_WAITING, ROUTE_WAITING }
+    enum class IdleState { DISCONNECTED, NO_RESPONSE, PHONE_WAITING, ROUTE_WAITING }
 
-    fun idleState(btConnected: Boolean, guideActive: Boolean, waypoints: Int, instructionBlank: Boolean): IdleState =
+    /**
+     * v6.4.1: [handshakeFailed] = BT 소켓은 붙었지만 3초 안에 폰의 유효 JSON 이 오지 않아 닫은 직후.
+     * 엉뚱한 채널에 붙어 '폰 대기 중'으로 보이던 가짜 연결을 `서버 미응답`으로 구분한다.
+     */
+    fun idleState(
+        btConnected: Boolean,
+        guideActive: Boolean,
+        waypoints: Int,
+        instructionBlank: Boolean,
+        handshakeFailed: Boolean = false
+    ): IdleState =
         when {
+            !btConnected && handshakeFailed -> IdleState.NO_RESPONSE
             !btConnected -> IdleState.DISCONNECTED
             guideActive && (waypoints < 2 || instructionBlank) -> IdleState.ROUTE_WAITING
             else -> IdleState.PHONE_WAITING
         }
 
     /** 가운데 구역 큰 상태 문구 */
-    fun idleLabel(btConnected: Boolean, guideActive: Boolean, waypoints: Int, instructionBlank: Boolean): String =
-        when (idleState(btConnected, guideActive, waypoints, instructionBlank)) {
+    fun idleLabel(
+        btConnected: Boolean,
+        guideActive: Boolean,
+        waypoints: Int,
+        instructionBlank: Boolean,
+        handshakeFailed: Boolean = false
+    ): String =
+        when (idleState(btConnected, guideActive, waypoints, instructionBlank, handshakeFailed)) {
             IdleState.DISCONNECTED -> "연결 안 됨"
+            IdleState.NO_RESPONSE -> "서버 미응답"
             IdleState.ROUTE_WAITING -> "경로 수신 대기"
             IdleState.PHONE_WAITING -> "폰 대기 중"
         }
 
     /** 하단 상태줄 짧은 BT 배지 문구 — 480px 폭에서 9px 글씨로 62px 안에 들어간다 */
-    fun btBadge(btConnected: Boolean): String = if (btConnected) "BT 연결" else "BT 끊김"
+    fun btBadge(btConnected: Boolean, handshakeFailed: Boolean = false): String = when {
+        btConnected -> "BT 연결"
+        handshakeFailed -> "BT 미응답"
+        else -> "BT 끊김"
+    }
 
     /** 연결 상태 보조 한 줄(폰 대기 중 아래) */
-    fun idleHint(btConnected: Boolean, guideActive: Boolean, waypoints: Int, instructionBlank: Boolean): String =
-        when (idleState(btConnected, guideActive, waypoints, instructionBlank)) {
+    fun idleHint(
+        btConnected: Boolean,
+        guideActive: Boolean,
+        waypoints: Int,
+        instructionBlank: Boolean,
+        handshakeFailed: Boolean = false
+    ): String =
+        when (idleState(btConnected, guideActive, waypoints, instructionBlank, handshakeFailed)) {
             IdleState.DISCONNECTED -> "폰 앱에서 안경 연결을 확인하세요"
+            IdleState.NO_RESPONSE -> "폰 앱을 다시 열어 주세요"
             IdleState.ROUTE_WAITING -> "경로·안내 다시 요청 중"
             IdleState.PHONE_WAITING -> "안전운전 · 탭: 음성 목적지"
         }

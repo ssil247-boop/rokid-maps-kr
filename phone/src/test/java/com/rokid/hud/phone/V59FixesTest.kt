@@ -129,9 +129,13 @@ class V59FixesTest {
         assertTrue(filter.lastRejectedForAccuracy)
         // 30m 경계는 통과
         assertNotNull(filter.accept(GpsSample(37.5003, 127.0, accuracyM = 30f, timeMs = 4_000L, provider = "gps")))
-        // 서비스 소스에 NETWORK_PROVIDER 요청·balanced 요청이 없다
+        // 서비스 소스에 NETWORK_PROVIDER 위치 업데이트 요청·balanced 요청이 없다
+        // (v6.4.1: GPS fix 가 한 번도 없을 때만 1회 getLastKnownLocation 폴백은 허용 — 정책 경유)
         assertFalse("PRIORITY_BALANCED_POWER_ACCURACY 제거", svc.contains("PRIORITY_BALANCED_POWER_ACCURACY"))
-        assertFalse("NETWORK_PROVIDER 요청 제거", svc.contains("LocationManager.NETWORK_PROVIDER"))
+        assertFalse("NETWORK_PROVIDER 위치 요청 없음", svc.contains("requestLocationUpdates(\n                        android.location.LocationManager.NETWORK_PROVIDER"))
+        assertEquals("NETWORK_PROVIDER 는 1회 초기 위치 조회만", 1,
+            Regex("getLastKnownLocation\\(android\\.location\\.LocationManager\\.NETWORK_PROVIDER\\)").findAll(svc).count())
+        assertTrue("NETWORK 폴백은 정책 경유", svc.contains("NetworkDepartureFallbackPolicy.canUseForDeparture("))
         assertTrue("NETWORK 제공자 차단", svc.contains("provider.contains(\"network\", ignoreCase = true)"))
         assertTrue("정확도 상한 30m 차단(도보 60m)", svc.contains("rawAcc > 30f") && svc.contains("MAX_ACCURACY_WALK_M"))
     }

@@ -103,6 +103,12 @@ object VoiceFeedbackPolicy {
 object FeedbackSettings {
     const val KEY_FEEDBACK_REPO = "feedback_github_repo"
     const val KEY_FEEDBACK_TOKEN = "feedback_github_token"
+    /**
+     * v6.4.1: 발니님 기본 비공개 피드백 저장소 — 저장소 입력란이 비어 있을 때 이 이름을 쓴다.
+     * 토큰은 절대 기본값·하드코딩 없음(발니님이 1회 입력). 업로드 전 항상 `private==true` 를 확인한다.
+     * (2026-12-23 기준 이 저장소는 아직 미생성 — 발니님이 직접 만들어야 자동 업로드가 동작한다)
+     */
+    const val DEFAULT_FEEDBACK_REPO = "ssil247-boop/balni-navi-feedback"
 
     fun loadRepo(store: KeyValueStore): String = store.getString(KEY_FEEDBACK_REPO, "")?.trim().orEmpty()
     fun loadToken(store: KeyValueStore): String = store.getString(KEY_FEEDBACK_TOKEN, "")?.trim().orEmpty()
@@ -112,6 +118,12 @@ object FeedbackSettings {
     }
     fun loadRepo(context: Context): String = loadRepo(SecurePrefsFactory.getOrCreate(context))
     fun loadToken(context: Context): String = loadToken(SecurePrefsFactory.getOrCreate(context))
+
+    /** v6.4.1: 저장소 입력란이 비어 있으면 기본 비공개 저장소를 쓴다(토큰이 있을 때만 업로드됨은 그대로). */
+    fun effectiveRepo(store: KeyValueStore): String =
+        loadRepo(store).ifBlank { DEFAULT_FEEDBACK_REPO }
+    fun effectiveRepo(context: Context): String =
+        loadRepo(context).ifBlank { DEFAULT_FEEDBACK_REPO }
 }
 
 /**
@@ -125,7 +137,7 @@ class VoiceFeedbackUploader(private val context: Context) {
         private set
 
     fun uploadAsync(epochMs: Long, json: String, audioFile: File?) {
-        val repo = FeedbackSettings.loadRepo(context)
+        val repo = FeedbackSettings.effectiveRepo(context)
         val token = FeedbackSettings.loadToken(context)
         if (!VoiceFeedbackPolicy.isConfigured(repo, token)) {
             lastStatus = "저장소 미설정 — 로컬 보관만"

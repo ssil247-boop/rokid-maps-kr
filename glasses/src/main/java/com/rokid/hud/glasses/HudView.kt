@@ -24,6 +24,8 @@ class HudView @JvmOverloads constructor(
         private const val WALK_AHEAD_FRACTION = 0.18f
         private const val GPS_BAD = "GPS:수신불량"
         private const val GPS_OK = "GPS:양호"
+        /** v6.4.1: 출발 전 1회 기지국·Wi-Fi 초기 위치 기준 (실내/기지국 기준) */
+        private const val GPS_NET = "실내/기지국"
         /** v2.15: 앱 실행·대기 화면 브랜드 제목 (사용자 닉네임 Balni) */
         private const val BRAND_TITLE = "Balni의 HUD 내비게이션"
         /** 상태줄 기본선 y — 안경 상단 시스템 바/엣지 아래로 내린 위치(14 → 32 → 60). */
@@ -2964,6 +2966,8 @@ class HudView @JvmOverloads constructor(
         return when (state.gpsQuality) {
             "poor", "none" -> GPS_BAD
             "good" -> GPS_OK
+            // v6.4.1: 출발 전 GPS fix 없이 1회 허용한 기지국·Wi-Fi 초기 위치
+            "network" -> GPS_NET
             else -> when {
                 state.latitude == 0.0 && state.longitude == 0.0 -> GPS_BAD
                 state.accuracy > 200f -> GPS_BAD
@@ -4352,8 +4356,10 @@ class HudView @JvmOverloads constructor(
                 textAlign = Paint.Align.CENTER
             }
             // v6.4 지시 1: `연결 안 됨` / `폰 대기 중` / `경로 수신 대기` 3상태를 분명히 구분한다.
+            // v6.4.1: 핸드셰이크 미응답(엉뚱한 채널 차단)은 `서버 미응답` 으로 구분한다.
             val linkLabel = com.rokid.hud.shared.guide.HudLinkStatusPolicy.idleLabel(
-                state.btConnected, state.guideActive, state.waypoints.size, state.instruction.isBlank()
+                state.btConnected, state.guideActive, state.waypoints.size, state.instruction.isBlank(),
+                state.btHandshakeFailed
             )
             canvas.drawText(linkLabel, cx, row[3] + 16f, sub)
             return
@@ -5062,7 +5068,7 @@ class HudView @JvmOverloads constructor(
             color = if (state.btConnected) hudBrightGreen else hudDimGreen
         }
         canvas.drawText(
-            com.rokid.hud.shared.guide.HudLinkStatusPolicy.btBadge(state.btConnected),
+            com.rokid.hud.shared.guide.HudLinkStatusPolicy.btBadge(state.btConnected, state.btHandshakeFailed),
             (badge[0] + badge[2]) / 2f, y, badgePaint
         )
         var x = HudRenderPolicy.TRIPLE_LINK_TEXT_START_X

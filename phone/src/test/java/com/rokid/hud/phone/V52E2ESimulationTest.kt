@@ -313,7 +313,9 @@ class V52E2ESimulationTest {
 
         // ⑧ 문구·UI 회귀 (소스 계약)
         assertEquals("🔗 ROKID 연결", StreamingControlPolicy.chipLabel(StreamingControlPolicy.State.OFF))
-        assertEquals("🔗 ROKID 연결됨", StreamingControlPolicy.chipLabel(StreamingControlPolicy.State.ON))
+        // v6.4.1: 서버만 켜지고 안경 0대면 `⏳ 안경 대기 (0대)` — 1대 이상만 초록 연결됨
+        assertEquals("⏳ 안경 대기 (0대)", StreamingControlPolicy.chipLabel(StreamingControlPolicy.State.ON))
+        assertEquals("🔗 안경 연결됨 (1대)", StreamingControlPolicy.chipLabel(StreamingControlPolicy.State.ON, 1))
         val mainXml = repoFile("phone/src/main/res/layout/activity_main.xml").readText()
         assertTrue(mainXml.contains("@+id/btnOverlayDemoStop"))
         assertTrue(mainXml.contains("@+id/headerBatteryText"))

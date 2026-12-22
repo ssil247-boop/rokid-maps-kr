@@ -31,10 +31,48 @@ class BluetoothClient(
         private const val TAG = "HudBtClient"
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         private const val RECONNECT_DELAY_MS = 3000L
+        /** v6.4.1: 소켓 connect 뒤 폰의 유효 JSON 1줄을 기다리는 제한 시간 (handshake 정책 상수와 동일) */
+        private const val HANDSHAKE_TIMEOUT_MS = com.rokid.hud.shared.guide.BtHandshakePolicy.TIMEOUT_MS
+        /** v6.4.1: 리더 스레드 종료 표시(큐에 넣는 센티널) */
+        private const val EOF_SENTINEL = "\u0000EOF"
         /** 안경 탭으로 시작한 음성 명령 세션을 자동 정리 대상에서 보호하는 시간 */
         private const val USER_VOICE_HOLD_MS = 90_000L
         /** v2.21: 폰이 밀어 준 안경 앱 APK 파일 이름(캐시) */
         private const val UPDATE_FILE_NAME = "glasses_update.apk"
+    }
+
+    /** v6.4.1: 핸드셰이크까지 통과한 소켓 · 라벨 · 리더 스레드 · 핸드셰이크 중 받은 줄 */
+    private class HandshakenSocket(
+        val socket: BluetoothSocket,
+        val label: String,
+        val reader: LineReaderThread,
+        val pendingLines: List<String>
+    )
+
+    /** v6.4.1: 소켓 입력을 한 줄씩 큐에 넣는 리더 — 핸드셰이크 때 시간 제한 poll 을 쓰기 위해 분리했다. */
+    private class LineReaderThread(private val socket: BluetoothSocket) : Thread("hud-bt-reader") {
+        val lines = java.util.concurrent.LinkedBlockingQueue<String>()
+        @Volatile var finished = false
+        @Volatile var stopRequested = false
+
+        override fun run() {
+            try {
+                val reader = BufferedReader(InputStreamReader(socket.inputStream, Charsets.UTF_8))
+                while (!stopRequested) {
+                    val line = reader.readLine() ?: break
+                    lines.put(line)
+                }
+            } catch (_: Exception) {
+            } finally {
+                finished = true
+                try { lines.offer(EOF_SENTINEL) } catch (_: Exception) {}
+            }
+        }
+
+        fun stopReading() {
+            stopRequested = true
+            try { interrupt() } catch (_: Exception) {}
+        }
     }
 
     @Volatile private var running = false
@@ -101,20 +139,22 @@ class BluetoothClient(
                 val name = try { device.name } catch (_: Exception) { "?" }
                 Log.i(TAG, "Trying $name (${device.address})")
 
-                val s = tryConnect(device)
-                if (s != null) {
+                val link = tryConnect(device)
+                if (link != null) {
+                    val s = link.socket
                     socket = s
                     writer = BufferedWriter(OutputStreamWriter(s.outputStream, Charsets.UTF_8))
-                    Log.i(TAG, "Connected to $name (${device.address})")
+                    Log.i(TAG, "Connected to $name (${device.address}) via ${link.label} — handshake OK")
                     connected = true
                     btConnected = true
-                    currentState = currentState.copy(btConnected = true)
+                    currentState = currentState.copy(btConnected = true, btHandshakeFailed = false)
                     onStateUpdate(currentState)
                     // v2.21: 접속하면 내 앱 버전을 먼저 알려 폰이 안경 펌업 여부를 판단하게 한다.
                     sendVersionInfo()
                     try {
-                        readFromSocket(s)
+                        readFromLines(link)
                     } catch (_: Exception) {}
+                    link.reader.stopReading()
                     try { s.close() } catch (_: Exception) {}
                     writer = null
                     socket = null
@@ -150,7 +190,7 @@ class BluetoothClient(
     }
 
     @SuppressLint("MissingPermission")
-    private fun tryConnect(device: BluetoothDevice): BluetoothSocket? {
+    private fun tryConnect(device: BluetoothDevice): HandshakenSocket? {
         // v6.0 S4-01: 폰 서버가 보안(RFCOMM 인증) 소켓만 열므로 secure 를 먼저 시도한다(폴백 insecure 유지).
         val methods = listOf<() -> BluetoothSocket>(
             { device.createRfcommSocketToServiceRecord(SPP_UUID) },
@@ -162,22 +202,86 @@ class BluetoothClient(
         )
         val labels = listOf("secure SPP", "insecure SPP", "channel 1 fallback")
         for (i in methods.indices) {
+            var s: BluetoothSocket? = null
+            var reader: LineReaderThread? = null
             try {
-                val s = methods[i]()
+                s = methods[i]()
                 s.connect()
-                Log.i(TAG, "Connected via ${labels[i]}")
-                return s
+                Log.i(TAG, "Connected via ${labels[i]} — waiting for handshake")
+                // v6.4.1: connect() 성공만으로는 BT 연결을 확정하지 않는다. 3초 안에 폰이 보낸
+                //   유효 JSON 1줄(hello_ack·state·settings·route …)을 받아야만 통과 — 엉뚱한
+                //   RFCOMM 채널(1 fallback)에 붙어 0바이트로 '폰 대기 중'이 보이던 가짜 연결을 차단.
+                val r = LineReaderThread(s)
+                r.isDaemon = true
+                r.start()
+                reader = r
+                val pending = awaitHandshake(r)
+                if (pending == null) {
+                    Log.w(TAG, "${labels[i]} handshake failed (${HANDSHAKE_TIMEOUT_MS}ms 안에 유효 JSON 없음) — closing, next method")
+                    r.stopReading()
+                    try { s.close() } catch (_: Exception) {}
+                    notifyHandshakeFailed()
+                    continue
+                }
+                Log.i(TAG, "${labels[i]} handshake OK (${pending.size} line) — btConnected=true")
+                return HandshakenSocket(s, labels[i], r, pending)
             } catch (e: Exception) {
                 Log.w(TAG, "${labels[i]} failed: ${e.message}")
+                try { reader?.stopReading() } catch (_: Exception) {}
+                try { s?.close() } catch (_: Exception) {}
             }
         }
         return null
     }
 
-    private fun readFromSocket(socket: BluetoothSocket) {
-        val reader = BufferedReader(InputStreamReader(socket.inputStream, Charsets.UTF_8))
+    /**
+     * v6.4.1: 연결 직후 [HANDSHAKE_TIMEOUT_MS] 안에 폰의 유효한 JSON 1줄이 오는지 기다린다.
+     * 받으면 그 줄(들)을 돌려주고, 시간 안에 없거나 상대가 닫으면 null.
+     */
+    private fun awaitHandshake(reader: LineReaderThread): List<String>? {
+        val deadline = System.currentTimeMillis() + HANDSHAKE_TIMEOUT_MS
+        val buffered = ArrayList<String>()
         while (running) {
-            val line = reader.readLine() ?: break
+            val remain = deadline - System.currentTimeMillis()
+            if (remain <= 0L) break
+            val line = try {
+                reader.lines.poll(remain, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                break
+            } ?: break
+            if (line == EOF_SENTINEL) break
+            if (line.isBlank()) continue
+            if (com.rokid.hud.shared.guide.BtHandshakePolicy.acceptsLine(line)) {
+                buffered.add(line)
+                return buffered
+            }
+            Log.w(TAG, "handshake: protocol 외 줄 무시 (${line.length}자)")
+        }
+        return null
+    }
+
+    /** v6.4.1: 핸드셰이크 실패를 HUD 에 알린다 — `서버 미응답` 표시 근거 */
+    private fun notifyHandshakeFailed() {
+        if (currentState.btHandshakeFailed && !currentState.btConnected) return
+        currentState = currentState.copy(btConnected = false, btHandshakeFailed = true)
+        onStateUpdate(currentState)
+    }
+
+    /** v6.4.1: 핸드셰이크 중 받은 줄을 먼저 처리하고, 리더 큐에서 계속 읽는다. */
+    private fun readFromLines(link: HandshakenSocket) {
+        for (line in link.pendingLines) processMessage(line)
+        val reader = link.reader
+        while (running) {
+            val line = try {
+                reader.lines.poll(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                break
+            }
+            if (line == null) {
+                if (reader.finished) break
+                continue
+            }
+            if (line == EOF_SENTINEL) break
             processMessage(line)
         }
     }
@@ -531,6 +635,7 @@ class BluetoothClient(
                 /* 안경 → 폰 방향 메시지: 안경이 보내기만 한다 */
             }
             is ParsedMessage.Resync -> { /* v6.3: 폰만 받는 요청 — 안경은 무시 */ }
+            is ParsedMessage.HelloAck -> { /* v6.4.1: 핸드셰이크 응답 — 상태 변화 없음 */ }
             is ParsedMessage.Unknown -> {
                 Log.w(TAG, "Unknown message: $line")
             }

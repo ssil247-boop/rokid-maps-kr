@@ -70,7 +70,9 @@ class FeedbackUploadWorker(
     override fun doWork(): Result {
         return try {
             val dir = File(applicationContext.filesDir, VoiceFeedbackPolicy.DIR_NAME)
-            val repo = FeedbackSettings.loadRepo(applicationContext)
+            // v6.4.1: 저장소 입력란이 비어 있으면 기본 비공개 저장소(ssil247-boop/balni-navi-feedback)를 쓴다.
+            //   토큰은 사용자가 입력한 것만 쓴다(하드코딩 0). private==true 검사는 uploadPendingBatch 안에서 그대로 한다.
+            val repo = FeedbackSettings.effectiveRepo(applicationContext)
             val token = FeedbackSettings.loadToken(applicationContext)
             if (!VoiceFeedbackPolicy.isConfigured(repo, token)) {
                 Log.i(TAG, "feedback batch skipped — 저장소 미설정(로컬 보관만)")

@@ -145,6 +145,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnScanGlasses: Button
     private lateinit var btnUpdateGlassesApp: Button
     private lateinit var statusText: TextView
+    /** v6.4.1: 메인 화면 하단에 항상 보이는 `안경전송 N대 · 연결 단계` 한 줄 */
+    private lateinit var linkStageText: TextView
 
     // Navigate section
     private lateinit var searchInput: EditText
@@ -422,6 +424,8 @@ class MainActivity : AppCompatActivity() {
     // State
     private var service: HudStreamingService? = null
     private var bound = false
+    /** v6.4.1: 폰 SPP 서버에 실제로 붙은 안경 소켓 수(clients.size) — 0대일 때는 초록 `연결됨` 을 보이지 않는다. */
+    private var glassesClients = 0
     /** 사용자가 스트리밍을 켜려 한 상태(서비스 바인드 전에도 ON 표시를 유지하기 위한 요청 값). */
     private var streaming = false
     /** v4.5: bindService() 를 호출해 결과를 기다리는 중인지 */
@@ -741,6 +745,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateLocationStatusUi() {
         val svc = service
+        // v6.4.1: 실시간 안경 소켓 수를 서비스에서 읽어 하단 `안경전송 N대 · 연결 단계` 를 항상 갱신
+        if (svc != null) glassesClients = svc.connectedClientCount.coerceAtLeast(0)
+        updateLinkStageUi()
         if (svc == null) {
             locationStatusText.text = if (streaming) "위치 대기 중 (서비스 연결 중…)" else "위치 대기 중 (스트리밍 OFF · 위쪽 📡 버튼)"
             locationStatusText.setTextColor(0xFFFFB74D.toInt())
@@ -1349,9 +1356,12 @@ class MainActivity : AppCompatActivity() {
             streamingRequestedAtMs = 0L
             uiStateHandler.removeCallbacks(streamingConnectTimeoutRunnable)
             service?.uiCallback = navCallback
+            // v6.4.1: 서버만 켜졌고 안경이 아직 없으면 0대 — 칩은 `⏳ 안경 대기 (0대)`
+            glassesClients = service?.connectedClientCount ?: 0
             sendCurrentSettings()
             updateStreamingUi()
             updateGlassesStatus()
+            updateLinkStageUi()
             updateCacheSizeText()
             updateLocationStatusUi()
             refreshNavStartButtonEnabled()
@@ -1364,10 +1374,12 @@ class MainActivity : AppCompatActivity() {
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null; bound = false; bindingRequested = false; streaming = false
             streamingRequestedAtMs = 0L
+            glassesClients = 0
             uiStateHandler.removeCallbacks(streamingConnectTimeoutRunnable)
             clearNavStartPending()
             updateStreamingUi()
             updateGlassesStatus()
+            updateLinkStageUi()
             refreshNavStartButtonEnabled()
         }
     }
@@ -1578,6 +1590,11 @@ class MainActivity : AppCompatActivity() {
         /** v2.21: 안경 연결 수 변화 — 연결되면 안경 버전·업데이트 상태를 다시 읽는다. */
         override fun onGlassesLinkChanged(connectedCount: Int) {
             runOnUiThread {
+                // v6.4.1: 실시간 안경 소켓 수 반영 — 칩·상태줄·하단 `안경전송 N대` 갱신
+                glassesClients = connectedCount.coerceAtLeast(0)
+                updateStreamingUi(updateStatusLine = false)
+                updateGlassesStatus()
+                updateLinkStageUi()
                 refreshGlassesVersionText()
                 if (connectedCount > 0) pollUpdateStatus()
             }
@@ -1864,6 +1881,7 @@ class MainActivity : AppCompatActivity() {
         btnScanGlasses = findViewById(R.id.btnScanGlasses)
         btnUpdateGlassesApp = findViewById(R.id.btnUpdateGlassesApp)
         statusText = findViewById(R.id.statusText)
+        linkStageText = findViewById(R.id.linkStageText)
 
         searchInput = findViewById(R.id.searchInput)
         searchStatusText = findViewById(R.id.searchStatusText)
@@ -3241,31 +3259,48 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences(PREFS_GLASSES, MODE_PRIVATE)
         val savedName = prefs.getString("glasses_name", null)
         val state = StreamingControlPolicy.state(streaming, bound, service != null)
-        glassesStatusText.text = StreamingControlPolicy.glassesStatusText(savedName, glassesBatteryPct, state)
+        glassesStatusText.text = StreamingControlPolicy.glassesStatusText(savedName, glassesBatteryPct, state, glassesClients)
         glassesStatusDot.setBackgroundResource(
-            if (StreamingControlPolicy.isOn(state)) R.drawable.bg_status_dot_connected
+            if (StreamingControlPolicy.isOn(state) && glassesClients > 0) R.drawable.bg_status_dot_connected
             else R.drawable.bg_status_dot_disconnected
         )
         btnScanGlasses.text = if (savedName != null) "변경" else "안경 페어링"
+    }
+
+    /** v6.4.1: 메인 화면 하단 `안경전송 N대 · 연결 단계` 한 줄 — 항상 표시(0대/1대 바로 확인) */
+    private fun updateLinkStageUi() {
+        if (!::linkStageText.isInitialized) return
+        val svc = service
+        linkStageText.text = when {
+            svc != null -> svc.glassesLinkLabel()
+            streaming -> StreamingControlPolicy.linkStageLine(glassesClients, "연결 중")
+            else -> StreamingControlPolicy.linkStageLine(0, "안경 미연결")
+        }
+        linkStageText.setTextColor(
+            if (glassesClients > 0) 0xFF66BB6A.toInt() else 0xFFFFB74D.toInt()
+        )
     }
 
     /** v4.5: 메인 헤더 칩 버튼과 설정 펌업 탭의 상태 문구를 같은 상태 기계에서 함께 갱신한다. */
     private fun updateStreamingUi(updateStatusLine: Boolean = true) {
         val state = StreamingControlPolicy.state(streaming, bound, service != null)
         if (::btnStart.isInitialized) {
-            btnStart.text = StreamingControlPolicy.chipLabel(state)
+            btnStart.text = StreamingControlPolicy.chipLabel(state, glassesClients)
             btnStart.isEnabled = true
-            btnStart.backgroundTintList = android.content.res.ColorStateList.valueOf(StreamingControlPolicy.chipBackgroundColor(state))
-            btnStart.setTextColor(StreamingControlPolicy.chipTextColor(state))
+            btnStart.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                StreamingControlPolicy.chipBackgroundColor(state, glassesClients)
+            )
+            btnStart.setTextColor(StreamingControlPolicy.chipTextColor(state, glassesClients))
         }
         if (::streamingStatusText.isInitialized) {
-            streamingStatusText.text = StreamingControlPolicy.settingsStatusLabel(state)
+            streamingStatusText.text = StreamingControlPolicy.settingsStatusLabel(state, glassesClients)
         }
         // v5.2 (#9): 헤더 안경 배터리 칩 — 미수신이면 🔋 --%
         headerBatteryText?.text = if (glassesBatteryPct in 0..100) "🔋 ${glassesBatteryPct}%" else "🔋 --%"
         if (updateStatusLine && ::statusText.isInitialized) {
-            statusText.text = StreamingControlPolicy.statusLine(state)
+            statusText.text = StreamingControlPolicy.statusLine(state, glassesClients)
         }
+        updateLinkStageUi()
         refreshNavStartButtonEnabled()
     }
 
@@ -3314,10 +3349,12 @@ class MainActivity : AppCompatActivity() {
         service = null
         streaming = false
         streamingRequestedAtMs = 0L
+        glassesClients = 0
         updateStreamingUi()
         updateGlassesStatus()
         refreshNavStartButtonEnabled()
         statusText.text = "안경 연결을 끊었습니다 — 다시 연결하려면 위쪽 📡 스트리밍 버튼"
+        updateLinkStageUi()
         updateLocationStatusUi()
         Toast.makeText(this, "안경 연결을 끊었습니다", Toast.LENGTH_SHORT).show()
     }
@@ -4353,7 +4390,8 @@ class MainActivity : AppCompatActivity() {
             }
             val json = VoiceFeedbackPolicy.buildJson(meta, hasAudio = false, extraLogTail = extra + crashLogTail())
             val uploader = VoiceFeedbackUploader(applicationContext)
-            val hasToken = try { FeedbackSettings.loadToken(this).isNotBlank() && FeedbackSettings.loadRepo(this).isNotBlank() } catch (_: Exception) { false }
+            // v6.4.1: 저장소가 비어 있으면 기본 비공개 저장소를 쓰므로 토큰 입력 여부만 본다.
+            val hasToken = try { FeedbackSettings.loadToken(this).isNotBlank() } catch (_: Exception) { false }
             uploader.uploadAsync(now, json, null)
             Toast.makeText(this, ProblemReportPolicy.resultMessage(uploaded = hasToken, hasToken = hasToken), Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
@@ -4973,7 +5011,9 @@ class MainActivity : AppCompatActivity() {
         etPoliceSignalKey.setText(keys.policeSignalKey)
         etSponsorUrl.setText(RouteApiSettings.loadSponsorUrl(this))
         // v6.2: 음성 피드백 비공개 저장소·토큰
+        // v6.4.1: 저장소를 비워 두면 기본 비공개 저장소(ssil247-boop/balni-navi-feedback)를 쓴다 — 빈칸이면 힌트로 보인다.
         etFeedbackRepo.setText(FeedbackSettings.loadRepo(this))
+        etFeedbackRepo.hint = FeedbackSettings.DEFAULT_FEEDBACK_REPO
         etFeedbackToken.setText(FeedbackSettings.loadToken(this))
         btnSaveApiKeys.setOnClickListener {
             val provider = providers.getOrElse(spinnerRoutingProvider.selectedItemPosition) { RoutingProvider.AUTO }

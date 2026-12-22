@@ -80,8 +80,11 @@ class V45StreamingNavFlowTest {
         assertEquals(StreamingControlPolicy.State.ON, on)
         assertEquals(StreamingControlPolicy.Action.STOP, StreamingControlPolicy.actionFor(on))
         assertTrue(StreamingControlPolicy.isOn(on))
-        assertTrue(StreamingControlPolicy.chipLabel(on).contains("ROKID 연결됨"))
-        assertTrue(StreamingControlPolicy.statusLine(on).contains("ROKID 연결됨"))
+        // v6.4.1: 서버만 켜졌고 안경 소켓이 0대면 초록 `연결됨` 을 보이지 않는다 — `⏳ 안경 대기 (0대)`
+        assertTrue(StreamingControlPolicy.chipLabel(on).contains("안경 대기"))
+        assertTrue(StreamingControlPolicy.chipLabel(on, glassesClients = 1).contains("안경 연결됨 (1대)"))
+        assertTrue(StreamingControlPolicy.statusLine(on, glassesClients = 1).contains("안경 연결됨"))
+        assertTrue(StreamingControlPolicy.statusLine(on).contains("안경 대기"))
         assertTrue(StreamingControlPolicy.settingsStatusLabel(on).contains("메인 화면 위쪽"))
 
         // 상태별 색·문구가 구분된다
@@ -100,12 +103,14 @@ class V45StreamingNavFlowTest {
 
     @Test
     fun `안경 상태 줄 - ON · 연결 중 · OFF 를 구분하고 배터리 잔량을 유지한다`() {
-        assertTrue(StreamingControlPolicy.glassesStatusText("Rokid", 80, StreamingControlPolicy.State.ON) == "연결됨: Rokid · 배터리 80%")
-        assertTrue(StreamingControlPolicy.glassesStatusText("Rokid", -1, StreamingControlPolicy.State.ON) == "연결됨: Rokid")
+        assertTrue(StreamingControlPolicy.glassesStatusText("Rokid", 80, StreamingControlPolicy.State.ON, 1) == "연결됨: Rokid · 배터리 80%")
+        assertTrue(StreamingControlPolicy.glassesStatusText("Rokid", -1, StreamingControlPolicy.State.ON, 1) == "연결됨: Rokid")
         assertTrue(StreamingControlPolicy.glassesStatusText("Rokid", -1, StreamingControlPolicy.State.CONNECTING).startsWith("안경 연결 중…"))
         assertTrue(StreamingControlPolicy.glassesStatusText("Rokid", -1, StreamingControlPolicy.State.OFF) == "안경 미연결 (페어링: Rokid)")
         assertTrue(StreamingControlPolicy.glassesStatusText(null, -1, StreamingControlPolicy.State.OFF) == "안경 미연결")
-        assertTrue(StreamingControlPolicy.glassesStatusText(null, -1, StreamingControlPolicy.State.ON) == "안경 연결됨")
+        assertTrue(StreamingControlPolicy.glassesStatusText(null, -1, StreamingControlPolicy.State.ON, 1) == "안경 연결됨")
+        // v6.4.1: 서버만 켜지고 안경 0대면 연결됨이 아니라 대기
+        assertTrue(StreamingControlPolicy.glassesStatusText("Rokid", -1, StreamingControlPolicy.State.ON, 0).contains("안경 대기 (0대"))
     }
 
     // ── 2. 스트리밍 자동 해제(상태 복원) ──────────────────────────────────
@@ -369,8 +374,8 @@ class V45StreamingNavFlowTest {
         // 스트리밍 상태 정책을 실제로 사용한다
         assertTrue(src.contains("StreamingControlPolicy.state(streaming, bound, service != null)"))
         assertTrue(src.contains("StreamingControlPolicy.actionFor(state)"))
-        assertTrue(src.contains("StreamingControlPolicy.chipLabel(state)"))
-        assertTrue(src.contains("streamingStatusText.text = StreamingControlPolicy.settingsStatusLabel(state)"))
+        assertTrue(src.contains("StreamingControlPolicy.chipLabel(state, glassesClients)"))
+        assertTrue(src.contains("streamingStatusText.text = StreamingControlPolicy.settingsStatusLabel(state, glassesClients)"))
 
         // 설정 닫기(지도 복귀)는 스트리밍을 끄지 않고, 상태를 실제 서비스와 다시 맞춘다
         val closeSettings = Regex("""private fun closeSettings\(\) \{([\s\S]*?)\n    \}""").find(src)?.groupValues?.get(1) ?: ""

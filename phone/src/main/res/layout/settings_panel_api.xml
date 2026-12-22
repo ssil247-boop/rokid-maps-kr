@@ -776,7 +776,7 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="2dp"
         android:layout_marginBottom="3dp"
-        android:text="음성 피드백 비공개 저장소 (owner/repo · 공개 저장소는 업로드 안 함)"
+        android:text="음성 피드백 비공개 저장소 (비워 두면 기본 ssil247-boop/balni-navi-feedback · 공개 저장소는 업로드 안 함)"
         android:textColor="#A5D6A7"
         android:textSize="12sp" />
 
@@ -784,7 +784,7 @@
         android:id="@+id/etFeedbackRepo"
         android:layout_width="match_parent"
         android:layout_height="42dp"
-        android:hint="예: myname/balni-feedback"
+        android:hint="ssil247-boop/balni-navi-feedback"
         android:inputType="text"
         android:maxLines="1"
         android:background="@drawable/bg_search"

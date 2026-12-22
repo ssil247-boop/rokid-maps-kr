@@ -44,6 +44,11 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:background="@drawable/bg_header_title"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:paddingTop="2dp"
+                    android:paddingBottom="2dp"
                     android:text="Balni 내비"
                     android:textColor="#FFFFFF"
                     android:textSize="22sp"
@@ -242,6 +247,7 @@
 </LinearLayout>
 
             <!-- v4.4: 이동수단 선택 — 메인에 항상 노출 -->
+<!-- v4.4: 이동수단 선택 — 메인에 항상 노출 (v6.4.1: 라디오 원 제거·12sp·singleLine 으로 1줄 정렬) -->
 <RadioGroup
     android:id="@+id/travelModeGroup"
     android:layout_width="match_parent"
@@ -251,60 +257,92 @@
 
     <RadioButton
         android:id="@+id/radioModeDriving"
+        android:textColor="@color/choice_chip_text"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="3dp"
         android:background="@drawable/bg_choice_chip"
-        android:padding="8dp"
+        android:button="@null"
+        android:paddingLeft="4dp"
+        android:paddingRight="4dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
         android:gravity="center"
         android:layout_weight="1"
         android:text="🚗 차량"
-        android:textColor="@color/choice_chip_text"
-        android:textSize="13sp"
+        android:textSize="12sp"
+        android:singleLine="true"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
         android:buttonTint="#00E676"
         android:checked="true" />
 
     <RadioButton
         android:id="@+id/radioModeWalking"
+        android:textColor="@color/choice_chip_text"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="3dp"
         android:background="@drawable/bg_choice_chip"
-        android:padding="8dp"
+        android:button="@null"
+        android:paddingLeft="4dp"
+        android:paddingRight="4dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
         android:gravity="center"
         android:layout_weight="1"
         android:text="🚶 도보"
-        android:textColor="@color/choice_chip_text"
-        android:textSize="13sp"
+        android:textSize="12sp"
+        android:singleLine="true"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
         android:buttonTint="#00E676" />
 
     <RadioButton
         android:id="@+id/radioModeTransit"
+        android:textColor="@color/choice_chip_text"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="3dp"
         android:background="@drawable/bg_choice_chip"
-        android:padding="8dp"
+        android:button="@null"
+        android:paddingLeft="4dp"
+        android:paddingRight="4dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
         android:gravity="center"
         android:layout_weight="1"
         android:text="🚌 대중교통"
-        android:textColor="@color/choice_chip_text"
-        android:textSize="13sp"
+        android:textSize="12sp"
+        android:singleLine="true"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
         android:buttonTint="#00E676" />
 
     <!-- v5.3 (#8): 자전거 이동수단 추가 — 대중교통 · 차량 · 도보 · 자전거 4종 -->
     <RadioButton
         android:id="@+id/radioModeBicycle"
+        android:textColor="@color/choice_chip_text"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="3dp"
         android:background="@drawable/bg_choice_chip"
-        android:padding="8dp"
+        android:button="@null"
+        android:paddingLeft="4dp"
+        android:paddingRight="4dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp"
         android:gravity="center"
         android:layout_weight="1"
         android:text="🚲 자전거"
-        android:textColor="@color/choice_chip_text"
-        android:textSize="13sp"
+        android:textSize="12sp"
+        android:singleLine="true"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:includeFontPadding="false"
         android:buttonTint="#00E676" />
 </RadioGroup>
 
@@ -860,6 +898,20 @@
                 android:ellipsize="end"
                 android:paddingTop="6dp"
                 android:text="지도에서 장소를 검색하세요" />
+
+            <!-- v6.4.1: 항상 보이는 안경 전송 현황 한 줄 — `안경전송 N대 · 연결 단계` -->
+            <TextView
+                android:id="@+id/linkStageText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="#66BB6A"
+                android:textSize="10sp"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:paddingBottom="2dp"
+                android:text="안경전송 0대 · 안경 미연결" />
         </LinearLayout>
     </LinearLayout>
 

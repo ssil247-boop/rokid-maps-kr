@@ -330,5 +330,11 @@ object ProtocolConstants {
         const val GLASSES_STATUS = "glasses_status"
         /** v6.3: 안경 → 폰 — 경로·현재 안내(step)를 다시 보내 달라는 요청(안경→폰) */
         const val RESYNC = "resync"
+        /** v6.4.1: 폰 → 안경 — SPP 연결 직후 핸드셰이크 응답 */
+        const val HELLO_ACK = "hello_ack"
     }
+
+    /** v6.4.1: BT 핸드셰이크 프로토콜 버전 · 필드 이름 */
+    const val HELLO_PROTOCOL_VERSION = 1
+    const val FIELD_HELLO_PROTOCOL = "protocolVersion"
 }

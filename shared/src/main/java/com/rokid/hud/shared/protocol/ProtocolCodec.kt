@@ -34,6 +34,8 @@ sealed class ParsedMessage {
     data class GlassesStatus(val msg: GlassesStatusMessage) : ParsedMessage()
     /** v6.3: 안경 → 폰 — 경로·현재 안내 재전송 요청 */
     class Resync : ParsedMessage()
+    /** v6.4.1: 폰 → 안경 — SPP 연결 직후 핸드셰이크 응답(유효 JSON 1줄을 받아야 BT 연결 확정) */
+    data class HelloAck(val protocolVersion: Int = 1) : ParsedMessage()
     data class Unknown(val raw: String) : ParsedMessage()
 }
 
@@ -333,6 +335,12 @@ object ProtocolCodec {
     /** v6.3: 안경 → 폰 — 경로·현재 안내를 다시 보내 달라는 요청 */
     fun encodeResync(): String = JSONObject().apply {
         put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.RESYNC)
+    }.toString()
+
+    /** v6.4.1: 폰 → 안경 핸드셰이크 응답 — 연결 직후 가장 먼저 보내는 가벼운 JSON 1줄 */
+    fun encodeHelloAck(protocolVersion: Int = ProtocolConstants.HELLO_PROTOCOL_VERSION): String = JSONObject().apply {
+        put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.HELLO_ACK)
+        put(ProtocolConstants.FIELD_HELLO_PROTOCOL, protocolVersion)
     }.toString()
 
     fun encodeWifiCreds(msg: WifiCredsMessage): String = JSONObject().apply {
@@ -707,6 +715,9 @@ object ProtocolCodec {
                     )
                 )
                 ProtocolConstants.MessageType.RESYNC -> ParsedMessage.Resync()
+                ProtocolConstants.MessageType.HELLO_ACK -> ParsedMessage.HelloAck(
+                    json.optInt(ProtocolConstants.FIELD_HELLO_PROTOCOL, ProtocolConstants.HELLO_PROTOCOL_VERSION)
+                )
                 ProtocolConstants.MessageType.WIFI_CREDS -> ParsedMessage.WifiCreds(
                     WifiCredsMessage(
                         ssid = json.optString(ProtocolConstants.FIELD_WIFI_SSID, ""),

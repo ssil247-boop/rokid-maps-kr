@@ -38,44 +38,60 @@ object StreamingControlPolicy {
     /**
      * v5.2 (#4): `스트리밍 ON/OFF` 문구를 **`ROKID 연결`** 로 통일 —
      * OFF `🔗 ROKID 연결` / 연결 중 `🔗 ROKID 연결 중…` / ON `🔗 ROKID 연결됨`.
+     *
+     * v6.4.1: 폰 서버만 켜졌고(clients.size == 0) 안경 소켓이 없을 때는 초록 **`🔗 ROKID 연결됨`** 을
+     *   보이지 않는다 — `⏳ 안경 대기 (0대)`(주황), 실제 안경이 붙어 `size > 0` 일 때만 초록 `🔗 안경 연결됨 (N대)`.
      */
-    fun chipLabel(state: State): String = when (state) {
+    fun chipLabel(state: State, glassesClients: Int = 0): String = when (state) {
         State.OFF -> "🔗 ROKID 연결"
         State.CONNECTING -> "🔗 ROKID 연결 중…"
-        State.ON -> "🔗 ROKID 연결됨"
+        State.ON -> if (glassesClients > 0) "🔗 안경 연결됨 (${glassesClients}대)" else "⏳ 안경 대기 (0대)"
     }
 
-    fun chipBackgroundColor(state: State): Int = when (state) {
+    fun chipBackgroundColor(state: State, glassesClients: Int = 0): Int = when (state) {
         State.OFF -> 0xFF252A2E.toInt()
         State.CONNECTING -> 0xFFFFB74D.toInt()
-        State.ON -> 0xFF00E676.toInt()
+        // v6.4.1: 초록은 실제 안경 소켓이 붙었을 때만. 서버만 켜진 대기 상태는 주황.
+        State.ON -> if (glassesClients > 0) 0xFF00E676.toInt() else 0xFFFFB74D.toInt()
     }
 
-    fun chipTextColor(state: State): Int = when (state) {
+    fun chipTextColor(state: State, glassesClients: Int = 0): Int = when (state) {
         State.OFF -> 0xFFB0BEC5.toInt()
         State.CONNECTING -> 0xFF000000.toInt()
         State.ON -> 0xFF000000.toInt()
     }
 
     /** 메인 시트 맨 아래 상태 한 줄. */
-    fun statusLine(state: State): String = when (state) {
-        State.ON -> "ROKID 연결됨 — 목적지를 검색하세요"
+    fun statusLine(state: State, glassesClients: Int = 0): String = when (state) {
+        State.ON -> if (glassesClients > 0) "🔗 안경 연결됨 (${glassesClients}대) — 목적지를 검색하세요"
+        else "⏳ 안경 대기 (0대) — 안경 앱을 켜 주세요"
         State.CONNECTING -> "ROKID 연결 중…"
         State.OFF -> "ROKID 연결 꺼짐 — 위쪽 🔗 ROKID 연결 버튼을 누르세요"
     }
 
+    /** v6.4.1: 메인 화면 하단에 항상 보여 주는 `안경전송 N대 · 연결 단계` 한 줄. */
+    fun linkStageLine(clients: Int, stageLabel: String = ""): String {
+        val n = clients.coerceAtLeast(0)
+        val stage = stageLabel.trim().ifBlank { if (n > 0) "연결됨·대기" else "안경 미연결" }
+        return "안경전송 ${n}대 · $stage"
+    }
+
     /** 설정 패널(펌업 탭)에 남기는 읽기 전용 상태 문구 — 버튼 중복을 두지 않는다. */
-    fun settingsStatusLabel(state: State): String = when (state) {
-        State.ON -> "🔗 ROKID 연결됨 — 메인 화면 위쪽 🔗 버튼에서 끌 수 있습니다"
+    fun settingsStatusLabel(state: State, glassesClients: Int = 0): String = when (state) {
+        State.ON -> if (glassesClients > 0) "🔗 안경 연결됨 (${glassesClients}대) — 메인 화면 위쪽 🔗 버튼에서 끌 수 있습니다"
+        else "⏳ 안경 대기 (0대) — 메인 화면 위쪽 🔗 버튼으로 끌 수 있습니다 · 안경 앱을 켜면 자동으로 붙습니다"
         State.CONNECTING -> "🔗 ROKID 연결 중… — 잠시만 기다려 주세요"
         State.OFF -> "🔗 ROKID 연결 꺼짐 — 메인 화면 위쪽 🔗 버튼에서 켤 수 있습니다"
     }
 
     /** 설정 패널 안경 상태 줄 — 지금 연결된 상태인지 한눈에 보여 준다. */
-    fun glassesStatusText(savedName: String?, batteryPct: Int, state: State): String {
+    fun glassesStatusText(savedName: String?, batteryPct: Int, state: State, glassesClients: Int = 0): String {
         val batt = if (batteryPct in 0..100) " · 배터리 ${batteryPct}%" else ""
         return when (state) {
-            State.ON -> if (savedName != null) "연결됨: $savedName$batt" else "안경 연결됨$batt"
+            State.ON -> when {
+                glassesClients > 0 -> if (savedName != null) "연결됨: $savedName$batt" else "안경 연결됨$batt"
+                else -> if (savedName != null) "안경 대기 (0대 · 페어링: $savedName)$batt" else "안경 대기 (0대)$batt"
+            }
             State.CONNECTING -> if (savedName != null) "안경 연결 중… (페어링: $savedName)$batt" else "안경 연결 중…"
             State.OFF -> if (savedName != null) "안경 미연결 (페어링: $savedName)$batt" else "안경 미연결"
         }

@@ -208,6 +208,10 @@ class HudStreamingService : Service() {
     private var lastAccuracy = 0f
     /** 마지막 fix 를 받은 벽시계 시각 — 오래된 fix 면 GPS 수신불량으로 표시한다. */
     @Volatile private var lastFixWallMs = 0L
+    /** v6.4.1: 출발 전(GPS fix 없음) 1회 한정 지기국·Wi-Fi 초기 위치를 쓰는 중인지 */
+    @Volatile private var networkDepartureActive = false
+    /** v6.4.1: 지금까지 실제 GPS fix 를 받은 적이 있는지(1회라도 받으면 기지국 폴백 금지) */
+    @Volatile private var everHadGpsFix = false
 
     // ── v3.4: 도보 GPS 정밀화 — 회전벡터 센서 방위 + 방위 평활 ─────────────────────────
     /** 회전벡터 센서(Sensor.TYPE_ROTATION_VECTOR) 방위(도, 0=북) — 없으면 NaN */
@@ -1115,6 +1119,8 @@ class HudStreamingService : Service() {
             }
 
             override fun onStartNavigation(destination: SearchResult, mode: TravelMode) {
+                // v6.4.1: 음성 출발도 실내 창가에서 1회 기지국 초기 위치로 보완
+                if (lastLat == 0.0 && lastLng == 0.0) applyNetworkDepartureFallback()
                 if (lastLat == 0.0 && lastLng == 0.0) {
                     broadcast(ProtocolCodec.encodeVoicePrompt(VoicePromptMessage(
                         state = "error",
@@ -1226,6 +1232,8 @@ class HudStreamingService : Service() {
         routeRetryCount = 0; stepRetryCount = 0
         mainHandler.removeCallbacks(routeRetryRunnable); mainHandler.removeCallbacks(stepRetryRunnable)
         highwayMatch.reset()
+        // v6.4.1: 실내 창가 출발 — GPS fix 가 아직 없으면 1회만 기지국·Wi-Fi 최근 위치로 출발지 보완
+        if (lastLat == 0.0 && lastLng == 0.0) applyNetworkDepartureFallback()
         navigationManager?.destinationName = destinationName
         navigationManager?.startNavigation(destLat, destLng, lastLat, lastLng, mode, via, frequentMode)
         modeArbiter.markRealStarted()
@@ -1253,6 +1261,8 @@ class HudStreamingService : Service() {
         routeRetryCount = 0; stepRetryCount = 0
         mainHandler.removeCallbacks(routeRetryRunnable); mainHandler.removeCallbacks(stepRetryRunnable)
         highwayMatch.reset()
+        // v6.4.1: 실내 창가 출발 — GPS fix 가 아직 없으면 1회만 기지국·Wi-Fi 최근 위치로 출발지 보완
+        if (lastLat == 0.0 && lastLng == 0.0) applyNetworkDepartureFallback()
         navigationManager?.destinationName = destinationName
         navigationManager?.startNavigationWithResult(destLat, destLng, mode, chosen, frequentMode)
         modeArbiter.markRealStarted()
@@ -1462,6 +1472,8 @@ class HudStreamingService : Service() {
         sendRoute(route.waypoints, route.totalDistance, route.totalDuration, route.mode, PhoneNavMapPolicy.walkRangesOf(route), route.trafficRanges)
         sendDemoStepsList(player)
         sendSummary(route)
+        // v6.4.1: 경로·목록을 보낸 직후 상태(guideActive=true·guideSeq)를 지금 한 번 밀어 둔다
+        broadcastState(force = true)
         Log.i(TAG, "가상 체험 시작: ${mode.key} (${player.finishMs}ms, 실제경로=${player.isRouteBased})")
         uiCallback?.onDemoStarted(mode.key)
         demoHandler.removeCallbacks(demoTicker)
@@ -1550,6 +1562,13 @@ class HudStreamingService : Service() {
         cachedStepMsg = null
         cachedSummary = null
         broadcast(ProtocolCodec.encodeSummary(SummaryMessage(emptyList(), "driving", 0.0, 0.0)))
+        // v6.4.1: 모의주행 중 guideActive=true 를 보냈으므로 종료를 안경에 알린다
+        //   (안경이 '경로 수신 대기'·resync 반복에 머물지 않게 현재 위치 상태 1줄을 지금 보낸다)
+        guideSeq++
+        val endBase = currentStateMessage() ?: StateMessage(
+            lastLat, lastLng, lastBearing, lastSpeed, lastAccuracy
+        )
+        broadcast(ProtocolCodec.encodeState(endBase.copy(guideActive = false, guideSeq = guideSeq)))
         if (announce) announceGuidance(GuidanceVoice.END_TEXT)
         uiCallback?.onNavigationStopped()
         Log.i(TAG, "가상 체험 종료")
@@ -1714,7 +1733,11 @@ class HudStreamingService : Service() {
             // v5.2 (#13): 모의주행 중에도 등록한 도로 알림(공사중 그림) 표출
             roadAlertKind = if (demoDriving) (demoAlert?.first?.kind.orEmpty()) else "",
             roadAlertText = if (demoDriving) (demoAlert?.first?.text.orEmpty()) else "",
-            roadAlertDistM = if (demoDriving) (demoAlert?.second ?: -1) else -1
+            roadAlertDistM = if (demoDriving) (demoAlert?.second ?: -1) else -1,
+            // v6.4.1: 모의주행도 '길안내 중'으로 알리고 세대 번호를 실어 보낸다 — 안경의
+            //   3상태(폰 대기 중/경로 수신 대기)·resync 판정이 실제 안내와 같게 동작한다.
+            guideSeq = guideSeq,
+            guideActive = true
         )))
     }
 
@@ -1722,7 +1745,7 @@ class HudStreamingService : Service() {
     private fun sendDemoStep(player: NavigationDemoPlayer, elapsedMs: Int) {
         val step = player.stepFor(elapsedMs)
         val nextKey = player.segments.getOrNull(player.segmentIndexAt(elapsedMs) + 1)
-        broadcast(ProtocolCodec.encodeStep(StepMessage(
+        val msg = StepMessage(
             instruction = step.instruction,
             maneuver = step.maneuver,
             distance = step.distance,
@@ -1734,7 +1757,15 @@ class HudStreamingService : Service() {
             landmark = step.landmark,
             nextManeuver = nextKey?.maneuver ?: "",
             nextInstruction = nextKey?.instruction ?: ""
-        )))
+        )
+        // v6.4.1: 실제 sendStep 과 똑같이 캐시·세대 번호·진단값을 갱신한다.
+        //   (이 갱신이 없어 재연결·resync 때 모의주행 안내가 안경에 뜨지 않았다)
+        cachedStepMsg = msg
+        guideSeq++
+        lastStepSentAtMs = System.currentTimeMillis()
+        lastStepInstrLen = msg.instruction.length
+        val sent = broadcast(ProtocolCodec.encodeStep(msg))
+        Log.i(TAG, "sendDemoStep instr=${msg.instruction.length}자 maneuver=${msg.maneuver} clients=$sent gseq=$guideSeq")
     }
 
     /** 가상 체험 전체 스텝 목록(안경 `다음 안내` 목록·폰 단계 목록용). */
@@ -1744,7 +1775,11 @@ class HudStreamingService : Service() {
                 transitLine = if (it.transitStopInfo.isNotBlank()) "72" else "",
                 landmark = if (player.mode == TravelMode.DRIVING) "만수사거리" else "")
         }
-        broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(infos, 0)))
+        val listMsg = StepsListMessage(infos, 0)
+        // v6.4.1: 재연결·resync 복원용 캐시·세대 번호 갱신
+        cachedStepsListMsg = listMsg
+        guideSeq++
+        broadcast(ProtocolCodec.encodeStepsList(listMsg))
     }
 
     /**
@@ -1796,11 +1831,14 @@ class HudStreamingService : Service() {
         return GpsQuality.GOOD
     }
 
-    /** 안경 State 메시지에 실어 보내는 GPS 품질 키 (good | poor | none) */
-    fun gpsQualityKey(): String = when (gpsQuality()) {
-        GpsQuality.NONE -> "none"
-        GpsQuality.POOR -> "poor"
-        GpsQuality.GOOD -> "good"
+    /** 안경 State 메시지에 실어 보내는 GPS 품질 키 (good | poor | none · v6.4.1: network=출발 전 기지국 초기 위치) */
+    fun gpsQualityKey(): String {
+        if (networkDepartureActive) return "network"
+        return when (gpsQuality()) {
+            GpsQuality.NONE -> "none"
+            GpsQuality.POOR -> "poor"
+            GpsQuality.GOOD -> "good"
+        }
     }
 
     /**
@@ -1811,6 +1849,10 @@ class HudStreamingService : Service() {
      */
     fun locationStatusLabel(): String {
         val acc = lastAccuracy.roundToInt()
+        // v6.4.1: 실내 창가 출발 — GPS fix 없이 1회 허용한 기지국·Wi-Fi 초기 위치를 쓰는 중
+        if (networkDepartureActive) {
+            return "${NetworkDepartureFallbackPolicy.label(lastAccuracy)} · ${glassesLinkLabel()}"
+        }
         val base = when (gpsQuality()) {
             GpsQuality.NONE -> "\uD83D\uDCCD GPS 수신불량 (실내/신호 약함 · 폰 GPS 켜짐 확인)"
             GpsQuality.POOR -> "\uD83D\uDCCD GPS 수신불량 (실내/신호 약함, 정확도 ${acc}m)"
@@ -2778,8 +2820,11 @@ class HudStreamingService : Service() {
                                 uiCallback?.onGlassesBattery(parsed.msg.batteryPct)
                             }
                             // v2.21: 안경 앱 버전 보고 → 자동 펌업 판단
-                            is ParsedMessage.VersionInfo ->
+                            is ParsedMessage.VersionInfo -> {
+                                // v6.4.1: 기존 안경(핸드셰이크 이전 버전)도 version_info 를 보내면 즉시 hello_ack 으로 응답
+                                sendToClient(session.writer, ProtocolCodec.encodeHelloAck())
                                 onGlassesVersionReported(parsed.msg.versionCode, parsed.msg.versionName)
+                            }
                             // v2.21: 안경 앱 펌업 수신·검증 결과
                             is ParsedMessage.ApkResult -> {
                                 // v6.0 U6-01: SHA 검증 완료(ok=true) 때만 '밀었음'으로 기록 — 실패하면 다음 연결에서 다시 시도한다.
@@ -2870,6 +2915,9 @@ class HudStreamingService : Service() {
                         // v6.3: 먼저 등록하고 재전송한다 — 재전송 중 새 경로·안내가 생겨도 broadcast 가 이 안경에 닿는다.
                         clientSessions.add(session)
                         clients.add(writer)
+                        // v6.4.1: 연결 직후 가벼운 hello_ack JSON 1줄을 먼저 보낸다 — 안경은 3초 안에
+                        //   유효 JSON 1줄을 받아야 BT 연결을 확정한다(엉뚱한 채널에 붙은 가짜 연결 차단).
+                        sendToClient(writer, ProtocolCodec.encodeHelloAck())
                         resendCachedState(writer)
                         Log.i(TAG, "$label client registered — clients=${clients.size} route=${cachedRouteMsg?.waypoints?.size ?: 0}pts step=${cachedStepMsg?.instruction?.length ?: 0}자 gseq=$guideSeq")
                         // 안경이 막 연결됐으면 주요 지점을 바로 한 번 채워 준다(다음 틱을 기다리지 않게).
@@ -3253,9 +3301,61 @@ class HudStreamingService : Service() {
                 }
             }
             // v5.9 (6): NETWORK_PROVIDER 위치 요청 제거 — 기지국·Wi-Fi 위치가 GPS 를 덮던 원인.
+            // v6.4.1: 다만 GPS fix 가 아직 한 번도 없을 때(실내 창가 출발)만 최근 NETWORK 위치 1건을 쓴다.
+            if (!hasLocationFix) applyNetworkDepartureFallback()
         } catch (e: Exception) {
             Log.w(TAG, "LocationManager 대체 위치 수신 실패: ${e.message}")
         }
+    }
+
+    /**
+     * v6.4.1: **실내 창가 출발 지원** — GPS fix 가 아직 한 번도 없을 때만(`lastLat==0 && lastLng==0`)
+     * `LocationManager.NETWORK_PROVIDER` 의 최근 위치 1건을 출발·경로 계산용 초기 위치로 반영한다.
+     * v5.9 원칙 유지: GPS fix 가 들어오는 즉시 GPS 전용으로 자동 전환하고 주행 중에는 기지국·Wi-Fi 위치를 받지 않는다.
+     * @return 반영했으면 true
+     */
+    @SuppressLint("MissingPermission")
+    private fun applyNetworkDepartureFallback(): Boolean {
+        if (isDemoRunning()) return false
+        if (hasLocationFix || everHadGpsFix || networkDepartureActive) return false
+        return try {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager ?: return false
+            val loc = try {
+                lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
+            } catch (_: Exception) {
+                null
+            } ?: return false
+            applyNetworkLocation(loc)
+        } catch (e: Exception) {
+            Log.w(TAG, "기지국 초기 위치 조회 실패: ${e.message}")
+            false
+        }
+    }
+
+    /** 실제 Location 1건을 정책으로 검사해 출발 전 초기 위치로 반영한다. */
+    private fun applyNetworkLocation(loc: Location): Boolean {
+        val now = System.currentTimeMillis()
+        val ageMs = if (loc.time > 0L) now - loc.time else Long.MAX_VALUE
+        val acc = if (loc.hasAccuracy()) loc.accuracy else -1f
+        val inKorea = MapDefaultCenterPolicy.isInKorea(loc.latitude, loc.longitude)
+        if (!NetworkDepartureFallbackPolicy.canUseForDeparture(
+                hasGpsFix = hasLocationFix || everHadGpsFix,
+                provider = loc.provider.orEmpty(),
+                accuracyM = acc,
+                ageMs = ageMs,
+                inKorea = inKorea
+            )
+        ) return false
+        lastLat = loc.latitude
+        lastLng = loc.longitude
+        lastBearing = if (loc.hasBearing()) loc.bearing else 0f
+        lastSpeed = 0f
+        lastAccuracy = loc.accuracy
+        // GPS fix 가 아니므로 lastFixWallMs 는 갱신하지 않는다 (GPS 최신성 판정을 속이지 않는다)
+        networkDepartureActive = true
+        Log.i(TAG, "출발 전 기지국·Wi-Fi 초기 위치 사용 (정확도 ${loc.accuracy}m, 나이 ${ageMs}ms) — GPS fix 오면 자동 전환")
+        broadcastState(force = true)
+        return true
     }
 
     // ── v5.0: 신호등 정보 · 자동 확대 · 주의 구간 · 2.5D 분기 ───────────────────
@@ -3761,6 +3861,12 @@ class HudStreamingService : Service() {
         // v6.0 P0-8 → v6.2: 정확도 기준 30m(도보 60m), **첫 fix 포함** 거부. 첫 유효 fix 전에는 상태를 보내지 않는다.
         val walkingNow = navigationManager?.activeModeKey == TravelMode.WALKING.key || isWalkingGuidance
         if (rawAcc > 30f && (rawAcc > GpsFixFilter.MAX_ACCURACY_WALK_M || !walkingNow)) return
+        // v6.4.1: 실제 GPS fix 도착 — 출발 전 1회 기지국·Wi-Fi 초기 위치 폴백을 끄고 GPS 전용으로 자동 전환
+        everHadGpsFix = true
+        if (networkDepartureActive) {
+            networkDepartureActive = false
+            Log.i(TAG, "GPS fix 도착 — 기지국·Wi-Fi 초기 위치에서 GPS 전용으로 자동 전환")
+        }
         // v5.9 (6): 가속도·자이로 칼만 퓨전 — GPS 측정을 센서 예측으로 보정한 좌표를 쓴다.
         // v6.0 P0-7: GNSS 시각(loc.time) 대신 단조 시계(elapsedRealtimeNanos)로 IMU·GPS 시간축을 통일한다
         // v6.1 N-15: elapsedRealtimeNanos==0 이면 벽시계(epoch) 대신 단조 시계(elapsedRealtime)로 폴백 —
