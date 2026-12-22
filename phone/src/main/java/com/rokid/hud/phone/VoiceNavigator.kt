@@ -97,6 +97,8 @@ class VoiceNavigator(
         fun onAddWaypoint(destination: SearchResult): Boolean = false
         /** v2.22: 지금 등록된 경유지 수(안내 문구에 쓴다). */
         fun waypointCount(): Int = 0
+        /** v6.3 (지시 11②): 음성 "모의주행" — 목적지로 가상주행을 시작해 달라는 요청. 시작했으면 true */
+        fun onStartDemo(destination: SearchResult): Boolean = false
     }
 
     companion object {
@@ -114,6 +116,8 @@ class VoiceNavigator(
 
     /** 지금 무엇을 듣고 있는지: "dest" | "command" */
     private var listeningStage = "dest"
+    /** v6.3 (지시 11②): 원터치 음성 대화 단계 — DEST → PICK → ACTION → MODE → READY */
+    private var dialogStage = VoiceDialogPolicy.Stage.DEST
     private var listening = false
     private var errorRetries = 0
     private var active = false
@@ -188,7 +192,10 @@ class VoiceNavigator(
                 spoken = "안내취소, 내비취소, 재검색, 또는 새 목적지를 말씀하세요."
             )
         } else {
-            listenForDestination()
+            listenForDestination(
+                message = VoiceDialogPolicy.promptFor(VoiceDialogPolicy.Stage.DEST),
+                spoken = "목적지를 말씀하세요. 예를 들어 목적지 강남역 검색이라고 말씀하세요."
+            )
         }
     }
 
@@ -294,10 +301,11 @@ class VoiceNavigator(
     // ── 1단계: 목적지 듣기 ───────────────────────────────────────────────
 
     private fun listenForDestination(
-        message: String = "목적지를 말씀하세요",
+        message: String = VoiceDialogPolicy.promptFor(VoiceDialogPolicy.Stage.DEST),
         spoken: String = "목적지를 말씀하세요."
     ) {
         listeningStage = "dest"
+        dialogStage = VoiceDialogPolicy.Stage.DEST
         destination = null
         candidates.clear()
         waypointMode = false
@@ -358,7 +366,8 @@ class VoiceNavigator(
             handleWaypointQuery(wpQuery)
             return
         }
-        val query = cleanDestination(text)
+        // v6.3 11②: "목적지 ○○○ 검색" — 검색 명령이면 목적지 단어를 빼고 검색어만 쓴다
+        val query = VoiceDialogPolicy.parseDestinationQuery(text) ?: cleanDestination(text)
         if (query.isBlank()) {
             askAgain("다시 한 번 목적지를 말씀해 주세요.")
             return
@@ -395,11 +404,8 @@ class VoiceNavigator(
                 } else {
                     candidates.set(list)
                     destination = best
-                    sendConfirmPrompt()
-                    val countText = if (list.size > 1) "${list.size}곳 중 첫 번째, " else ""
-                    speakThenListen(
-                        "$countText${spokenName(best)} 찾았습니다. 안내를 시작할까요? 차량, 대중교통, 도보 중 말씀해 주세요."
-                    )
+                    // v6.3 11②: 검색 결과 중 "목적지인 ○○○" 선택 발화를 받는 단계
+                    enterPickStage(list)
                 }
             }
         }.start()
@@ -476,16 +482,165 @@ class VoiceNavigator(
     /** 스와이프로 고른 후보를 확인 단계의 목적지로 삼는다. */
     private fun pickCandidate(newDest: SearchResult) {
         destination = newDest
-        sendConfirmPrompt()
         val pos = candidates.positionLabel()
+        dialogStage = VoiceDialogPolicy.Stage.PICK
+        listeningStage = "command"
         listener.onPrompt(
             VoicePromptMessage(
                 state = "confirm",
                 destination = newDest.displayName,
                 mode = selectedMode.key,
-                message = "$pos · ${spokenName(newDest)} — 안내를 시작할까요?"
+                message = "$pos · ${VoiceDialogPolicy.promptFor(VoiceDialogPolicy.Stage.PICK, spokenName(newDest), candidatePosition = pos)}"
             )
         )
+    }
+
+    // ── v6.3 (지시 11②): 단계별 대화 처리 ─────────────────────────────
+
+    private fun promptState(): String = when (dialogStage) {
+        VoiceDialogPolicy.Stage.DEST -> "listening"
+        VoiceDialogPolicy.Stage.PICK -> "confirm"
+        VoiceDialogPolicy.Stage.ACTION -> "confirm"
+        VoiceDialogPolicy.Stage.MODE -> "confirm"
+        VoiceDialogPolicy.Stage.READY -> "confirm"
+    }
+
+    private fun emitPrompt(message: String) {
+        listener.onPrompt(
+            VoicePromptMessage(
+                state = promptState(),
+                destination = destination?.displayName ?: "",
+                mode = selectedMode.key,
+                message = message
+            )
+        )
+    }
+
+    /** 검색 결과 도착 — `목적지인 ○○○` 선택 단계. */
+    private fun enterPickStage(list: List<SearchResult>) {
+        dialogStage = VoiceDialogPolicy.Stage.PICK
+        listeningStage = "command"
+        val best = list.firstOrNull() ?: return
+        val pos = candidates.positionLabel()
+        val countText = if (list.size > 1) "${list.size}곳 중 첫 번째, " else ""
+        val msg = VoiceDialogPolicy.promptFor(VoiceDialogPolicy.Stage.PICK, spokenName(best), candidatePosition = pos)
+        emitPrompt(msg)
+        speakThenListen("$countText${spokenName(best)} 찾았습니다. 목적지인 ${spokenName(best)} 맞나요?")
+    }
+
+    /** PICK 단계: `목적지인 ○○○` / `도착` / `다음`·`이전` / `아니` */
+    private fun handlePickText(text: String) {
+        val names = candidates.all().map { it.displayName }
+        if (VoiceDialogPolicy.isCancel(text)) {
+            if (listener.isNavigating()) cancelNavigationByVoice() else cancel()
+            return
+        }
+        if (isResearchCommand(text)) { researchDestination(); return }
+        val intent = VoiceDialogPolicy.pickIntent(text)
+        when (intent) {
+            "next" -> { candidates.next()?.let { pickCandidate(it) }; speak("${spokenName(destination ?: return)}. 목적지인 ${spokenName(destination ?: return)} 맞나요?") }
+            "prev" -> { candidates.previous()?.let { pickCandidate(it) }; speak("${spokenName(destination ?: return)}. 목적지인 ${spokenName(destination ?: return)} 맞나요?") }
+            "reject" -> { listenForDestination("다른 목적지를 말씀해 주세요.", "다른 목적지를 말씀해 주세요.") }
+            else -> {
+                val idx = VoiceDialogPolicy.matchCandidate(text, names)
+                if (idx >= 0) {
+                    candidates.selectIndex(idx)?.let { destination = it }
+                    enterActionStage()
+                } else if (intent == "confirm_first") {
+                    enterActionStage()
+                } else {
+                    askAgain("목적지인 ○○○ 라고 말씀해 주세요.")
+                }
+            }
+        }
+    }
+
+    /** ACTION 단계: `도착` 또는 `모의주행` */
+    private fun enterActionStage() {
+        val dest = destination ?: return
+        dialogStage = VoiceDialogPolicy.Stage.ACTION
+        listeningStage = "command"
+        val msg = VoiceDialogPolicy.promptFor(VoiceDialogPolicy.Stage.ACTION, spokenName(dest))
+        emitPrompt(msg)
+        speakThenListen("${spokenName(dest)} 목적지입니다. 도착이라고 말씀해 주세요.")
+    }
+
+    private fun handleActionText(text: String) {
+        if (VoiceDialogPolicy.isCancel(text)) {
+            if (listener.isNavigating()) cancelNavigationByVoice() else cancel()
+            return
+        }
+        if (isResearchCommand(text)) { researchDestination(); return }
+        when (VoiceDialogPolicy.parseAction(text)) {
+            "dest" -> enterModeStage()
+            "demo" -> {
+                val dest = destination ?: return
+                val started = listener.onStartDemo(dest)
+                if (started) {
+                    emitPrompt("")
+                    stopListening(); listenAfterSpeech = false; stopSco()
+                    listener.onPrompt(VoicePromptMessage(state = "starting", destination = dest.displayName, message = "모의주행을 시작합니다"))
+                    active = false; destination = null; dialogStage = VoiceDialogPolicy.Stage.DEST
+                    listener.onActiveChanged(false)
+                    speak("모의주행을 시작합니다.")
+                } else {
+                    askAgain("모의주행은 폰 화면에서 고를 수 있습니다. 도착이라고 말씀해 주세요.")
+                }
+            }
+            else -> {
+                val mode = VoiceDialogPolicy.parseMode(text)
+                if (mode != null) { selectedMode = mode; enterReadyStage() }
+                else askAgain("도착이라고 말씀해 주세요. 모의주행을 원하시면 모의주행이라고 말씀하세요.")
+            }
+        }
+    }
+
+    /** MODE 단계: 차량·도보·대중교통·자전거 */
+    private fun enterModeStage() {
+        dialogStage = VoiceDialogPolicy.Stage.MODE
+        listeningStage = "command"
+        val msg = VoiceDialogPolicy.promptFor(VoiceDialogPolicy.Stage.MODE)
+        emitPrompt(msg)
+        speakThenListen("이동 수단을 말씀하세요. 차량, 도보, 대중교통, 자전거.")
+    }
+
+    private fun handleModeText(text: String) {
+        if (VoiceDialogPolicy.isCancel(text)) {
+            if (listener.isNavigating()) cancelNavigationByVoice() else cancel()
+            return
+        }
+        if (isResearchCommand(text)) { researchDestination(); return }
+        val mode = VoiceDialogPolicy.parseMode(text)
+        when {
+            mode != null -> { selectedMode = mode; enterReadyStage() }
+            VoiceDialogPolicy.isStartCommand(text) -> confirmAndStart()
+            VoiceDialogPolicy.parseAction(text) == "dest" -> enterModeStage()
+            else -> askAgain("차량, 도보, 대중교통, 자전거 중 하나를 말씀해 주세요.")
+        }
+    }
+
+    /** READY 단계: `안내시작` 발화 시 출발 */
+    private fun enterReadyStage() {
+        dialogStage = VoiceDialogPolicy.Stage.READY
+        listeningStage = "command"
+        val msg = VoiceDialogPolicy.promptFor(VoiceDialogPolicy.Stage.READY, destination?.let { spokenName(it) } ?: "", selectedMode)
+        emitPrompt(msg)
+        speakThenListen("${VoiceDialogPolicy.modeKo(selectedMode)} 선택. 안내시작이라고 말씀하시면 길안내를 시작하겠습니다.")
+    }
+
+    private fun handleReadyText(text: String) {
+        if (VoiceDialogPolicy.isCancel(text)) {
+            if (listener.isNavigating()) cancelNavigationByVoice() else cancel()
+            return
+        }
+        if (isResearchCommand(text)) { researchDestination(); return }
+        val mode = VoiceDialogPolicy.parseMode(text)
+        when {
+            VoiceDialogPolicy.isStartCommand(text) -> confirmAndStart()
+            mode != null -> { selectedMode = mode; enterReadyStage() }
+            VoiceDialogPolicy.parseAction(text) == "dest" -> enterModeStage()
+            else -> askAgain("'안내시작'이라고 말씀해 주세요.")
+        }
     }
 
     private fun searchDestination(query: String): List<SearchResult> {
@@ -550,18 +705,19 @@ class VoiceNavigator(
                 state = "starting",
                 destination = dest.displayName,
                 mode = selectedMode.key,
-                message = "${modeKo(selectedMode)} 안내를 시작합니다"
+                message = "길안내를 시작하겠습니다"
             )
         )
         active = false
         destination = null
+        dialogStage = VoiceDialogPolicy.Stage.DEST
         listener.onActiveChanged(false)
-        // 서비스가 내비를 시작하면서 voiceNavigator.cancelSilent()로 안경의 음성 오버레이를 idle로 정리한다.
+        // 서비스가 내비를 시작하면서 voiceNavigator.cancelSilent()로 안경의 음성 오버레이를 idle로 정리하고,
+        // 길안내 시작 안내(GuidanceVoice.START_TEXT = "길안내를 시작하겠습니다.")가 폰 TTS로 한 번 낭독된다(v6.3).
         listener.onStartNavigation(dest, selectedMode)
-        // 시작 확인 음성은 오버레이를 지운 뒤에 읽는다.
-        speak("${modeKo(selectedMode)} 안내를 시작합니다.")
     }
 
+    /** v6.3 11②: 단계별로 목적지 선택 → 도착 → 이동수단 → 안내시작 발화를 처리한다. */
     private fun handleCommandText(text: String) {
         val t = text.replace(" ", "")
         // v2.22: 확인 단계에서도 "경유지 ○○" 를 받아 준다.
@@ -577,30 +733,13 @@ class VoiceNavigator(
             handleHomeWorkSlot(homeWorkSlot)
             return
         }
-        when {
-            isResearchCommand(t) -> researchDestination()
-            isCancelCommand(t) -> {
-                if (listener.isNavigating()) cancelNavigationByVoice() else cancel()
-            }
-            t.contains("아니") -> cancel()
-            t.contains("다시") || t.contains("못들") || t.contains("뭐라") -> {
-                destination = null
-                listenForDestination()
-            }
-            isTransitWord(t) -> startWithMode(TravelMode.TRANSIT)
-            isWalkingWord(t) -> startWithMode(TravelMode.WALKING)
-            isDrivingWord(t) -> startWithMode(TravelMode.DRIVING)
-            isStartWord(t) -> confirmAndStart()
-            else -> {
-                // 수단 단어가 없으면 목적지 이름을 다시 말한 것으로 보고 재검색
-                askAgain("차량, 대중교통, 도보 중 하나를 말씀하시거나 '시작'이라고 말씀해 주세요.")
-            }
+        when (dialogStage) {
+            VoiceDialogPolicy.Stage.PICK -> handlePickText(text)
+            VoiceDialogPolicy.Stage.ACTION -> handleActionText(text)
+            VoiceDialogPolicy.Stage.MODE -> handleModeText(text)
+            VoiceDialogPolicy.Stage.READY -> handleReadyText(text)
+            VoiceDialogPolicy.Stage.DEST -> handleDestinationText(text)
         }
-    }
-
-    private fun startWithMode(mode: TravelMode) {
-        selectedMode = mode
-        confirmAndStart()
     }
 
     /**
@@ -623,8 +762,9 @@ class VoiceNavigator(
         }
         destination = SearchResult(saved.label, saved.lat, saved.lng)
         candidates.clear()
-        sendConfirmPrompt()
-        speakThenListen("${saved.label}, 저장된 위치입니다. 안내를 시작할까요? 차량, 대중교통, 도보 중 말씀해 주세요.")
+        // v6.3: 집·회사는 검색 결과 선택(PICK) 없이 바로 `도착` 확인으로 — 감자·식선도 4지선다 → 안내시작
+        enterActionStage()
+        speakThenListen("${saved.label}, 저장된 위치입니다. 도착이라고 말씀해 주세요.")
     }
 
     private fun isDrivingWord(t: String) =
@@ -824,6 +964,8 @@ class VoiceNavigator(
     private var ownSco = false
 
     private fun startScoForRecognition() {
+        // v6.3 N-P1-02: 이미 자체 SCO 를 잡고 있으면 중복 acquire/startBluetoothSco 를 하지 않는다
+        if (ownSco) return
         // v6.2: 순정 내비 연동 삭제(v5.8) 이후 잔류 MirrorNavSetting 로 음성 인식을 막지 않는다 — 항상 진행.
         //       자체 SCO 는 OwnAudioModeGuard 로 공유해 라우터가 외부 VoIP 통화로 오인하지 않게 한다.
         val am = audioManager ?: return

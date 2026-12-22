@@ -59,6 +59,18 @@ object ArrivalGatePolicy {
     /** v6.1 N-02: 이보다 긴 시간 간격은 시간축 재획득으로 보고 점프 판정에서 제외(초) */
     const val MAX_JUMP_DT_SEC = 30.0
 
+    // ── v6.3 (사용자 지시 3⑤ · N-P0-01): 도보 전용 도착 게이트 ─────────────────
+    /** 도보 직선 반경(m) — 정확도가 좋을 때(≤15m) */
+    const val WALK_RADIUS_M = 25.0
+    /** 도보 경로 끝(도로선) 반경(m) — 정확도가 좋을 때 목적지 건물 오프셋 허용 */
+    const val WALK_ROUTE_END_M = 70.0
+    /** 도보는 걷는 중(약 7.2km/h 이하)에도 도착을 확정한다 — 차량용 1.2m/s 정지는 walking 에 적용하지 않는다 */
+    const val WALK_SPEED_MPS = 2.0
+    /** 도보 연속 확인 틱 */
+    const val WALK_CONFIRM_TICKS = 2
+    /** v6.3 지시 3③: 역 출입구 기준 도착 — 출입구(또는 역 중심 폴백)에서 30m 안이면 역 도착 */
+    const val STATION_EXIT_RADIUS_M = 30.0
+
     fun radiusM(isHomeWork: Boolean): Double =
         if (isHomeWork) HOME_WORK_RADIUS_M else DEFAULT_RADIUS_M
 
@@ -66,23 +78,43 @@ object ArrivalGatePolicy {
         if (isHomeWork) ROUTE_END_HOME_WORK_M else ROUTE_END_DEFAULT_M
 
     /**
-     * v6.2: 핀 오프도로 거리(도로 중심선→핀)를 고려한 핀 반경.
+     * v6.2 → v6.3: 핀 오프도로 거리(도로 중심선→핀)를 고려한 핀 반경.
      *  - 일반: 8m 기준, 핀이 도로에서 오프도로면 `오프도로+3m` 까지 인정(상한 30m).
-     *    예: 핀이 도로에서 8m 옆이면 11m → 경로 끝에 닿았을 때만 확정된다.
-     *  - 정확도가 15m 보다 나쁘면 반경을 절반으로 좁혀 불확실한 fix 의 우연한 확정을 막는다.
+     *  - 정확도가 15m 보다 나쁘면 **기본 반경만** 절반으로 좁히고(N-P0-02),
+     *    오프도로 보정값이 있으면 `max(기본×0.5, 오프도로+3)` 로 하한을 보장해
+     *    정확도 20m·오프도로 20m 핀에서도 도로 끝에 닿으면 도착할 수 있게 한다.
      */
     fun pinRadiusM(
         isHomeWork: Boolean,
         pinOffRoadM: Double = 0.0,
         accuracyM: Double = Double.NaN
     ): Double {
-        var r = if (isHomeWork) HOME_WORK_RADIUS_M else {
-            if (pinOffRoadM.isFinite() && pinOffRoadM > 0.0) {
-                (pinOffRoadM + 3.0).coerceIn(DEFAULT_RADIUS_M, PIN_OFF_ROAD_MAX_M)
-            } else DEFAULT_RADIUS_M
-        }
-        if (!isHomeWork && accuracyM.isFinite() && accuracyM > TRUST_ACCURACY_M) r *= 0.5
-        return r
+        val base = if (isHomeWork) HOME_WORK_RADIUS_M else DEFAULT_RADIUS_M
+        val bad = !isHomeWork && accuracyM.isFinite() && accuracyM > TRUST_ACCURACY_M
+        val adjustedBase = if (bad) base * 0.5 else base
+        val hasOffRoad = !isHomeWork && pinOffRoadM.isFinite() && pinOffRoadM > 0.0
+        val offRoadRadius = if (hasOffRoad) (pinOffRoadM + 3.0).coerceIn(base, PIN_OFF_ROAD_MAX_M) else 0.0
+        return if (hasOffRoad) maxOf(adjustedBase, offRoadRadius) else adjustedBase
+    }
+
+    /** v6.3: 도보 도착 허용 반경 — 직선 25m. 역이면 출입구/중심 30m. */
+    fun walkRadiusM(accuracyM: Double = Double.NaN, isStation: Boolean = false): Double {
+        if (isStation) return STATION_EXIT_RADIUS_M
+        return WALK_RADIUS_M
+    }
+
+    /** v6.3: 도보는 걷는 중(≤2.0m/s)에도 도착 후보 — 속도를 모르면 이동 중으로 본다. */
+    fun isWalkSpeedOk(speedMps: Double): Boolean {
+        if (!speedMps.isFinite() || speedMps < 0.0) return true
+        return speedMps <= WALK_SPEED_MPS
+    }
+
+    /** v6.3 지시 3③: 목적지 이름이 역(지하철역·전철역·○○역)인지 — 역이면 출입구 기준 30m 도착을 적용한다. */
+    fun looksLikeStation(name: String): Boolean {
+        val n = name.trim()
+        if (n.isEmpty()) return false
+        if (n.endsWith("역") || n.endsWith("역사")) return true
+        return n.contains("지하철역") || n.contains("전철역") || n.contains("기차역")
     }
 
     /** v6.2: 정확도가 나쁜 fix 는 확인 틱·정지 유지 시간을 더 요구한다. */
@@ -170,7 +202,11 @@ object ArrivalGatePolicy {
             accuracyM: Double = Double.NaN,
             timeMs: Long = 0L,
             /** v6.2: 도로 중심선(경로 끝)에서 목적지 핀까지 오프도로 거리(m). 모르면 0 */
-            pinOffRoadM: Double = 0.0
+            pinOffRoadM: Double = 0.0,
+            /** v6.3 N-P0-01: 도보 전용 게이트(직사 반경 25m · 경로끝 70m · 걷는 중 허용) */
+            walking: Boolean = false,
+            /** v6.3 지시 3③: 목적지가 역(출입구 기준 30m 도착)인지 */
+            isStation: Boolean = false
         ): Boolean {
             if (!distToPinM.isFinite() || distToPinM < 0.0) { slowTicks = 0; return false }
             if (!isPlausibleSpeed(speedMps)) { slowTicks = 0; return false }
@@ -203,6 +239,27 @@ object ArrivalGatePolicy {
                 anchorLat = posLat
                 anchorLng = posLng
                 anchorTimeMs = timeMs
+            }
+
+            // v6.3: 도보 전용 게이트 — 걷는 중(≤2.0m/s)에도 도착 후보로 본다(N-P0-01).
+            if (walking) {
+                val goodAcc = !accuracyM.isFinite() || accuracyM <= TRUST_ACCURACY_M
+                val straightOk = distToPinM <= walkRadiusM(accuracyM, isStation)
+                val routeEndOk = remainingRouteM.isFinite() && remainingRouteM >= 0.0 &&
+                    remainingRouteM <= WALK_ROUTE_END_M
+                val within = if (goodAcc) (straightOk || routeEndOk) else (straightOk && routeEndOk)
+                if (!within || !stepNearEnd) {
+                    slowTicks = 0
+                    candidateSinceMs = 0L
+                    return false
+                }
+                if (!isWalkSpeedOk(speedMps)) {
+                    slowTicks = 0
+                    candidateSinceMs = 0L
+                    return false
+                }
+                slowTicks++
+                return slowTicks >= WALK_CONFIRM_TICKS
             }
 
             val withinPin = distToPinM <= pinRadiusM(isHomeWork, pinOffRoadM, accuracyM)

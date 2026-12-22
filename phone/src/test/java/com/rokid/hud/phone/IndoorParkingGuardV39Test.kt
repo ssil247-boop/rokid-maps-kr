@@ -79,7 +79,7 @@ class IndoorParkingGuardV39Test {
         assertTrue(g.shouldBlockSpeech("유턴입니다."))
         assertTrue(g.shouldBlockSpeech("고속도로로 진입하세요."))
 
-        assertFalse(g.shouldBlockSpeech("길안내를 시작합니다."))
+        assertFalse(g.shouldBlockSpeech("길안내를 시작하겠습니다."))
         assertFalse(g.shouldBlockSpeech("안내를 마칩니다."))
         assertFalse(g.shouldBlockSpeech("목적지에 도착하였습니다."))
         assertFalse(g.shouldBlockSpeech("지금부터 80킬로 속도 구간단속 1.2킬로미터 구간입니다."))

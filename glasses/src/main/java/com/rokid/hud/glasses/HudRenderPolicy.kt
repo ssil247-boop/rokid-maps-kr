@@ -2925,4 +2925,70 @@ object HudRenderPolicy {
     /** v5.6: 도착 후 자동 종료 5초 카운트다운 배너 사각형 — 상단 2/3 의 칩 아래·분기 박스 위. */
     fun autoExitBannerRect(w: Float, h: Float): FloatArray =
         floatArrayOf(24f, 128f, w - 24f, 168f)
+
+    // ── v6.3 지시 2: 도착 완료 화면 전용 레이아웃(480×640 기준, 겹침 0 검사용) ──
+
+    /** v6.3: 도착 완료 화면 — 녹색 원형 체크 자리(중심선 위) */
+    fun arrivalCheckCircleRect(w: Float, h: Float): FloatArray {
+        val cx = w / 2f
+        val cy = h * 0.24f
+        val r = minOf(46f, w * 0.12f)
+        return floatArrayOf(cx - r, cy - r, cx + r, cy + r)
+    }
+
+    /** v6.3: 도착 완료 화면 글자 줄들 — [제목 `도착했습니다`, 목적지명, 요약 줄, 친환경 한 줄] */
+    fun arrivalTextRects(w: Float, h: Float): List<FloatArray> {
+        val cx = w / 2f
+        val half = w / 2f - 16f
+        val specs: List<Pair<Float, Float>> = listOf(
+            0.42f to 40f,   // 제목 36px
+            0.51f to 26f,   // 목적지명 24px
+            0.60f to 22f,   // 요약 줄 20px
+            0.67f to 20f    // 친환경 한 줄 18px
+        )
+        return specs.map { (cyFrac, rowH) ->
+            val cy = h * cyFrac
+            val halfH = rowH / 2f
+            floatArrayOf(cx - half, cy - halfH, cx + half, cy + halfH)
+        }
+    }
+
+    /** v6.3: 도착 완료 화면 + 상단 우측 16px 배터리 포함 겹침 0px 검사. */
+    fun arrivalScreenNoOverlap(w: Float, h: Float): Boolean {
+        val rects = ArrayList<FloatArray>()
+        rects.add(arrivalCheckCircleRect(w, h))
+        rects.addAll(arrivalTextRects(w, h))
+        rects.add(tripleBatteryRect(w, h))
+        // 화면 밖으로 나가는 요소 금지
+        for (r in rects) {
+            if (r[0] < -0.01f || r[1] < -0.01f || r[2] > w + 0.01f || r[3] > h + 0.01f) return false
+        }
+        for (i in rects.indices) for (j in i + 1 until rects.size) {
+            if (rectsIntersect(rects[i], rects[j])) return false
+        }
+        return true
+    }
+
+    /** v6.3 지시 9: 내릴 역 배너 자리 — 상단 좌측(상단 우측 배터리와 겹치지 않게 w-108까지) */
+    fun alightBannerRect(w: Float, h: Float): FloatArray =
+        floatArrayOf(10f, 8f, w - 112f, 54f)
+
+    /** v6.3 지시 9: 내릴 역 테두리 깜박임 사각형 — 화면 안쪽 4px */
+    fun alightBorderRect(w: Float, h: Float): FloatArray =
+        floatArrayOf(4f, 4f, w - 4f, h - 4f)
+
+    /** v6.3 지시 9: 내릴 역 배너 ↔ 상단 우측 배터리 겹침 없음 검사 */
+    fun alightBannerNoOverlap(w: Float, h: Float): Boolean {
+        val b = alightBannerRect(w, h)
+        val bat = tripleBatteryRect(w, h)
+        if (b[0] < 0f || b[2] > w || b[1] < 0f || b[3] > h) return false
+        return !rectsIntersect(b, bat)
+    }
+
+    /** v6.3 지시 9: 지하철 HUD 글자 배율 적용 후 한 줄이 영역을 넘지 않는지(크게 1.25배 포함). */
+    fun subwayTextFits(baseSizePx: Float, big: Boolean, maxWidth: Float, textLengthChars: Int): Boolean {
+        val size = baseSizePx * (if (big) 1.25f else 1.0f)
+        // monospace 자폭 ≈ 0.6em
+        return size * 0.6f * textLengthChars <= maxWidth + 0.01f
+    }
 }

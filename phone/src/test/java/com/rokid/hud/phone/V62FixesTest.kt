@@ -347,7 +347,8 @@ class V62FixesTest {
         assertEquals("지어낸 출발시각 없음", "", enriched.steps[0].departTime)
         // 승차 안내는 기차를 "기차"로 부른다
         assertEquals("KTX 부산역 방면 기차", TransitBoardingRules.vehicleName(trainStep))
-        assertTrue(TransitBoardingRules.boardingName(trainStep).contains("열차"))
+        // v6.3 N-P2-06: 둘 다 있는 분기의 '열차/열차' 오타를 '기차'로 수정 — 이제 기차도 "기차"로 부른다
+        assertTrue(TransitBoardingRules.boardingName(trainStep).contains("기차"))
         // 대중교통 요약은 8개 제한에 잘리지 않는다(16개까지)
         val rides = (1..10).map { i ->
             NavigationStep("버스 $i 승차", "straight", 1000.0, 120.0, 37.5, 127.0,

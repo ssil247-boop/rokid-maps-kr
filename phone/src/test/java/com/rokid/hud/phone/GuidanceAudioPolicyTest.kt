@@ -6,7 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * v3.4 **길안내 TTS 큐 검증** — `길안내를 시작합니다.` 바로 뒤에 오는
+ * v3.4 **길안내 TTS 큐 검증** — `길안내를 시작하겠습니다.` 바로 뒤에 오는
  * `도보로 240미터 약 3분 이동 후 시청앞 정류장에서 72번 버스를 타세요.` 같은 승차 안내가
  * `TextToSpeech.QUEUE_FLUSH` 로 끊기지 않고 이어서 발화되는지 시뮬레이션한다.
  *
@@ -103,7 +103,7 @@ class GuidanceAudioPolicyTest {
     }
 
     @Test
-    fun `가상 테스트에서 길안내를 시작합니다로 시작하는 음성은 안내 시작 음성으로 읽는다`() {
+    fun `가상 테스트에서 길안내를 시작하겠습니다로 시작하는 음성은 안내 시작 음성으로 읽는다`() {
         assertTrue(GuidanceAudioPolicy.demoVoiceAsNotice(START))
         assertTrue(GuidanceAudioPolicy.demoVoiceAsNotice("$START $WALK_TO_BOARD"))
         assertFalse(GuidanceAudioPolicy.demoVoiceAsNotice("도보로 240미터 약 3분 이동 후 시청앞 정류장에서 72번 버스를 타세요."))
@@ -163,7 +163,7 @@ class GuidanceAudioPolicyTest {
     fun `가상 테스트 — 시작 음성과 이어 붙은 도보 승차 안내가 다음 구간 음성에 끊기지 않는다`() {
         val firstVoice = "$START $WALK_TO_BOARD"
         val sim = TtsQueueSim()
-        // 첫 구간(0ms): "길안내를 시작합니다. 도보로 ... 타세요." → 안내 시작 음성(notice)로 읽는다
+        // 첫 구간(0ms): "길안내를 시작하겠습니다. 도보로 ... 타세요." → 안내 시작 음성(notice)로 읽는다
         sim.onDemoVoice(firstVoice)
         // 2.6초 뒤 다음 구간 음성 — 아직 시작 음성을 읽는 중
         sim.advanceTo(2_600)

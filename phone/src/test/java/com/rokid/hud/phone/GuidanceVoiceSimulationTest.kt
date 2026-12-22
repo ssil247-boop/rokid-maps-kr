@@ -20,7 +20,7 @@ import org.junit.Test
 class GuidanceVoiceSimulationTest {
 
     private companion object {
-        const val START = GuidanceVoice.START_TEXT      // "길안내를 시작합니다."
+        const val START = GuidanceVoice.START_TEXT      // "길안내를 시작하겠습니다."
         const val END = GuidanceVoice.END_TEXT          // "길안내를 마칩니다."
         const val ARRIVAL = GuidanceVoice.ARRIVAL_TEXT          // "목적지에 도착하였습니다."
         const val ARRIVAL_END = GuidanceVoice.ARRIVAL_END_TEXT  // "안내를 종료합니다."

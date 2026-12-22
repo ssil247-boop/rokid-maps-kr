@@ -24,6 +24,13 @@ class VoiceCandidateList(private val maxItems: Int = 10) {
 
     fun current(): SearchResult? = items.getOrNull(index)
 
+    /** v6.3:	음성 "목적지인 ○○○" 처럼 이름으로 고른 후보 인덱스로 이동한다. */
+    fun selectIndex(i: Int): SearchResult? {
+        if (i !in items.indices) return null
+        index = i
+        return current()
+    }
+
     fun all(): List<SearchResult> = items
 
     /** 다음 후보(끝이면 처음으로 돌아간다). */

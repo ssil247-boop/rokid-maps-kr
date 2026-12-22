@@ -124,6 +124,19 @@ class GpsFixFilter {
         const val SLOW_HEADING_SMOOTH_ALPHA = 0.2
         /** v3.4: 이보다 나쁜 정확도(m)는 실내 fix 로 본다. */
         const val INDOOR_ACCURACY_M = 20f
+        /** v6.3 지시 3 보너스: 15m 초과 급점프 — 방위 평활 강화(6→1/22→10 = 각각 1/6·1/10) */
+        const val JUMP_SMOOTH_THRESHOLD_M = 15.0
+        const val JUMP_SMOOTH_HARD_M = 22.0
+        const val JUMP_SMOOTH_ALPHA_SOFT = 1.0 / 6.0
+        const val JUMP_SMOOTH_ALPHA_HARD = 1.0 / 10.0
+
+        /** v6.3: 직전 fix 대비 이동량으로 방위 평활 계수를 고른다 — 급점프 순간 화살표가 튀지 않게 더 천천히. */
+        fun headingSmoothAlpha(movedM: Double, walkSlow: Boolean): Double = when {
+            movedM.isFinite() && movedM > JUMP_SMOOTH_HARD_M -> JUMP_SMOOTH_ALPHA_HARD
+            movedM.isFinite() && movedM > JUMP_SMOOTH_THRESHOLD_M -> JUMP_SMOOTH_ALPHA_SOFT
+            walkSlow -> SLOW_HEADING_SMOOTH_ALPHA
+            else -> HEADING_SMOOTH_ALPHA
+        }
         /** v3.4: 실내 저속에서 이보다 크게 튀는 좌표는 버린다(최소 기준 m). */
         const val INDOOR_JUMP_MIN_M = 12.0
         /** v3.4: 저속에서 실내 점프로 보는 제한 속도(m/s). */
@@ -194,8 +207,10 @@ class GpsFixFilter {
         //   180초 넘는 정상적인 앞쪽 공백(장대터널·카페리)은 dt 를 그대로 써 공백 후 재획득을 허용한다.
         val axisJump = hasLast && isTimeAxisJump(lastTimeMs, sample.timeMs)
         if (axisJump) { hasLast = false }
+        var movedFromLastM = Double.NaN
         if (hasLast && dtSec > 0.0) {
             val moved = haversineM(lastLat, lastLng, sample.lat, sample.lng)
+            movedFromLastM = moved
             // v6.2 A2: 속도 정확도가 1.5m/s 보다 나쁘면 신고 속도를 믿지 않고 이동량/dt 로 대신한다.
             val speedReliable = sample.speedMps >= 0f &&
                 !(sample.speedAccuracyMps.isFinite() && sample.speedAccuracyMps > 1.5f)
@@ -242,7 +257,8 @@ class GpsFixFilter {
         }
         if (hasNewBearing) {
             // v3.4: 걷는 속도(1.5m/s 미만)에서는 방위를 더 천천히 따라가 화살표가 튀지 않게 한다.
-            val alpha = if (speed >= 0f && speed < WALK_SLOW_SPEED_MPS) SLOW_HEADING_SMOOTH_ALPHA else HEADING_SMOOTH_ALPHA
+            // v6.3: 15m 초과 급점프 순간에는 1/6, 22m 초과는 1/10 로 더 강하게 평활한다.
+            val alpha = headingSmoothAlpha(movedFromLastM, speed >= 0f && speed < WALK_SLOW_SPEED_MPS)
             headingDeg = if (headingValid) smoothAngle(headingDeg, bearing, alpha) else bearing
             headingValid = true
         }

@@ -152,6 +152,7 @@ class SpeedAlertChime(private val context: Context) {
                 activeStreamId = soundPool.play(silkSampleId, volume, volume, 1, 0, rate)
                 if (activeStreamId != 0) {
                     playing = true
+                    playRetryCount = 0
                     Log.d(TAG, "실크 딩동 재생 stream=$activeStreamId rate=$rate")
                     handler.postDelayed({
                         playing = false
@@ -164,15 +165,29 @@ class SpeedAlertChime(private val context: Context) {
             }
             playFallback()
         } else {
-            // 아직 로딩 중이면 잠깐 기다렸다 한 번 재시도, 그래도 안 되면 대체음
-            handler.postDelayed({
-                if (silkLoaded && silkSampleId != 0) playSilk(rate, volume) else if (silkFailed) playFallback()
-            }, 250L)
-            handler.postDelayed({
-                if (!silkLoaded && !silkFailed) { silkFailed = true; playFallback() }
-            }, LOAD_WAIT_MS)
+            // v6.3 N-P2-01: 로딩이 250ms 를 넘기면 한 번 재시도로는 놓치던 것을 250→500→1000ms 3회 재시도로 보강
+            playRetryCount++
+            val delay = when (playRetryCount) {
+                1 -> 250L
+                2 -> 500L
+                3 -> 1_000L
+                else -> 0L
+            }
+            if (delay > 0L) {
+                handler.postDelayed({
+                    if (silkLoaded && silkSampleId != 0) { playRetryCount = 0; playSilk(rate, volume) }
+                    else if (silkFailed) playFallback()
+                    else playSilk(rate, volume)
+                }, delay)
+            } else {
+                playRetryCount = 0
+                if (!silkLoaded) silkFailed = true
+                playFallback()
+            }
         }
     }
+
+    @Volatile private var playRetryCount: Int = 0
 
     /** SoundPool 을 못 쓸 때만 — 짧은 단조 벨 한 번. */
     private fun playFallback() {

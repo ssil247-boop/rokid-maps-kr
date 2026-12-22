@@ -298,10 +298,21 @@ class BluetoothClient(
                     autoExitText = parsed.msg.autoExitText,
                     autoExitNow = parsed.msg.autoExitNow,
                     phoneBatteryPct = parsed.msg.phoneBatteryPct,
+                    // v6.3: 경로·안내 세대 번호 · 도착 완료 요약 · 내릴 역 알림
+                    guideSeq = parsed.msg.guideSeq,
+                    guideActive = parsed.msg.guideActive,
+                    arrivalSummary = parsed.msg.arrivalSummary,
+                    arrivalEco = parsed.msg.arrivalEco,
+                    alightAlert = parsed.msg.alightAlert,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }
             is ParsedMessage.Route -> {
+                // v6.3: 수신 진단(수신 시각·waypoints 수·BT 상태)
+                lastRouteAtMs = System.currentTimeMillis()
+                lastRoutePoints = parsed.msg.waypoints.size
+                routeRecvCount++
+                Log.i(TAG, "route 수신 ${parsed.msg.waypoints.size}pts mode=${parsed.msg.mode} (${diagnosticsLine()})")
                 // 폰에서 내비가 시작/종료됐다 — 자동으로 떠 있던 음성 질문(듣는 중·오류) 오버레이를 걷어 낸다.
                 // (사용자가 방금 탭해서 연 음성 명령 세션은 그대로 둔다.)
                 val clearVoice = shouldClearVoicePrompt()
@@ -354,6 +365,11 @@ class BluetoothClient(
                 )
             }
             is ParsedMessage.Step -> {
+                // v6.3: 수신 진단(수신 시각·instruction 길이·BT 상태)
+                lastStepAtMs = System.currentTimeMillis()
+                lastInstructionLen = parsed.msg.instruction.length
+                stepRecvCount++
+                Log.i(TAG, "step 수신 instr=${parsed.msg.instruction.length}자 maneuver=${parsed.msg.maneuver} (${diagnosticsLine()})")
                 // 실제 안내가 오고 있는데 자동으로 떠 있던 음성 질문 오버레이가 남아 있으면 지운다.
                 // (내비 중 사용자가 탭해서 띄운 음성 명령·확인 오버레이는 그대로 둔다.)
                 val clearVoice = parsed.msg.instruction.isNotBlank() && shouldClearVoicePrompt()
@@ -428,7 +444,12 @@ class BluetoothClient(
                     arTurnOnlyEnabled = parsed.msg.arTurnOnlyEnabled,
                     cameraAssistEnabled = parsed.msg.cameraAssistEnabled,
                     // v6.2 H01: 폰 TTS 발화 중 여부 — 안경 자체 TTS 이중 발화 방지
-                    phoneTtsActive = parsed.msg.phoneTtsActive
+                    phoneTtsActive = parsed.msg.phoneTtsActive,
+                    // v6.3: 안경 밝기 자동 커브 · 지하철 HUD 글자/음성
+                    brightnessAuto = parsed.msg.brightnessAuto,
+                    brightnessStrength = parsed.msg.brightnessStrength,
+                    subwayTextBig = parsed.msg.subwayTextBig,
+                    subwayVoice = parsed.msg.subwayVoice
                 )
                 // v5.7: 폰의 `안경 상시 대기 ON/OFF` 를 안경 설정에 반영하고 대기 서비스를 켜거나 끈다.
                 try {
@@ -509,6 +530,7 @@ class BluetoothClient(
             is ParsedMessage.HudAction, is ParsedMessage.GlassesStatus -> {
                 /* 안경 → 폰 방향 메시지: 안경이 보내기만 한다 */
             }
+            is ParsedMessage.Resync -> { /* v6.3: 폰만 받는 요청 — 안경은 무시 */ }
             is ParsedMessage.Unknown -> {
                 Log.w(TAG, "Unknown message: $line")
             }
@@ -584,7 +606,40 @@ class BluetoothClient(
         }
     }
 
-    /** v2.22: 안경 배터리 잔량을 폰에 알린다(폰 화면에 표시). */
+    /** v6.3: 안경 배터리 잔량을 폰에 알린다(폰 화면에 표시). */
+    fun sendResync() {
+        val w = writer ?: return
+        try {
+            synchronized(w) {
+                w.write(ProtocolCodec.encodeResync())
+                w.newLine()
+                w.flush()
+            }
+            Log.i(TAG, "resync 요청 전송 (btConnected=$btConnected)")
+        } catch (e: Exception) {
+            Log.w(TAG, "Send resync failed: ${e.message}")
+        }
+    }
+
+    /** v6.3: 안경이 받은 경로·안내 진단값(수신 시각·포인트 수·instruction 길이·BT 상태). */
+    @Volatile var lastRouteAtMs: Long = 0L
+        private set
+    @Volatile var lastRoutePoints: Int = 0
+        private set
+    @Volatile var routeRecvCount: Int = 0
+        private set
+    @Volatile var lastStepAtMs: Long = 0L
+        private set
+    @Volatile var lastInstructionLen: Int = 0
+        private set
+    @Volatile var stepRecvCount: Int = 0
+        private set
+
+    /** v6.3: 안경 수신 진단 한 줄(로그·폰 피드백용). */
+    fun diagnosticsLine(): String =
+        "bt=$btConnected routeAt=$lastRouteAtMs pts=$lastRoutePoints routes=$routeRecvCount " +
+            "stepAt=$lastStepAtMs instrLen=$lastInstructionLen steps=$stepRecvCount gseq=${currentState.guideSeq}"
+
     fun sendBatteryStatus(batteryPct: Int) {
         val w = writer ?: return
         try {

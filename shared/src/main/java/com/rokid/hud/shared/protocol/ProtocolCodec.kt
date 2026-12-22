@@ -32,6 +32,8 @@ sealed class ParsedMessage {
     data class HudAction(val msg: HudActionMessage) : ParsedMessage()
     /** v2.22: 안경 배터리 보고 (안경 → 폰) */
     data class GlassesStatus(val msg: GlassesStatusMessage) : ParsedMessage()
+    /** v6.3: 안경 → 폰 — 경로·현재 안내 재전송 요청 */
+    class Resync : ParsedMessage()
     data class Unknown(val raw: String) : ParsedMessage()
 }
 
@@ -178,6 +180,12 @@ object ProtocolCodec {
         // v5.6: 도착 후 자동 종료 카운트다운 배너 · 종료 신호
         if (msg.autoExitText.isNotEmpty()) put(ProtocolConstants.FIELD_AUTO_EXIT_TEXT, msg.autoExitText)
         if (msg.autoExitNow) put(ProtocolConstants.FIELD_AUTO_EXIT_NOW, true)
+        // v6.3: 경로·안내 세대 번호 · 도착 완료 요약 · 내릴 역 알림 — 없으면 생략(구버전 호환)
+        if (msg.guideSeq > 0) put(ProtocolConstants.FIELD_GUIDE_SEQ, msg.guideSeq)
+        if (msg.guideActive) put(ProtocolConstants.FIELD_GUIDE_ACTIVE, true)
+        if (msg.arrivalSummary.isNotEmpty()) put(ProtocolConstants.FIELD_ARRIVAL_SUMMARY, msg.arrivalSummary)
+        if (msg.arrivalEco.isNotEmpty()) put(ProtocolConstants.FIELD_ARRIVAL_ECO, msg.arrivalEco)
+        if (msg.alightAlert.isNotEmpty()) put(ProtocolConstants.FIELD_ALIGHT_ALERT, msg.alightAlert)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -315,6 +323,16 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_GLASSES_STANDBY, msg.glassesStandby)
         // v6.2 H01: 폰 TTS 발화 중 여부(기본 true — 안경 자체 TTS 와 이중 발화 방지)
         put(ProtocolConstants.FIELD_PHONE_TTS_ACTIVE, msg.phoneTtsActive)
+        // v6.3: 안경 밝기 자동 커브 · 지하철 HUD 글자/음성 설정
+        put(ProtocolConstants.FIELD_BRIGHTNESS_AUTO, msg.brightnessAuto)
+        put(ProtocolConstants.FIELD_BRIGHTNESS_STRENGTH, msg.brightnessStrength.toDouble())
+        put(ProtocolConstants.FIELD_SUBWAY_TEXT_BIG, msg.subwayTextBig)
+        put(ProtocolConstants.FIELD_SUBWAY_VOICE, msg.subwayVoice)
+    }.toString()
+
+    /** v6.3: 안경 → 폰 — 경로·현재 안내를 다시 보내 달라는 요청 */
+    fun encodeResync(): String = JSONObject().apply {
+        put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.RESYNC)
     }.toString()
 
     fun encodeWifiCreds(msg: WifiCredsMessage): String = JSONObject().apply {
@@ -597,7 +615,13 @@ object ProtocolCodec {
                         mirrorBoxLaneCodes = json.optString(ProtocolConstants.FIELD_MIRROR_BOX_LANE_CODES, ""),
                         mirrorBoxDistM = json.optInt(ProtocolConstants.FIELD_MIRROR_BOX_DIST, -1),
                         autoExitText = json.optString(ProtocolConstants.FIELD_AUTO_EXIT_TEXT, ""),
-                        autoExitNow = json.optBoolean(ProtocolConstants.FIELD_AUTO_EXIT_NOW, false)
+                        autoExitNow = json.optBoolean(ProtocolConstants.FIELD_AUTO_EXIT_NOW, false),
+                        // v6.3: 경로·안내 세대 번호 · 도착 완료 요약 · 내릴 역 알림
+                        guideSeq = json.optInt(ProtocolConstants.FIELD_GUIDE_SEQ, 0),
+                        guideActive = json.optBoolean(ProtocolConstants.FIELD_GUIDE_ACTIVE, false),
+                        arrivalSummary = json.optString(ProtocolConstants.FIELD_ARRIVAL_SUMMARY, ""),
+                        arrivalEco = json.optString(ProtocolConstants.FIELD_ARRIVAL_ECO, ""),
+                        alightAlert = json.optString(ProtocolConstants.FIELD_ALIGHT_ALERT, "")
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {
@@ -674,9 +698,15 @@ object ProtocolCodec {
                         arTurnOnlyEnabled = json.optBoolean(ProtocolConstants.FIELD_AR_TURN_ONLY, false),
                         cameraAssistEnabled = json.optBoolean(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, false),
                         glassesStandby = json.optBoolean(ProtocolConstants.FIELD_GLASSES_STANDBY, true),
-                        phoneTtsActive = json.optBoolean(ProtocolConstants.FIELD_PHONE_TTS_ACTIVE, true)
+                        phoneTtsActive = json.optBoolean(ProtocolConstants.FIELD_PHONE_TTS_ACTIVE, true),
+                        // v6.3: 안경 밝기 자동 커브 · 지하철 HUD 글자/음성
+                        brightnessAuto = json.optBoolean(ProtocolConstants.FIELD_BRIGHTNESS_AUTO, true),
+                        brightnessStrength = json.optDouble(ProtocolConstants.FIELD_BRIGHTNESS_STRENGTH, 1.0).toFloat(),
+                        subwayTextBig = json.optBoolean(ProtocolConstants.FIELD_SUBWAY_TEXT_BIG, false),
+                        subwayVoice = json.optBoolean(ProtocolConstants.FIELD_SUBWAY_VOICE, true)
                     )
                 )
+                ProtocolConstants.MessageType.RESYNC -> ParsedMessage.Resync()
                 ProtocolConstants.MessageType.WIFI_CREDS -> ParsedMessage.WifiCreds(
                     WifiCredsMessage(
                         ssid = json.optString(ProtocolConstants.FIELD_WIFI_SSID, ""),

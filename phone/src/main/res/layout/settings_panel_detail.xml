@@ -1686,6 +1686,27 @@
     android:textSize="11sp"
     android:layout_marginTop="6dp"
     android:text="중계 서버 URL 을 넣고 공유를 켜면 도로 제보가 익명으로 모입니다. 중계가 없어도 정정은 이 기기 로컬 큐에 안전하게 보관되고, 연결되면 자동 전송됩니다." />
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A"
+        android:layout_marginVertical="6dp" />
+
+    <!-- v6.3: 안경 밝기 자동 커브 · 지하철 HUD · 목소리/속도 · 과속 경고음 · 앱 문제 보고 -->
+    <Button
+        android:id="@+id/btnV63Settings"
+        android:layout_width="match_parent"
+        android:layout_height="44dp"
+        android:minWidth="0dp"
+        android:minHeight="0dp"
+        android:text="🔧 v6.3 설정 — 밝기·지하철·목소리·과속음·문제 보고"
+        android:backgroundTint="#1B3A1B"
+        android:textColor="#69F0AE"
+        android:textStyle="bold"
+        android:textSize="13sp"
+        android:insetTop="0dp"
+        android:insetBottom="0dp" />
 </LinearLayout>
 
 </LinearLayout>

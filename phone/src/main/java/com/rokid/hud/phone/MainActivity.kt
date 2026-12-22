@@ -238,8 +238,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var placeSheetAddress: TextView
     private lateinit var btnPlaceOrigin: Button
     private lateinit var btnPlaceDestination: Button
+    private lateinit var btnPlaceDemo: Button
     private lateinit var btnPlaceShare: Button
     private lateinit var btnPlaceClose: Button
+    // v6.3 새 버튼
+    private lateinit var btnOverlayDetour: Button
+    private lateinit var btnOverlayEtaShare: Button
+    private lateinit var btnOverlayPause: Button
+    private lateinit var btnV63Settings: Button
     /** v5.3: 장소 시트에서 아직 `도착`을 누르지 않은 장소 */
     private var pendingPlace: SearchResult? = null
     private var pendingPlaceQuery: String = ""
@@ -1500,7 +1506,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         /**
-         * v2.23: 길안내 시작·종료 음성 안내 — "길안내를 시작합니다." / "길안내를 마칩니다.".
+         * v2.23: 길안내 시작·종료 음성 안내 — "길안내를 시작하겠습니다." / "길안내를 마칩니다.".
          * 폰 설정의 음성 안내가 꺼져 있으면 읽지 않는다.
          */
         override fun onGuidanceAnnouncement(text: String) {
@@ -1552,7 +1558,7 @@ class MainActivity : AppCompatActivity() {
                 statusText.text = text
                 if (mirrorMuted()) return@runOnUiThread
                 if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
-                // v3.4: "길안내를 시작합니다." 로 시작하는 음성(바로 뒤에 도보 승차 안내가 이어 붙은 문장 포함)은
+                // v3.4: "길안내를 시작하겠습니다." 로 시작하는 음성(바로 뒤에 도보 승차 안내가 이어 붙은 문장 포함)은
                 //       안내 시작 음성(notice)으로 읽는다 — 다음 구간 음성이 TTS QUEUE_FLUSH 로 끊지 않고
                 //       읽는 동안 들어오는 음성은 QUEUE_ADD 로 이어 읽힌다.
                 if (GuidanceAudioPolicy.demoVoiceAsNotice(text)) {
@@ -1803,6 +1809,10 @@ class MainActivity : AppCompatActivity() {
         recentSearchesManager = RecentSearchesManager(this)
         btAudioRouter = BluetoothAudioRouter(applicationContext)
         btAudioRouter.init()
+        // v6.3 N-P1-01: 폰 TTS 준비가 끝나면 phoneTtsActive 를 다시 알려 안경 자체 TTS 폴백을 맞춘다
+        btAudioRouter.onTtsReadyChanged = { ready ->
+            runOnUiThread { if (ready) try { sendCurrentSettings() } catch (_: Exception) {} }
+        }
 
         bindViews()
         applyEdgeToEdge()
@@ -1945,8 +1955,13 @@ class MainActivity : AppCompatActivity() {
         placeSheetAddress = findViewById(R.id.placeSheetAddress)
         btnPlaceOrigin = findViewById(R.id.btnPlaceOrigin)
         btnPlaceDestination = findViewById(R.id.btnPlaceDestination)
+        btnPlaceDemo = findViewById(R.id.btnPlaceDemo)
         btnPlaceShare = findViewById(R.id.btnPlaceShare)
         btnPlaceClose = findViewById(R.id.btnPlaceClose)
+        btnOverlayDetour = findViewById(R.id.btnOverlayDetour)
+        btnOverlayEtaShare = findViewById(R.id.btnOverlayEtaShare)
+        btnOverlayPause = findViewById(R.id.btnOverlayPause)
+        btnV63Settings = findViewById(R.id.btnV63Settings)
         initNavMap()
 
         // v5.2 (#5): 마일·피트 스위치는 레이아웃에서 삭제됨(항상 km/m)
@@ -2751,11 +2766,17 @@ class MainActivity : AppCompatActivity() {
             sendCurrentSettings()
         }
 
-        // v5.3 (#3·#10): 장소 바텀시트 — 출발 / 도착 / 공유 / 닫기
+        // v5.3 (#3·#10): 장소 바텀시트 — 출발 / 도착 / 모의주행 / 공유 / 닫기 (v6.3: 도착·모의주행 2지선다)
         btnPlaceDestination.setOnClickListener { confirmPendingPlaceAsDestination() }
+        btnPlaceDemo.setOnClickListener { startDemoForPendingPlace() }
         btnPlaceOrigin.setOnClickListener { setPendingPlaceAsOrigin() }
         btnPlaceShare.setOnClickListener { sharePendingPlace() }
         btnPlaceClose.setOnClickListener { dismissPlaceSheet() }
+        // v6.3 지시 10: 안내 중 들렀다 가기 · 도착 예정 시간 공유 · 일시정지
+        btnOverlayDetour.setOnClickListener { showDetourDialog() }
+        btnOverlayEtaShare.setOnClickListener { shareEta() }
+        btnOverlayPause.setOnClickListener { togglePauseNavigation() }
+        btnV63Settings.setOnClickListener { showV63SettingsDialog() }
 
         switchWifiShare.setOnCheckedChangeListener { _, isChecked ->
             if (isChecked) checkWifiPermissionsAndStart() else wifiShareManager.stopSharing()
@@ -3408,9 +3429,33 @@ class MainActivity : AppCompatActivity() {
                         errors.add("OSM ${e.message?.take(60)}")
                     }
                 }
-                val results = merged.take(15)
+                // v6.3 지시 5: "주변 …" 검색은 단계 반경(1km→3km→전국 / 차량·EV 3km→10km→전국) + 가까운 순 + 거리 표기
+                var nearbyStage: String? = null
+                var results: List<SearchResult> = merged
+                if (NearbySearchPolicy.isNearbyQuery(query) && (centerLat != 0.0 || centerLng != 0.0)) {
+                    // 지시 5①: 고유 지명·시설명은 2회 API 낭비 없이 바로 전국 검색
+                    val nearbyName = NearbySearchPolicy.nearbyQuery(query)
+                    val directNationwide = com.rokid.hud.shared.guide.NearbyRadiusPolicy.isUniqueLandmark(nearbyName)
+                    val stagedList: List<SearchResult>
+                    if (directNationwide) {
+                        nearbyStage = "전국"
+                        stagedList = merged.sortedBy { haversineM(centerLat, centerLng, it.lat, it.lng) }
+                    } else {
+                        val (stage, sList) = NearbySearchPolicy.staged(merged, travelMode.key, false) { r ->
+                            haversineM(centerLat, centerLng, r.lat, r.lng)
+                        }
+                        nearbyStage = stage
+                        stagedList = sList
+                    }
+                    // 가까운 순 유지 + 거리 표기(`127m`, `1.2km`)
+                    results = stagedList.map { r ->
+                        val d = haversineM(centerLat, centerLng, r.lat, r.lng)
+                        r.copy(displayName = NearbySearchPolicy.label(r.displayName, d), distanceM = d)
+                    }
+                }
+                results = results.take(15)
                 runOnUiThread {
-                    searchResultsList = results
+                    searchResultsList = ArrayList(results)
                     if (results.isEmpty()) {
                         val detail = if (errors.isNotEmpty()) " (${errors.joinToString(" · ")})" else ""
                         val msg = "검색 결과가 없습니다$detail"
@@ -4090,6 +4135,239 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ── v6.3 지시 7: 장소 선택 → `도착`/`모의주행` 2지선다 ─────────────────────
+
+    /** 장소 시트의 `🧪 모의주행` — 그 장소를 목적지로 바로 가상주행을 시작한다. */
+    private fun startDemoForPendingPlace() {
+        val p = pendingPlace ?: return
+        val q = pendingPlaceQuery
+        pendingPlace = null
+        v53PlaceSheet.visibility = View.GONE
+        searchResults.visibility = View.GONE
+        selectedDest = p
+        routeDestText.text = p.displayName
+        try { if (q.isNotBlank()) recentSearchesManager.add(RecentSearch(q, p.displayName, p.lat, p.lng)) } catch (_: Exception) {}
+        updateDemoButton()
+        onDemoTestClicked()
+    }
+
+    // ── v6.3 지시 10: 들렀다 가기 · 도착 예정 시간 공유 · 일시정지 ──────────────
+
+    /** v6.3 10②: 도착 예정 시간을 Android 기본 공유 시트로 보낸다. */
+    private fun shareEta() {
+        val nav = service?.navigationManager
+        val eta = try { nav?.remainingEtaMinutes() ?: -1 } catch (_: Exception) { -1 }
+        val destName = (selectedDest?.displayName ?: pendingPlace?.displayName ?: "").substringBefore(",").trim()
+        val text = EtaSharePolicy.text(destName, eta, System.currentTimeMillis())
+        try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            startActivity(Intent.createChooser(send, "도착 예정 시간 공유"))
+        } catch (e: Exception) {
+            Toast.makeText(this, "공유를 열지 못했습니다: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** v6.3 10①: 안내 중 `들렀다 가기` — 주유소·충전소를 단계 반경(3km→10km→전국)으로 찾아 1탭 경유 추가. */
+    private fun showDetourDialog() {
+        val svc = service
+        val loc = svc?.getLastLocation()
+        if (svc == null || loc == null || (loc.first == 0.0 && loc.second == 0.0)) {
+            Toast.makeText(this, "현재 위치를 아직 받지 못했습니다", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Toast.makeText(this, "주변 주유소·충전소를 찾는 중...", Toast.LENGTH_SHORT).show()
+        val (kind, opinetKey) = FuelStationClient.loadSettings(this)
+        val tmapKey = RouteApiSettings.load(this).tmapKey
+        val (lat0, lng0) = loc
+        Thread {
+            val result = try {
+                FuelStationClient.search(lat0, lng0, kind, opinetKey, tmapKey)
+            } catch (e: Exception) {
+                FuelSearchResult(emptyList(), kind, "오류", e.message ?: "조회 실패")
+            }
+            // v6.3 5번 정책과 연계: 차량/EV 3km→10km→전국 단계 반경
+            val (stageLabel, staged) = NearbySearchPolicy.staged(result.stations, travelMode.key, kind == FuelKind.EV) { s ->
+                val d = if (s.distanceM > 0) s.distanceM.toDouble() else Double.NaN
+                if (d.isFinite()) d else haversineM(lat0, lng0, s.lat, s.lng)
+            }
+            runOnUiThread {
+                if (staged.isEmpty()) {
+                    Toast.makeText(this, "주변에 주유소·충전소가 없습니다", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                val items = staged.take(10).map { s ->
+                    val name = s.name.substringBefore(",").trim()
+                    val price = if (s.priceWon > 0) "${String.format(java.util.Locale.US, "%,d", s.priceWon)}원" else "가격 정보 없음"
+                    val d = if (s.distanceM > 0) s.distanceM.toDouble() else haversineM(lat0, lng0, s.lat, s.lng)
+                    "${s.kind.labelKo}  $name · ${com.rokid.hud.shared.guide.NearbyRadiusPolicy.distanceLabel(d)}\n    $price"
+                }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("들렀다 가기 — $stageLabel")
+                    .setItems(items) { _, which ->
+                        val s = staged.getOrNull(which) ?: return@setItems
+                        val name = s.name.substringBefore(",").trim()
+                        val ok = svc.addWaypoint(s.lat, s.lng, name)
+                        Toast.makeText(this, if (ok) "$name 경유지 추가 — 경로를 다시 계산합니다" else "경유지를 추가하지 못했습니다", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("닫기", null)
+                    .show()
+            }
+        }.start()
+    }
+
+    private fun haversineM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
+        val r = 6371000.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLng = Math.toRadians(lng2 - lng1)
+        val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2)
+        return r * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+    }
+
+    /** v6.3 10③: 안내 일시정지/재개 — v6.2 API 를 폰 버튼에 배선(M-P0-15). */
+    private fun togglePauseNavigation() {
+        val svc = service ?: return
+        val nav = svc.navigationManager ?: return
+        if (!nav.isNavigating) {
+            Toast.makeText(this, "안내 중이 아닙니다", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (nav.isPaused) {
+            if (svc.resumeNavigation()) {
+                btnOverlayPause.text = "⏸ 일시정지"
+                Toast.makeText(this, "안내를 다시 시작합니다", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            if (svc.pauseNavigation()) {
+                btnOverlayPause.text = "▶ 계속"
+                Toast.makeText(this, "안내를 일시정지했습니다", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // ── v6.3 설정 다이얼로그: 밝기 자동 커브·지하철 HUD·목소리/속도·과속 경고음·문제 보고 ──
+    private fun showV63SettingsDialog() {
+        val hudPrefs = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+        val auto = V63Settings.brightnessAuto(this)
+        val strength = V63Settings.brightnessStrength(this)
+        val big = V63Settings.subwayTextBig(this)
+        val sVoice = V63Settings.subwayVoice(this)
+        val chime = hudPrefs.getBoolean(HudStreamingService.PREF_OVERSPEED_CHIME_ENABLED, true)
+        val rate = V63Settings.ttsRate(this)
+        val pitch = V63Settings.ttsPitch(this)
+        val voice = V63Settings.ttsVoice(this)
+        val labels = arrayOf(
+            "안경 밝기 자동 커브: ${if (auto) "켜짐" else "꺼짐(수동 고정)"}",
+            "밝기 자동 커브 강도: ${String.format(java.util.Locale.US, "%.2f", strength)}",
+            "지하철 HUD 글자: ${if (big) "크게" else "보통"}",
+            "지하철 HUD 음성: ${if (sVoice) "켜짐" else "꺼짐"}",
+            "과속 경고음(실크 딩동): ${if (chime) "켜짐" else "꺼짐"}",
+            "안내 목소리: ${voice.ifBlank { "기본" }}",
+            "말하기 속도: ${String.format(java.util.Locale.US, "%.1f", rate)}배",
+            "목소리 높낮이: ${String.format(java.util.Locale.US, "%.2f", pitch)}",
+            "앱 문제 보고 보내기"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("🔧 v6.3 설정")
+            .setItems(labels) { _, which ->
+                when (which) {
+                    0 -> V63Settings.setBrightnessAuto(this, !auto)
+                    1 -> {
+                        val steps = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f)
+                        val next = steps.firstOrNull { it > strength + 0.01f } ?: steps.first()
+                        V63Settings.setBrightnessStrength(this, next)
+                    }
+                    2 -> V63Settings.setSubwayTextBig(this, !big)
+                    3 -> V63Settings.setSubwayVoice(this, !sVoice)
+                    4 -> hudPrefs.edit().putBoolean(HudStreamingService.PREF_OVERSPEED_CHIME_ENABLED, !chime).apply()
+                    5 -> showTtsVoicePicker()
+                    6 -> {
+                        val next = ((rate + 0.1f).coerceAtMost(1.5f) * 10).toInt()
+                        V63Settings.setTtsRate(this, if (next > 15) 0.7f else next / 10f)
+                        btAudioRouter.applyVoiceSettings()
+                    }
+                    7 -> {
+                        val steps = listOf(0.8f, 0.9f, 1.0f, 1.1f, 1.2f)
+                        val next = steps.firstOrNull { it > pitch + 0.01f } ?: steps.first()
+                        V63Settings.setTtsPitch(this, next)
+                        btAudioRouter.applyVoiceSettings()
+                    }
+                    8 -> sendProblemReport()
+                }
+                sendCurrentSettings()
+                if (which != 8 && which != 5) showV63SettingsDialog()
+            }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    /** v6.3 10③: 폰 내장 TTS 한국어 음성 목록에서 안내 목소리를 고른다. */
+    private fun showTtsVoicePicker() {
+        val voices = try { btAudioRouter.availableVoices() } catch (_: Exception) { emptyList() }
+        if (voices.isEmpty()) {
+            Toast.makeText(this, "선택할 수 있는 TTS 음성이 없습니다", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val names = listOf("기본") + voices.map { it.second }
+        AlertDialog.Builder(this)
+            .setTitle("안내 목소리 선택")
+            .setItems(names.toTypedArray()) { _, which ->
+                V63Settings.setTtsVoice(this, if (which == 0) "" else voices[which - 1].first)
+                btAudioRouter.applyVoiceSettings()
+                sendCurrentSettings()
+                Toast.makeText(this, "목소리를 바꿨습니다", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("닫기", null)
+            .show()
+    }
+
+    /** v6.3 10④: 앱 내 문제 보고 — 현재 상태·CrashRecorder 꼬리·진단값을 비공개 feedback/ 로 보낸다. */
+    private fun sendProblemReport() {
+        val now = System.currentTimeMillis()
+        if (!ProblemReportPolicy.shouldSend(lastProblemReportAtMs, now)) return
+        lastProblemReportAtMs = now
+        try {
+            val svc = service
+            val pos = svc?.getLastLocation()
+            val loc = svc?.navigationManager?.displayState()
+            val meta = VoiceFeedbackMeta(
+                epochMs = now,
+                lat = pos?.first ?: 0.0,
+                lng = pos?.second ?: 0.0,
+                speedKmh = 0.0,
+                speedLimitKmh = -1,
+                roadName = "",
+                maneuver = svc?.navigationManager?.currentManeuver.orEmpty(),
+                distToNextM = -1.0,
+                travelMode = svc?.navigationManager?.activeModeKey.orEmpty(),
+                appVersion = BuildConfig.VERSION_NAME
+            )
+            val extra = buildString {
+                append("[problem report] ").append(ProblemReportPolicy.title(now)).append("\n")
+                append("nav=${svc?.navigationManager?.isNavigating == true} paused=${svc?.navigationManager?.isPaused == true} ")
+                append("glasses=${svc?.connectedClientCount ?: 0} dest=${selectedDest?.displayName ?: ""}\n")
+                append("[diag] ").append(btAudioRouter.diagnosticsLine()).append("\n")
+            }
+            val json = VoiceFeedbackPolicy.buildJson(meta, hasAudio = false, extraLogTail = extra + crashLogTail())
+            val uploader = VoiceFeedbackUploader(applicationContext)
+            val hasToken = try { FeedbackSettings.loadToken(this).isNotBlank() && FeedbackSettings.loadRepo(this).isNotBlank() } catch (_: Exception) { false }
+            uploader.uploadAsync(now, json, null)
+            Toast.makeText(this, ProblemReportPolicy.resultMessage(uploaded = hasToken, hasToken = hasToken), Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "문제 보고를 만들지 못했습니다: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private var lastProblemReportAtMs: Long = 0L
+
+    private fun crashLogTail(): String = try {
+        val f = java.io.File(filesDir, "crash_log.txt")
+        if (f.exists() && f.length() > 0) "\n[crash_log]\n" + f.readText().takeLast(1500) else ""
+    } catch (_: Exception) { "" }
+
     /** v5.3: 목적지 확정 — 기존 v5.2 동작 전부 유지 + 이동수단 선택·경로 옵션 로딩. */
     private fun confirmPlaceAsDestination(dest: SearchResult, query: String, recordRecent: Boolean) {
         selectedDest = dest
@@ -4655,7 +4933,7 @@ class MainActivity : AppCompatActivity() {
             if (p.detail.isNotBlank()) sb.append(p.detail)
             sb.append(". ")
         }
-        // v3.6: "길안내를 시작합니다." 뒤에 QUEUE_ADD 로 이어 읽어 시작 안내를 끊지 않는다.
+        // v3.6: "길안내를 시작하겠습니다." 뒤에 QUEUE_ADD 로 이어 읽어 시작 안내를 끊지 않는다.
         btAudioRouter.speakSummary(sb.toString())
     }
 
@@ -5475,7 +5753,9 @@ class MainActivity : AppCompatActivity() {
             arTurnOnlyEnabled = try { ArTurnOnlySetting.load(this) } catch (_: Exception) { ArTurnOnlySetting.DEFAULT_ON },
             cameraAssistEnabled = try { CameraAssistSetting.load(this) } catch (_: Exception) { CameraAssistSetting.DEFAULT_ON },
             // v5.7: 안경 상시 대기 ON/OFF
-            glassesStandby = try { GlassesStandbySetting.load(this) } catch (_: Exception) { GlassesStandbySetting.DEFAULT_ON }
+            glassesStandby = try { GlassesStandbySetting.load(this) } catch (_: Exception) { GlassesStandbySetting.DEFAULT_ON },
+            // v6.3 N-P1-01: 폰 TTS 엔진이 실제로 준비됐을 때만 안경 TTS 를 억제한다
+            phoneTtsActive = try { btAudioRouter.ttsReady } catch (_: Exception) { false }
         )
     }
 

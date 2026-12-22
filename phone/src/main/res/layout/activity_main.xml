@@ -532,7 +532,7 @@
         android:layout_weight="4"
         android:minWidth="0dp"
         android:minHeight="0dp"
-        android:text="길안내 시작"
+        android:text="길안내"
         android:backgroundTint="#00E676"
         android:textColor="#000000"
         android:textStyle="bold"
@@ -1094,6 +1094,66 @@
             android:insetBottom="0dp" />
     </LinearLayout>
 
+    <!-- v6.3 지시 10: 안내 중 들렀다 가기 · 도착 예정 시간 공유 · 일시정지 -->
+    <LinearLayout
+        android:id="@+id/navOverlayV63Row"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="6dp"
+        android:gravity="end|center_vertical"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnOverlayDetour"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginEnd="6dp"
+            android:paddingHorizontal="4dp"
+            android:text="⛽ 들렀다 가기"
+            android:backgroundTint="#37474F"
+            android:textColor="#FFCC80"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnOverlayEtaShare"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginEnd="6dp"
+            android:paddingHorizontal="4dp"
+            android:text="📤 도착시각 공유"
+            android:backgroundTint="#1B5E20"
+            android:textColor="#B9F6CA"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnOverlayPause"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="4dp"
+            android:text="⏸ 일시정지"
+            android:backgroundTint="#4A148C"
+            android:textColor="#E1BEE7"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -1323,7 +1383,7 @@
                 android:id="@+id/btnPlaceDestination"
                 android:layout_width="0dp"
                 android:layout_height="46dp"
-                android:layout_weight="1"
+                android:layout_weight="1.3"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
                 android:insetTop="0dp"
@@ -1334,6 +1394,23 @@
                 android:textStyle="bold"
                 android:textSize="15sp"
                 android:backgroundTint="#1565C0" />
+
+            <!-- v6.3 지시 7: 장소 선택 → 도착 / 모의주행 2지선다 -->
+            <Button
+                android:id="@+id/btnPlaceDemo"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1.3"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:layout_marginEnd="6dp"
+                android:text="🧪 모의주행"
+                android:textColor="#69F0AE"
+                android:textStyle="bold"
+                android:textSize="15sp"
+                android:backgroundTint="#1B3A1B" />
 
             <Button
                 android:id="@+id/btnPlaceShare"

@@ -160,6 +160,22 @@ object ProtocolConstants {
     const val FIELD_PHONE_BATTERY = "pbat"
     /** v6.2: 폰 TTS 발화 중 여부(SettingsMessage) */
     const val FIELD_PHONE_TTS_ACTIVE = "ptts"
+    /** v6.3: 경로·스텝 전송 세대 번호(StateMessage, 0이면 생략) — 안경이 놓친 경로·안내를 resync 로 다시 받는다 */
+    const val FIELD_GUIDE_SEQ = "gseq"
+    /** v6.3: 지금 길안내(경로·안내)가 활성인지(StateMessage, true 일 때만 생김) — 안경 resync 판정 */
+    const val FIELD_GUIDE_ACTIVE = "gact"
+    /** v6.3: 도착 완료 화면 요약 줄(StateMessage) — 예: `12분 · 664m · 886걸음 · 35kcal` */
+    const val FIELD_ARRIVAL_SUMMARY = "arrSum"
+    /** v6.3: 도착 완료 화면 친환경 한 줄(StateMessage) — 도보·자전거·대중교통 전용 */
+    const val FIELD_ARRIVAL_ECO = "arrEco"
+    /** v6.3: 내릴 역 직전 알림 문구(StateMessage) — 예: `내리세요 · 시청역` (없으면 생략) */
+    const val FIELD_ALIGHT_ALERT = "alrt"
+    /** v6.3: 안경 화면 밝기 자동 커브 ON/OFF·강도(SettingsMessage, 기본 ON·1.0) */
+    const val FIELD_BRIGHTNESS_AUTO = "bAuto"
+    const val FIELD_BRIGHTNESS_STRENGTH = "bStr"
+    /** v6.3: 지하철 탑승 HUD 글자 크게(기본 false)·음성 안내(기본 true) (SettingsMessage) */
+    const val FIELD_SUBWAY_TEXT_BIG = "sbBig"
+    const val FIELD_SUBWAY_VOICE = "sbVoice"
     /** v5.8: 안경 원터치 + 음성 AR 방향 수정 — `left`|`right`|`straight` (없으면 생략) */
     const val FIELD_AR_DIRECTION_OVERRIDE = "arDir"
     /** v5.2: 도로 알림(사용자 제보/교정) — 종류(`construction`|`accident`|`congestion`|`hazard`|`closure`|`elderly_zone`|`school_zone` 등)·문구·남은 거리(m). 없으면 생략 */
@@ -312,5 +328,7 @@ object ProtocolConstants {
         const val HUD_ACTION = "hud_action"
         /** v2.22: 안경 배터리 보고 (안경 → 폰) */
         const val GLASSES_STATUS = "glasses_status"
+        /** v6.3: 안경 → 폰 — 경로·현재 안내(step)를 다시 보내 달라는 요청(안경→폰) */
+        const val RESYNC = "resync"
     }
 }

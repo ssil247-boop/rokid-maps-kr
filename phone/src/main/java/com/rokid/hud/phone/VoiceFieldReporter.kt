@@ -219,33 +219,50 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         }
     }
 
-    /** v6.2: 피드백 패키지(.m4a + JSON)를 로컬에 저장하고, 설정돼 있으면 비공개 저장소로 업로드한다. */
+    /** v6.2 → v6.3 N-P2-03: 피드백 패키지(.m4a + JSON)를 배경 스레드에서 인코딩·저장·업로드한다(메인 스레드 ANR 방지). */
     fun saveFeedback(sttText: String, command: String, applied: Boolean, note: String) {
+        val base = try {
+            metaProvider?.invoke() ?: VoiceFeedbackMeta(System.currentTimeMillis())
+        } catch (_: Exception) {
+            VoiceFeedbackMeta(System.currentTimeMillis())
+        }
+        val pcm = pcmBuffer?.toByteArray()
+        pcmBuffer = null
+        val logTail = try { logTailProvider?.invoke().orEmpty() } catch (_: Exception) { "" }
         try {
-            val base = metaProvider?.invoke() ?: VoiceFeedbackMeta(System.currentTimeMillis())
-            val meta = base.copy(sttText = sttText, command = command, applied = applied, note = note)
-            val dir = File(context.filesDir, VoiceFeedbackPolicy.DIR_NAME).apply { mkdirs() }
-            val epoch = meta.epochMs.takeIf { it > 0 } ?: System.currentTimeMillis()
+            saveExecutor.execute {
+                try {
+                    val meta = base.copy(sttText = sttText, command = command, applied = applied, note = note)
+                    val dir = File(context.filesDir, VoiceFeedbackPolicy.DIR_NAME).apply { mkdirs() }
+                    val epoch = meta.epochMs.takeIf { it > 0 } ?: System.currentTimeMillis()
 
-            var audioFile: File? = null
-            val pcm = pcmBuffer?.toByteArray()
-            pcmBuffer = null
-            if (pcm != null && pcm.size >= 3_200) { // 최소 0.1초 분량
-                val out = File(dir, VoiceFeedbackPolicy.fileNameOf(epoch, "m4a"))
-                if (M4aAudioEncoder.encodePcmToM4a(pcm, out)) audioFile = out
+                    var audioFile: File? = null
+                    if (pcm != null && pcm.size >= 3_200) { // 최소 0.1초 분량
+                        val out = File(dir, VoiceFeedbackPolicy.fileNameOf(epoch, "m4a"))
+                        if (M4aAudioEncoder.encodePcmToM4a(pcm, out)) audioFile = out
+                    }
+                    val json = VoiceFeedbackPolicy.buildJson(meta, audioFile != null, logTail)
+                    val jf = File(dir, VoiceFeedbackPolicy.fileNameOf(epoch, "json"))
+                    jf.writeText(json, Charsets.UTF_8)
+                    VoiceFeedbackPolicy.pruneLocal(dir)
+                    lastFeedbackFile = jf
+                    uploader.uploadAsync(epoch, json, audioFile)
+                } catch (e: Exception) {
+                    Log.w(TAG, "피드백 저장 실패: ${e.message}")
+                }
             }
-            val json = VoiceFeedbackPolicy.buildJson(meta, audioFile != null, logTailProvider?.invoke().orEmpty())
-            val jf = File(dir, VoiceFeedbackPolicy.fileNameOf(epoch, "json"))
-            jf.writeText(json, Charsets.UTF_8)
-            VoiceFeedbackPolicy.pruneLocal(dir)
-            lastFeedbackFile = jf
-            uploader.uploadAsync(epoch, json, audioFile)
         } catch (e: Exception) {
-            Log.w(TAG, "피드백 저장 실패: ${e.message}")
+            Log.w(TAG, "피드백 작업 예약 실패: ${e.message}")
         }
     }
 
+    private val saveExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "voice-feedback-save").apply { isDaemon = true }
+    }
+
     private fun startSco() {
+        // v6.3 N-P1-02: 이미 자체 SCO 를 잡고 있으면 중복 acquire 하지 않는다
+        if (ownSco) return
         // v6.2: 순정 내비 연동 삭제(v5.8) 이후 잔류 MirrorNavSetting 로 음성을 막지 않는다 — 항상 진행.
         //       자체 SCO 는 OwnAudioModeGuard 로 공유하고 실제 통화·벨소리 모드는 덮지 않는다.
         val am = audioManager ?: return

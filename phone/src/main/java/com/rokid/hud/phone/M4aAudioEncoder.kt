@@ -42,7 +42,14 @@ object M4aAudioEncoder {
             var offset = 0
             var inputDone = false
             var outputDone = false
+            // v6.3 N-P2-03: 코덱이 EOS 를 안 줄 때 무한 대기(ANR) 방지 — 최대 5초 상한
+            val startedAtMs = System.currentTimeMillis()
+            val maxLoopMs = 5_000L
             while (!outputDone) {
+                if (System.currentTimeMillis() - startedAtMs > maxLoopMs) {
+                    android.util.Log.w("M4aAudioEncoder", "인코딩 5초 상한 초과 — 중단")
+                    return false
+                }
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(TIMEOUT_US)
                     if (inIdx >= 0) {

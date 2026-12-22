@@ -16,7 +16,7 @@ class GuidanceVoice {
 
     companion object {
         /** 안내 시작 때 읽는 문장 */
-        const val START_TEXT = "길안내를 시작합니다."
+        const val START_TEXT = "길안내를 시작하겠습니다."
 
         /** 안내가 끝날 때 읽는 문장 — 사용자가 중지·취소한 경우 */
         const val END_TEXT = "길안내를 마칩니다."

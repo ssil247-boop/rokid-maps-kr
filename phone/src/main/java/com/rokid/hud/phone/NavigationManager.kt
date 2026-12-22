@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.rokid.hud.shared.guide.LaneGuidePolicy
+import com.rokid.hud.shared.guide.SubwayHudPolicy
 import com.rokid.hud.shared.protocol.Waypoint
 import kotlin.math.*
 
@@ -99,7 +100,7 @@ interface NavigationCallback {
     fun onWalkAnnouncement(text: String) {}
 
     /**
-     * v2.23: 길안내 시작·종료 음성 안내 — [GuidanceVoice.START_TEXT]("길안내를 시작합니다.") /
+     * v2.23: 길안내 시작·종료 음성 안내 — [GuidanceVoice.START_TEXT]("길안내를 시작하겠습니다.") /
      * [GuidanceVoice.END_TEXT]("길안내를 마칩니다.").
      * 안내가 실제로 시작될 때(경로 확보)·끝날 때(도착·중지·취소) **한 번씩만** 온다.
      * 폰 앱이 TTS 설정을 확인해 읽을지 결정한다(꺼져 있으면 무시).
@@ -201,7 +202,7 @@ class NavigationManager(
     @Volatile var isNavigating = false; private set
 
     /**
-     * v2.23: "길안내를 시작합니다." · "길안내를 마칩니다."를 정확히 한 번씩만 내보내는 상태 기계.
+     * v2.23: "길안내를 시작하겠습니다." · "길안내를 마칩니다."를 정확히 한 번씩만 내보내는 상태 기계.
      * 경로 재계산(리라우팅)에서는 시작을 다시 읽지 않고, 도착 뒤의 정지에서는 종료를 다시 읽지 않는다.
      */
     private val guidanceVoice = GuidanceVoice()
@@ -234,6 +235,13 @@ class NavigationManager(
     @Volatile private var lastRerouteTime = 0L
     /** v6.0 P0-1: 도착 2중 게이트(핀+경로끝+감속/정차 확인) */
     private val arrivalGate = ArrivalGatePolicy.Tracker()
+    /** v6.3: 목적지 이름(역 출입구 30m 도착 판정 등) — HudStreamingService 가 설정 */
+    @Volatile var destinationName: String = ""
+    /** v6.3 지시 3④: 중간 역 오하차 방지 — 하차역 근처 머문 시간 추적 */
+    private val alightGuard = AlightGuardPolicy.Tracker()
+    /** v6.3 지시 9: 내릴 역 직전 알림 문구 — 예: `내리세요 · 시청역` (안경 테두리 깜박임·“내리세요” 표시용) */
+    @Volatile var alightAlertText: String = ""
+        private set
 
     // ── 최근 위치(자동 도보 내비 판정용) ──────────────────────────────────
     @Volatile private var lastLat = 0.0
@@ -949,7 +957,10 @@ class NavigationManager(
             posLng = rawLng,
             accuracyM = (lastFix?.accuracyM ?: accuracy).toDouble(),
             timeMs = nowMs,
-            pinOffRoadM = pinOffRoadM
+            pinOffRoadM = pinOffRoadM,
+            // v6.3: 도보 전용 게이트(직선 25m·경로끝 70m·걷는 중 허용) + 역 30m 도착
+            walking = isWalkingGuidance || travelMode == TravelMode.WALKING,
+            isStation = ArrivalGatePolicy.looksLikeStation(destinationName)
         )
         if (arrivalConfirmed) {
             isNavigating = false
@@ -978,9 +989,34 @@ class NavigationManager(
                 // v5.1: 백그라운드 경로 반영과 겹쳐도 인덱스 예외가 나지 않게 getOrNull 로 읽는다.
                 val next = steps.getOrNull(currentStepIndex + 1) ?: return
                 val distToNext = haversineM(posLat, posLng, next.locationLat, next.locationLng)
-                if (distToNext < stepAdvanceRadius(cur)) {
+                var advanceOk = distToNext < stepAdvanceRadius(cur)
+                val onRide = travelMode == TravelMode.TRANSIT && cur != null && isRideStep(cur)
+                if (advanceOk && onRide && isWalkStep(next)) {
+                    // v6.3 3④: 내릴 역 전환은 30m 안에서 45초 이상 머문(보행·정차) 확인 후에만
+                    advanceOk = alightGuard.allow(distToNext, speedNow.toDouble(), nowMs)
+                } else if (onRide) {
+                    alightGuard.noteDistance(distToNext)
+                }
+                if (advanceOk) {
                     advanceStep()
                     return
+                }
+            }
+            // v6.3 3④: 하차 스텝으로 넘어갔는데 계속 빠르게 이동 중이면(기차·버스) 승차 스텝으로 복귀(재탑승 복구)
+            if (travelMode == TravelMode.TRANSIT && currentStepIndex > 0) {
+                val curStep = steps.getOrNull(currentStepIndex)
+                val prevStep = steps.getOrNull(currentStepIndex - 1)
+                if (curStep != null && prevStep != null && isWalkStep(curStep) && isRideStep(prevStep)) {
+                    val distToAlight = haversineM(posLat, posLng, curStep.locationLat, curStep.locationLng)
+                    if (alightGuard.shouldReboard(distToAlight, speedNow.toDouble())) {
+                        currentStepIndex--
+                        resetTransitTracking(clearInfo = true)
+                        refreshGuidanceMode()
+                        Log.i(TAG, "하차 스텝에서 승차 스텝으로 재탑승 복구")
+                        mainHandler.post { callback.onStepChanged(withTurnInfo(currentStepIndex)) }
+                    }
+                } else {
+                    alightGuard.reset()
                 }
             }
         }
@@ -1440,7 +1476,7 @@ class NavigationManager(
             val startedWithWalk = if (startStage == null || startStage == TransitStartStage.WALK) {
                 beginInitialWalkGuidance()
             } else false
-            // v2.23: 실제 안내가 시작되는 순간(경로 확보) 한 번만 "길안내를 시작합니다."를 읽는다.
+            // v2.23: 실제 안내가 시작되는 순간(경로 확보) 한 번만 "길안내를 시작하겠습니다."를 읽는다.
             //        경로 재계산·경유지 추가·대중교통 경로 변경은 안내 중이므로 다시 읽지 않는다.
             if (isNavigating && steps.isNotEmpty()) {
                 guidanceVoice.onGuidanceStarted()?.let { callback.onGuidanceAnnouncement(it) }
@@ -1816,6 +1852,7 @@ class NavigationManager(
         transitAnnounced.clear()
         transitVoice.reset()
         lastTransitInfo = ""
+        alightAlertText = ""
         rideStartWallMs = 0L
         timeBasedTransit = false
         // v3.5: 실시간 도착 조회·발화·HUD 글 상태도 초기화한다.
@@ -2008,6 +2045,8 @@ class NavigationManager(
         val stopsLeft = (alightIndex - transitCursor).coerceAtLeast(0)
 
         val info = buildTransitInfo(rideIdx, step, transitCursor, stopsLeft, atStop)
+        // v6.3 지시 9: 내릴 역 직전(한 정거장 전부터) — 안경 테두리 깜박임 + “내리세요” 표시
+        alightAlertText = SubwayHudPolicy.alightAlert(isSubway(step), stopsLeft, displayStopName(stops.last().name))
 
         // v3.1 전·후 안내 — 통과 안내가 나간 틱에서는 접근 안내를 겹쳐 읽지 않는다(다음 틱에 읽는다).
         val approach = transitCursor + 1
@@ -2065,6 +2104,7 @@ class NavigationManager(
             val announcement = TransitStopVoiceRules.alightText(unit, spokenAlight, nextSpoken)
             lastTransitInfo = info
             transitStopInfo = info
+            alightAlertText = SubwayHudPolicy.alightAlert(isSubway(step), 0, alightName)
             mainHandler.post { callback.onTransitProgress(info, announcement) }
             return
         }

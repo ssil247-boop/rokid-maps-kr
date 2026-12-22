@@ -87,6 +87,22 @@ data class HudState(
     val phoneBatteryPct: Int = -1,
     /** v6.2 H01: 폰 TTS 가 말하는 중인지 — true 면 안경 자체 TTS 는 이중 발화하지 않는다 */
     val phoneTtsActive: Boolean = true,
+    /** v6.3: 경로·안내 전송 세대 번호 — 놓치면 resync 로 다시 받는다(0=구버전 폰) */
+    val guideSeq: Int = 0,
+    /** v6.3: 폰이 길안내 중이라고 알려 왔는지 — 안경이 경로·안내를 놓쳤을 때 resync 판정 */
+    val guideActive: Boolean = false,
+    /** v6.3 지시 2: 도착 완료 화면 요약 줄 — `12분 · 664m · 886걸음 · 35kcal` */
+    val arrivalSummary: String = "",
+    /** v6.3 지시 2: 도착 완료 화면 친환경 한 줄 */
+    val arrivalEco: String = "",
+    /** v6.3 지시 9: 내릴 역 직전 알림 문구 — `내리세요 · 시청역` (없으면 생략) */
+    val alightAlert: String = "",
+    /** v6.3 지시 4: 안경 화면 밝기 자동 커브 설정 */
+    val brightnessAuto: Boolean = true,
+    val brightnessStrength: Float = 1.0f,
+    /** v6.3 지시 9: 지하철 HUD 글자 크게·음성 */
+    val subwayTextBig: Boolean = false,
+    val subwayVoice: Boolean = true,
     val btConnected: Boolean = false,
     val wifiConnected: Boolean = false,
     val speedLimitKmh: Int = -1,

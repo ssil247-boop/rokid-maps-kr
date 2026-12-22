@@ -41,7 +41,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
     private var lastSpokenInstruction = ""
 
-    /** v2.23: "길안내를 시작합니다." 같은 안내 음성을 읽는 중인지 — 그동안은 뒤따르는 안내를 끊지 않고 큐에 쌓는다. */
+    /** v2.23: "길안내를 시작하겠습니다." 같은 안내 음성을 읽는 중인지 — 그동안은 뒤따르는 안내를 끊지 않고 큐에 쌓는다. */
     @Volatile private var noticePlaying = false
     /** 위 콜백이 오지 않아도 이 시각이 지나면 플래그를 풀어 주는 안전장치. */
     @Volatile private var noticeUntilMs = 0L
@@ -172,6 +172,10 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
                 ok = en != TextToSpeech.LANG_MISSING_DATA && en != TextToSpeech.LANG_NOT_SUPPORTED
             }
             ttsReady = ok
+            // v6.3 10③: 사용자가 고른 목소리·속도·높낮이 반영
+            try { applyVoiceSettings() } catch (_: Exception) {}
+            // v6.3 N-P1-01: 폰 TTS 준비 결과를 서비스가 phoneTtsActive 로 안경에 알리게 한다.
+            try { onTtsReadyChanged?.invoke(ok) } catch (_: Exception) {}
             Log.i(TAG, "TTS ready=$ttsReady")
 
             tts?.setAudioAttributes(AudioAttributes.Builder()
@@ -179,27 +183,68 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build())
 
-            // v2.23: 안내 시작·종료 음성이 끝난 시점을 알아 "길안내를 시작합니다"가 첫 안내에 끊기지 않게 한다.
+            // v2.23: 안내 시작·종료 음성이 끝난 시점을 알아 "길안내를 시작하겠습니다"가 첫 안내에 끊기지 않게 한다.
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
+                override fun onStart(utteranceId: String?) { speaking = true }
 
                 override fun onDone(utteranceId: String?) {
                     if (utteranceId?.startsWith(NOTICE_ID_PREFIX) == true) noticePlaying = false
+                    speaking = false
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     if (utteranceId?.startsWith(NOTICE_ID_PREFIX) == true) noticePlaying = false
+                    speaking = false
                 }
 
                 override fun onStop(utteranceId: String?, interrupted: Boolean) {
                     if (utteranceId?.startsWith(NOTICE_ID_PREFIX) == true) noticePlaying = false
+                    speaking = false
                 }
             })
         } else {
             Log.w(TAG, "TTS init failed: $status")
+            try { onTtsReadyChanged?.invoke(false) } catch (_: Exception) {}
         }
     }
+
+    // ── v6.3 10③: 안내 목소리·속도 선택(폰 내장 TTS) ─────────────────────────
+    /** v6.3: 폰 TTS 가 지금 발화 중인지 — 진단·안경 TTS 폴백 판정에 쓴다. */
+    @Volatile var speaking: Boolean = false
+        private set
+    /** v6.3 N-P1-01: 폰 TTS 준비 상태가 바뀌면 알린다(서비스가 안경에 phoneTtsActive 재전송). */
+    @Volatile var onTtsReadyChanged: ((Boolean) -> Unit)? = null
+
+    /** v6.3 10③: 설정된 목소리(이름)·말하기 속도·높낮이를 TTS 에 적용한다. 비용 0원 — 기기 내장 TTS. */
+    fun applyVoiceSettings() {
+        val t = tts ?: return
+        if (!ttsReady) return
+        try {
+            val prefs = context.getSharedPreferences(V63Settings.PREFS, Context.MODE_PRIVATE)
+            val voiceName = prefs.getString(V63Settings.KEY_TTS_VOICE, "") ?: ""
+            if (voiceName.isNotBlank()) {
+                val match = t.voices?.firstOrNull { it.name == voiceName }
+                if (match != null) t.voice = match
+            } else {
+                // 기본: 한국어 음성 중 품질 기본값
+                t.setLanguage(Locale.KOREAN)
+            }
+            val rate = prefs.getFloat(V63Settings.KEY_TTS_RATE, 1.0f).coerceIn(V63Settings.MIN_RATE, V63Settings.MAX_RATE)
+            val pitch = prefs.getFloat(V63Settings.KEY_TTS_PITCH, 1.0f).coerceIn(V63Settings.MIN_PITCH, V63Settings.MAX_PITCH)
+            t.setSpeechRate(rate)
+            t.setPitch(pitch)
+            Log.i(TAG, "TTS voice=${t.voice?.name ?: "default"} rate=$rate pitch=$pitch")
+        } catch (e: Exception) {
+            Log.w(TAG, "TTS voice settings apply failed: ${e.message}")
+        }
+    }
+
+    /** v6.3 10③: 고를 수 있는 한국어 음성 목록(이름·표시명). */
+    fun availableVoices(): List<Pair<String, String>> = try {
+        tts?.voices?.filter { it.locale.language == "ko" }?.map { it.name to (it.name + " (" + it.locale.toLanguageTag() + ")") }?.sortedBy { it.first }
+            ?: emptyList()
+    } catch (_: Exception) { emptyList() }
 
     /**
      * v5.5: **오디오 완전 양보** — 순정 내비 알림 연동 ON 이면 Balni 내비는 SCO·통화 모드를 잡지 않는다.
@@ -271,7 +316,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     }
 
     /**
-     * v2.23: 길안내 시작·종료 음성 안내 — "길안내를 시작합니다." / "길안내를 마칩니다.".
+     * v2.23: 길안내 시작·종료 음성 안내 — "길안내를 시작하겠습니다." / "길안내를 마칩니다.".
      *
      * 시작 안내는 곧바로 이어지는 첫 안내 문장에 끊기면 안 되므로, 읽는 동안에는 뒤따르는 안내를
      * [TextToSpeech.QUEUE_ADD] 로 쌓아 순서대로 들려준다([isGuidanceNoticePlaying] 참고).
@@ -540,6 +585,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         if (mirrorAudioYielded()) return
         // v6.1 N-18: 외부 VoIP 통화 중에는 우리가 통화 모드를 가로채지 않는다
         if (inCallOrRinging()) return
+        // v6.3 N-P1-02: 이미 자체 SCO/통화 모드를 잡고 있으면 다시 acquire 하지 않는다(heldCount 누수 방지)
+        if (ownCommunicationMode) return
         try {
             applyingOwnMode = true
             val now = android.os.SystemClock.elapsedRealtime()

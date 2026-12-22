@@ -1,5 +1,6 @@
 package com.rokid.hud.phone
 import com.rokid.hud.shared.guide.LaneGuidePolicy
+import com.rokid.hud.shared.guide.ArrivalSummaryPolicy
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -81,6 +82,8 @@ class HudStreamingService : Service() {
         private const val PREF_OVERSPEED_CHIME_ONLY = "overspeed_chime_only"
         /** v6.2 7: 과속 경고음(1-A 실크 딩동) 별도 스위치 — 음성 안내 설정과 독립(기본 ON) */
         const val PREF_OVERSPEED_CHIME_ENABLED = "overspeed_chime_enabled"
+        /** v6.3 11①: 안경 앱 실행으로 폰 앱을 깨울 때 쓰는 알림 id */
+        private const val NOTIF_WAKE_FROM_GLASSES = 6301
         /** v2.22: 과속 경고 허용 속도(제한속도 +N km/h) — 폰 설정 선택지 +0/+10/+15/+20, 기본 +10 */
         const val PREF_OVERSPEED_TOLERANCE = "overspeed_tolerance_kmh"
         /** v2.22: 선택지에 없는 값이 저장돼 있을 때(예전 기본 3) 쓰는 기본 허용 속도 */
@@ -233,6 +236,27 @@ class HudStreamingService : Service() {
     /** v6.0 B5-05: 재연결 시 안경 내비 상태를 복원하도록 마지막 Route·Step·StepsList 도 캐시한다. */
     @Volatile private var cachedRouteMsg: RouteMessage? = null
     @Volatile private var cachedStepMsg: StepMessage? = null
+    /** v6.3: 경로·안내 전송 세대 번호 — 안경이 놓치면 resync 로 다시 받는다 */
+    @Volatile private var guideSeq: Int = 0
+    /** v6.3: 마지막 전송 진단값(경로·스텝 수신시각·크기·인원) — 피드백 JSON·진단 로그에 포함 */
+    @Volatile var lastRouteSentAtMs: Long = 0L
+        private set
+    @Volatile var lastRoutePoints: Int = 0
+        private set
+    @Volatile var lastRouteBytes: Int = 0
+        private set
+    @Volatile var lastStepSentAtMs: Long = 0L
+        private set
+    @Volatile var lastStepInstrLen: Int = 0
+        private set
+    @Volatile var lastResyncAtMs: Long = 0L
+        private set
+    @Volatile var resyncCount: Int = 0
+        private set
+    @Volatile private var arrivalSummaryText: String = ""
+    @Volatile private var arrivalEcoText: String = ""
+    @Volatile private var alightAlertText: String = ""
+    @Volatile private var subwayVoiceEnabled: Boolean = true
     @Volatile private var cachedStepsListMsg: StepsListMessage? = null
 
     // ── v2.16: 안경 지도 주요 지점 (관공서·역·주요 교차로·유명 지점) ──
@@ -779,18 +803,22 @@ class HudStreamingService : Service() {
             }
             override fun onArrived() {
                 sendStep(NavigationStep(ArrivalGuidePolicy.ARRIVAL_TEXT, "arrive", 0.0, 0.0, lastLat, lastLng))
+                // v6.3 지시 2: 도착 완료 화면 요약 — 모드별 요약 줄 + 친환경 한 줄(도보·자전거·대중교통)
+                fillArrivalSummary()
                 // v6.0 P0-1: 강제 5초 자동 종료 제거 — 도착 화면을 유지한다(자동 종료는 순정 연동 알림 도착에만 남김).
-                // v2.24: 도착하면 안내를 자동으로 끝낸다 — 안경·폰 화면에 도착 상태를 먼저 보여 주고,
-                //        도착·종료 음성이 끝날 시간(기본 4초) 뒤에 HUD·폰 내비 상태를 정리한다.
-                val plan = arrivalPolicy.onArrived(navSession, System.currentTimeMillis())
+                // v6.3 지시 3 보너스: 도보 도착 화면은 30초 유지, 그 외 4초.
+                val now = System.currentTimeMillis()
+                val plan = arrivalPolicy.onArrived(navSession, now)
                 if (plan != null) {
                     val session = navSession
+                    val keepMs = ArrivalSummaryPolicy.arrivalKeepMs(activeTripModeKey())
+                    val delay = maxOf(ArrivalGuidePolicy.DEFAULT_TEARDOWN_DELAY_MS, keepMs)
                     mainHandler.postDelayed({
                         if (arrivalPolicy.shouldTeardown(session, System.currentTimeMillis())) {
-                            Log.i(TAG, "목적지 도착 — 안내 자동 종료(세션 $session)")
+                            Log.i(TAG, "목적지 도착 — 안내 자동 종료(세션 $session, 도착화면 ${delay}ms 유지)")
                             stopNavigation(announce = false)
                         }
-                    }, ArrivalGuidePolicy.DEFAULT_TEARDOWN_DELAY_MS)
+                    }, delay)
                 }
                 uiCallback?.onArrived()
             }
@@ -799,7 +827,9 @@ class HudStreamingService : Service() {
             }
             override fun onTransitProgress(info: String, announcement: String?) {
                 // v5.4: 연동 모드 ON 이면 자체 대중교통 음성 안내도 음소거
-                uiCallback?.onTransitProgress(info, if (mirrorVoiceMuted()) null else announcement)
+                // v6.3 지시 9: 지하철 HUD 음성 ON/OFF 설정 반영
+                val speak = if (!subwayVoiceEnabled) null else if (mirrorVoiceMuted()) null else announcement
+                uiCallback?.onTransitProgress(info, speak)
             }
             /** v3.5: 대중교통 실시간 도착 정보 — 안경 HUD 글을 바로 갱신하고 폰·음성으로 넘긴다. */
             override fun onTransitArrival(hudText: String, speech: String?) {
@@ -884,7 +914,7 @@ class HudStreamingService : Service() {
                 if (!stateTtsGate.allow(text, System.currentTimeMillis(), priority = com.rokid.hud.shared.guide.HudAdaptivePolicy.isPriorityAnnouncement(text))) return
                 uiCallback?.onStepVoiceAnnouncement(text)
             }
-            /** v2.23: 길안내 시작·종료 음성 안내 — "길안내를 시작합니다." / "길안내를 마칩니다." */
+            /** v2.23: 길안내 시작·종료 음성 안내 — "길안내를 시작하겠습니다." / "길안내를 마칩니다." */
             override fun onGuidanceAnnouncement(text: String) {
                 if (mirrorVoiceMuted()) return
                 if (indoorParkingGuard.shouldBlockSpeech(text)) return
@@ -953,6 +983,11 @@ class HudStreamingService : Service() {
             .append("sectionRem=${sectionRemainingM} schoolZone=$inSchoolZone zoneDist=$schoolZoneDistM ")
             .append("gpsQuality=${gpsQualityKey()} accuracy=${lastAccuracy} lastFixAgeMs=")
             .append(if (lastFixWallMs > 0) System.currentTimeMillis() - lastFixWallMs else -1)
+        // v6.3: 경로·안내 전송·resync 진단(안경이 놓쳤을 때 원인 추적)
+        sb.append("\n[bt] clients=${clients.size} sessions=${clientSessions.size} guideSeq=$guideSeq ")
+            .append("routeSentAt=$lastRouteSentAtMs pts=$lastRoutePoints bytes=$lastRouteBytes ")
+            .append("stepSentAt=$lastStepSentAtMs instrLen=$lastStepInstrLen resyncAt=$lastResyncAtMs resyncCount=$resyncCount ")
+            .append("nav=${navigationManager?.isNavigating == true}")
         return sb.toString()
     }
 
@@ -999,6 +1034,20 @@ class HudStreamingService : Service() {
             }
 
             override fun waypointCount(): Int = navigationManager?.waypoints?.size ?: 0
+
+            /** v6.3 11②: 음성 "모의주행" — 그 목적지로 가상주행을 바로 시작한다. */
+            override fun onStartDemo(destination: SearchResult): Boolean {
+                val mode = navigationManager?.travelMode ?: TravelMode.DRIVING
+                return try {
+                    startNavigationDemoTo(
+                        destination.lat, destination.lng,
+                        destination.displayName.substringBefore(",").trim(), mode
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "음성 모의주행 시작 실패: ${e.message}")
+                    false
+                }
+            }
         }, locationProvider = { getLastLocation() })
     }
 
@@ -1054,6 +1103,7 @@ class HudStreamingService : Service() {
         // v5.6: 새 안내를 시작하면 도착 후 자동 종료 카운트다운을 초기화한다
         autoExitSequencer.reset()
         autoExitNowFlag = false
+        navigationManager?.destinationName = destinationName
         navigationManager?.startNavigation(destLat, destLng, lastLat, lastLng, mode, via, frequentMode)
         modeArbiter.markRealStarted()
         // v3.4: 도보 안내이면 600ms·FINE·WaitForAccurateLocation 위치 요청으로 바꿔 등록한다.
@@ -1075,6 +1125,7 @@ class HudStreamingService : Service() {
         arrivalPolicy.onNavigationStarted(navSession)
         autoExitSequencer.reset()
         autoExitNowFlag = false
+        navigationManager?.destinationName = destinationName
         navigationManager?.startNavigationWithResult(destLat, destLng, mode, chosen, frequentMode)
         modeArbiter.markRealStarted()
         refreshLocationTuningIfNeeded()
@@ -1095,6 +1146,8 @@ class HudStreamingService : Service() {
         clearArDirectionOverride()
         sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))
         sendRoute(emptyList(), 0.0, 0.0, "driving")
+        arrivalSummaryText = ""
+        arrivalEcoText = ""
         broadcast(ProtocolCodec.encodeStepsList(StepsListMessage(emptyList(), 0)))
         // v6.1 N-09: 종료 후 재연결 시 지난 주행의 경로·스텝이 재전송되지 않게 캐시 3종 초기화
         cachedStepsListMsg = null
@@ -1696,21 +1749,32 @@ class HudStreamingService : Service() {
         /** v4.3: 카메라 보조 AR 스위치(안경 카메라 차선 정렬 조건) */
         cameraAssistEnabled: Boolean = false,
         /** v5.7: 안경 상시 대기 ON/OFF */
-        glassesStandby: Boolean = true
+        glassesStandby: Boolean = true,
+        /** v6.3 N-P1-01: 폰 TTS 엔진이 지금 실제로 말할 수 있는지 — false면 안경 자체 TTS 가 대신 읽는다 */
+        phoneTtsActive: Boolean = false
     ) {
+        val v63 = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
         val msg = SettingsMessage(
             ttsEnabled, useImperial, useMiniMap, miniMapStyle, streamNotifications,
             showUpcomingSteps, showTurnAlert, tileCacheSizeMb, showSpeed, showSpeedLimit,
             travelMode, overspeedAlert, overspeedChimeOnly, mapStyle,
             overspeedToleranceKmh, hudOffsetX, walkArArrow, driveArArrow,
-            arTurnOnlyEnabled, cameraAssistEnabled, glassesStandby
+            arTurnOnlyEnabled, cameraAssistEnabled, glassesStandby,
+            phoneTtsActive = phoneTtsActive,
+            // v6.3: 안경 밝기 자동 커브 · 지하철 HUD 글자/음성 설정
+            brightnessAuto = v63.getBoolean(V63Settings.KEY_BRIGHTNESS_AUTO, true),
+            brightnessStrength = v63.getFloat(V63Settings.KEY_BRIGHTNESS_STRENGTH, 1.0f),
+            subwayTextBig = v63.getBoolean(V63Settings.KEY_SUBWAY_TEXT_BIG, false),
+            subwayVoice = v63.getBoolean(V63Settings.KEY_SUBWAY_VOICE, true)
         )
         cachedSettings = msg
+        subwayVoiceEnabled = msg.subwayVoice
         // v4.6: 띵동~ 과속 경고음·음성 사전 예고는 폰 '음성 안내' 설정 OFF 일 때 무음
         voiceGuidanceEnabled = ttsEnabled
         // v2.21: 도보 음성 안내도 피트·마일 설정을 따른다.
         navigationManager?.useImperialForVoice = useImperial
         broadcast(ProtocolCodec.encodeSettings(msg))
+        Log.i(TAG, "sendSettings phoneTtsActive=$phoneTtsActive brightnessAuto=${msg.brightnessAuto} strength=${msg.brightnessStrength} subwayBig=${msg.subwayTextBig} subwayVoice=${msg.subwayVoice}")
     }
 
     /** v2.14: 과속 시 상세 음성 없이 '띠링띠링' 경고음만 올릴지(폰 설정값). */
@@ -2023,7 +2087,16 @@ class HudStreamingService : Service() {
         )
         // v6.0 B5-05: 재연결 복원용 캐시
         cachedStepMsg = msg
-        broadcast(ProtocolCodec.encodeStep(msg))
+        guideSeq++
+        lastStepSentAtMs = System.currentTimeMillis()
+        lastStepInstrLen = msg.instruction.length
+        try {
+            val json = ProtocolCodec.encodeStep(msg)
+            val sent = broadcast(json)
+            Log.i(TAG, "sendStep instr=${msg.instruction.length}자 maneuver=${msg.maneuver} clients=$sent gseq=$guideSeq")
+        } catch (e: Exception) {
+            Log.e(TAG, "sendStep encode/broadcast failed", e)
+        }
     }
 
     fun sendStepsList() {
@@ -2046,6 +2119,7 @@ class HudStreamingService : Service() {
         stepsWindowStart = if (StepsListWindowPolicy.needsWindow(total)) start else -1
         val listMsg = StepsListMessage(window, (nav.currentStepIndex - start).coerceAtLeast(0))
         cachedStepsListMsg = listMsg
+        guideSeq++
         broadcast(ProtocolCodec.encodeStepsList(listMsg))
     }
 
@@ -2068,7 +2142,19 @@ class HudStreamingService : Service() {
         lastTrafficRanges = trafficRanges
         val routeMsg = RouteMessage(waypoints, totalDistance, totalDuration, mode, walkRanges, trafficRanges)
         cachedRouteMsg = if (waypoints.size >= 2) routeMsg else null
-        broadcast(ProtocolCodec.encodeRoute(routeMsg))
+        guideSeq++
+        lastRouteSentAtMs = System.currentTimeMillis()
+        lastRoutePoints = waypoints.size
+        try {
+            val json = ProtocolCodec.encodeRoute(routeMsg)
+            lastRouteBytes = json.length
+            val sent = broadcast(json)
+            Log.i(TAG, "sendRoute waypoints=${waypoints.size} bytes=${json.length} clients=$sent gseq=$guideSeq")
+        } catch (e: Exception) {
+            // v6.3: 경로 인코딩·전송 예외로 onRouteCalculated 콜백 전체가 중단되지 않게 삼킨다(재시도는 resync).
+            Log.e(TAG, "sendRoute encode/broadcast failed", e)
+            lastRouteBytes = 0
+        }
     }
 
     fun sendSummary(result: RouteResult) {
@@ -2084,6 +2170,7 @@ class HudStreamingService : Service() {
             fareWon = if (isTransit) result.fareWon else 0
         )
         cachedSummary = msg
+        guideSeq++
         broadcast(ProtocolCodec.encodeSummary(msg))
     }
 
@@ -2096,50 +2183,48 @@ class HudStreamingService : Service() {
     }
 
     private fun resendCachedStateLocked(writer: BufferedWriter) {
-        try {
-            cachedSettings?.let {
-                writer.write(ProtocolCodec.encodeSettings(it)); writer.newLine(); writer.flush()
-                Log.i(TAG, "Re-sent settings to new client")
-            }
-            cachedWifiCreds?.let {
-                writer.write(ProtocolCodec.encodeWifiCreds(it)); writer.newLine(); writer.flush()
-                Log.i(TAG, "Re-sent wifi creds to new client")
-            }
+        val steps = listOf<Pair<String, () -> String?>>(
+            "settings" to { cachedSettings?.let { ProtocolCodec.encodeSettings(it) } },
+            "wifi" to { cachedWifiCreds?.let { ProtocolCodec.encodeWifiCreds(it) } },
             // v6.0 B5-05: 안경 내비가 다시 붙으면 경로선·스텝 목록·현재 스텝을 함께 복원한다(여행 이어서).
-            cachedRouteMsg?.let {
-                writer.write(ProtocolCodec.encodeRoute(it)); writer.newLine(); writer.flush()
-                Log.i(TAG, "Re-sent route to new client (${it.waypoints.size} pts)")
-            }
-            cachedStepsListMsg?.let {
-                writer.write(ProtocolCodec.encodeStepsList(it)); writer.newLine(); writer.flush()
-                Log.i(TAG, "Re-sent steps list to new client")
-            }
-            cachedStepMsg?.let {
-                writer.write(ProtocolCodec.encodeStep(it)); writer.newLine(); writer.flush()
-                Log.i(TAG, "Re-sent current step to new client")
-            }
-            cachedSummary?.let {
-                writer.write(ProtocolCodec.encodeSummary(it)); writer.newLine(); writer.flush()
-                Log.i(TAG, "Re-sent summary to new client")
-            }
+            "route" to { cachedRouteMsg?.let { ProtocolCodec.encodeRoute(it) } },
+            "steps_list" to { cachedStepsListMsg?.let { ProtocolCodec.encodeStepsList(it) } },
+            "step" to { cachedStepMsg?.let { ProtocolCodec.encodeStep(it) } },
+            "summary" to { cachedSummary?.let { ProtocolCodec.encodeSummary(it) } },
             // v2.16: 새로 연결된 안경에 주요 지점 라벨도 바로 보낸다.
-            cachedLandmarks?.let {
-                writer.write(ProtocolCodec.encodeLandmarks(it)); writer.newLine(); writer.flush()
-                Log.i(TAG, "Re-sent landmarks to new client")
-            }
+            "landmarks" to { cachedLandmarks?.let { ProtocolCodec.encodeLandmarks(it) } },
             // v2.22: 주변 주유소 가격 라벨도 바로 보낸다.
-            cachedFuelPrices?.let {
-                writer.write(ProtocolCodec.encodeFuelPrices(it)); writer.newLine(); writer.flush()
-                Log.i(TAG, "Re-sent fuel prices to new client")
-            }
+            "fuel" to { cachedFuelPrices?.let { ProtocolCodec.encodeFuelPrices(it) } },
             // 새로 연결된 안경에 최신 위치 상태를 즉시 보내 `GPS 대기 중...`에서 바로 벗어나게 한다.
-            currentStateMessage()?.let {
-                writer.write(ProtocolCodec.encodeState(it)); writer.newLine(); writer.flush()
-                Log.i(TAG, "Re-sent latest location state to new client")
+            "state" to { currentStateMessage()?.let { ProtocolCodec.encodeState(it) } }
+        )
+        // v6.3: 한 건이 실패해도 나머지(경로·현재 안내)를 계속 보낸다 — 이전에는 예외 하나로 남은 재전송이 전부 중단됐다.
+        for ((name, build) in steps) {
+            try {
+                val json = build() ?: continue
+                synchronized(writer) {
+                    writer.write(json); writer.newLine(); writer.flush()
+                }
+                Log.i(TAG, "Re-sent $name to new client (${json.length}B)")
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to re-send $name: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to re-send cached state: ${e.message}")
         }
+    }
+
+    /** v6.3: 안경이 `resync` 를 보내면 경로·스텝 목록·현재 스텝·요약·상태를 그 안경에게만 다시 보낸다. */
+    private fun handleResync(writer: BufferedWriter) {
+        lastResyncAtMs = System.currentTimeMillis()
+        resyncCount++
+        val parts = listOfNotNull(
+            cachedRouteMsg?.let { ProtocolCodec.encodeRoute(it) },
+            cachedStepsListMsg?.let { ProtocolCodec.encodeStepsList(it) },
+            cachedStepMsg?.let { ProtocolCodec.encodeStep(it) },
+            cachedSummary?.let { ProtocolCodec.encodeSummary(it) },
+            currentStateMessage()?.let { ProtocolCodec.encodeState(it) }
+        )
+        for (json in parts) sendToClient(writer, json)
+        Log.i(TAG, "resync 요청 처리 — ${parts.size}건 재전송 (route=${cachedRouteMsg?.waypoints?.size ?: 0}pts, step=${cachedStepMsg?.instruction?.length ?: 0}자, gseq=$guideSeq)")
     }
 
     private fun broadcast(json: String): Int {
@@ -2155,11 +2240,20 @@ class HudStreamingService : Service() {
                 }
                 sent++
             } catch (e: Exception) {
-                Log.w(TAG, "Client write failed", e)
+                Log.w(TAG, "Client write failed (${json.length}B): ${e.message}")
                 dead.add(writer)
             }
         }
-        clients.removeAll(dead.toSet())
+        if (dead.isNotEmpty()) {
+            clients.removeAll(dead.toSet())
+            // v6.3: 죽은 writer 를 clientSessions 에서도 같이 뺀다 — ‘연결된 척’ 남아 서비스가 안경 상태를 잘못 알리던 문제
+            val deadSessions = clientSessions.filter { it.writer in dead }
+            if (deadSessions.isNotEmpty()) {
+                clientSessions.removeAll(deadSessions.toSet())
+                for (s in deadSessions) try { s.socket.close() } catch (_: Exception) {}
+                uiCallback?.onGlassesLinkChanged(clientSessions.size)
+            }
+        }
         return sent
     }
 
@@ -2460,6 +2554,8 @@ class HudStreamingService : Service() {
                             is ParsedMessage.VoiceAction -> handleVoiceAction(parsed.msg.action, parsed.msg.mode)
                             // v2.22: 안경 터치 메뉴·제보·결과 넘기기 동작
                             is ParsedMessage.HudAction -> handleHudAction(parsed.msg.action, parsed.msg.value)
+                            // v6.3: 안경이 놓친 경로·안내를 다시 보내 달라고 요청 → 그 안경에게만 재전송
+                            is ParsedMessage.Resync -> handleResync(session.writer)
                             // v2.22: 안경 배터리 보고 — 폰 화면 표시용
                             is ParsedMessage.GlassesStatus -> {
                                 glassesBatteryPct = parsed.msg.batteryPct
@@ -2549,10 +2645,11 @@ class HudStreamingService : Service() {
                         }
                         val writer = BufferedWriter(OutputStreamWriter(client.outputStream, Charsets.UTF_8))
                         val session = ClientSession(client, writer)
-                        // v6.0 C5-01: 다른 스레드가 broadcast 하기 전에 재전송을 먼저 끝낸다
-                        resendCachedState(writer)
+                        // v6.3: 먼저 등록하고 재전송한다 — 재전송 중 새 경로·안내가 생겨도 broadcast 가 이 안경에 닿는다.
                         clientSessions.add(session)
                         clients.add(writer)
+                        resendCachedState(writer)
+                        Log.i(TAG, "$label client registered — clients=${clients.size} route=${cachedRouteMsg?.waypoints?.size ?: 0}pts step=${cachedStepMsg?.instruction?.length ?: 0}자 gseq=$guideSeq")
                         // 안경이 막 연결됐으면 주요 지점을 바로 한 번 채워 준다(다음 틱을 기다리지 않게).
                         landmarkTickHandler.post { refreshLandmarks() }
                         // v2.21: 안경 앱 자동 펌업 판단(version_info 가 도착할 시간을 조금 준다).
@@ -3219,7 +3316,13 @@ class HudStreamingService : Service() {
             roadAlertKind = roadAlert?.first?.kind.orEmpty(),
             roadAlertText = roadAlert?.first?.text.orEmpty(),
             roadAlertDistM = roadAlert?.second ?: -1,
-            phoneBatteryPct = phoneBatteryPct()
+            phoneBatteryPct = phoneBatteryPct(),
+            // v6.3: 경로·안내 세대 번호(안경 resync 판정) · 도착 완료 요약 · 내릴 역 알림
+            guideSeq = guideSeq,
+            guideActive = nav?.isNavigating == true || isDemoRunning(),
+            arrivalSummary = arrivalSummaryText,
+            arrivalEco = arrivalEcoText,
+            alightAlert = nav?.alightAlertText.orEmpty()
         ).let { WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(it)) }
     }
 
@@ -4121,8 +4224,63 @@ class HudStreamingService : Service() {
             "result_next", "result_prev" -> voiceNavigator?.onGlassesAction(action, "")
             "result_pick" -> voiceNavigator?.onGlassesAction("start", "")
             "menu_open", "menu_close" -> { /* 메뉴는 안경이 직접 그린다 */ }
+            // v6.3 지시 11①: 안경 앱 실행 → BT SPP 로 들어온 깨우기 요청 → 포그라운드 유지 + 알림/전경 시도
+            "wake_phone" -> handleWakeFromGlasses()
             else -> Log.d(TAG, "알 수 없는 안경 동작: $action")
         }
+    }
+
+    /** v6.3 지시 11①: 상태 읽기 — 마지막 안경 깨우기 수신 시각 */
+    @Volatile var lastWakeFromGlassesAtMs: Long = 0L
+        private set
+
+    /**
+     * v6.3 지시 11①: **안경 앱이 실행되면 폰 앱을 깨운다**.
+     *  - BT SPP 서버(이 서비스)가 이미 살아있어 안경이 연결할 수 있는 상태다 → 포그라운드 유지 + 설정 재전송.
+     *  - 폰 앱 화면을 앞으로: Android 10~16 의 백그라운드 액티비티 실행 제한(BAL) 때문에
+     *    `SYSTEM_ALERT_WINDOW` 등 허용이 있으면 바로 `startActivity`, 아니면
+     *    "안경 연결됨 — 폰 앱 열기" 고우선 알림을 띄우는 지분 폴백을 쓴다(불법 무음 기동 시도 안 함).
+     */
+    private fun handleWakeFromGlasses() {
+        lastWakeFromGlassesAtMs = System.currentTimeMillis()
+        try { startForegroundWithTypes() } catch (_: Exception) {}
+        cachedSettings?.let { try { broadcast(ProtocolCodec.encodeSettings(it)) } catch (_: Exception) {} }
+        val canStartActivity = try {
+            android.provider.Settings.canDrawOverlays(this)
+        } catch (_: Exception) { false }
+        var broughtToFront = false
+        if (canStartActivity) {
+            try {
+                val i = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                startActivity(i)
+                broughtToFront = true
+            } catch (e: Exception) {
+                Log.w(TAG, "wake_phone: 백그라운드 전경 시도 차단됨(BAL): ${e.message}")
+            }
+        }
+        if (!broughtToFront) {
+            try {
+                val pi = android.app.PendingIntent.getActivity(
+                    this, 42, Intent(this, MainActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP) },
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                )
+                val notif = NotificationCompat.Builder(this, HudApplication.CHANNEL_ID)
+                    .setContentTitle("안경에서 Balni 내비를 실행했습니다")
+                    .setContentText("탭해서 폰 앱을 열어 주세요 (Gemini 연결·경로 확인)")
+                    .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build()
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+                nm?.notify(NOTIF_WAKE_FROM_GLASSES, notif)
+            } catch (e: Exception) {
+                Log.w(TAG, "wake_phone 알림 실패: ${e.message}")
+            }
+        }
+        Log.i(TAG, "wake_phone 처리 — 전경=$broughtToFront (canDrawOverlays=$canStartActivity, clients=${clients.size})")
     }
 
     // ── v3.9: 안경테 1회 터치 → 음성 제보·보정 ──────────────────────────────
@@ -4521,6 +4679,24 @@ class HudStreamingService : Service() {
         effectiveSpeedLimitChoice(lat, lng).limitKmh
 
     /** 제한속도와 그 근거(로그·진단용). */
+    /** v6.3 지시 1: 경량 표준노드링크 인덱스(기기 파일) — 없으면 null 로 기존 OSM/TMAP 폴백 */
+    @Volatile private var hybridIndex: FileHybridRoadIndex? = null
+    @Volatile private var hybridIndexLoaded: Boolean = false
+
+    private fun nodeLinkLimitAt(lat: Double, lng: Double): Int {
+        return try {
+            if (!hybridIndexLoaded) {
+                hybridIndexLoaded = true
+                hybridIndex = FileHybridRoadIndex.load(filesDir)
+                if (hybridIndex != null) Log.i(TAG, "하이브리드 경량 인덱스 로드: ${HybridMapPolicy.INDEX_FILE_NAME}")
+            }
+            val idx = hybridIndex ?: return -1
+            idx.edgesNear(lat, lng, HybridMapPolicy.MATCH_RADIUS_M).firstOrNull { it.maxSpdKmh in 5..140 }?.maxSpdKmh ?: -1
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
     private fun effectiveSpeedLimitChoice(lat: Double, lng: Double): SpeedLimitChoice {
         val heading = lastHeadingDeg
         val osm = speedLimitClient.getCachedSpeedLimit(lat, lng, heading?.toDouble())
@@ -4543,7 +4719,9 @@ class HudStreamingService : Service() {
                 osmLimitKmh = osm,
                 tmapLimitKmh = tmap,
                 tmapRoadCategory = tmapRoadCategory,
-                userOverrideKmh = override?.limitKmh ?: approved?.limitKmh ?: -1
+                userOverrideKmh = override?.limitKmh ?: approved?.limitKmh ?: -1,
+                // v6.3 지시 1: 기기에 경량 표준노드링크 인덱스가 있으면 공식 max_spd 로 보강(없으면 -1 → 기존 폴백)
+                nodeLinkLimitKmh = nodeLinkLimitAt(lat, lng)
             )
         )
         if (choice.limitKmh > 0 && choice.limitKmh != lastLoggedLimitKmh) {
@@ -5407,7 +5585,32 @@ class HudStreamingService : Service() {
             val mode = TravelMode.fromKey(saved.modeKey)
             Log.i(TAG, "저장된 안내 세션 이어하기: mode=${saved.modeKey} step=${saved.stepIndex}")
             startNavigation(saved.destLat, saved.destLng, mode, destName = saved.destName)
+            // v6.3 M-P0-15: 일시정지 상태로 저장된 세션이면 복원도 일시정지 상태로 시작한다
+            if (saved.paused) navigationManager?.pauseNavigation()
         } catch (_: Exception) {}
+    }
+
+    /** v6.3 지시 2: 도착 완료 화면 요약 — 모드별 요약 줄 + 친환경 한 줄을 계산해 State 메시지에 싣다. */
+    private fun fillArrivalSummary() {
+        try {
+            val nav = navigationManager
+            val modeKey = activeTripModeKey()
+            val elapsedSec = if (driveStartMs > 0L) (System.currentTimeMillis() - driveStartMs) / 1000.0 else -1.0
+            val distM = nav?.let { manager -> manager.steps.sumOf { it.distance.coerceAtLeast(0.0) } } ?: -1.0
+            val steps = if (modeKey.equals("walking", true)) ArrivalSummaryPolicy.estimateSteps(distM) else -1
+            arrivalSummaryText = ArrivalSummaryPolicy.summaryLine(modeKey, elapsedSec, distM, steps)
+            arrivalEcoText = ArrivalSummaryPolicy.ecoLine(modeKey, distM)
+            Log.i(TAG, "도착 요약: ${arrivalSummaryText} / ${arrivalEcoText}")
+        } catch (e: Exception) {
+            Log.w(TAG, "도착 요약 계산 실패: ${e.message}")
+        }
+    }
+
+    /** v6.3: 지금 여정의 이동수단 키 — 도보 구간이면 walking. */
+    private fun activeTripModeKey(): String {
+        val nav = navigationManager ?: return "driving"
+        if (nav.isWalkingGuidance) return "walking"
+        return nav.travelMode.key
     }
 
     private fun buildNotification(): Notification {

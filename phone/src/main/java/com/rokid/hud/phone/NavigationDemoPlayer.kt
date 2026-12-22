@@ -17,7 +17,7 @@ import kotlin.math.roundToInt
  * 메시지·폰 화면·음성을 갱신한다.
  *
  * 공통 규칙
- *  - 0초: `"길안내를 시작합니다."` ([GuidanceVoice.START_TEXT])
+ *  - 0초: `"길안내를 시작하겠습니다."` ([GuidanceVoice.START_TEXT])
  *  - 도착: `"목적지에 도착하였습니다."` ([GuidanceVoice.ARRIVAL_TEXT]) → **4초 뒤**
  *    `"안내를 종료합니다."`([GuidanceVoice.ARRIVAL_END_TEXT]) 와 함께 자동 종료([finishMs])
  *  - 구간([DemoSegment])이 바뀔 때 그 구간의 [DemoSegment.voice] 를 **한 번만** 읽는다

@@ -272,7 +272,20 @@ data class StateMessage(
      * v5.8: 안경 원터치 + 음성 AR 방향 수정 — `left` | `right` | `straight`.
      * 값이 있으면 안경이 교차로 임박 거리와 무관하게 AR 화살표 방향을 이 값으로 즉시 맞춘다(프로토콜 `arDir`, 기본 빈 값 생략).
      */
-    val arDirectionOverride: String = ""
+    val arDirectionOverride: String = "",
+    /**
+     * v6.3: 경로·스텝 전송 세대 번호 — sendRoute/sendStep/sendStepsList/sendSummary 중 하나를 보낼 때마다 증가한다.
+     * 안경은 마지막으로 반영한 세대와 다르면 `resync` 를 보내 놓친 경로·안내를 다시 받는다(기본 0 = 구버전 폰, 비교 생략).
+     */
+    val guideSeq: Int = 0,
+    /** v6.3: 지금 길안내(경로·안내)가 활성인지 — 안경이 놓친 경로·안내를 resync 로 다시 받을지 판정한다 */
+    val guideActive: Boolean = false,
+    /** v6.3: 도착 완료 화면 요약 줄 — 예: `12분 · 664m · 886걸음 · 35kcal` (없으면 생략) */
+    val arrivalSummary: String = "",
+    /** v6.3: 도착 완료 화면 친환경 한 줄 — 도보·자전거·대중교통 전용(차량은 생략) */
+    val arrivalEco: String = "",
+    /** v6.3: 내릴 역 직전 알림 문구 — 예: `내리세요 · 시청역` (없으면 생략) */
+    val alightAlert: String = ""
 )
 
 data class Waypoint(
@@ -375,7 +388,15 @@ data class SettingsMessage(
     /** v5.7: 안경 상시 대기 ON/OFF(폰 설정, 기본 ON) — 안경 부팅 시 BtStandbyService 시작 여부 */
     val glassesStandby: Boolean = true,
     /** v6.2 H01: 폰 TTS 가 말하는 중인지 — true 면 안경 자체 TTS 는 같은 안내를 두 번 읽지 않는다 */
-    val phoneTtsActive: Boolean = true
+    val phoneTtsActive: Boolean = true,
+    /** v6.3: 안경 화면 밝기 자동 커브(일출·일몰·터널·주변광) ON/OFF — 기본 ON */
+    val brightnessAuto: Boolean = true,
+    /** v6.3: 밝기 자동 커브 강도(0.5~1.5, 기본 1.0) — 클수록 낮/밤 차이를 크게 */
+    val brightnessStrength: Float = 1.0f,
+    /** v6.3: 지하철 탑승 HUD 글자 크게(보통/크게) — 기본 보통(false) */
+    val subwayTextBig: Boolean = false,
+    /** v6.3: 지하철 탑승 HUD 음성 안내(내릴 역·환승) ON/OFF — 기본 ON */
+    val subwayVoice: Boolean = true
 )
 
 data class WifiCredsMessage(

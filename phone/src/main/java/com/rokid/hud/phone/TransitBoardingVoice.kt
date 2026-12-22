@@ -88,7 +88,7 @@ object TransitBoardingRules {
             line.isBlank() && dir.isBlank() -> if (train) "기차" else "열차"
             line.isBlank() -> "$dir 방면 " + if (train) "기차" else "열차"
             dir.isBlank() -> "$line " + if (train) "기차" else "열차"
-            else -> "$line $dir 방면 " + if (train) "열차" else "열차"
+            else -> "$line $dir 방면 " + if (train) "기차" else "열차"
         }
     }
 

@@ -62,9 +62,16 @@ class HudView @JvmOverloads constructor(
 
     // Monochrome green palette — these glasses only display green
     // v6.0 R7-07: 구형 초록 5단계(#00FF00/#00CC00/#008800/#004400/#003300)를 단일 초록 #00FF66 의 알파 래더로 통일
-    private val hudBrightGreen = Color.parseColor("#00FF66")
-    private val hudGreen = Color.argb(0xCC, 0x00, 0xFF, 0x66)
-    private val hudDimGreen = Color.argb(0x99, 0x00, 0xFF, 0x66)
+    /** v6.3 지시 4: 야간 밝기 커브에 따른 글자 알파 배율(0.72~1.0) — HudActivity 가 설정 */
+    var textAlpha: Float = 1f
+    private val baseBrightGreen = Color.parseColor("#00FF66")
+    private val baseGreen = Color.argb(0xCC, 0x00, 0xFF, 0x66)
+    private val baseDimGreen = Color.argb(0x99, 0x00, 0xFF, 0x66)
+    private fun alphaScale(c: Int, f: Float): Int =
+        if (f >= 0.999f) c else Color.argb((Color.alpha(c) * f).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
+    private val hudBrightGreen: Int get() = alphaScale(baseBrightGreen, textAlpha)
+    private val hudGreen: Int get() = alphaScale(baseGreen, textAlpha)
+    private val hudDimGreen: Int get() = alphaScale(baseDimGreen, textAlpha)
 
     /** v2.24: 교차로 집중 모드 상태 — 프레임 사이 유지(해제 히스테리시스) */
     private var focusActive = false
@@ -425,6 +432,11 @@ class HudView @JvmOverloads constructor(
             ).toFloat()
         }
         canvas.drawRect(0f, 0f, w, h, bgPaint)
+        // v6.3 지시 2: 도착 완료 화면 리디자인 — 체크→도착했습니다→목적지명→요약 줄→친환경 한 줄(전용 화면, 겹침 0)
+        if (state.instruction.isNotBlank() && isArrivedScreen()) {
+            drawArrivalScreen(canvas, w, h)
+            return
+        }
         // 목적지가 없으면 안전운전 모드: 윤곽선 지도(실시간 GPS 위치) + 속도 패널
         // v2.28: 안내가 끝나도(도착·중지·취소) **사용자가 고른 표시 모드를 그대로 유지**한다.
         //        (예전에는 안내가 끝나면 무조건 전체 화면으로 바꿔 하단 모드 설정이 풀렸다.)
@@ -480,6 +492,8 @@ class HudView @JvmOverloads constructor(
         drawGuidanceEndedNotice(canvas, w, h)
         // v5.6: 도착 후 자동 종료 5초 카운트다운 배너 (취소 가능)
         drawAutoExitBanner(canvas, w, h)
+        // v6.3 지시 9: 내릴 역 직전 — 느린 테두리 깜박임 + `내리세요` 배너
+        drawAlightOverlay(canvas, w, h)
         state.closingMessage?.let { drawClosingMessage(canvas, w, h, it) }
         drawVoiceOverlay(canvas, w, h)
         drawTouchMenu(canvas, w, h)
@@ -510,6 +524,80 @@ class HudView @JvmOverloads constructor(
             truncateText(msg, tp, r[2] - r[0] - 16f), (r[0] + r[2]) / 2f,
             (r[1] + r[3]) / 2f - (tp.descent() + tp.ascent()) / 2f, tp
         )
+    }
+
+    // ── v6.3 지시 2: 도착 완료 화면(체크→도착했습니다→목적지명→요약 줄→친환경 한 줄) ──
+    private fun drawArrivalScreen(canvas: Canvas, w: Float, h: Float) {
+        val circle = HudRenderPolicy.arrivalCheckCircleRect(w, h)
+        val cx = (circle[0] + circle[2]) / 2f
+        val cy = (circle[1] + circle[3]) / 2f
+        val r = (circle[2] - circle[0]) / 2f
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 5f; color = hudBrightGreen
+        }
+        canvas.drawCircle(cx, cy, r, stroke)
+        val check = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 6f; color = hudBrightGreen
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        val path = android.graphics.Path().apply {
+            moveTo(cx - r * 0.44f, cy + r * 0.02f)
+            lineTo(cx - r * 0.12f, cy + r * 0.34f)
+            lineTo(cx + r * 0.50f, cy - r * 0.30f)
+        }
+        canvas.drawPath(path, check)
+
+        val rows = HudRenderPolicy.arrivalTextRects(w, h)
+        fun row(rect: FloatArray, text: String, size: Float, bold: Boolean, color: Int) {
+            if (text.isBlank()) return
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = color
+                typeface = Typeface.create(Typeface.MONOSPACE, if (bold) Typeface.BOLD else Typeface.NORMAL)
+                textSize = size
+                textAlign = Paint.Align.CENTER
+            }
+            val fitted = truncateText(text, p, rect[2] - rect[0])
+            val ty = (rect[1] + rect[3]) / 2f - (p.descent() + p.ascent()) / 2f
+            canvas.drawText(fitted, (rect[0] + rect[2]) / 2f, ty, p)
+        }
+        row(rows[0], "도착했습니다", 36f, true, hudBrightGreen)
+        row(rows[1], state.destName.trim(), 24f, true, hudBrightGreen)
+        row(rows[2], state.arrivalSummary.trim(), 20f, false, hudGreen)
+        row(rows[3], state.arrivalEco.trim(), 18f, false, hudGreen)
+        // 상단 우측 16px 배터리(안경·폰) — 도착 화면에서도 유지
+        if (!state.mirrorMode) drawTopRightBattery(canvas, w)
+    }
+
+    // ── v6.3 지시 9: 내릴 역 직전 — 느린 테두리 깜번임 + `내리세요` 배너 ──
+    private fun drawAlightOverlay(canvas: Canvas, w: Float, h: Float) {
+        val text = state.alightAlert.trim()
+        if (text.isEmpty()) return
+        val blink = com.rokid.hud.shared.guide.SubwayHudPolicy.blinkOn(System.currentTimeMillis(), true)
+        if (blink) {
+            val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 4f; color = hudBrightGreen
+            }
+            val br = HudRenderPolicy.alightBorderRect(w, h)
+            canvas.drawRect(br[0], br[1], br[2], br[3], border)
+        }
+        val r = HudRenderPolicy.alightBannerRect(w, h)
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 235 }
+        canvas.drawRoundRect(r[0], r[1], r[2], r[3], 6f, 6f, fill)
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.8f; color = hudBrightGreen
+        }
+        canvas.drawRoundRect(r[0], r[1], r[2], r[3], 6f, 6f, border)
+        val size = 22f * com.rokid.hud.shared.guide.SubwayHudPolicy.textScale(state.subwayTextBig)
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = size
+            textAlign = Paint.Align.CENTER
+        }
+        val fitted = truncateText(text, tp, r[2] - r[0] - 12f)
+        canvas.drawText(fitted, (r[0] + r[2]) / 2f, (r[1] + r[3]) / 2f - (tp.descent() + tp.ascent()) / 2f, tp)
+        // 느린 깜번임 계속 — 0.9초 주기(반주기 450ms)
+        postInvalidateDelayed(com.rokid.hud.shared.guide.SubwayHudPolicy.BLINK_HALF_PERIOD_MS)
     }
 
     // ── 차량 내비 하단 화살표 박스 (v2.14) ───────────────────────────────────
@@ -4834,6 +4922,15 @@ class HudView @JvmOverloads constructor(
         }
         drawTripleCarArrow(canvas, cx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE, playerArrowAngleDeg())
         canvas.restore()
+        // v6.3 N-P2-08: 지도 타일 출처 표기(OSM/CARTO ODbL·CC BY-SA) — 미니맵 우하단 6px 한 줄
+        try {
+            val ap = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = hudDimGreen
+                textSize = 6f
+                textAlign = Paint.Align.RIGHT
+            }
+            canvas.drawText("© OSM", left + mw - 1.5f, top + mh - 1.5f, ap)
+        } catch (_: Exception) {}
     }
 
     /** v4.6: 경로 위 방향 화살표(▲) — 회전된 지도 좌표계 안에서 [bearingDeg] 방향으로 그린다. */

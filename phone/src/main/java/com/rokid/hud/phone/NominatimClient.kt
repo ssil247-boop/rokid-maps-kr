@@ -11,7 +11,9 @@ data class SearchResult(
     val lat: Double,
     val lng: Double,
     /** v5.3: 장소 분류(예: `아파트`, `지하철역`) — 카카오 로컬 등 분류를 주는 검색원에서만 채운다. 모르면 빈 문자열 */
-    val category: String = ""
+    val category: String = "",
+    /** v6.3 지시 5: 현재 위치에서 잰 거리(m, 모르면 -1) — 주변 단계 반경 검색의 거리 표기용 */
+    val distanceM: Double = -1.0
 )
 
 object NominatimClient {

@@ -127,7 +127,7 @@ class TransitBoardingVoiceTest {
         val demo = NavigationDemoPlayer(TravelMode.TRANSIT)
         val voices = demo.segments.mapNotNull { it.voice }
         assertEquals(
-            "길안내를 시작합니다. 도보로 120미터 약 2분 이동 후 시청앞 정류장에서 72번 버스를 타세요.",
+            "길안내를 시작하겠습니다. 도보로 120미터 약 2분 이동 후 시청앞 정류장에서 72번 버스를 타세요.",
             voices[0]
         )
         assertEquals("버스 정류장까지 40미터 남았습니다. 직진하세요.", voices[1])
@@ -172,7 +172,7 @@ class TransitBoardingVoiceTest {
         val demo = NavigationDemoPlayer.fromRoute(route, TravelMode.TRANSIT, lat0, lng0, "구월사거리")
         val voices = demo.segments.mapNotNull { it.voice }
         assertEquals(
-            "길안내를 시작합니다. 도보로 200미터 약 3분 이동 후 인천역에서 1호선 인천 방면 지하철을 타세요.",
+            "길안내를 시작하겠습니다. 도보로 200미터 약 3분 이동 후 인천역에서 1호선 인천 방면 지하철을 타세요.",
             voices[0]
         )
         assertTrue(
@@ -207,7 +207,7 @@ class TransitBoardingVoiceTest {
         val demo = NavigationDemoPlayer.fromRoute(route, TravelMode.TRANSIT, lat0, lng0, "구월사거리")
         val voices = demo.segments.mapNotNull { it.voice }
         assertEquals(
-            "길안내를 시작합니다. 도보로 120미터 약 2분 이동 후 시청앞 정류장에서 72번 버스를 타세요.",
+            "길안내를 시작하겠습니다. 도보로 120미터 약 2분 이동 후 시청앞 정류장에서 72번 버스를 타세요.",
             voices[0]
         )
         assertTrue(
@@ -246,7 +246,7 @@ class TransitBoardingVoiceTest {
         val demo = NavigationDemoPlayer.fromRoute(route, TravelMode.TRANSIT, lat0, lng0, "구월사거리")
         val voices = demo.segments.mapNotNull { it.voice }
         assertEquals(
-            "길안내를 시작합니다. 도보로 120미터 약 2분 이동 후 시청앞 정류장에서 72번 버스를 타세요.",
+            "길안내를 시작하겠습니다. 도보로 120미터 약 2분 이동 후 시청앞 정류장에서 72번 버스를 타세요.",
             voices[0]
         )
         assertTrue(

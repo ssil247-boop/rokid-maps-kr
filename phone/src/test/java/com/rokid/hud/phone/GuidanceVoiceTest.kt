@@ -15,11 +15,11 @@ import org.junit.Test
 class GuidanceVoiceTest {
 
     @Test
-    fun `안내 시작은 길안내를 시작합니다를 한 번만 돌려준다`() {
+    fun `안내 시작은 길안내를 시작하겠습니다를 한 번만 돌려준다`() {
         val voice = GuidanceVoice()
         assertFalse(voice.isActive)
 
-        assertEquals("길안내를 시작합니다.", voice.onGuidanceStarted())
+        assertEquals("길안내를 시작하겠습니다.", voice.onGuidanceStarted())
         assertTrue(voice.isActive)
         // 경로 재계산(리라우팅)·경유지 추가로 경로가 다시 계산돼도 시작을 또 읽지 않는다.
         assertNull(voice.onGuidanceStarted())
@@ -67,7 +67,7 @@ class GuidanceVoiceTest {
 
     @Test
     fun `문장은 요구한 문구 그대로다`() {
-        assertEquals("길안내를 시작합니다.", GuidanceVoice.START_TEXT)
+        assertEquals("길안내를 시작하겠습니다.", GuidanceVoice.START_TEXT)
         assertEquals("길안내를 마칩니다.", GuidanceVoice.END_TEXT)
         // v3.6: 도착 문구 통일 — 일반 목적지는 `도착하였습니다.` (집·회사는 ArrivalSpeechPolicy 전용 문구)
         assertEquals("도착하였습니다.", GuidanceVoice.ARRIVAL_TEXT)

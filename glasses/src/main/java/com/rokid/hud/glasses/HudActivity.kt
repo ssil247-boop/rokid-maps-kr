@@ -185,14 +185,95 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     /** v6.0 2단계: 적응형 밝기 프로필 — 터널 안/야간에 창 밝기를 낮춘다. */
     private fun applyBrightnessProfile(structureKind: String) {
         try {
-            val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-            val b = com.rokid.hud.shared.guide.HudAdaptivePolicy.brightnessFor(
-                hour, structureKind.equals("tunnel", ignoreCase = true)
+            // v6.3 지시 4: 주야간 자동 커브(일출·일몰 + 터널 + 주변광 센서 보조) · 수동 고정 토글
+            val s = hudView.state
+            if (!s.brightnessAuto) return
+            val cal = java.util.Calendar.getInstance()
+            val minuteOfDay = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+            val ss = com.rokid.hud.shared.guide.HudBrightnessPolicy.sunriseSunsetMinutes(cal.get(java.util.Calendar.DAY_OF_YEAR))
+            val sunrise = ss?.first ?: (7 * 60)
+            val sunset = ss?.second ?: (17 * 60 + 20)
+            val b = com.rokid.hud.shared.guide.HudBrightnessPolicy.brightnessFor(
+                minuteOfDay, sunrise, sunset,
+                inTunnel = structureKind.equals("tunnel", ignoreCase = true),
+                lux = ambientLux,
+                strength = s.brightnessStrength,
+                manualFixed = false
             )
+            if (b < 0f) return
             val lp = window.attributes
             if (lp.screenBrightness != b) {
                 lp.screenBrightness = b
                 window.attributes = lp
+            }
+            hudView.textAlpha = com.rokid.hud.shared.guide.HudBrightnessPolicy.textAlphaFor(b)
+        } catch (_: Exception) {}
+    }
+
+    // ── v6.3 지시 4: 주변광 센서(TYPE_LIGHT) 보조 ─────────────────────────
+    private var ambientLux: Float = -1f
+    private var lightSensor: android.hardware.Sensor? = null
+    private var lightSensorManager: android.hardware.SensorManager? = null
+
+    private val lightListener = object : android.hardware.SensorEventListener {
+        private var lastPhase = ""
+        override fun onSensorChanged(event: android.hardware.SensorEvent?) {
+            val v = event?.values?.getOrNull(0) ?: return
+            ambientLux = v
+            val phase = com.rokid.hud.shared.guide.HudBrightnessPolicy.phaseFromLux(v) ?: return
+            if (phase != lastPhase) {
+                lastPhase = phase
+                applyBrightnessProfile(hudView.state.structureKind)
+            }
+        }
+        override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
+    }
+
+    private fun startLightSensor() {
+        try {
+            val sm = getSystemService(android.hardware.SensorManager::class.java) ?: return
+            val sensor = sm.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT) ?: return
+            sm.registerListener(lightListener, sensor, android.hardware.SensorManager.SENSOR_DELAY_NORMAL)
+            lightSensorManager = sm
+            lightSensor = sensor
+            Log.i(TAG, "주변광 센서(TYPE_LIGHT) 등록 — 밝기 자동 커브 보조")
+        } catch (_: Exception) {}
+    }
+
+    private fun stopLightSensor() {
+        try {
+            lightSensorManager?.unregisterListener(lightListener)
+        } catch (_: Exception) {}
+        lightSensorManager = null
+        lightSensor = null
+    }
+
+    // ── v6.3 지시 6·8: 경로·안내 누락 시 resync 요청 ───────────────────
+    private var lastResyncRequestAtMs = 0L
+    private var resyncAttempts = 0
+    private var resyncSentCount = 0
+
+    private fun maybeRequestResync(s: HudState) {
+        try {
+            if (com.rokid.hud.shared.guide.GuideResyncPolicy.shouldResetAttempts(s.waypoints.size, s.instruction.isBlank())) {
+                resyncAttempts = 0
+            }
+            val now = System.currentTimeMillis()
+            if (com.rokid.hud.shared.guide.GuideResyncPolicy.shouldRequest(
+                    guideActive = s.guideActive,
+                    guideSeq = s.guideSeq,
+                    waypoints = s.waypoints.size,
+                    instructionBlank = s.instruction.isBlank(),
+                    lastRequestAtMs = lastResyncRequestAtMs,
+                    nowMs = now,
+                    attempts = resyncAttempts
+                )
+            ) {
+                lastResyncRequestAtMs = now
+                resyncAttempts++
+                resyncSentCount++
+                Log.i(TAG, "resync 요청 #$resyncAttempts — waypoints=${s.waypoints.size} instrBlank=${s.instruction.isBlank()} gseq=${s.guideSeq}")
+                btClient?.sendResync()
             }
         } catch (_: Exception) {}
     }
@@ -274,9 +355,17 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         wifiConnected = hudView.state.wifiConnected,
                         phoneTtsActive = displayState.phoneTtsActive
                     )
-                    // v6.0 2단계: 밝기 프로필 — 터널·야간에는 화면 밝기를 낮춘다(WRITE_SETTINGS 불필요)
+                    // v6.0 2단계 → v6.3: 밝기 자동 커브 — 터널·야간·주변광 센서 보조
                     applyBrightnessProfile(displayState.structureKind)
-                    // v5.2 (#9): 연결되면(또는 첫 상태 수신 시) 안경 배터리를 즉시 1회 보낸다
+                    // v6.3 지시 6·8: 폰은 길안내 중인데 경로·안내가 비었으면 resync 요청
+                    maybeRequestResync(displayState)
+                    // v6.3 지시 11①: 안경 앱이 막 폰과 연결되면 폰 앱을 깨우고(알림·전경 시도) 경로·안내 재동기화를 무장한다.
+                    if (newState.btConnected && !wasBtConnected) {
+                        lastResyncRequestAtMs = 0L
+                        resyncAttempts = 0
+                        try { btClient.sendHudAction("wake_phone") } catch (_: Exception) {}
+                    }
+                    // v6.2 (#9): 연결되면(또는 첫 상태 수신 시) 안경 배터리를 즉시 1회 보낸다
                     if (newState.btConnected && (!wasBtConnected || lastBatterySentPct < 0)) {
                         val pct = glassesBatteryPct
                         if (pct in 0..100) {
@@ -359,6 +448,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             registerReceiver(doubleBackReceiver, IntentFilter(ROKID_DOUBLE_BACK_ACTION))
         }
         requestPermissionsAndStartBt()
+        // v6.3 지시 4: 주변광 센서(TYPE_LIGHT) 보조 시작(없는 기기는 무시)
+        startLightSensor()
         // v5.7: 앱을 직접 열었을 때도 상시 대기 서비스가 꺼져 있고 설정 ON 이면 함께 올려 둔다.
         try {
             if (StandbySetting.isEnabled(this) && !BtStandbyService.isRunning()) BtStandbyService.start(this)
@@ -428,6 +519,7 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         exitWhenStoppedRunnable?.let { mainHandler.removeCallbacks(it) }
         mainHandler.removeCallbacks(laneTickRunnable)
+        stopLightSensor()
         if (::laneCameraTracker.isInitialized) laneCameraTracker.release()
         try { unregisterReceiver(doubleBackReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) { }

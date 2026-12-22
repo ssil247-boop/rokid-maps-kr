@@ -33,6 +33,8 @@ enum class SpeedLimitSource {
     SECTION,
     CAMERA_AHEAD,
     OSM,
+    /** v6.3: 국토교통부 표준노드링크 공식 max_spd 보강 */
+    NODE_LINK,
     TMAP,
     ROAD_CATEGORY_STANDARD,
     NONE
@@ -54,7 +56,9 @@ data class SpeedLimitInputs(
     /** TMAP nearToRoad 원도로등급(0~12, 모르면 -1) */
     val tmapRoadCategory: Int = -1,
     /** v3.6: 사용자 제보 제한속도(없으면 -1) — 가장 먼저 적용한다. */
-    val userOverrideKmh: Int = -1
+    val userOverrideKmh: Int = -1,
+    /** v6.3 지시 1: 표준노드링크 경량 인덱스의 공식 max_spd(없으면 -1) */
+    val nodeLinkLimitKmh: Int = -1
 )
 
 /** 판정 결과 — 제한속도와 그 근거. */
@@ -196,6 +200,8 @@ class SpeedLimitResolver {
 
         // 4) OSM — 진행 방위와 나란한 도로만 골라 왔으므로 TMAP 보다 정확하다.
         if (osmOk) return SpeedLimitChoice(input.osmLimitKmh, SpeedLimitSource.OSM)
+        // 4-b) v6.3: 표준노드링크 공식 max_spd 보강 (OSM 누락·오류 시)
+        if (input.nodeLinkLimitKmh in 5..140) return SpeedLimitChoice(input.nodeLinkLimitKmh, SpeedLimitSource.NODE_LINK)
         // 5) TMAP — 등급 상식 범위 안일 때만.
         if (tmapOk) return SpeedLimitChoice(input.tmapLimitKmh, SpeedLimitSource.TMAP)
         // 둘 다 이상치거나 없으면 도로 등급 표준 제한속도.
