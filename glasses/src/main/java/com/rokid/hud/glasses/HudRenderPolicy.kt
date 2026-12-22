@@ -1006,6 +1006,30 @@ object HudRenderPolicy {
     fun tripleStatusRect(w: Float, h: Float): FloatArray =
         floatArrayOf(0f, h - TRIPLE_STATUS_LINE_H, w, h)
 
+    // ── v6.4: 하단 상태줄 왼쪽의 짧은 BT 배지 (`BT 연결` / `BT 끊김`) ────────────
+    /** v6.4: BT 배지 폭(px) — 480px·320px 모두 상태줄 왼쪽에서 WiFi·GPS 글자와 겹치지 않는다 */
+    const val TRIPLE_LINK_BADGE_W = 56f
+    /** v6.4: BT 배지 뒤에 WiFi·GPS 글자가 시작하는 x 오프셋(px) */
+    const val TRIPLE_LINK_TEXT_START_X = 64f
+
+    /** v6.4: 하단 상태줄 왼쪽 BT 배지 사각형 (left, top, right, bottom) — 상태줄 안에만 머문다. */
+    fun tripleLinkBadgeRect(w: Float, h: Float): FloatArray {
+        val top = h - TRIPLE_STATUS_LINE_H
+        return floatArrayOf(2f, top + 1f, 2f + TRIPLE_LINK_BADGE_W, h - 1f)
+    }
+
+    /** v6.4: BT 배지가 3분할 요소·상단 우측 배터리·AR 영역과 겹치지 않는지(0px 검증). */
+    fun tripleLinkBadgeNoOverlap(w: Float, h: Float, laneCount: Int = 4): Boolean {
+        val badge = tripleLinkBadgeRect(w, h)
+        if (badge[0] < -0.01f || badge[2] > w + 0.01f || badge[1] < -0.01f || badge[3] > h + 0.01f) return false
+        val status = tripleStatusRect(w, h)
+        // 상태줄 밖으로 나가지 않고 상태줄 안에만 있어야 한다
+        if (badge[1] < status[1] - 0.01f || badge[3] > status[3] + 0.01f) return false
+        val others = tripleElementRects(w, h, laneCount).filter { it.first != "status" }.map { it.second } +
+            listOf(tripleBatteryRect(w, h), walkArRect(w, h), driveArRect(w, h))
+        return others.none { rectsIntersect(badge, it) }
+    }
+
     /** 3분할 구역 목록(왼쪽·가운데·오른쪽) — 겹침 검사용. */
     fun tripleZones(w: Float, h: Float): List<FloatArray> =
         listOf(tripleLeftZone(w, h), tripleCenterZone(w, h), tripleRightZone(w, h))

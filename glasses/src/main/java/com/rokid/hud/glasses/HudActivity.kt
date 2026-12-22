@@ -252,26 +252,35 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var lastResyncRequestAtMs = 0L
     private var resyncAttempts = 0
     private var resyncSentCount = 0
+    /** v6.4: 마지막으로 resync 를 보낸 안내 세대 번호 — 바뀌면(새 경로·안내) 시도를 처음부터 다시 센다 */
+    private var lastResyncGuideSeq = com.rokid.hud.shared.guide.GuideResyncPolicy.GUIDE_SEQ_UNKNOWN
 
     private fun maybeRequestResync(s: HudState) {
         try {
-            if (com.rokid.hud.shared.guide.GuideResyncPolicy.shouldResetAttempts(s.waypoints.size, s.instruction.isBlank())) {
+            // v6.4: 데이터가 돌아오거나 안내 세대(guideSeq)가 바뀌면 시도 횟수를 0 으로 되돌린다.
+            if (com.rokid.hud.shared.guide.GuideResyncPolicy.shouldResetAttemptsV64(
+                    s.waypoints.size, s.instruction.isBlank(), s.guideSeq, lastResyncGuideSeq
+                )
+            ) {
                 resyncAttempts = 0
             }
             val now = System.currentTimeMillis()
-            if (com.rokid.hud.shared.guide.GuideResyncPolicy.shouldRequest(
+            // v6.4: 5회 넘으면 15초 간격 느린 재시도로 계속 요청한다(영구 포기하지 않는다).
+            if (com.rokid.hud.shared.guide.GuideResyncPolicy.shouldRequestV64(
                     guideActive = s.guideActive,
                     guideSeq = s.guideSeq,
                     waypoints = s.waypoints.size,
                     instructionBlank = s.instruction.isBlank(),
                     lastRequestAtMs = lastResyncRequestAtMs,
                     nowMs = now,
-                    attempts = resyncAttempts
+                    attempts = resyncAttempts,
+                    lastGuideSeq = lastResyncGuideSeq
                 )
             ) {
                 lastResyncRequestAtMs = now
                 resyncAttempts++
                 resyncSentCount++
+                lastResyncGuideSeq = s.guideSeq
                 Log.i(TAG, "resync 요청 #$resyncAttempts — waypoints=${s.waypoints.size} instrBlank=${s.instruction.isBlank()} gseq=${s.guideSeq}")
                 btClient?.sendResync()
             }
@@ -363,6 +372,7 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     if (newState.btConnected && !wasBtConnected) {
                         lastResyncRequestAtMs = 0L
                         resyncAttempts = 0
+                        lastResyncGuideSeq = com.rokid.hud.shared.guide.GuideResyncPolicy.GUIDE_SEQ_UNKNOWN
                         try { btClient.sendHudAction("wake_phone") } catch (_: Exception) {}
                     }
                     // v6.2 (#9): 연결되면(또는 첫 상태 수신 시) 안경 배터리를 즉시 1회 보낸다

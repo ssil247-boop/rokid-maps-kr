@@ -270,9 +270,9 @@ class V55UiWiringTest {
         assertTrue(svc.contains("internal fun applyMirrorOverlay("))
         assertTrue(svc.contains("internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {\n        // v5.8 (7)"))
         // 버전
-        assertTrue(phoneGradle.contains("versionCode = 61"))
-        assertTrue(phoneGradle.contains("versionName = \"6.2\""))
-        assertTrue(glassesGradle.contains("versionCode = 61"))
-        assertTrue(glassesGradle.contains("versionName = \"6.2\""))
+        assertTrue(phoneGradle.contains("versionCode = 63"))
+        assertTrue(phoneGradle.contains("versionName = \"6.4\""))
+        assertTrue(glassesGradle.contains("versionCode = 63"))
+        assertTrue(glassesGradle.contains("versionName = \"6.4\""))
     }
 }

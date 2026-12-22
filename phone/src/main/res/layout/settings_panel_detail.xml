@@ -109,14 +109,14 @@
     <TextView
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
-    android:text="도착 시 자동 종료 ON/OFF"
+    android:text="도착/종료 시 자동 종료 ON/OFF"
     android:textColor="#E0E0E0"
     android:textSize="15sp" />
 
     <TextView
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:text="목적지에 도착하면 `도착했습니다 — 5초 후 자동 종료 (취소 가능)` 5초 카운트다운 뒤 폰 앱·안경 앱을 자동으로 닫습니다. 자체 내비 도착(모의주행 포함)을 감지해 5초 카운트다운 뒤 폰·안경 앱을 종료합니다 (기본 ON)"
+    android:text="목적지 도착(도착 요약 화면 유지 후) 또는 길안내 종료(취소·중지) 시 음성 제보를 자동 일괄 업로드한 뒤 안경 앱·폰 앱을 자동으로 닫습니다 (기본 ON · 안전운전 모드로 계속 쓰려면 OFF)"
     android:textColor="#757575"
     android:textSize="12sp"
     android:layout_marginTop="2dp" />

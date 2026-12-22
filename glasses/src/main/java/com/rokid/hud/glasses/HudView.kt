@@ -4351,7 +4351,11 @@ class HudView @JvmOverloads constructor(
                 textSize = 13f
                 textAlign = Paint.Align.CENTER
             }
-            canvas.drawText(if (isSafeDrivingMode()) "안전운전 중" else "대기 중", cx, row[3] + 16f, sub)
+            // v6.4 지시 1: `연결 안 됨` / `폰 대기 중` / `경로 수신 대기` 3상태를 분명히 구분한다.
+            val linkLabel = com.rokid.hud.shared.guide.HudLinkStatusPolicy.idleLabel(
+                state.btConnected, state.guideActive, state.waypoints.size, state.instruction.isBlank()
+            )
+            canvas.drawText(linkLabel, cx, row[3] + 16f, sub)
             return
         }
 
@@ -5038,11 +5042,30 @@ class HudView @JvmOverloads constructor(
             textSize = 9f
             textAlign = Paint.Align.LEFT
         }
-        var x = 6f
-        p.color = if (state.btConnected) hudGreen else hudDimGreen
-        val bt = if (state.btConnected) "BT:연결" else "BT:--"
-        canvas.drawText(bt, x, y, p)
-        x += p.measureText(bt) + 6f
+        // v6.4 지시 1: 하단 상태줄 왼쪽에 짧은 BT 배지(`BT 연결`/`BT 끊김`) — 칸을 채워 경계를 분명히 한다.
+        val badge = HudRenderPolicy.tripleLinkBadgeRect(w, height.toFloat())
+        val badgeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = if (state.btConnected) hudGreen else Color.TRANSPARENT
+            alpha = if (state.btConnected) 70 else 0
+        }
+        canvas.drawRoundRect(RectF(badge[0], badge[1], badge[2], badge[3]), 3f, 3f, badgeFill)
+        val badgeBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1f
+            color = if (state.btConnected) hudBrightGreen else hudDimGreen
+        }
+        canvas.drawRoundRect(RectF(badge[0], badge[1], badge[2], badge[3]), 3f, 3f, badgeBorder)
+        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 9f
+            textAlign = Paint.Align.CENTER
+            color = if (state.btConnected) hudBrightGreen else hudDimGreen
+        }
+        canvas.drawText(
+            com.rokid.hud.shared.guide.HudLinkStatusPolicy.btBadge(state.btConnected),
+            (badge[0] + badge[2]) / 2f, y, badgePaint
+        )
+        var x = HudRenderPolicy.TRIPLE_LINK_TEXT_START_X
         p.color = if (state.wifiConnected) hudGreen else hudDimGreen
         val wifi = if (state.wifiConnected) "WiFi:연결" else "WiFi:--"
         canvas.drawText(wifi, x, y, p)

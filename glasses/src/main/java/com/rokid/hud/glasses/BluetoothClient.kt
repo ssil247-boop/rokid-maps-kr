@@ -593,7 +593,6 @@ class BluetoothClient(
         //   표시하지 않으면 내비 중 Step 메시지가 올 때마다 shouldClearVoicePrompt() 가
         //   폰이 막 보낸 "🎤 음성 제보 대기 중..." listening 상태를 지워 버려 반영이 끊겼다.
         if (action == "voice_report_trigger" || action == "voice_cancel") markUserVoiceTap()
-        markUserVoiceTap()
         val w = writer ?: return
         try {
             synchronized(w) {

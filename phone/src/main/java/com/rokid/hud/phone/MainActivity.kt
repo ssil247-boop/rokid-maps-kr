@@ -5582,7 +5582,7 @@ class MainActivity : AppCompatActivity() {
             permissionsGranted = hasStreamingPermissions(),
             bluetoothOn = isBluetoothOnForAutoConnect()
         )
-        val hasPaired = !getSharedPreferences(PREFS_GLASSES, MODE_PRIVATE).getString("glasses_address", null).isNullOrBlank()
+        val hasPaired = hasKnownGlasses()
         val notice = AutoConnectPolicy.noticeFor(decision, hasPaired, autoConnectNoticeShownThisSession)
         when (decision) {
             AutoConnectPolicy.Decision.ATTEMPT -> {
@@ -5608,6 +5608,23 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             else -> { /* 설정 OFF · 이미 스트리밍 중 · 이미 시도 — 조용히 무시 */ }
+        }
+    }
+
+    /** v6.4: 안경 페어링 여부 — 저장된 안경 주소(서비스가 연결 시 저장)가 있거나, 본드된 기기 중 Rokid 안경이 있으면 true. */
+    private fun hasKnownGlasses(): Boolean {
+        val saved = getSharedPreferences(PREFS_GLASSES, MODE_PRIVATE).getString("glasses_address", null)
+        if (!saved.isNullOrBlank()) return true
+        // v6.4: v5.5~v6.3 은 glasses_address 를 쓰는 곳이 없어 자동 연결이 항상 '페어링 없음'으로 건너뛰었다.
+        return try {
+            val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as? android.bluetooth.BluetoothManager)?.adapter
+            adapter?.bondedDevices?.any { d ->
+                val name = try { d.name } catch (_: Exception) { null }
+                name?.contains("Rokid", ignoreCase = true) == true ||
+                    name?.contains("로키드", ignoreCase = true) == true
+            } == true
+        } catch (_: Exception) {
+            false
         }
     }
 

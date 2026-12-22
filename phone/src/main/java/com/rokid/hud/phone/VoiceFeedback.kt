@@ -157,6 +157,53 @@ class VoiceFeedbackUploader(private val context: Context) {
         try { executor.shutdown() } catch (_: Exception) {}
     }
 
+    /**
+     * v6.4 지시 3: **로컬 대기 피드백 일괄 업로드**(동기, WorkManager 작업자에서 호출).
+     *  - `filesDir/fieldreports/feedback_*.json` 을 오래된 것부터 올린다(같은 epoch 의 `.m4a` 가 있으면 함께).
+     *  - 저장소가 비공개(`private=true`)인지 한 번 확인한다 — 공개 저장소면 아무 것도 올리지 않고 되돌린다.
+     *  - 항목 하나가 성공하면 로컬 json(+m4a)을 지워 다시 올리지 않는다. 실패는 로컬에 보존한다.
+     *  - 토큰은 로그·파일 어디에도 남기지 않는다.
+     */
+    fun uploadPendingBatch(repo: String, token: String): FeedbackBatchPolicy.BatchResult {
+        val dir = File(context.filesDir, VoiceFeedbackPolicy.DIR_NAME)
+        val names = dir.listFiles()?.filter { it.isFile }?.map { it.name } ?: emptyList()
+        val pending = FeedbackBatchPolicy.pendingJsonNames(names)
+        if (pending.isEmpty()) {
+            lastStatus = "올릴 피드백 없음"
+            return FeedbackBatchPolicy.BatchResult(0, 0, 0, retry = false)
+        }
+        if (!isPrivateRepo(repo, token)) {
+            lastStatus = "공개 저장소는 업로드 금지 — 로컬 보관만"
+            Log.w(TAG, "feedback batch skipped: repo not private")
+            return FeedbackBatchPolicy.BatchResult(0, 0, pending.size, retry = false)
+        }
+        var uploaded = 0
+        var failed = 0
+        for (name in pending) {
+            val jsonFile = File(dir, name)
+            try {
+                val json = jsonFile.readText(Charsets.UTF_8)
+                val hasAudio = try { JSONObject(json).optBoolean("hasAudio", false) } catch (_: Exception) { false }
+                putContents(repo, token, "${VoiceFeedbackPolicy.FEEDBACK_FOLDER}/$name", json.toByteArray(Charsets.UTF_8), "Add voice feedback $name")
+                val audioName = FeedbackBatchPolicy.audioNameFor(name, hasAudio)
+                val audioFile = audioName?.let { File(dir, it) }
+                if (audioName != null && audioFile != null && audioFile.exists()) {
+                    putContents(repo, token, "${VoiceFeedbackPolicy.FEEDBACK_FOLDER}/$audioName", audioFile.readBytes(), "Add voice feedback audio $audioName")
+                }
+                // 업로드 성공 — 로컬에서 지운다(실패하면 남아서 다음 실행에 재시도)
+                try { jsonFile.delete() } catch (_: Exception) {}
+                try { if (audioFile != null && audioFile.exists()) audioFile.delete() } catch (_: Exception) {}
+                uploaded++
+            } catch (e: Exception) {
+                failed++
+                Log.w(TAG, "feedback batch item failed: ${e.javaClass.simpleName}")
+            }
+        }
+        val remaining = pending.size - uploaded
+        lastStatus = if (failed == 0) "업로드 완료 ${uploaded}건" else "업로드 실패 ${failed}건 — 로컬 보존"
+        return FeedbackBatchPolicy.BatchResult(uploaded = uploaded, failed = failed, remaining = remaining)
+    }
+
     private fun isPrivateRepo(repo: String, token: String): Boolean {
         val conn = (URL("https://api.github.com/repos/$repo").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"

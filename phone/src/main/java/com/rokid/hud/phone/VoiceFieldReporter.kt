@@ -2,7 +2,10 @@ package com.rokid.hud.phone
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.media.ToneGenerator
 import android.os.Bundle
 import android.os.Handler
@@ -38,6 +41,10 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         private const val MAX_LISTEN_MS = 12_000L
         /** v6.2: 저장할 원시 PCM 상한(16kHz mono 16-bit × 10초) */
         private const val MAX_PCM_BYTES = 16_000 * 2 * 10
+        /** v6.4: SpeechRecognizer 가 PCM 을 안 준 기기를 감지한 뒤 직접 녹음을 시작할 때까지의 지연(ms) */
+        private const val DIRECT_RECORD_START_DELAY_MS = 700L
+        /** v6.4: 이 시간 안에 onBufferReceived 가 이만큼도 안 주면 직접 녹음 폴백을 켠다 */
+        private const val DIRECT_RECORD_MIN_PCM_BYTES = 3_200
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -57,6 +64,32 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         private set
 
     private var pcmBuffer: ByteArrayOutputStream? = null
+    /** v6.4 지시 3: SpeechRecognizer 가 원시 PCM 을 주지 않는 기기용 직접 녹음 폴백 */
+    private var directRecorder: DirectPcmRecorder? = null
+
+    private val directRecordRunnable = Runnable {
+        if (!listening) return@Runnable
+        if ((pcmBuffer?.size() ?: 0) >= DIRECT_RECORD_MIN_PCM_BYTES) return@Runnable
+        try {
+            val rec = DirectPcmRecorder()
+            if (rec.start()) {
+                directRecorder = rec
+                Log.i(TAG, "onBufferReceived PCM 없음 — AudioRecord 직접 녹음 폴백 시작")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "직접 녹음 폴백 시작 실패: ${e.message}")
+        }
+    }
+
+    /** v6.4: 직접 녹음을 멈추고 얻은 PCM(16kHz mono 16-bit)을 돌려준다. 없으면 null. */
+    private fun stopDirectRecorder(): ByteArray? {
+        val rec = directRecorder ?: return null
+        directRecorder = null
+        return try {
+            val pcm = rec.stop()
+            if (pcm != null && pcm.size >= DIRECT_RECORD_MIN_PCM_BYTES) pcm else null
+        } catch (_: Exception) { null }
+    }
 
     val isListening: Boolean get() = listening
 
@@ -84,7 +117,6 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         mainHandler.postDelayed({ beginListening(sr) }, 260L)
         return true
     }
-
     private fun beginListening(sr: SpeechRecognizer) {
         if (listening) return
         listening = true
@@ -109,17 +141,30 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
             listener.onError("음성 인식을 시작하지 못했습니다")
         }
         mainHandler.postDelayed(timeoutRunnable, MAX_LISTEN_MS)
+        // v6.4: onBufferReceived 가 오지 않는 엔진이면 직접 녹음으로 .m4a 를 확보한다
+        mainHandler.removeCallbacks(directRecordRunnable)
+        mainHandler.postDelayed(directRecordRunnable, DIRECT_RECORD_START_DELAY_MS)
     }
 
     private val timeoutRunnable = Runnable {
         if (!listening) return@Runnable
-        stopListening()
+        listening = false
+        mainHandler.removeCallbacks(directRecordRunnable)
+        try { recognizer?.cancel() } catch (_: Exception) {}
+        stopSco()
+        val directPcm = stopDirectRecorder()
+        saveFeedback(
+            sttText = "", command = "Unknown", applied = false,
+            note = "timeout" + if (directPcm != null) " direct_audio=${directPcm.size}B" else "",
+            directPcm = directPcm
+        )
         listener.onError("음성을 듣지 못했습니다")
     }
 
     /** 안경 재터치·중지 — 듣기를 취소한다. */
     fun cancel() {
         mainHandler.removeCallbacks(timeoutRunnable)
+        mainHandler.removeCallbacks(directRecordRunnable)
         stopListening()
     }
 
@@ -127,11 +172,13 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         if (!listening) return
         listening = false
         try { recognizer?.cancel() } catch (_: Exception) {}
+        stopDirectRecorder()
         stopSco()
     }
 
     fun release() {
         mainHandler.removeCallbacks(timeoutRunnable)
+        mainHandler.removeCallbacks(directRecordRunnable)
         stopListening()
         try { recognizer?.destroy() } catch (_: Exception) {}
         recognizer = null
@@ -180,14 +227,20 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
                 if (!listening) return@post
                 listening = false
                 mainHandler.removeCallbacks(timeoutRunnable)
+                mainHandler.removeCallbacks(directRecordRunnable)
                 stopSco()
+                val directPcm = stopDirectRecorder()
                 Log.w(TAG, "음성 제보 인식 오류: $error")
                 val msg = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "음성을 듣지 못했습니다"
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "마이크 권한이 필요합니다"
                     else -> "음성 인식을 하지 못했습니다"
                 }
-                saveFeedback(sttText = "", command = "Unknown", applied = false, note = "error=$error $msg")
+                saveFeedback(
+                    sttText = "", command = "Unknown", applied = false,
+                    note = "error=$error $msg" + if (directPcm != null) " direct_audio=${directPcm.size}B" else "",
+                    directPcm = directPcm
+                )
                 listener.onError(msg)
             }
         }
@@ -197,21 +250,28 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
                 if (!listening) return@post
                 listening = false
                 mainHandler.removeCallbacks(timeoutRunnable)
+                mainHandler.removeCallbacks(directRecordRunnable)
                 stopSco()
+                val directPcm = stopDirectRecorder()
                 val texts = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
                 val best = texts.firstOrNull().orEmpty().trim()
                 if (best.isBlank()) {
-                    saveFeedback(sttText = "", command = "Unknown", applied = false, note = "blank result")
+                    saveFeedback(
+                        sttText = "", command = "Unknown", applied = false,
+                        note = "blank result" + if (directPcm != null) " direct_audio=${directPcm.size}B" else "",
+                        directPcm = directPcm
+                    )
                     listener.onError("음성을 듣지 못했습니다")
                 } else {
                     Log.i(TAG, "음성 제보 인식: $best")
-                    // v6.2: 즉시 반영 결과와 무관하게 모든 시도를 피드백으로 저장·업로드한다.
+                    // v6.2: 즉시 반영 결과와 무관하게 모든 시도를 피드백으로 저장한다.
                     val cmd = VoiceFieldReportParser.parse(best)
                     saveFeedback(
                         sttText = best,
                         command = cmd.javaClass.simpleName,
                         applied = cmd !is FieldReportCommand.Unknown,
-                        note = ""
+                        note = "",
+                        directPcm = directPcm
                     )
                     listener.onResult(best)
                 }
@@ -219,15 +279,31 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         }
     }
 
-    /** v6.2 → v6.3 N-P2-03: 피드백 패키지(.m4a + JSON)를 배경 스레드에서 인코딩·저장·업로드한다(메인 스레드 ANR 방지). */
-    fun saveFeedback(sttText: String, command: String, applied: Boolean, note: String) {
+    /**
+     * v6.2 → v6.4: 피드백 패키지(.m4a + JSON)를 배경 스레드에서 인코딩·로컬 저장한다(메인 스레드 ANR 방지).
+     * v6.4 지시 3: 올리는 건 여기서 하지 않는다 — 주행 중에는 로컬에만 쌓아 두고
+     *   내비가 끝났을 때 [FeedbackUploadScheduler] WorkManager 가 한 번에 올린다.
+     */
+    fun saveFeedback(
+        sttText: String,
+        command: String,
+        applied: Boolean,
+        note: String,
+        directPcm: ByteArray? = null
+    ) {
         val base = try {
             metaProvider?.invoke() ?: VoiceFeedbackMeta(System.currentTimeMillis())
         } catch (_: Exception) {
             VoiceFeedbackMeta(System.currentTimeMillis())
         }
-        val pcm = pcmBuffer?.toByteArray()
+        // v6.4: SpeechRecognizer 원시 PCM 이 없으면 직접 녹음(AudioRecord) PCM 을 쓴다
+        val recognizerPcm = pcmBuffer?.toByteArray()
         pcmBuffer = null
+        val pcm = when {
+            recognizerPcm != null && recognizerPcm.size >= 3_200 -> recognizerPcm
+            directPcm != null && directPcm.size >= 3_200 -> directPcm
+            else -> null
+        }
         val logTail = try { logTailProvider?.invoke().orEmpty() } catch (_: Exception) { "" }
         try {
             saveExecutor.execute {
@@ -237,7 +313,7 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
                     val epoch = meta.epochMs.takeIf { it > 0 } ?: System.currentTimeMillis()
 
                     var audioFile: File? = null
-                    if (pcm != null && pcm.size >= 3_200) { // 최소 0.1초 분량
+                    if (pcm != null) {
                         val out = File(dir, VoiceFeedbackPolicy.fileNameOf(epoch, "m4a"))
                         if (M4aAudioEncoder.encodePcmToM4a(pcm, out)) audioFile = out
                     }
@@ -246,7 +322,7 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
                     jf.writeText(json, Charsets.UTF_8)
                     VoiceFeedbackPolicy.pruneLocal(dir)
                     lastFeedbackFile = jf
-                    uploader.uploadAsync(epoch, json, audioFile)
+                    // v6.4: 여기서는 업로드하지 않는다 — 내비 종료 시 WorkManager 일괄 업로드
                 } catch (e: Exception) {
                     Log.w(TAG, "피드백 저장 실패: ${e.message}")
                 }
@@ -258,6 +334,61 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
 
     private val saveExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "voice-feedback-save").apply { isDaemon = true }
+    }
+
+    /** v6.4: 직접 녹음 폴백 — AudioRecord 16kHz mono 16-bit PCM. */
+    private class DirectPcmRecorder {
+        private var record: AudioRecord? = null
+        private var thread: Thread? = null
+        @Volatile private var active = false
+        private val out = ByteArrayOutputStream()
+
+        fun start(): Boolean {
+            val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            if (minBuf <= 0) return false
+            val rec = try {
+                AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(minBuf * 2, 6400)
+                )
+            } catch (_: Exception) { null } ?: return false
+            if (rec.state != AudioRecord.STATE_INITIALIZED) {
+                try { rec.release() } catch (_: Exception) {}
+                return false
+            }
+            try {
+                rec.startRecording()
+            } catch (_: Exception) {
+                try { rec.release() } catch (_: Exception) {}
+                return false
+            }
+            record = rec
+            active = true
+            thread = Thread {
+                val buf = ByteArray(3200)
+                while (active) {
+                    val n = try { rec.read(buf, 0, buf.size) } catch (_: Exception) { -1 }
+                    if (n <= 0) break
+                    if (out.size() + n <= MAX_PCM_BYTES) out.write(buf, 0, n)
+                }
+            }.apply { isDaemon = true; start() }
+            return true
+        }
+
+        fun stop(): ByteArray? {
+            active = false
+            try { thread?.join(300L) } catch (_: Exception) {}
+            try { record?.stop() } catch (_: Exception) {}
+            try { record?.release() } catch (_: Exception) {}
+            record = null
+            thread = null
+            return try { out.toByteArray() } catch (_: Exception) { null }
+        }
+
+        companion object {
+            const val SAMPLE_RATE = 16_000
+        }
     }
 
     private fun startSco() {

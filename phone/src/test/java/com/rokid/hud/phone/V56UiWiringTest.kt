@@ -50,7 +50,8 @@ class V56UiWiringTest {
         assertFalse(detailXml.contains("연동 모드 미니맵 ON/OFF"))
         assertFalse(detailXml.contains("연동 모드 분기 박스 ON/OFF"))
         assertTrue(detailXml.contains("android:id=\"@+id/switchAutoExitOnArrival\""))
-        assertTrue(detailXml.contains("도착 시 자동 종료 ON/OFF"))
+        // v6.4: 라벨을 `도착/종료 시 자동 종료 ON/OFF` 로 확장(도착 요약 뒤 + 취소·중지 시 자동 종료)
+        assertTrue(detailXml.contains("도착/종료 시 자동 종료 ON/OFF"))
         val idx = detailXml.indexOf("@+id/switchAutoExitOnArrival")
         assertTrue("도착 시 자동 종료 기본 checked=true", detailXml.substring(idx, idx + 400).contains("android:checked=\"true\""))
         // 자동 종료 스위치는 안경 설정 카드 안
@@ -200,10 +201,10 @@ class V56UiWiringTest {
 
     @Test
     fun `버전이 6_0_1 versionCode 59 이고 v5_7 보존 항목이 남아 있다`() {
-        assertTrue(phoneGradle.contains("versionCode = 61"))
-        assertTrue(phoneGradle.contains("versionName = \"6.2\""))
-        assertTrue(glassesGradle.contains("versionCode = 61"))
-        assertTrue(glassesGradle.contains("versionName = \"6.2\""))
+        assertTrue(phoneGradle.contains("versionCode = 63"))
+        assertTrue(phoneGradle.contains("versionName = \"6.4\""))
+        assertTrue(glassesGradle.contains("versionCode = 63"))
+        assertTrue(glassesGradle.contains("versionName = \"6.4\""))
         // v5.7 안경 상시 대기·v5.5 자동 연결·Wake-on-Connect 그대로
         assertTrue(svc.contains("shouldReleaseAudioForMirror"))
         assertTrue(main.contains("maybeAutoConnectGlassesOnStart("))
