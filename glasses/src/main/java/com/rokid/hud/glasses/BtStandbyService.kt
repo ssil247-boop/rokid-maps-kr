@@ -20,6 +20,7 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.rokid.hud.shared.protocol.ProtocolConstants
 import java.io.IOException
 import java.util.UUID
 
@@ -44,8 +45,10 @@ class BtStandbyService : Service() {
     companion object {
         private const val TAG = "BtStandbyService"
         private const val ACTION_STOP = "com.rokid.hud.glasses.action.STANDBY_STOP"
-        /** 폰 HudStreamingService 와 같은 SPP UUID — 폰의 대기 깨우기 연결을 받는다. */
-        private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+        /** v6.4.2: 폰 HudStreamingService 와 같은 전용 SPP UUID — 폰의 대기 깨우기 연결을 받는다. */
+        private val SPP_UUID: UUID = ProtocolConstants.BALNI_NAV_UUID
+        /** v6.4.2: 구버전(≤v6.4.1) 폰 호환용 공용 SPP UUID — 전용 UUID 와 병렬로 연다. */
+        private val LEGACY_SPP_UUID: UUID = ProtocolConstants.LEGACY_SPP_UUID
         private const val SERVICE_NAME = "BalniStandby"
         /** 연결이 순간적으로 여러 번 들어와도 HUD 깨우기는 이 간격에 1회만. */
         private const val BaseWakeCooldownMs = 3_000L
@@ -78,7 +81,7 @@ class BtStandbyService : Service() {
 
     @Volatile private var listening = false
     @Volatile private var lastWakeAtMs = 0L
-    private var serverSocket: BluetoothServerSocket? = null
+    private val serverSockets = ArrayList<BluetoothServerSocket>()
     private var acceptThread: Thread? = null
 
     private val btStateReceiver = object : BroadcastReceiver() {
@@ -197,23 +200,35 @@ class BtStandbyService : Service() {
                 Log.i(TAG, "Bluetooth 꺼짐/없음 — 대기 소켓을 열지 않고 다음 상태 변경을 기다린다")
                 return
             }
-            // v6.0 X4-01: 보안(인증) 대기 소켓 우선 — 실패할 때만 insecure 폴백(둘 다 본드 기기만 처리)
-            val socket = try {
-                adapter.listenUsingRfcommWithServiceRecord(SERVICE_NAME + "_S", SPP_UUID)
-            } catch (e: Exception) {
-                Log.w(TAG, "secure 대기 소켓 실패: ${e.message}")
-                try { adapter.listenUsingInsecureRfcommWithServiceRecord(SERVICE_NAME, SPP_UUID) } catch (e2: Exception) {
-                    Log.w(TAG, "대기 소켓 열기 실패: ${e2.message}")
-                    null
+            // v6.0 X4-01 → v6.4.2: 전용 UUID(BALNI_NAV_UUID) 대기 소켓 우선(secure→insecure) +
+            // 구버전 폰 호환용 공용 UUID 도 병렬로 연다(둘 다 본드 기기만 처리).
+            fun open(uuid: UUID, recordBase: String): BluetoothServerSocket? {
+                try {
+                    return adapter.listenUsingRfcommWithServiceRecord(recordBase + "_S", uuid)
+                } catch (e: Exception) {
+                    Log.w(TAG, "$recordBase secure 대기 소켓 실패: ${e.message}")
+                    return try {
+                        adapter.listenUsingInsecureRfcommWithServiceRecord(recordBase, uuid)
+                    } catch (e2: Exception) {
+                        Log.w(TAG, "$recordBase 대기 소켓 열기 실패: ${e2.message}")
+                        null
+                    }
                 }
-            } ?: return
-            serverSocket = socket
-            listening = true
-            acceptThread = Thread({ acceptLoop(socket) }, "bt-standby-accept").apply {
-                isDaemon = true
-                start()
             }
-            Log.i(TAG, "상시 대기 소켓 열림 — accept() 로 연결을 기다립니다")
+            open(SPP_UUID, SERVICE_NAME)?.let { serverSockets.add(it) }
+            open(LEGACY_SPP_UUID, SERVICE_NAME + "_Legacy")?.let { serverSockets.add(it) }
+            if (serverSockets.isEmpty()) {
+                Log.w(TAG, "대기 소켓을 하나도 열지 못했습니다")
+                return
+            }
+            listening = true
+            for ((idx, socket) in serverSockets.withIndex()) {
+                Thread({ acceptLoop(socket) }, "bt-standby-accept-$idx").apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+            Log.i(TAG, "상시 대기 소켓 ${serverSockets.size}개 열림 — accept() 로 연결을 기다립니다")
         } catch (e: Exception) {
             Log.w(TAG, "대기 시작 실패: ${e.message}")
         }
@@ -276,8 +291,8 @@ class BtStandbyService : Service() {
 
     private fun stopListener() {
         listening = false
-        try { serverSocket?.close() } catch (_: Exception) {}
-        serverSocket = null
+        for (s in serverSockets) { try { s.close() } catch (_: Exception) {} }
+        serverSockets.clear()
         acceptThread = null
     }
 

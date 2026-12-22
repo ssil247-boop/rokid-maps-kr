@@ -8,6 +8,7 @@ import android.bluetooth.BluetoothSocket
 import android.content.Context
 import android.util.Base64
 import android.util.Log
+import com.rokid.hud.shared.guide.SppLinkPolicy
 import com.rokid.hud.shared.protocol.*
 import com.rokid.hud.shared.update.ApkTransfer
 import com.rokid.hud.shared.update.ReleaseManifest
@@ -29,7 +30,10 @@ class BluetoothClient(
 ) {
     companion object {
         private const val TAG = "HudBtClient"
-        private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+        /** v6.4.2: 전용 SPP UUID — 공용 00001101 충돌 제거(shared 상수 BALNI_NAV_UUID) */
+        private val SPP_UUID: UUID = ProtocolConstants.BALNI_NAV_UUID
+        /** v6.4.2: 구버전(≤v6.4.1) 폰 호환용 공용 SPP UUID — 전용 UUID 실패 때만 시도 */
+        private val LEGACY_SPP_UUID: UUID = ProtocolConstants.LEGACY_SPP_UUID
         private const val RECONNECT_DELAY_MS = 3000L
         /** v6.4.1: 소켓 connect 뒤 폰의 유효 JSON 1줄을 기다리는 제한 시간 (handshake 정책 상수와 동일) */
         private const val HANDSHAKE_TIMEOUT_MS = com.rokid.hud.shared.guide.BtHandshakePolicy.TIMEOUT_MS
@@ -164,6 +168,9 @@ class BluetoothClient(
                     // v6.1 N-20: 끊김 시 대기 중 타일을 비워 재연결 후 즉시 재요청되게 한다
                     try { onDisconnected?.invoke() } catch (_: Exception) {}
                     Log.i(TAG, "Disconnected from $name")
+                } else {
+                    // v6.4.2: 각 기기 연결 실패 이유를 명확히 남긴다(전용UUID→공용UUID→channel1 모두 실패).
+                    Log.w(TAG, "기기 연결 실패: $name (${device.address}) — 모든 UUID·channel 1 시도 실패(${lastFailureReason})")
                 }
             }
 
@@ -179,35 +186,48 @@ class BluetoothClient(
     private fun getBondedDevices(adapter: BluetoothAdapter): List<BluetoothDevice> {
         val bonded = adapter.bondedDevices?.toList() ?: emptyList()
         Log.i(TAG, "Found ${bonded.size} bonded device(s)")
-        for (d in bonded) {
-            val name = try { d.name } catch (_: Exception) { "?" }
-            Log.d(TAG, "  Bonded: $name (${d.address}) class=${d.bluetoothClass?.majorDeviceClass}")
+        val infos = bonded.map { d ->
+            val name = try { d.name } catch (_: Exception) { "" }
+            val cls = try { d.bluetoothClass?.majorDeviceClass ?: -1 } catch (_: Exception) { -1 }
+            SppLinkPolicy.BondedDeviceInfo(name, cls)
         }
-        val phones = bonded.filter { d ->
-            d.bluetoothClass?.majorDeviceClass == 0x200
+        for ((i, d) in bonded.withIndex()) {
+            Log.d(TAG, "  Bonded: ${infos[i].name} (${d.address}) class=${infos[i].majorClass}")
         }
-        return if (phones.isNotEmpty()) phones else bonded
+        // v6.4.2: 이름에 Rokid/로키드가 들어간 기기는 건너뛰고 폰(majorDeviceClass 0x200)을 먼저 시도한다.
+        val order = SppLinkPolicy.orderBondedDevices(infos)
+        for (i in bonded.indices) {
+            if (i !in order) Log.i(TAG, "  건너뜀(로키드 이름 기기 — 폰 우선 시도): ${infos[i].name} (${bonded[i].address})")
+        }
+        return order.map { bonded[it] }
     }
+
+    /** v6.4.2: 마지막으로 실패한 연결 이유(기기별 로그용) */
+    @Volatile private var lastFailureReason: String = ""
 
     @SuppressLint("MissingPermission")
     private fun tryConnect(device: BluetoothDevice): HandshakenSocket? {
-        // v6.0 S4-01: 폰 서버가 보안(RFCOMM 인증) 소켓만 열므로 secure 를 먼저 시도한다(폴백 insecure 유지).
-        val methods = listOf<() -> BluetoothSocket>(
-            { device.createRfcommSocketToServiceRecord(SPP_UUID) },
-            { device.createInsecureRfcommSocketToServiceRecord(SPP_UUID) },
-            {
+        // v6.4.2: 전용 UUID(BALNI_NAV_UUID) secure → insecure → 구버전 공용 00001101 secure → insecure
+        //   → channel 1 fallback 순서. 모든 시도는 3초 핸드셰이크(hello_ack 등 유효 JSON 1줄)를 통과해야 한다.
+        val methods = listOf<Pair<String, () -> BluetoothSocket>>(
+            "전용UUID secure" to { device.createRfcommSocketToServiceRecord(SPP_UUID) },
+            "전용UUID insecure" to { device.createInsecureRfcommSocketToServiceRecord(SPP_UUID) },
+            "공용UUID secure" to { device.createRfcommSocketToServiceRecord(LEGACY_SPP_UUID) },
+            "공용UUID insecure" to { device.createInsecureRfcommSocketToServiceRecord(LEGACY_SPP_UUID) },
+            "channel 1 fallback" to {
                 val m = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
                 m.invoke(device, 1) as BluetoothSocket
             }
         )
-        val labels = listOf("secure SPP", "insecure SPP", "channel 1 fallback")
+        lastFailureReason = "시도 없음"
         for (i in methods.indices) {
+            val label = methods[i].first
             var s: BluetoothSocket? = null
             var reader: LineReaderThread? = null
             try {
-                s = methods[i]()
+                s = methods[i].second()
                 s.connect()
-                Log.i(TAG, "Connected via ${labels[i]} — waiting for handshake")
+                Log.i(TAG, "Connected via $label — waiting for handshake")
                 // v6.4.1: connect() 성공만으로는 BT 연결을 확정하지 않는다. 3초 안에 폰이 보낸
                 //   유효 JSON 1줄(hello_ack·state·settings·route …)을 받아야만 통과 — 엉뚱한
                 //   RFCOMM 채널(1 fallback)에 붙어 0바이트로 '폰 대기 중'이 보이던 가짜 연결을 차단.
@@ -217,16 +237,18 @@ class BluetoothClient(
                 reader = r
                 val pending = awaitHandshake(r)
                 if (pending == null) {
-                    Log.w(TAG, "${labels[i]} handshake failed (${HANDSHAKE_TIMEOUT_MS}ms 안에 유효 JSON 없음) — closing, next method")
+                    lastFailureReason = "$label: ${HANDSHAKE_TIMEOUT_MS}ms 안에 유효 JSON 0줄(무응답) — close"
+                    Log.w(TAG, "$label handshake failed (${HANDSHAKE_TIMEOUT_MS}ms 안에 유효 JSON 없음) — closing, next method")
                     r.stopReading()
                     try { s.close() } catch (_: Exception) {}
                     notifyHandshakeFailed()
                     continue
                 }
-                Log.i(TAG, "${labels[i]} handshake OK (${pending.size} line) — btConnected=true")
-                return HandshakenSocket(s, labels[i], r, pending)
+                Log.i(TAG, "$label handshake OK (${pending.size} line) — btConnected=true")
+                return HandshakenSocket(s, label, r, pending)
             } catch (e: Exception) {
-                Log.w(TAG, "${labels[i]} failed: ${e.message}")
+                lastFailureReason = "$label: ${e.message ?: e.javaClass.simpleName}"
+                Log.w(TAG, "$label failed: ${e.message ?: e.javaClass.simpleName}")
                 try { reader?.stopReading() } catch (_: Exception) {}
                 try { s?.close() } catch (_: Exception) {}
             }

@@ -106,8 +106,9 @@ class V57GlassesTest {
         // 전경 알림은 조용한 최소 중요도 채널
         assertTrue(standbyService.contains("IMPORTANCE_MIN"))
         assertTrue(standbyService.contains("setSilent(true)"))
-        // 폰 HudStreamingService 와 같은 SPP UUID 로 대기
-        assertTrue(standbyService.contains("00001101-0000-1000-8000-00805F9B34FB"))
+        // v6.4.2: 폰 HudStreamingService 와 같은 전용 SPP UUID(BALNI_NAV_UUID) 로 대기 + 구버전 공용 UUID 병렬
+        assertTrue(standbyService.contains("ProtocolConstants.BALNI_NAV_UUID"))
+        assertTrue(standbyService.contains("ProtocolConstants.LEGACY_SPP_UUID"))
     }
 
     @Test

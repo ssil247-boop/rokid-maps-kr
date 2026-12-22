@@ -1,5 +1,6 @@
 package com.rokid.hud.phone
 import com.rokid.hud.shared.guide.LaneGuidePolicy
+import com.rokid.hud.shared.guide.SppLinkPolicy
 import com.rokid.hud.shared.guide.ArrivalSummaryPolicy
 
 import android.Manifest
@@ -52,7 +53,10 @@ class HudStreamingService : Service() {
         private const val SERVICE_NAME = "RokidHudSPP"
         /** v2.22: 어린이보호구역 안 제한속도(도로교통법 시행규칙 — 시속 30km 이하) */
         private const val SCHOOL_ZONE_LIMIT_KMH = SpeedLimitResolver.SCHOOL_ZONE_LIMIT_KMH
-        private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+        /** v6.4.2: 전용 SPP UUID — 공용 00001101 충돌 제거(shared 상수 BALNI_NAV_UUID) */
+        private val SPP_UUID: UUID = ProtocolConstants.BALNI_NAV_UUID
+        /** v6.4.2: 구버전(≤v6.4.1) 안경 호환용 공용 SPP UUID — 병렬 서버로만 연다 */
+        private val LEGACY_SPP_UUID: UUID = ProtocolConstants.LEGACY_SPP_UUID
         private const val NOTIFICATION_ID = 1
         /** v2.17: 폰 앱 '연결 끊기' 명령 액션 */
         const val ACTION_DISCONNECT = "com.rokid.hud.phone.action.DISCONNECT"
@@ -168,6 +172,16 @@ class HudStreamingService : Service() {
     private var serverSocket: BluetoothServerSocket? = null
     /** v2.17: 보안 RFCOMM 서버도 함께 추적한다 — 연결을 끊을 때 같이 닫아야 안경이 재접속하지 않는다. */
     private var secureServerSocket: BluetoothServerSocket? = null
+    /** v6.4.2: 연 서버 소켓 전부(전용 UUID + 구버전 공용 UUID 병렬) — 종료 때 모두 닫는다 */
+    private val sppServerSockets = CopyOnWriteArrayList<BluetoothServerSocket>()
+    /** v6.4.2: 전용 UUID(BALNI_NAV_UUID) 서버가 열려 있는지 */
+    @Volatile private var sppDedicatedListening = false
+    /** v6.4.2: 구버전 호환 공용 UUID 서버가 열려 있는지 */
+    @Volatile private var sppLegacyListening = false
+    /** v6.4.2: 진단 카운터 — 수락한 안경 연결 수 · 거부 수 · 마지막 거부 사유 */
+    @Volatile private var sppAcceptCount = 0
+    @Volatile private var sppRejectCount = 0
+    @Volatile private var sppLastRejectReason = ""
     private val clients = CopyOnWriteArrayList<BufferedWriter>()
 
     /** 안경 SPP 클라이언트 수 — 폰 화면 진단 표시에 쓴다. */
@@ -778,6 +792,10 @@ class HudStreamingService : Service() {
         stopGnssMonitor()
         try { serverSocket?.close() } catch (_: Exception) {}
         try { secureServerSocket?.close() } catch (_: Exception) {}
+        for (s in sppServerSockets) { try { s.close() } catch (_: Exception) {} }
+        sppServerSockets.clear()
+        sppDedicatedListening = false
+        sppLegacyListening = false
         for (s in clientSessions) {
             try { s.socket.close() } catch (_: Exception) {}
         }
@@ -864,6 +882,10 @@ class HudStreamingService : Service() {
         serverSocket = null
         try { secureServerSocket?.close() } catch (_: Exception) {}
         secureServerSocket = null
+        for (s in sppServerSockets) { try { s.close() } catch (_: Exception) {} }
+        sppServerSockets.clear()
+        sppDedicatedListening = false
+        sppLegacyListening = false
         for (s in clientSessions) {
             try { s.socket.close() } catch (_: Exception) {}
         }
@@ -1875,7 +1897,17 @@ class HudStreamingService : Service() {
             stepInstrLen = lastStepInstrLen,
             resyncCount = resyncCount
         )
-        if (n == 0) return "안경전송 0대 · $stage"
+        if (n == 0) {
+            // v6.4.2: 0대일 때 서버 상태·수락/거부 카운터·마지막 거부 사유를 함께 노출
+            val diag = com.rokid.hud.shared.guide.SppLinkPolicy.linkDiagnostics(
+                dedicatedListening = sppDedicatedListening,
+                legacyListening = sppLegacyListening,
+                accepts = sppAcceptCount,
+                rejects = sppRejectCount,
+                lastReject = sppLastRejectReason
+            )
+            return "안경전송 0대 · $stage · $diag"
+        }
         val last = lastStateBroadcastMs
         val ageS = if (last <= 0L) -1L else (System.currentTimeMillis() - last) / 1000
         val tail = when {
@@ -2884,21 +2916,30 @@ class HudStreamingService : Service() {
             return
         }
 
-        fun acceptLoop(socket: BluetoothServerSocket, label: String) {
+        fun acceptLoop(socket: BluetoothServerSocket, label: String, uuid: UUID) {
             Thread {
-                Log.i(TAG, "$label SPP server listening on UUID $SPP_UUID")
+                Log.i(TAG, "$label SPP server listening on UUID $uuid")
                 while (running) {
                     try {
                         val client: BluetoothSocket = socket.accept()
-                        // v6.0 S4-01: 연결 상대 검증 — 본드(페어링)된 기기만 수용하고, 저장된 안경 MAC 이 있으면 그 기기만 허용한다.
+                        // v6.4.2: 본드된 기기 중 저장 MAC 일치 OR 이름에 Rokid/로키드/Glasses 면 허용(새 MAC 저장).
+                        // 거부 시 반드시 카운터·사유를 남겨 폰 화면 `안경전송 0대` 줄에 진단으로 보여 준다.
                         val dev = try { client.remoteDevice } catch (_: Exception) { null }
-                        if (!isTrustedGlassesClient(dev)) {
+                        val decision = trustDecisionFor(dev)
+                        if (!decision.allowed) {
                             val rejected = try { dev?.address ?: "unknown" } catch (_: Exception) { "unknown" }
-                            Log.w(TAG, "$label connection rejected (not a bonded/known glasses device): $rejected")
+                            val name = try { dev?.name } catch (_: Exception) { null }
+                            sppRejectCount++
+                            sppLastRejectReason = decision.rejectLabel.ifBlank { "미허용" }
+                            Log.w(TAG, "$label connection rejected (${decision.rejectLabel}): $rejected name=$name")
                             try { client.close() } catch (_: Exception) {}
                             continue
                         }
+                        sppAcceptCount++
                         val addr = try { client.remoteDevice.address } catch (_: Exception) { "unknown" }
+                        if (decision == SppLinkPolicy.Trust.ALLOW_ROKID_NAME) {
+                            Log.i(TAG, "$label Rokid 이름 기기 허용 — 새 MAC 저장: $addr")
+                        }
                         Log.i(TAG, "$label client connected: $addr")
                         // v5.7: 안경 MAC 을 기억해 두었다가 다음 `ROKID 연결` 때 상시 대기 깨우기 연결에 쓴다.
                         if (addr != "unknown") {
@@ -2933,20 +2974,36 @@ class HudStreamingService : Service() {
             }.start()
         }
 
-        // v6.0 S4-01: 보안(RFCOMM 인증) 서버를 우선 연다 — 실패할 때만 이전 insecure 서버로 폴백(둘 다 상대 검증).
-        try {
-            val secureSocket = adapter.listenUsingRfcommWithServiceRecord(SERVICE_NAME + "_S", SPP_UUID)
-            secureServerSocket = secureSocket
-            acceptLoop(secureSocket, "Secure")
-        } catch (e: Exception) {
-            Log.w(TAG, "Secure server failed, falling back to verified insecure: ${e.message}")
+        /** v6.4.2: 서버 하나를 연다 — secure 우선, 실패하면 insecure 폴백. 열린 소켓을 [sppServerSockets] 에 넣는다. */
+        fun openServer(uuid: UUID, recordBase: String, label: String): BluetoothServerSocket? {
             try {
-                serverSocket = adapter.listenUsingInsecureRfcommWithServiceRecord(SERVICE_NAME, SPP_UUID)
-                acceptLoop(serverSocket!!, "Verified")
-            } catch (e2: Exception) {
-                Log.e(TAG, "SPP server failed: ${e2.message}")
+                val s = adapter.listenUsingRfcommWithServiceRecord(recordBase + "_S", uuid)
+                sppServerSockets.add(s)
+                Log.i(TAG, "$label server opened (secure) — UUID $uuid")
+                acceptLoop(s, "$label secure", uuid)
+                return s
+            } catch (e: Exception) {
+                Log.w(TAG, "$label secure server failed — trying insecure: ${e.message}")
+            }
+            try {
+                val s = adapter.listenUsingInsecureRfcommWithServiceRecord(recordBase, uuid)
+                sppServerSockets.add(s)
+                Log.i(TAG, "$label server opened (insecure) — UUID $uuid")
+                acceptLoop(s, "$label insecure", uuid)
+                return s
+            } catch (e: Exception) {
+                Log.e(TAG, "$label server failed: ${e.message}")
+                return null
             }
         }
+
+        // v6.4.2: 전용 UUID(BALNI_NAV_UUID) 서버를 반드시 연다 — secure 실패 시 insecure 로 폴백.
+        val dedicated = openServer(SPP_UUID, SERVICE_NAME, "전용UUID")
+        sppDedicatedListening = dedicated != null
+        // 구버전(≤v6.4.1) 안경 호환용 공용 00001101 서버도 병렬로 연다(실패해도 전용 UUID 서버는 유지).
+        val legacy = openServer(LEGACY_SPP_UUID, SERVICE_NAME + "_Legacy", "공용UUID")
+        sppLegacyListening = legacy != null
+        Log.i(TAG, "SPP servers ready — dedicated=${sppDedicatedListening}($SPP_UUID) legacy=${sppLegacyListening}($LEGACY_SPP_UUID)")
 
         // v5.7: 안경이 부팅 후 조용히 Bluetooth 대기 중이면, 폰에서 `ROKID 연결` 을 누른 지금 순간
         //   짧은 연결을 걸어 안경 HUD 를 자동으로 깨운다(최대 8회 · 안경이 접속해 오면 중단).
@@ -2954,26 +3011,26 @@ class HudStreamingService : Service() {
     }
 
     /**
-     * v5.7: **안경 상시 대기 깨우기** — 안경의 `BtStandbyService` 가 `accept()` 로 기다리는 소켓으로
-     * 짧은 연결을 [GlassesWakePolicy.MAX_ATTEMPTS] 회만 걸어 본다(무한 재연결 루프 아님).
-     * 안경 HUD 가 뜨자마자 안경의 BluetoothClient 가 폰 서버로 접속해 오면(`clientSessions` 비어 있지 않음)
-     * 즉시 중단한다.
+     * v6.0 S4-01 → v6.4.2: SPP 연결 상대가 신뢰할 수 있는 안경인지 — BT 본드(페어링)된 기기만 수용하고,
+     * 저장된 안경 MAC 이 있으면 그 주소와 일치하거나 기기 이름에 Rokid/로키드/Glasses 가 있으면 허용한다
+     * (새 MAC 은 acceptLoop 에서 저장). 판정 로직은 [SppLinkPolicy.trust] 로 테스트한다.
      */
-    /**
-     * v6.0 S4-01: SPP 연결 상대가 신뢰할 수 있는 안경인지 — BT 본드(페어링)된 기기만 수용하고,
-     * 저장된 안경 MAC 이 있으면 그 주소와 일치해야 한다. (기존 페어링된 로키드 안경 연결은 그대로 동작)
-     */
-    private fun isTrustedGlassesClient(device: android.bluetooth.BluetoothDevice?): Boolean {
-        if (device == null) return false
-        val bond = try { device.bondState } catch (_: Exception) {
-            return false
-        }
-        if (bond != android.bluetooth.BluetoothDevice.BOND_BONDED) return false
+    private fun trustDecisionFor(device: android.bluetooth.BluetoothDevice?): SppLinkPolicy.Trust {
+        if (device == null) return SppLinkPolicy.Trust.DENY_NO_ADDRESS
+        val bond = try { device.bondState } catch (_: Exception) { return SppLinkPolicy.Trust.DENY_NOT_BONDED }
         val saved = try { GlassesStandbySetting.loadGlassesMac(applicationContext) } catch (_: Exception) { "" }
         val addr = try { device.address } catch (_: Exception) { "" }
-        if (GlassesWakePolicy.hasGlassesMac(saved) && !addr.equals(saved, ignoreCase = true)) return false
-        return true
+        val name = try { device.name } catch (_: Exception) { null }
+        return SppLinkPolicy.trust(
+            bonded = bond == android.bluetooth.BluetoothDevice.BOND_BONDED,
+            address = addr,
+            savedMac = saved,
+            deviceName = name
+        )
     }
+
+    private fun isTrustedGlassesClient(device: android.bluetooth.BluetoothDevice?): Boolean =
+        trustDecisionFor(device).allowed
 
     private fun scheduleStandbyWakeAttempts() {
         try {
@@ -3001,7 +3058,9 @@ class HudStreamingService : Service() {
         val device = try { adapter.getRemoteDevice(mac) } catch (_: Exception) { return false }
         val makers = listOf<() -> BluetoothSocket>(
             { device.createRfcommSocketToServiceRecord(SPP_UUID) },
-            { device.createInsecureRfcommSocketToServiceRecord(SPP_UUID) }
+            { device.createInsecureRfcommSocketToServiceRecord(SPP_UUID) },
+            { device.createRfcommSocketToServiceRecord(LEGACY_SPP_UUID) },
+            { device.createInsecureRfcommSocketToServiceRecord(LEGACY_SPP_UUID) }
         )
         for (make in makers) {
             var s: BluetoothSocket? = null
@@ -4224,10 +4283,14 @@ class HudStreamingService : Service() {
         }
         val heading = lastHeadingDeg
         val now = System.currentTimeMillis()
+        // v6.4.2: 정차(<1.0m/s) 보호 — 속도를 모르면(hasSpeed=false·lastSpeed<=0) null 로 두어 정차 보호를 끈다.
+        val speedMpsForRoadSign: Float? =
+            if (loc.hasSpeed()) loc.speed else if (lastSpeed > 0f) lastSpeed else null
         // v5.0: 급커브 음성은 CautionZonePolicy(600m/300m/직전 단계)가 맡는다 — 여기서 중복 발화하지 않는다.
         roadSignTracker.onLocation(
             lat, lng, heading, features, now,
-            skipKinds = setOf(RoadSignKind.SHARP_CURVE)
+            skipKinds = setOf(RoadSignKind.SHARP_CURVE),
+            speedMps = speedMpsForRoadSign
         )?.let { alert ->
             announceGuidance(alert.speech)
         }

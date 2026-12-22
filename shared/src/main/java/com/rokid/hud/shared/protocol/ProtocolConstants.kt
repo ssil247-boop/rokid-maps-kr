@@ -337,4 +337,15 @@ object ProtocolConstants {
     /** v6.4.1: BT 핸드셰이크 프로토콜 버전 · 필드 이름 */
     const val HELLO_PROTOCOL_VERSION = 1
     const val FIELD_HELLO_PROTOCOL = "protocolVersion"
+
+    /**
+     * v6.4.2: **Balni 내비 전용 RFCOMM SPP 서비스 UUID**.
+     * 공용 표준 SPP(`00001101-…`)는 다른 SPP 서비스·시스템 레코드와 충돌해 폰 서버에 연결이 닿지 않는
+     * 사례가 있어(실기기 v6.4.1 `안경 대기 0대` · 안경 `서버 미응답`) 전용 UUID 를 새로 쓴다.
+     * 표준 SPP UUID 와 절대 겹치지 않는 임의 UUID다.
+     */
+    val BALNI_NAV_UUID: java.util.UUID = java.util.UUID.fromString("e7a1c4f0-4b2e-4f8a-9c1d-b0a1714a7101")
+
+    /** v6.4.2: 구버전(≤v6.4.1) 안경 호환용 표준 SPP UUID — 전용 UUID 다음 순서로만 시도한다. */
+    val LEGACY_SPP_UUID: java.util.UUID = java.util.UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
 }

@@ -64,9 +64,13 @@ class RoadSignAlertPolicyV39Test {
         alert = t.onLocation(37.5018, 127.0, 0f, listOf(far), 5000L)
         assertNotNull(alert)
         assertEquals("전방 급커브 주의구간입니다.", alert!!.speech)
-        // 주변에서 사라졌다가 다시 나타나면 다시 안내
+        // v6.4.2: reset 뒤에는 다시 안내하되, 같은 표지는 반복하지 않는다(재조회·GPS 흔들림 반복 방지)
         assertNull(t.onLocation(37.5000, 127.0, 0f, emptyList(), 6000L))
         assertNotNull(t.onLocation(37.5000, 127.0, 0f, listOf(cross), 7000L))
+        assertNull(t.onLocation(37.5000, 127.0, 0f, listOf(cross), 8000L))
+        // 표지에서 600m 넘게 멀어졌다가 같은 종류 쿨다운(60초)이 지나 다시 오면 다시 안내한다
+        assertNull(t.onLocation(37.4940, 127.0, 0f, emptyList(), 9000L))
+        assertNotNull(t.onLocation(37.5000, 127.0, 0f, listOf(cross), 7000L + RoadSignAlertPolicy.KIND_COOLDOWN_MS))
     }
 
     @Test

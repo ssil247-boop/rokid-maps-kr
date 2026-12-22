@@ -51,6 +51,19 @@ object RoadSignAlertPolicy {
     const val PASSED_M = 12.0
 
     /**
+     * v6.4.2: 같은 종류(예: PEDESTRIAN) 위험구간 안내 최소 간격 — 이 시간(60초)이 지나거나
+     * [KIND_COOLDOWN_M] 이상 이동하기 전에는 같은 종류를 다시 안내하지 않는다.
+     */
+    const val KIND_COOLDOWN_MS = 60_000L
+    const val KIND_COOLDOWN_M = 150.0
+    /** v6.4.2: 같은 종류 표지가 이 거리(100m) 안에 있으면 같은 곳(중복 표지·재조회)으로 본다. */
+    const val SAME_KIND_NEARBY_M = 100.0
+    /** v6.4.2: 정차 보호 기준 속도(m/s) — 1.0m/s(3.6km/h) 미만이면 새 위험구간 안내를 내지 않는다. */
+    const val STATIONARY_SPEED_MPS = 1.0f
+    /** v6.4.2: 한 번 안내한 표지를 기억하는 거리 — 표지에서 이 거리(600m) 넘게 멀어지면 잊는다. */
+    const val PRUNE_DISTANCE_M = 600.0
+
+    /**
      * OSM 태그 → 위험구간 종류. 해당 없으면 null.
      * 여러 태그가 겹치면 더 급한 것(어린이보호구역 > 급커브 > 결빙 > 낙석 > 급경사 > 보행자)을 고른다.
      */
@@ -98,24 +111,42 @@ object RoadSignAlertPolicy {
     /**
      * 전방 위험구간 추적기 — 같은 표지는 한 번만 TTS 로 알리고, 500m 밖으로 벗어나면 다시 무장한다.
      * (안경 HUD 표지는 [nearestAhead] 로 매 위치마다 따로 계산한다.)
+     *
+     * v6.4.2: 실기기에서 `"전방 보행자 주의구간입니다."` 가 계속 반복되던 원인을 막는다.
+     *  - 예전에는 features 목록에서 표지가 잠깐 빠지면(Overpass 재조회·GPS 흔들림) announced 키를 지워
+     *    같은 표지가 다음 틱에 다시 안내됐다 → 이제 **표지에서 [PRUNE_DISTANCE_M] 넘게 멀어질 때까지 유지**한다.
+     *  - 250m 안 여러 횡단보도(서로 다른 Feature ID)가 줄줄이 안내되던 문제 → **같은 종류 60초/150m 쿨다운**과
+     *    **같은 종류 100m 이내 근접 표지 억제**를 더한다.
+     *  - 정차 중(속도 < [STATIONARY_SPEED_MPS])에는 새 위험구간 안내를 내지 않는다.
      */
     class Tracker {
         data class Alert(val feature: RoadSignFeature, val distanceM: Int, val speech: String)
 
-        private val announced = HashMap<String, Long>()
-        private val announcedAtM = HashMap<String, Double>()
+        private data class KindState(val atMs: Long, val lat: Double, val lng: Double)
+        private data class Anchor(val kind: RoadSignKind, val lat: Double, val lng: Double)
+
+        /** Feature ID → 표지 좌표 (거리 기준으로만 잊는다) */
+        private val announced = HashMap<String, Pair<Double, Double>>()
+        private val kindStates = java.util.EnumMap<RoadSignKind, KindState>(RoadSignKind::class.java)
+        private val anchors = ArrayDeque<Anchor>()
 
         /** 테스트·진단용 */ fun announcedKeys(): Set<String> = announced.keys.toSet()
 
+        /** 테스트·진단용: 마지막으로 이 종류를 안내한 시각(ms), 없으면 0 */
+        fun lastAnnouncedKindAtMs(kind: RoadSignKind): Long = kindStates[kind]?.atMs ?: 0L
+
         fun reset() {
             announced.clear()
-            announcedAtM.clear()
+            kindStates.clear()
+            anchors.clear()
         }
 
         /**
          * 위치 갱신 — 250m 안 전방에 새로 들어온 가장 가까운 위험구간이 있으면 [Alert] 를 돌려준다.
          * 어린이보호구역은 기존 어린이보호구역 안내가 음성을 맡으므로 [speakSchoolZones] 가 false 면
          * 음성 알림 대상에서 뺀다(표지는 [nearestAhead] 로 계속 보여 준다).
+         *
+         * @param speedMps 현재 속도(m/s). null 이거나 유한하지 않으면 정차 보호를 적용하지 않는다.
          */
         fun onLocation(
             lat: Double,
@@ -125,12 +156,23 @@ object RoadSignAlertPolicy {
             nowMs: Long,
             speakSchoolZones: Boolean = false,
             /** v5.0: 이 종류는 다른 정책(급커브 CautionZonePolicy 등)이 음성을 맡으므로 여기서는 읽지 않는다. */
-            skipKinds: Set<RoadSignKind> = emptySet()
+            skipKinds: Set<RoadSignKind> = emptySet(),
+            /** v6.4.2: 정차(1.0m/s 미만) 보호용 현재 속도 */
+            speedMps: Float? = null
         ): Alert? {
-            // 주변에서 사라진 표지는 다시 무장한다(다음에 같은 곳을 지날 때 다시 안내)
-            val presentKeys = features.map { it.key }.toSet()
-            announced.keys.retainAll(presentKeys)
-            announcedAtM.keys.retainAll(presentKeys)
+            // 주변에서 사라져도 바로 지우지 않는다 — 표지에서 600m 넘게 멀어질 때만 잊는다.
+            // (v6.4.2: features 목록에서 잠깐 빠졌다가 다시 들어오면 같은 표지가 반복 발화하던 문제)
+            val it = announced.entries.iterator()
+            while (it.hasNext()) {
+                val e = it.next()
+                if (haversineM(lat, lng, e.value.first, e.value.second) > PRUNE_DISTANCE_M) it.remove()
+            }
+            while (anchors.isNotEmpty() && haversineM(lat, lng, anchors.first().lat, anchors.first().lng) > PRUNE_DISTANCE_M) {
+                anchors.removeFirst()
+            }
+
+            // v6.4.2: 정차 보호 — 속도를 알 때 1.0m/s(3.6km/h) 미만이면 새 위험구간 안내를 내지 않는다.
+            if (speedMps != null && speedMps.isFinite() && speedMps < STATIONARY_SPEED_MPS) return null
 
             var best: RoadSignFeature? = null
             var bestDist = Double.MAX_VALUE
@@ -141,15 +183,25 @@ object RoadSignAlertPolicy {
                 if (d > ALERT_RANGE_M) continue
                 if (!isAhead(lat, lng, headingDeg, f.lat, f.lng, d)) continue
                 if (announced.containsKey(f.key)) continue
+                // 같은 종류의 최근 안내 표지와 100m 이내 — 같은 곳(중복 노드·재조회)으로 보고 건너뛴다.
+                if (anchors.any { it.kind == f.kind && haversineM(it.lat, it.lng, f.lat, f.lng) <= SAME_KIND_NEARBY_M }) continue
+                // 같은 종류 쿨다운 — 60초가 지나거나 150m 이상 이동하기 전에는 다시 안내하지 않는다.
+                val ks = kindStates[f.kind]
+                if (ks != null) {
+                    val elapsed = nowMs - ks.atMs
+                    val moved = haversineM(ks.lat, ks.lng, lat, lng)
+                    if (elapsed < KIND_COOLDOWN_MS && moved < KIND_COOLDOWN_M) continue
+                }
                 if (d < bestDist) {
                     bestDist = d
                     best = f
                 }
             }
-            if (best == null) return null
-            announced[best.key] = nowMs
-            announcedAtM[best.key] = bestDist
-            return Alert(best, bestDist.toInt(), best.kind.speech)
+            val b = best ?: return null
+            announced[b.key] = b.lat to b.lng
+            kindStates[b.kind] = KindState(nowMs, lat, lng)
+            anchors.addLast(Anchor(b.kind, b.lat, b.lng))
+            return Alert(b, bestDist.toInt(), b.kind.speech)
         }
 
         /** 지금 HUD 에 띄울 가장 가까운 전방 위험구간(표지는 어린이보호구역 포함) — 없으면 null. */
