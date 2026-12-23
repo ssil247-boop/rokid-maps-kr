@@ -74,8 +74,10 @@ class SpeedAlertChime(private val context: Context) {
         }
     }
 
-    /** v5.5 → v6.2: 순정 내비 연동 잔류 설정으로 음소거하지 않는다 — 항상 false. */
-    private fun mirrorAudioYielded(): Boolean = false
+    /** v5.5: 순정 내비 알림 연동 ON 이면 경고음·오디오 포커스를 모두 양보한다(v6.5 복원). */
+    private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror(
+        try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false }
+    )
 
     /** 과속 `1-A 실크 딩동` 재생 — 제한속도 초과 시(쿨다운은 SpeedAlertGate 가 관리). */
     fun playDdingDong() = playSilk()

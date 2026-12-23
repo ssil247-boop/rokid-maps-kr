@@ -113,9 +113,9 @@ class V58FixesTest {
         assertTrue("안경 설정", iGlasses > 0)
         assertTrue("지도/안내", iMap > iGlasses)
         assertTrue("기타", iEtc > iMap)
-        // v5.8 (7): 순정 내비 연동 카드는 삭제
-        assertFalse(detailXml.contains("순정 내비 알림 연동"))
-        assertFalse(detailXml.contains("switchMirrorNav"))
+        // v6.5: 순정 내비 알림 연동 카드가 맨 위에 복원됐고(v5.8 삭제 이전 항목), 기존 설정 항목도 그대로다
+        assertTrue(detailXml.contains("순정 내비 알림 연동"))
+        assertTrue(detailXml.contains("switchMirrorNav"))
         // 기존 유효 설정 항목(저장 키)이 하나도 빠지지 않는다
         val mustKeep = listOf(
             "switchAutoConnectGlasses", "switchAutoExitOnArrival", "switchGlassesStandby", "switchTts",
@@ -197,9 +197,9 @@ class V58FixesTest {
         assertFalse(WalkGuidanceFilter.isWalkState(drive))
         assertEquals(drive, WalkGuidanceFilter.suppressVehicleOnly(drive))
         // 서비스의 실제 길안내·모의주행 두 경로 모두 필터를 거친다
-        assertTrue(svc.contains(".let { WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(it)) }"))
+        assertTrue(svc.contains(".let { WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay(it))) }"))
         assertTrue(svc.contains("return WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(StateMessage("))
-        assertTrue(svc.contains("WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(\n            StateMessage(outLat"))
+        assertTrue(svc.contains("WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay(\n            StateMessage(outLat"))
     }
 
     // ── 5. AR 화살표 60m 임박 전환 + 방식 비교 ───────────────────────────────
@@ -346,27 +346,29 @@ class V58FixesTest {
     // ── 7. 순정 내비 연동 삭제 + 백업 보존 ────────────────────────────────────
 
     @Test
-    fun `7 순정 내비 연동이 활성 UI 와 실행 흐름에서 삭제되고 백업 문서가 남아 있다`() {
+    fun `7 순정 내비 알림 연동은 v6_5 에서 알림 감지만 복원되고 원스톱 실행·백업 문서는 그대로다`() {
+        // v6.5: 미복원(원스톱 자동 실행 · 메인 바로 열기 · 기본 앱 칩)
         assertFalse(main.contains("startMirrorOneStop"))
         assertFalse(main.contains("isMirrorNavOn()"))
         assertFalse(main.contains("btnOpenNativeNav"))
-        assertFalse(main.contains("releaseAudioForMirrorNow"))
-        assertFalse(detailXml.contains("switchMirrorNav"))
         assertFalse(mainXml.contains("btnOpenNativeNav"))
-        assertFalse(manifest.contains("com.nhn.android.nmap"))
-        assertFalse(manifest.contains("com.skt.tmap.ku"))
+        // v6.5: 복원(알림 미러링 · 오디오 양보 · 패키지 가시성)
+        assertTrue(main.contains("releaseAudioForMirrorNow"))
+        assertTrue(detailXml.contains("switchMirrorNav"))
+        assertTrue(manifest.contains("com.nhn.android.nmap"))
+        assertTrue(manifest.contains("com.skt.tmap.ku"))
         assertFalse(manifest.contains("android:scheme=\"nmap\""))
-        assertFalse(listener.contains("ExternalNavNotificationParser.parse("))
+        assertTrue(listener.contains("ExternalNavNotificationParser.parse("))
         // 공유 컴포넌트(일반 알림 미러링)는 유지
         assertTrue(listener.contains("streamingService?.sendNotification(title, text, sbn.packageName)"))
         assertTrue(manifest.contains("HudNotificationListenerService"))
         assertTrue(manifest.contains("android.speech.RecognitionService"))
-        // 서비스: 연동 오버레이 호출 제거 + 항상 비활성
-        assertTrue(svc.contains("internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {\n        // v5.8 (7): 순정 내비 연동을 삭제했다"))
-        assertTrue(svc.contains("private fun mirrorVoiceMuted(): Boolean = false"))
-        assertFalse(svc.contains(".let { applyMirrorOverlay(it) }"))
-        assertFalse(svc.contains("ProtocolCodec.encodeState(applyMirrorOverlay("))
-        // 예전 저장값 OFF 마이그레이션
+        // 서비스: 연동 오버레이 호출 복원
+        assertTrue(svc.contains("internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {\n        if (!MirrorNavSetting.loadCached(applicationContext)) return false"))
+        assertTrue(svc.contains("private fun mirrorVoiceMuted(): Boolean =\n        MirrorNavPolicy.muteSelfVoiceInMirrorMode(MirrorNavSetting.loadCached(applicationContext))"))
+        assertTrue(svc.contains(".let { WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay(it))) }"))
+        assertTrue(svc.contains("WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay("))
+        // 예전 저장값 OFF 마이그레이션(최초 1회)
         assertTrue(main.contains("try { MirrorNavSetting.save(this, false) } catch (_: Exception) {}"))
         // 복원용 백업 안내 문서
         val doc = repoFile("docs/mirror-nav-backup.md").readText()

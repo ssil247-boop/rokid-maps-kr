@@ -47,12 +47,13 @@ class V55UiWiringTest {
     // ── 1. 기본 연동 순정 앱 선택 칩 ─────────────────────────────────────────
 
     @Test
-    fun `v5_8 세부 설정에서 순정 내비 선택 칩이 삭제되고 정책 기본값은 보존된다`() {
+    fun `v6_5 순정 앱 선택 칩은 없고 정책 기본값은 보존된다`() {
         for (id in listOf("mirrorAppGroup", "radioMirrorNaver", "radioMirrorTmap", "radioMirrorKakao", "mirrorAppTitleText")) {
             assertFalse("v5.8 삭제 레이아웃 id $id", detailXml.contains("android:id=\"@+id/$id\""))
         }
         assertFalse(detailXml.contains("기본 연동 순정 앱"))
-        assertFalse(detailXml.contains("순정 내비 알림 연동"))
+        // v6.5: 순정 내비 알림 연동 카드 자체는 복원(앱 선택 없이 알림 자동 감지)
+        assertTrue(detailXml.contains("순정 내비 알림 연동"))
         // 백업용 정책 기본값은 보존
         assertEquals("naver", PreferredMirrorApp.DEFAULT.key)
         assertEquals("네이버지도", PreferredMirrorAppSetting.DEFAULT.labelKo)
@@ -95,10 +96,12 @@ class V55UiWiringTest {
     }
 
     @Test
-    fun `v5_8 연동 ON 즉시 오디오 양보와 안내 배선이 삭제되고 복원용 정책 코드만 남는다`() {
-        for (gone in listOf("releaseAudioForMirrorNow", "maybePromptMirrorRelay", "maybeCompleteMirrorNavEnable",
-            "updateMirrorMainUi", "isMirrorNavOn", "if (checked) releaseAudioForMirrorNow()")) {
-            assertFalse("v5.8 제거 배선 $gone", main.contains(gone))
+    fun `v6_5 연동 ON 즉시 오디오 양보 배선은 복원되고 원스톱 원격 실행은 없다`() {
+        for (on in listOf("releaseAudioForMirrorNow", "maybeCompleteMirrorNavEnable", "if (checked) releaseAudioForMirrorNow()")) {
+            assertTrue("v6.5 복원 배선 $on", main.contains(on))
+        }
+        for (gone in listOf("maybePromptMirrorRelay", "updateMirrorMainUi", "isMirrorNavOn")) {
+            assertFalse("v6.5 제외 배선 $gone", main.contains(gone))
         }
         // 복원용 정책·서비스 코드는 남아 있다
         assertTrue(policy.contains("fun shouldAskRelayOnEnable("))
@@ -109,10 +112,11 @@ class V55UiWiringTest {
     // ── 3. 오디오 완전 양보 ──────────────────────────────────────────────────
 
     @Test
-    fun `v6_2 순정 연동 양보 잔류값을 제거하고 오디오 라우팅 래치를 막는다`() {
+    fun `v6_5 순정 연동 ON 이면 오디오 양보·음소거를 복원하고 라우팅 래치를 막는다`() {
         assertTrue(policy.contains("fun shouldReleaseAudioForMirror(mirrorOn: Boolean): Boolean = mirrorOn"))
-        // v6.2 B-C: mirrorAudioYielded 는 항상 false — 잔류 MirrorNavSetting(true) 값으로 TTS·차임을 음소거하지 않는다
-        assertTrue(btRouter.contains("private fun mirrorAudioYielded(): Boolean = false"))
+        // v6.5: mirrorAudioYielded 는 연동 설정 ON 일 때만 양보한다(기본 OFF)
+        assertTrue(btRouter.contains("private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror("))
+        assertTrue(btRouter.contains("try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false }"))
         assertTrue(btRouter.contains("fun releaseForMirror()"))
         assertTrue(btRouter.contains("if (mirrorAudioYielded()) return"))
         // v6.2 (사용자 지시 1): 자체 SCO 모드 래치 방지 — OwnAudioModeGuard
@@ -139,24 +143,25 @@ class V55UiWiringTest {
         assertTrue(vnSco.contains("OwnAudioModeGuard.canTakeCommunicationMode("))
         assertTrue(vnSco.contains("AudioManager.MODE_IN_COMMUNICATION"))
         assertTrue(vnSco.contains("am.startBluetoothSco()"))
-        assertFalse("v6.2: VoiceNavigator 에서 MirrorNavSetting 제거", vnSco.contains("MirrorNavSetting.loadCached"))
+        assertTrue("v6.5: VoiceNavigator 연동 ON SCO 양보 복원", vnSco.contains("MirrorNavSetting.loadCached(context)"))
         // VoiceFieldReporter — SCO 시작 + OwnAudioModeGuard
         assertTrue(voiceReport.contains("fun yieldAudio() = stopSco()"))
         val vrSco = voiceReport.substring(voiceReport.indexOf("private fun startSco()"), voiceReport.indexOf("fun yieldAudio()"))
         assertTrue(vrSco.contains("OwnAudioModeGuard.canTakeCommunicationMode("))
         assertTrue(vrSco.contains("AudioManager.MODE_IN_COMMUNICATION"))
-        assertFalse("v6.2: VoiceFieldReporter 에서 MirrorNavSetting 제거", vrSco.contains("MirrorNavSetting.loadCached"))
-        // SpeedAlertChime — 미러 가드 false + 포커스/재생 분리
-        assertTrue(speedChime.contains("private fun mirrorAudioYielded(): Boolean = false"))
+        assertTrue("v6.5: VoiceFieldReporter 연동 ON SCO 양보 복원", vrSco.contains("MirrorNavSetting.loadCached(context)"))
+        // SpeedAlertChime — 미러 가드 복원 + 포커스/재생 분리
+        assertTrue(speedChime.contains("private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror("))
         assertTrue(speedChime.contains("SoundPool"))
         assertTrue(speedChime.contains("R.raw.speed_alert_silk"))
         assertTrue(speedChime.contains("requestAudioFocus"))
         assertTrue(speedChime.contains("abandonAudioFocus"))
-        // TmapWarningChime 도 잔류값 제거
-        assertTrue(tmapChime.contains("private fun mirrorAudioYielded(): Boolean = false"))
-        // 서비스: 복원용 호출은 남되 절대 실행되지 않게 false && 로 막는다
+        // TmapWarningChime 도 연동 ON 양보 복원
+        assertTrue(tmapChime.contains("private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror("))
+        // 서비스: 연동 설정 ON 일 때 오디오 양보
         assertTrue(svc.contains("fun releaseAudioForMirror()"))
-        assertTrue(svc.contains("if (false && MirrorNavPolicy.shouldReleaseAudioForMirror(MirrorNavSetting.loadCached(applicationContext)))"))
+        assertTrue(svc.contains("if (MirrorNavPolicy.shouldReleaseAudioForMirror(MirrorNavSetting.loadCached(applicationContext))) {"))
+        assertFalse(svc.contains("false && MirrorNavPolicy"))
         val releaseFn = svc.substring(svc.indexOf("fun releaseAudioForMirror()"), svc.indexOf("fun releaseAudioForMirror()") + 500)
         assertTrue(releaseFn.contains("voiceNavigator?.yieldAudio()"))
         assertTrue(releaseFn.contains("voiceFieldReporter?.yieldAudio()"))
@@ -167,11 +172,12 @@ class V55UiWiringTest {
     // ── 4. Manifest `<queries>` 계약 ──────────────────────────────────────────
 
     @Test
-    fun `v5_8 매니페스트 queries 에서 순정 앱 패키지와 스킴이 삭제됐다`() {
+    fun `v6_5 매니페스트 queries 에 순정 앱 패키지가 복원되고 딥링크 스킴은 없다`() {
         val queries = manifest.substring(manifest.indexOf("<queries>"), manifest.indexOf("</queries>"))
         for (pkg in listOf("com.nhn.android.nmap", "com.skt.tmap.ku", "com.locnall.KimGiSa", "net.daum.android.map")) {
-            assertFalse("package $pkg", queries.contains(pkg))
+            assertTrue("package $pkg", queries.contains(pkg))
         }
+        // v6.5: 알림 감지만 복원 — 딥링크 실행(원스톱)은 쓰지 않으므로 스킴 쿼리는 없다
         for (scheme in listOf("nmap", "tmap", "kakaonavi", "kakaomap")) {
             assertFalse("scheme $scheme", queries.contains("android:scheme=\"$scheme\""))
         }
@@ -250,11 +256,11 @@ class V55UiWiringTest {
 
     @Test
     fun `v5_4 기능과 원칙이 그대로 남아 있다`() {
-        // v5.8 (7): 순정 내비 연동 UI 는 삭제 — 정책·서비스 코드는 복원용으로 남는다
-        assertFalse(detailXml.contains("@+id/switchMirrorNav"))
-        assertFalse(detailXml.contains("@+id/switchMirrorLaneHint"))
+        // v6.5: 순정 내비 알림 연동 UI·배선 복원
+        assertTrue(detailXml.contains("@+id/switchMirrorNav"))
+        assertTrue(detailXml.contains("@+id/switchMirrorLaneHint"))
         assertTrue(policy.contains("fun muteSelfVoiceInMirrorMode(mirrorModeOn: Boolean): Boolean = mirrorModeOn"))
-        assertTrue(svc.contains("private fun mirrorVoiceMuted(): Boolean = false"))
+        assertTrue(svc.contains("private fun mirrorVoiceMuted(): Boolean =\n        MirrorNavPolicy.muteSelfVoiceInMirrorMode(MirrorNavSetting.loadCached(applicationContext))"))
         // 자동 펌업 ON/OFF · 펌업 비밀번호 게이트(평문 비노출)
         assertTrue(main.contains("switchAutoGlassesUpdate"))
         assertTrue(main.contains("UpdatePasswordGate.prompt("))
@@ -265,14 +271,14 @@ class V55UiWiringTest {
         assertTrue(glassesGradle.contains("targetSdk = 36"))
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/CrashRecorder.kt").exists())
         assertTrue(main.contains("WindowCompat.setDecorFitsSystemWindows"))
-        // v5.4 보조 차선 게이트·카카오 보조 조회 코드는 복원용으로 남고 활성 호출은 없다(mirrorNavActive=false)
+        // v6.5: 보조 차선 게이트·카카오 보조 조회·연동 오버레이 활성 복원
         assertTrue(svc.contains("MirrorLaneHintClient.fetchHint("))
         assertTrue(svc.contains("internal fun applyMirrorOverlay("))
-        assertTrue(svc.contains("internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {\n        // v5.8 (7)"))
+        assertTrue(svc.contains("internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {\n        if (!MirrorNavSetting.loadCached(applicationContext)) return false"))
         // 버전
-        assertTrue(phoneGradle.contains("versionCode = 65"))
-        assertTrue(phoneGradle.contains("versionName = \"6.4.2\""))
-        assertTrue(glassesGradle.contains("versionCode = 65"))
-        assertTrue(glassesGradle.contains("versionName = \"6.4.2\""))
+        assertTrue(phoneGradle.contains("versionCode = 66"))
+        assertTrue(phoneGradle.contains("versionName = \"6.5\""))
+        assertTrue(glassesGradle.contains("versionCode = 66"))
+        assertTrue(glassesGradle.contains("versionName = \"6.5\""))
     }
 }

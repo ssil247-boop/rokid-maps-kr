@@ -966,7 +966,12 @@ class VoiceNavigator(
     private fun startScoForRecognition() {
         // v6.3 N-P1-02: 이미 자체 SCO 를 잡고 있으면 중복 acquire/startBluetoothSco 를 하지 않는다
         if (ownSco) return
-        // v6.2: 순정 내비 연동 삭제(v5.8) 이후 잔류 MirrorNavSetting 로 음성 인식을 막지 않는다 — 항상 진행.
+        // v6.5: 순정 내비 알림 연동 ON 이면 MODE_IN_COMMUNICATION·SCO 를 잡지 않는다 — 오디오 완전 양보
+        if (MirrorNavPolicy.shouldReleaseAudioForMirror(
+                try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false })) {
+            stopScoForSpeech()
+            return
+        }
         //       자체 SCO 는 OwnAudioModeGuard 로 공유해 라우터가 외부 VoIP 통화로 오인하지 않게 한다.
         val am = audioManager ?: return
         try {

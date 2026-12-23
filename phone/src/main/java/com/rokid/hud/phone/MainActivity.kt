@@ -352,6 +352,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var notifStatusText: TextView
     private lateinit var btnNotifAccess: Button
     private lateinit var switchStreamNotifications: Switch
+    // ── v6.5: 순정 내비 알림 연동 (v5.4~v5.7 복원 · 기본 OFF) ──────────────────
+    /** 순정 내비 알림 연동 ON/OFF 스위치(기본 OFF) */
+    private lateinit var switchMirrorNav: Switch
+    /** 보조 차선 힌트 ON/OFF 스위치(기본 ON) */
+    private lateinit var switchMirrorLaneHint: Switch
+    /** 연동 모드 미니맵 ON/OFF 스위치(기본 ON) */
+    private lateinit var switchMirrorMiniMap: Switch
+    /** 연동 모드 분기 박스 ON/OFF 스위치(기본 ON) */
+    private lateinit var switchMirrorJunctionBox: Switch
+    private lateinit var mirrorNavStatusText: TextView
+    private lateinit var btnMirrorNotifAccess: Button
+    private var suppressMirrorNavListener = false
+    private var pendingMirrorNavEnable = false
     private lateinit var switchTurnAlert: Switch
     private lateinit var switchShowSpeed: Switch
     private lateinit var switchShowSpeedLimit: Switch
@@ -2011,6 +2024,13 @@ class MainActivity : AppCompatActivity() {
         notifStatusText = findViewById(R.id.notifStatusText)
         btnNotifAccess = findViewById(R.id.btnNotifAccess)
         switchStreamNotifications = findViewById(R.id.switchStreamNotifications)
+        // v6.5: 순정 내비 알림 연동 카드
+        switchMirrorNav = findViewById(R.id.switchMirrorNav)
+        switchMirrorLaneHint = findViewById(R.id.switchMirrorLaneHint)
+        switchMirrorMiniMap = findViewById(R.id.switchMirrorMiniMap)
+        switchMirrorJunctionBox = findViewById(R.id.switchMirrorJunctionBox)
+        mirrorNavStatusText = findViewById(R.id.mirrorNavStatusText)
+        btnMirrorNotifAccess = findViewById(R.id.btnMirrorNotifAccess)
 
         switchTts.isChecked = getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)
         // v5.2 (#5): 마일·피트 설정 삭제 — 항상 km/m (기존 저장값은 무시)
@@ -2744,6 +2764,47 @@ class MainActivity : AppCompatActivity() {
             sendCurrentSettings()
         }
 
+        // ── v6.5: 순정 내비 알림 연동 ON/OFF + 보조 차선 힌트 ON/OFF (v5.4~v5.7 복원) ──
+        switchMirrorNav.isChecked = try { MirrorNavSetting.load(this) } catch (_: Exception) { MirrorNavSetting.DEFAULT_ON }
+        switchMirrorNav.setOnCheckedChangeListener { _, checked ->
+            if (suppressMirrorNavListener) return@setOnCheckedChangeListener
+            if (checked && !isNotificationListenerEnabled()) {
+                // ON 으로 켜면 알림 접근 권한 확인 — 미허용이면 안내 다이얼로그 + 설정 화면 바로가기 버튼
+                suppressMirrorNavListener = true
+                switchMirrorNav.isChecked = false
+                suppressMirrorNavListener = false
+                pendingMirrorNavEnable = true
+                showMirrorNavPermissionDialog()
+                return@setOnCheckedChangeListener
+            }
+            try { MirrorNavSetting.save(this, checked) } catch (_: Exception) {}
+            // 연동 ON 전환 즉시 오디오 완전 양보(MODE_NORMAL + abandonAudioFocus·TTS 중지)
+            if (checked) releaseAudioForMirrorNow()
+            refreshMirrorNavStatus()
+            service?.onExternalNavSettingChanged()
+            sendCurrentSettings()
+        }
+        switchMirrorLaneHint.isChecked = try { MirrorLaneHintSetting.load(this) } catch (_: Exception) { MirrorLaneHintSetting.DEFAULT_ON }
+        switchMirrorLaneHint.setOnCheckedChangeListener { _, checked ->
+            try { MirrorLaneHintSetting.save(this, checked) } catch (_: Exception) {}
+            service?.onExternalNavSettingChanged()
+            sendCurrentSettings()
+        }
+        switchMirrorMiniMap.isChecked = try { MirrorMiniMapSetting.load(this) } catch (_: Exception) { MirrorMiniMapSetting.DEFAULT_ON }
+        switchMirrorMiniMap.setOnCheckedChangeListener { _, checked ->
+            try { MirrorMiniMapSetting.save(this, checked) } catch (_: Exception) {}
+            service?.onExternalNavSettingChanged()
+            sendCurrentSettings()
+        }
+        switchMirrorJunctionBox.isChecked = try { MirrorJunctionBoxSetting.load(this) } catch (_: Exception) { MirrorJunctionBoxSetting.DEFAULT_ON }
+        switchMirrorJunctionBox.setOnCheckedChangeListener { _, checked ->
+            try { MirrorJunctionBoxSetting.save(this, checked) } catch (_: Exception) {}
+            service?.onExternalNavSettingChanged()
+            sendCurrentSettings()
+        }
+        btnMirrorNotifAccess.setOnClickListener { openNotificationListenerSettings() }
+        refreshMirrorNavStatus()
+
         switchTurnAlert.setOnCheckedChangeListener { _, isChecked ->
             getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit().putBoolean(PREF_TURN_ALERT, isChecked).apply()
             sendCurrentSettings()
@@ -3176,6 +3237,8 @@ class MainActivity : AppCompatActivity() {
         updateGlassesStatus()
         updateCrashSummary()
         updateNotifStatus()
+        refreshMirrorNavStatus()
+        maybeCompleteMirrorNavEnable()
         // v5.5 (#15629): onResume 에서도 자동 연결을 확인한다 — 세션당 1회 가드로 중복 호출 0건
         maybeAutoConnectGlassesOnStart()
         refreshHomeWorkShortcuts()
@@ -5593,10 +5656,68 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {}
     }
 
-    // ── v5.8 (7): 순정 내비 연동 삭제 — 연동 다이얼로그·원스톱 실행·오디오 양보 코드 제거(복구: backup/v5.7-mirror-nav) ──
+    // ── v6.5: 순정 내비 알림 연동 설정 보조 (v5.4~v5.7 복원) ──────────────────
 
-    /** v5.8 (7): 순정 내비 연동을 삭제해 자체 TTS 음소거는 항상 해제 상태다. */
-    private fun mirrorMuted(): Boolean = false
+    /** 연동 모드 ON 인데 알림 접근 권한이 없을 때 — 안내 다이얼로그 + 설정 화면 바로가기. */
+    private fun showMirrorNavPermissionDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("알림 접근 권한이 필요합니다")
+            .setMessage(
+                "순정 내비 알림 연동을 켜려면 Balni 내비가 네이버지도·티맵·카카오내비·카카오맵의 " +
+                    "진행 중 알림을 읽을 수 있어야 합니다.\n\n" +
+                    "다음 화면에서 [Balni 내비]의 알림 접근을 허용해 주세요. " +
+                    "접근성 서비스나 화면 크롤링은 사용하지 않습니다."
+            )
+            .setPositiveButton("설정으로 이동") { _, _ ->
+                openNotificationListenerSettings()
+            }
+            .setNegativeButton("취소") { _, _ ->
+                pendingMirrorNavEnable = false
+                refreshMirrorNavStatus()
+            }
+            .show()
+    }
+
+    /** 알림 접근 권한 상태 문구·버튼을 갱신한다. */
+    private fun refreshMirrorNavStatus() {
+        if (!::mirrorNavStatusText.isInitialized) return
+        val enabled = isNotificationListenerEnabled()
+        val on = try { MirrorNavSetting.load(this) } catch (_: Exception) { false }
+        mirrorNavStatusText.text = when {
+            enabled && on -> "알림 접근 권한: 허용됨 · 연동 ON"
+            enabled -> "알림 접근 권한: 허용됨 (연동 OFF)"
+            else -> "알림 접근 권한: 필요 — 설정에서 Balni 내비를 허용하세요"
+        }
+        mirrorNavStatusText.setTextColor(if (enabled) 0xFF66BB6A.toInt() else 0xFFFFB74D.toInt())
+        btnMirrorNotifAccess.text = if (enabled) "허용됨" else "설정으로 이동"
+        btnMirrorNotifAccess.isEnabled = !enabled
+    }
+
+    /** 설정 화면에서 알림 접근을 허용하고 돌아오면 연동 스위치를 자동으로 ON 한다. */
+    private fun maybeCompleteMirrorNavEnable() {
+        if (!pendingMirrorNavEnable) return
+        if (!isNotificationListenerEnabled()) return
+        pendingMirrorNavEnable = false
+        suppressMirrorNavListener = true
+        switchMirrorNav.isChecked = true
+        suppressMirrorNavListener = false
+        try { MirrorNavSetting.save(this, true) } catch (_: Exception) {}
+        releaseAudioForMirrorNow()
+        refreshMirrorNavStatus()
+        service?.onExternalNavSettingChanged()
+        sendCurrentSettings()
+        Toast.makeText(this, "순정 내비 알림 연동을 켰습니다", Toast.LENGTH_SHORT).show()
+    }
+
+    /** v6.5: 연동 모드 ON 이면 자체 음성·경고음을 음소거한다(소리 중복 0건). */
+    private fun mirrorMuted(): Boolean =
+        MirrorNavPolicy.muteSelfVoiceInMirrorMode(try { MirrorNavSetting.loadCached(this) } catch (_: Exception) { false })
+
+    /** v5.5: **오디오 완전 양보** — Balni 내비가 잡고 있던 통화 모드·오디오 포커스·TTS·차임을 모두 해제한다. */
+    private fun releaseAudioForMirrorNow() {
+        try { btAudioRouter.releaseForMirror() } catch (_: Exception) {}
+        try { service?.releaseAudioForMirror() } catch (_: Exception) {}
+    }
 
     private fun isNotificationListenerEnabled(): Boolean {
         val cn = ComponentName(this, HudNotificationListenerService::class.java)

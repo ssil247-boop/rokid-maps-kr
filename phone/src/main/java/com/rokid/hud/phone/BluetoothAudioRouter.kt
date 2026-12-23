@@ -248,10 +248,11 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
     /**
      * v5.5: **오디오 완전 양보** — 순정 내비 알림 연동 ON 이면 Balni 내비는 SCO·통화 모드를 잡지 않는다.
-     * v6.2 B-C: v5.8 에서 순정 내비 연동이 삭제됐는데도 이 함수가 옛 `MirrorNavSetting.loadCached`
-     *   (암호화 prefs 잔류값 true)를 조회해 TTS·차임을 전면 음소거하던 문제를 수정 — 항상 false(양보 안 함).
+     * v6.5: 순정 내비 알림 연동(v5.4~v5.7) 복원 — `MirrorNavPolicy.shouldReleaseAudioForMirror` 가 유일한 판단 기준이다.
      */
-    private fun mirrorAudioYielded(): Boolean = false
+    private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror(
+        try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false }
+    )
 
     /**
      * v5.5: 연동 ON 전환 즉시 호출 — 읽던 TTS 를 멈추고 SCO·`MODE_IN_COMMUNICATION` 을

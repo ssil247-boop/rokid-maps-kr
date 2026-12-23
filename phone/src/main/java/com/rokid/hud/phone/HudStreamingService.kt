@@ -3713,7 +3713,7 @@ class HudStreamingService : Service() {
             arrivalSummary = arrivalSummaryText,
             arrivalEco = arrivalEcoText,
             alightAlert = nav?.alightAlertText.orEmpty()
-        ).let { WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(it)) }
+        ).let { WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay(it))) }
     }
 
     /**
@@ -4082,7 +4082,7 @@ class HudStreamingService : Service() {
         )
         lastStructureKind = structure?.first?.key.orEmpty()
         lastStructureName = structure?.second.orEmpty()
-        broadcast(ProtocolCodec.encodeState(WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(
+        broadcast(ProtocolCodec.encodeState(WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay(
             StateMessage(outLat, outLng, displayBearing, speedForNav, loc.accuracy,
                 speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
                 transitStopInfo = navigationManager?.transitStopInfo ?: "",
@@ -4157,7 +4157,7 @@ class HudStreamingService : Service() {
                 roadAlertText = roadAlert?.first?.text.orEmpty(),
                 roadAlertDistM = roadAlert?.second ?: -1,
                 phoneBatteryPct = phoneBatteryPct())
-        )))).let { sent ->
+        ))))).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }
         // v5.4: 순정 내비 연동 중 — 회전 300m 이내면 보조 차선 조회를 예약한다(캐시·쿨다운 게이트).
@@ -5548,8 +5548,9 @@ class HudStreamingService : Service() {
 
     // ── v5.4: 순정 내비 알림 연동 ───────────────────────────────────────────
 
-    /** v5.4: 연동 모드 ON 이면 자체 TTS·경고음 자동 음소거 — v5.8 부터 순정 내비 연동을 삭제해 항상 음소거하지 않는다. */
-    private fun mirrorVoiceMuted(): Boolean = false
+    /** v6.5: 연동 모드 ON 이면 자체 TTS·경고음 자동 음소거([MirrorNavPolicy.muteSelfVoiceInMirrorMode]). */
+    private fun mirrorVoiceMuted(): Boolean =
+        MirrorNavPolicy.muteSelfVoiceInMirrorMode(MirrorNavSetting.loadCached(applicationContext))
 
     // ── v5.8 (6): 안경 원터치 + 음성 AR 방향 수정 ──
 
@@ -5736,9 +5737,7 @@ class HudStreamingService : Service() {
     /** v5.4: 연동 설정이 바뀌면 즉시 안경 상태를 갱신하고 보조 차선 조회를 예약한다. */
     fun onExternalNavSettingChanged() {
         // v5.5: 연동 ON 으로 바뀌면 잡혀 있던 통화 모드·오디오 포커스·TTS·경고음을 즉시 해제한다
-        // v6.2 B-C: 순정 내비 연동 삭제(v5.8) — 잔류 MirrorNavSetting 값(true)으로 오디오를 양보하지 않는다.
-        //            (복원용 정책 호출은 남기되 절대 실행되지 않게 false && 로 막는다)
-        if (false && MirrorNavPolicy.shouldReleaseAudioForMirror(MirrorNavSetting.loadCached(applicationContext))) {
+        if (MirrorNavPolicy.shouldReleaseAudioForMirror(MirrorNavSetting.loadCached(applicationContext))) {
             releaseAudioForMirror()
         }
         mainHandler.post {
@@ -5760,8 +5759,9 @@ class HudStreamingService : Service() {
 
     /** v5.4: 지금 연동 HUD 가 유효한가 — 설정 ON + 최근 순정 알림(90초 안). */
     internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {
-        // v5.8 (7): 순정 내비 연동을 삭제했다 — 알림 리스너 미등록·수동 비활성(복구는 backup/v5.7-mirror-nav).
-        return false
+        if (!MirrorNavSetting.loadCached(applicationContext)) return false
+        if (mirrorNavState == null) return false
+        return MirrorNavPolicy.isFresh(mirrorNavAtMs, nowMs)
     }
 
     /**

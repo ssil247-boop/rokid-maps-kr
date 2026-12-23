@@ -44,11 +44,11 @@ class V56UiWiringTest {
     // ── 1. 세부 설정 스위치 3개 (모두 기본 ON) ──────────────────────────────
 
     @Test
-    fun `v5_8 세부 설정에서 연동 미니맵·분기 박스 스위치가 삭제되고 도착 시 자동 종료 스위치는 남는다`() {
-        assertFalse(detailXml.contains("switchMirrorMiniMap"))
-        assertFalse(detailXml.contains("switchMirrorJunctionBox"))
-        assertFalse(detailXml.contains("연동 모드 미니맵 ON/OFF"))
-        assertFalse(detailXml.contains("연동 모드 분기 박스 ON/OFF"))
+    fun `v6_5 세부 설정에 연동 미니맵·분기 박스 스위치가 복원되고 도착 시 자동 종료 스위치도 남는다`() {
+        assertTrue(detailXml.contains("switchMirrorMiniMap"))
+        assertTrue(detailXml.contains("switchMirrorJunctionBox"))
+        assertTrue(detailXml.contains("연동 모드 미니맵 ON/OFF"))
+        assertTrue(detailXml.contains("연동 모드 분기 박스 ON/OFF"))
         assertTrue(detailXml.contains("android:id=\"@+id/switchAutoExitOnArrival\""))
         // v6.4: 라벨을 `도착/종료 시 자동 종료 ON/OFF` 로 확장(도착 요약 뒤 + 취소·중지 시 자동 종료)
         assertTrue(detailXml.contains("도착/종료 시 자동 종료 ON/OFF"))
@@ -61,9 +61,9 @@ class V56UiWiringTest {
     }
 
     @Test
-    fun `v5_8 연동 미니맵·분기 박스 스위치 배선은 삭제되고 도착 시 자동 종료 배선은 남는다`() {
-        for (gone in listOf("switchMirrorMiniMap", "switchMirrorJunctionBox", "MirrorMiniMapSetting.load(this)", "MirrorJunctionBoxSetting.load(this)")) {
-            assertFalse("v5.8 제거 배선 $gone", main.contains(gone))
+    fun `v6_5 연동 미니맵·분기 박스 스위치 배선이 복원되고 도착 시 자동 종료 배선도 남는다`() {
+        for (on in listOf("switchMirrorMiniMap", "switchMirrorJunctionBox", "MirrorMiniMapSetting.load(this)", "MirrorJunctionBoxSetting.load(this)")) {
+            assertTrue("v6.5 복원 배선 $on", main.contains(on))
         }
         assertTrue(main.contains("findViewById(R.id.switchAutoExitOnArrival)"))
         assertTrue(main.contains("AutoExitOnArrivalSetting.load(this)"))
@@ -95,10 +95,10 @@ class V56UiWiringTest {
         // v6.0 P0-1: 자체 내비 도착은 강제 5초 자동 종료를 더 이상 트리거하지 않는다(도착 화면 유지)
         assertFalse(svc.contains("maybeStartAutoExit(AutoExitOnArrivalPolicy.REASON_SELF_NAV)"))
         assertTrue(svc.contains("if (reason == AutoExitOnArrivalPolicy.REASON_SELF_NAV) return"))
-        // v5.8 (7): 순정 알림 기반 도착 트리거는 삭제 — 리스너에 연동 해석 분기가 없다
-        assertFalse(listener.contains("AutoExitOnArrivalPolicy.isArrivalText("))
-        assertFalse(listener.contains("streamingService?.onMirrorArrivalText("))
-        // 복원용 서비스 메서드는 남아 있다(활성 호출 없음)
+        // v6.5: 순정 알림 기반 도착 트리거 복원 — 리스너에 연동 해석 분기가 있다
+        assertTrue(listener.contains("AutoExitOnArrivalPolicy.isArrivalText("))
+        assertTrue(listener.contains("streamingService?.onMirrorArrivalText("))
+        // 서비스 메서드도 그대로
         assertTrue(svc.contains("fun onMirrorArrivalText("))
         assertTrue(svc.contains("AutoExitOnArrivalPolicy.REASON_MIRROR_ARRIVAL_TEXT"))
         assertTrue(svc.contains("AutoExitOnArrivalPolicy.mirrorRemovedAfterArrival(mirrorArrivalTextSeen)"))
@@ -201,10 +201,10 @@ class V56UiWiringTest {
 
     @Test
     fun `버전이 6_0_1 versionCode 59 이고 v5_7 보존 항목이 남아 있다`() {
-        assertTrue(phoneGradle.contains("versionCode = 65"))
-        assertTrue(phoneGradle.contains("versionName = \"6.4.2\""))
-        assertTrue(glassesGradle.contains("versionCode = 65"))
-        assertTrue(glassesGradle.contains("versionName = \"6.4.2\""))
+        assertTrue(phoneGradle.contains("versionCode = 66"))
+        assertTrue(phoneGradle.contains("versionName = \"6.5\""))
+        assertTrue(glassesGradle.contains("versionCode = 66"))
+        assertTrue(glassesGradle.contains("versionName = \"6.5\""))
         // v5.7 안경 상시 대기·v5.5 자동 연결·Wake-on-Connect 그대로
         assertTrue(svc.contains("shouldReleaseAudioForMirror"))
         assertTrue(main.contains("maybeAutoConnectGlassesOnStart("))
@@ -216,6 +216,6 @@ class V56UiWiringTest {
         assertTrue(hudView.contains("drawMirrorLaneHintIfNeeded("))
         assertTrue(hudView.contains("drawMirrorTopArea("))
         assertTrue(policy.contains("fun topChip("))
-        assertTrue(svc.contains("internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {\n        // v5.8 (7)"))
+        assertTrue(svc.contains("internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {\n        if (!MirrorNavSetting.loadCached(applicationContext)) return false"))
     }
 }

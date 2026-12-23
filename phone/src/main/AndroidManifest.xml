@@ -40,7 +40,11 @@
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
 
-        <!-- v5.8 (7): 순정 내비 원스톱 자동 연동 삭제 — 패키지·딥링크 스킴 queries 제거(백업: backup/v5.7-mirror-nav) -->
+        <!-- v6.5: 순정 내비 알림 연동 — 진행 중 알림을 읽을 패키지(Android 11+ 패키지 가시성) -->
+        <package android:name="com.nhn.android.nmap" />
+        <package android:name="com.skt.tmap.ku" />
+        <package android:name="com.locnall.KimGiSa" />
+        <package android:name="net.daum.android.map" />
     </queries>
 
     <application

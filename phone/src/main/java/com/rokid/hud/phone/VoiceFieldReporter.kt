@@ -394,7 +394,12 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
     private fun startSco() {
         // v6.3 N-P1-02: 이미 자체 SCO 를 잡고 있으면 중복 acquire 하지 않는다
         if (ownSco) return
-        // v6.2: 순정 내비 연동 삭제(v5.8) 이후 잔류 MirrorNavSetting 로 음성을 막지 않는다 — 항상 진행.
+        // v6.5: 순정 내비 알림 연동 ON 이면 MODE_IN_COMMUNICATION·SCO 를 잡지 않는다 — 오디오 완전 양보
+        if (MirrorNavPolicy.shouldReleaseAudioForMirror(
+                try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false })) {
+            stopSco()
+            return
+        }
         //       자체 SCO 는 OwnAudioModeGuard 로 공유하고 실제 통화·벨소리 모드는 덮지 않는다.
         val am = audioManager ?: return
         try {

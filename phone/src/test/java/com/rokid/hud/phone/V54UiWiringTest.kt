@@ -47,34 +47,47 @@ class V54UiWiringTest {
     // ── 1. 설정 스위치·권한 안내 ───────────────────────────────────────────
 
     @Test
-    fun `v5_8 순정 내비 연동 카드와 스위치가 세부 설정에서 삭제됐다`() {
-        for (id in listOf("switchMirrorNav", "switchMirrorLaneHint", "mirrorNavStatusText", "btnMirrorNotifAccess", "mirrorNavAppsText", "mirrorAppGroup")) {
-            assertFalse("v5.8 삭제된 레이아웃 id $id", detailXml.contains("android:id=\"@+id/$id\""))
+    fun `v6_5 순정 내비 알림 연동 카드와 스위치가 세부 설정 맨 위에 복원됐다`() {
+        for (id in listOf("switchMirrorNav", "switchMirrorLaneHint", "mirrorNavStatusText", "btnMirrorNotifAccess", "mirrorNavAppsText",
+            "switchMirrorMiniMap", "switchMirrorJunctionBox")) {
+            assertTrue("v6.5 복원된 레이아웃 id $id", detailXml.contains("android:id=\"@+id/$id\""))
         }
-        for (txt in listOf("순정 내비 알림 연동 ON/OFF", "보조 차선 힌트 ON/OFF", "순정 내비 알림 연동")) {
-            assertFalse("v5.8 삭제된 문구 $txt", detailXml.contains(txt))
+        for (txt in listOf("순정 내비 알림 연동 ON/OFF", "보조 차선 힌트 ON/OFF", "순정 내비 알림 연동",
+            "지원 앱: 네이버지도 · 티맵 · 카카오내비 · 카카오맵")) {
+            assertTrue("v6.5 문구 $txt", detailXml.contains(txt))
         }
-        // 세부 설정은 안경 설정 · 지도/안내 · 기타 3개 소분류로 재정리(v5.8 3번)
+        // v6.5: 카드는 세부 설정 맨 위(안경 설정 카드 앞)
+        assertTrue(detailXml.indexOf("순정 내비 알림 연동") < detailXml.indexOf("android:text=\"안경 설정\""))
+        // 기본값: 순정 내비 알림 연동 OFF · 보조 차선 힌트 ON
+        val navIdx = detailXml.indexOf("@+id/switchMirrorNav")
+        assertTrue("switchMirrorNav 기본 OFF", detailXml.substring(navIdx, navIdx + 200).contains("android:checked=\"false\""))
+        val laneIdx = detailXml.indexOf("@+id/switchMirrorLaneHint")
+        assertTrue("switchMirrorLaneHint 기본 ON", detailXml.substring(laneIdx, laneIdx + 200).contains("android:checked=\"true\""))
+        // 세부 설정은 안경 설정 · 지도/안내 · 기타 3개 소분류 그대로(v5.8 3번)
         assertTrue(detailXml.contains("android:text=\"안경 설정\""))
         assertTrue(detailXml.contains("android:text=\"지도/안내\""))
         assertTrue(detailXml.contains("android:text=\"기타\""))
-        // 백업(복원용) 정책 객체의 기본값은 그대로 보존된다
+        // 정책 기본값: 연동 OFF · 보조 차선 힌트 ON
         assertEquals(false, MirrorNavSetting.DEFAULT_ON)
         assertEquals(true, MirrorLaneHintSetting.DEFAULT_ON)
     }
 
     @Test
-    fun `v5_8 MainActivity 에 순정 내비 연동 배선이 남아 있지 않고 저장값을 꺼 둔다`() {
-        for (gone in listOf("switchMirrorNav", "switchMirrorLaneHint", "mirrorNavStatusText", "btnMirrorNotifAccess",
+    fun `v6_5 MainActivity 에 순정 내비 연동 배선이 복원되고 원스톱 실행은 없다`() {
+        for (on in listOf("switchMirrorNav", "switchMirrorLaneHint", "mirrorNavStatusText", "btnMirrorNotifAccess",
             "showMirrorNavPermissionDialog", "maybeCompleteMirrorNavEnable", "refreshMirrorNavStatus",
-            "updateMirrorMainUi", "releaseAudioForMirrorNow", "startMirrorOneStop", "openNativeNavApp",
-            "maybePromptMirrorRelay", "isMirrorNavOn()", "preferredMirrorApp()", "onExternalNavSettingChanged()")) {
-            assertFalse("v5.8 제거된 배선 $gone", main.contains(gone))
+            "releaseAudioForMirrorNow", "onExternalNavSettingChanged()", "if (checked) releaseAudioForMirrorNow()")) {
+            assertTrue("v6.5 복원된 배선 $on", main.contains(on))
         }
-        // 예전 버전에서 ON 으로 저장된 연동 설정은 앱 시작 시 꺼 둔다
+        // v6.5: 알림 미러링만 복원 — 원스톱 자동 실행·기본 앱 칩은 다시 넣지 않는다(대상 앱 자동 감지·앱 선택 불필요)
+        for (gone in listOf("updateMirrorMainUi", "startMirrorOneStop", "openNativeNavApp",
+            "maybePromptMirrorRelay", "isMirrorNavOn()", "preferredMirrorApp()", "mirrorAppGroup", "PreferredMirrorAppSetting.save(this")) {
+            assertFalse("v6.5 제외 $gone", main.contains(gone))
+        }
+        // 예전 버전(v5.7 이하)에서 ON 으로 저장된 연동 설정은 한 번만 꺼 둔다
         assertTrue(main.contains("try { MirrorNavSetting.save(this, false) } catch (_: Exception) {}"))
-        // 연동 삭제로 자체 TTS 음소거는 항상 해제 상태
-        assertTrue(main.contains("private fun mirrorMuted(): Boolean = false"))
+        // v6.5: 연동 ON 이면 자체 TTS 음소거 복원
+        assertTrue(main.contains("private fun mirrorMuted(): Boolean =\n        MirrorNavPolicy.muteSelfVoiceInMirrorMode(try { MirrorNavSetting.loadCached(this) } catch (_: Exception) { false })"))
         // 알림 전달(일반 알림 미러링) 설정 화면 바로가기는 남아 있다
         assertTrue(main.contains("private fun openNotificationListenerSettings()"))
         assertTrue(main.contains("Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
@@ -103,11 +116,11 @@ class V54UiWiringTest {
         assertTrue(listener.contains("onNotificationPosted"))
         assertTrue(listener.contains("onNotificationRemoved"))
         assertTrue(listener.contains("streamingService?.sendNotification("))
-        // v5.8 (7): 순정 내비 알림 해석 분기는 삭제됐다
-        assertFalse(listener.contains("ExternalNavNotificationParser.parse("))
-        assertFalse(listener.contains("streamingService?.onExternalNavNotification(parsed)"))
-        assertFalse(listener.contains("streamingService?.onExternalNavNotificationRemoved("))
-        assertFalse(listener.contains("onMirrorArrivalText"))
+        // v6.5: 순정 내비 알림 해석 분기 복원
+        assertTrue(listener.contains("ExternalNavNotificationParser.parse("))
+        assertTrue(listener.contains("streamingService?.onExternalNavNotification(parsed)"))
+        assertTrue(listener.contains("streamingService?.onExternalNavNotificationRemoved("))
+        assertTrue(listener.contains("onMirrorArrivalText"))
     }
 
     @Test
@@ -121,17 +134,15 @@ class V54UiWiringTest {
         assertTrue(listener.contains("Notification.EXTRA_TEXT"))
         assertTrue(listener.contains("Notification.EXTRA_SUB_TEXT"))
         assertTrue(listener.contains("Notification.EXTRA_BIG_TEXT"))
-        // 서비스: 연동 정책·오버레이 코드는 복원 대비로 남아 있으나 활성 호출은 없다
+        // 서비스: 연동 오버레이 호출 복원(v6.5)
         assertTrue(svc.contains("fun onExternalNavNotification(state: MirrorNavState)"))
         assertTrue(svc.contains("internal fun applyMirrorOverlay(msg: StateMessage): StateMessage"))
         assertTrue(svc.contains("MirrorNavPolicy.overlay("))
-        assertFalse("StateMessage 경로에서 연동 오버레이 호출 제거", svc.contains(".let { applyMirrorOverlay(it) }"))
-        assertFalse(svc.contains("ProtocolCodec.encodeState(applyMirrorOverlay("))
-        // v5.8: mirrorNavActive 는 항상 false, 음소거 함수는 항상 false
-        assertTrue(svc.contains("// v5.8 (7): 순정 내비 연동을 삭제했다"))
-        assertTrue(svc.contains("private fun mirrorVoiceMuted(): Boolean = false"))
+        assertTrue("StateMessage 경로에서 연동 오버레이 호출", svc.contains(".let { WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay(it))) }"))
+        assertTrue(svc.contains("WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay("))
+        // v6.5: 연동 ON 일 때만 음소거(muteSelfVoiceInMirrorMode)
+        assertTrue(svc.contains("private fun mirrorVoiceMuted(): Boolean =\n        MirrorNavPolicy.muteSelfVoiceInMirrorMode(MirrorNavSetting.loadCached(applicationContext))"))
         assertTrue(svc.contains("if (mirrorVoiceMuted()) return"))
-        assertTrue(main.contains("private fun mirrorMuted(): Boolean = false"))
         assertTrue(svc.contains("announceGuidance("))
         assertTrue(policy.contains("fun muteSelfVoiceInMirrorMode(mirrorModeOn: Boolean): Boolean = mirrorModeOn"))
     }
@@ -202,10 +213,10 @@ class V54UiWiringTest {
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/RoutingEngine.kt").readText().contains("KakaoDirectionsClient"))
         assertTrue(hudView.contains("drawTripleLaneArrows"))
         // 버전 (v5.8 로 상향 — v5.3 기능은 그대로)
-        assertTrue(phoneGradle.contains("versionCode = 65"))
-        assertTrue(phoneGradle.contains("versionName = \"6.4.2\""))
-        assertTrue(glassesGradle.contains("versionCode = 65"))
-        assertTrue(glassesGradle.contains("versionName = \"6.4.2\""))
+        assertTrue(phoneGradle.contains("versionCode = 66"))
+        assertTrue(phoneGradle.contains("versionName = \"6.5\""))
+        assertTrue(glassesGradle.contains("versionCode = 66"))
+        assertTrue(glassesGradle.contains("versionName = \"6.5\""))
     }
 
     @Test

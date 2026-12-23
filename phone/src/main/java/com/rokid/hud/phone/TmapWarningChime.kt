@@ -44,8 +44,10 @@ class TmapWarningChime(private val context: Context) {
         play(WarningChimeSynth.overspeedNoticePcm(), WarningChimeSynth.durationMs(WarningChimeSynth.overspeedNoticeNotes()))
     }
 
-    /** v5.5 → v6.2: 순정 내비 연동 삭제(v5.8) 후 잔류 MirrorNavSetting 값으로 음소거하지 않는다 — 항상 false. */
-    private fun mirrorAudioYielded(): Boolean = false
+    /** v5.5: 순정 내비 알림 연동 ON 이면 경고음을 양보한다(v6.5 복원). */
+    private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror(
+        try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false }
+    )
 
     private fun play(pcm: ShortArray, durationMs: Int) {
         if (pcm.isEmpty()) return
