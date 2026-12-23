@@ -20,12 +20,16 @@ enum class LaneForkKind {
     HIGHWAY_EXIT,
     /** 지하차도 진입 — 지면 아래로 내려가는 입구 도형 */
     UNDERPASS,
+    /** v0.69 (7): 지하차도 옆길(지상 측도) — 지하차도 옆 지상 도로로 진행 */
+    UNDERPASS_SIDE,
     /** 터널 진입 — 아치 포털 도형 */
     TUNNEL,
     /** 합류(merge) — 좌/우 차로가 합쳐지는 도형 */
     MERGE,
     /** 고가도로 진입 — 본선 위로 올라가는 도형 */
-    OVERPASS
+    OVERPASS,
+    /** v0.69 (4): 고가도로 옆길(지상 측도) — 고가 상판을 두고 지상으로 진행 */
+    OVERPASS_SIDE
 }
 
 object LaneForkPolicy {
@@ -49,7 +53,9 @@ object LaneForkPolicy {
         if (guide == "enter" || entry == "enter" || entry == "caution") return LaneForkKind.HIGHWAY_ENTER
         if (structure == "tunnel") return LaneForkKind.TUNNEL
         if (under == "enter") return LaneForkKind.UNDERPASS
+        if (under == "side" || under == "side_left") return LaneForkKind.UNDERPASS_SIDE
         if (structure == "merge" || m.contains("merge")) return LaneForkKind.MERGE
+        if (structure == "overpass_side") return LaneForkKind.OVERPASS_SIDE
         if (structure == "overpass") return LaneForkKind.OVERPASS
         if (hasLaneTurns || isTurnManeuver(m)) return LaneForkKind.INTERSECTION
         return LaneForkKind.NONE
@@ -58,8 +64,9 @@ object LaneForkPolicy {
     /** 이 종류가 교차로 차선 열이 아니라 전용 갈림길 그림을 쓰는가. */
     fun usesDedicatedGraphic(kind: LaneForkKind): Boolean =
         kind == LaneForkKind.HIGHWAY_ENTER || kind == LaneForkKind.HIGHWAY_EXIT ||
-            kind == LaneForkKind.UNDERPASS || kind == LaneForkKind.TUNNEL ||
-            kind == LaneForkKind.MERGE || kind == LaneForkKind.OVERPASS
+            kind == LaneForkKind.UNDERPASS || kind == LaneForkKind.UNDERPASS_SIDE ||
+            kind == LaneForkKind.TUNNEL || kind == LaneForkKind.MERGE ||
+            kind == LaneForkKind.OVERPASS || kind == LaneForkKind.OVERPASS_SIDE
 
     /** 강조할 방향 — −1 왼쪽 · +1 오른쪽 · 0 직진 */
     fun sideFor(maneuver: String?, highwayEntry: String? = null, underpass: String? = null): Int {

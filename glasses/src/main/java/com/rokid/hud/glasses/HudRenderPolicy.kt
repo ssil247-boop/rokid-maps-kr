@@ -206,6 +206,46 @@ object HudRenderPolicy {
         roadClass?.trim()?.lowercase() == ROAD_CLASS_HIGHWAY
 
     /**
+     * v0.69 (6): 현재 주행 위치·도로명 배지 — 고속도로면 고속도로명 전체(`경부고속도로`),
+     * 일반도로면 시·도 군·구·동(`인천 서구 가정동`). [locationLabel] 이 비면 기존 배지로 폴백한다.
+     */
+    fun locationBadgeText(
+        locationLabel: String?,
+        roadClass: String?,
+        roadName: String?,
+        highwayGuide: String? = null
+    ): String {
+        val loc = locationLabel?.trim().orEmpty()
+        if (loc.isNotEmpty()) return loc
+        val highway = isHighwayRoad(roadClass) ||
+            com.rokid.hud.shared.guide.LocationLabelPolicy.isHighwayName(roadName)
+        if (highway) {
+            val hw = com.rokid.hud.shared.guide.LocationLabelPolicy.formatHighwayName(roadName, highwayGuide)
+            if (hw.isNotBlank()) return hw
+        }
+        return highwayBadgeText(roadClass, roadName.orEmpty())
+    }
+
+    /**
+     * v0.69 (4): 고가도로 표시 문구 — `고가도로 진입` vs `고가도로 옆길`(지상 측도).
+     * 구조물 이름이 있으면 앞에 붙인다(`○○고가도로 진입`). 그 밖의 구조물은 빈 문자열.
+     */
+    fun tripleStructureLabel(structureKind: String?, structureName: String? = null): String {
+        val kind = structureKind?.trim()?.lowercase().orEmpty()
+        val name = structureName?.trim().orEmpty()
+        val base = when {
+            name.isBlank() -> "고가도로"
+            name.contains("고가") -> name
+            else -> "${name}고가도로"
+        }
+        return when (kind) {
+            "overpass" -> "$base 진입"
+            "overpass_side" -> "$base 옆길"
+            else -> ""
+        }
+    }
+
+    /**
      * 안경 상단에 띄울 고속도로 배지 문구. 고속도로가 아니면 빈 문자열(배지를 그리지 않는다).
      * 도로명이 있고 배지와 겹치지 않으면 `고속도로 · 경부`처럼 짧게 붙인다.
      */
@@ -1970,14 +2010,23 @@ object HudRenderPolicy {
         roadName: String?,
         underpass: String?,
         underpassName: String?,
-        highwayEntry: String?
+        highwayEntry: String?,
+        structureKind: String? = null,
+        structureName: String? = null,
+        locationLabel: String? = null
     ): String {
         val under = underpassBadgeText(underpass, underpassName.orEmpty())
         if (under.isNotBlank()) return under
         val entry = highwayEntryBadgeText(highwayEntry)
         if (entry.isNotBlank()) return entry
+        // v0.69 (4): 고가도로 진입 / 고가도로 옆길 문구를 도로명 줄에 분명히 표시
+        val structure = tripleStructureLabel(structureKind, structureName)
+        if (structure.isNotBlank()) return structure
         val instr = instruction?.trim().orEmpty()
         if (instr.isNotBlank()) return instr
+        // v0.69 (6): 안내 문장이 없으면 현재 위치 표시(고속도로명·행정동)를 먼저 쓴다
+        val loc = locationLabel?.trim().orEmpty()
+        if (loc.isNotBlank()) return loc
         return roadName?.trim().orEmpty()
     }
 

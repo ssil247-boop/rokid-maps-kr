@@ -202,9 +202,11 @@ class V68FixesTest {
         assertTrue(WalkSafetyPolicy.suppressesVehicleGuidance("bicycle"))
         assertTrue(navSrc.contains("WalkSafetyPolicy.WALKING_START_NOTICE"))
         assertTrue(navSrc.contains("WalkSafetyPolicy.BICYCLE_START_NOTICE"))
-        // 대중교통: 현재 시각·전체 경로(시외 포함)로 재조회
+        // v0.69 (2): 시내 구간 ODsay -99 원인이던 SearchType=1·searchDttm 를 제거하고 도시내 기본 조회로 되돌림
         val odsay = repoFile("phone/src/main/java/com/rokid/hud/phone/OdsayTransitClient.kt").readText()
-        assertTrue(odsay.contains("SearchType=1&searchDttm="))
+        assertTrue(odsay.contains("buildRequestUrl(fromLat, fromLng, toLat, toLng, key)"))
+        assertFalse(odsay.contains("SearchType=1"))
+        assertFalse(odsay.contains("searchDttm="))
         // 공사·통제 제보는 로컬 HUD 알림 + 중계 경로 유지
         assertTrue(svc.contains("roadAlertStore.add(kind, p.first, p.second)"))
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/RoadReport.kt").readText().contains("construction"))
@@ -214,10 +216,10 @@ class V68FixesTest {
     fun `V68_9 버전 71 과 6_8 그리고 보존 항목이 남아 있다`() {
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phoneGradle.contains("versionCode = 71"))
-        assertTrue(phoneGradle.contains("versionName = \"6.8\""))
-        assertTrue(glassesGradle.contains("versionCode = 71"))
-        assertTrue(glassesGradle.contains("versionName = \"6.8\""))
+        assertTrue(phoneGradle.contains("versionCode = 72"))
+        assertTrue(phoneGradle.contains("versionName = \"0.69\""))
+        assertTrue(glassesGradle.contains("versionCode = 72"))
+        assertTrue(glassesGradle.contains("versionName = \"0.69\""))
         // 절대 보존: BT SPP UUID · 원문 박스 · 비공개 저장소 · 서명 해시 0
         assertTrue(repoFile("shared/src/main/java/com/rokid/hud/shared/protocol/ProtocolConstants.kt").readText().contains("e7a1c4f0-4b2e-4f8a-9c1d-b0a1714a7101"))
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/MirrorNotificationDiagnostic.kt").readText().contains("formatRawPreview"))

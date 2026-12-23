@@ -350,6 +350,12 @@ class BluetoothClient(
                     nextTurnManeuver = parsed.msg.nextTurnManeuver,
                     nextTurnDistM = parsed.msg.nextTurnDistM,
                     nextTurnCaution = parsed.msg.nextTurnCaution,
+                    // v0.69 (6)(8): 현재 위치/도로명 표시 · 출발/도착 상세와 건물 외곽선
+                    locationLabel = parsed.msg.locationLabel,
+                    originDetail = parsed.msg.originDetail,
+                    destDetail = parsed.msg.destDetail,
+                    originOutline = parsed.msg.originOutline,
+                    destOutline = parsed.msg.destOutline,
                     // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
                     iconMode = parsed.msg.iconMode,
                     transitArrivalText = parsed.msg.transitArrivalText,

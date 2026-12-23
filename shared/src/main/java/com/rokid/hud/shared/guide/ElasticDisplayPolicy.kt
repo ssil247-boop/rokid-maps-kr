@@ -77,6 +77,62 @@ object ElasticDisplayPolicy {
     fun withinLaneChangeRange(speedKmh: Double, distM: Double): Boolean =
         distM.isFinite() && distM >= 0.0 && distM <= laneChangeRangeM(speedKmh)
 
+    // ── v0.69 (1): 하단 3분할 중앙 안내 화살표 거리 탄력화 ─────────────────────
+    // 2~3km 전부터 좌/우회전 화살표를 띄우지 않고 그 전에는 직진(↑)으로 보이다가,
+    // 현재 속도 구간에 맞는 거리 안에 들어오면 좌/우·대각선 화살표로 바꾼다.
+    //  · 저속(<40 km/h):  300~350m
+    //  · 중속(40~79 km/h): 500~700m
+    //  · 고속(≥80 km/h):  800~1,000m
+    const val CENTER_LOW_BAND_MAX_KMH = 40.0
+    const val CENTER_MID_BAND_MAX_KMH = 80.0
+    const val CENTER_LOW_MIN_M = 300.0
+    const val CENTER_LOW_MAX_M = 350.0
+    const val CENTER_MID_MIN_M = 500.0
+    const val CENTER_MID_MAX_M = 700.0
+    const val CENTER_HIGH_MIN_M = 800.0
+    const val CENTER_HIGH_MAX_M = 1000.0
+
+    private fun lerp(a: Double, b: Double, t: Double): Double = a + (b - a) * t.coerceIn(0.0, 1.0)
+
+    /** v0.69 (1): 하단 3분할 중앙 회전 화살표를 전환하는 속도별 탄력 거리(m). */
+    fun centerTurnRangeM(speedKmh: Double): Double {
+        val v = effectiveSpeedKmh(speedKmh)
+        return when {
+            v < CENTER_LOW_BAND_MAX_KMH -> lerp(
+                CENTER_LOW_MIN_M, CENTER_LOW_MAX_M,
+                (v - 5.0) / (CENTER_LOW_BAND_MAX_KMH - 5.0)
+            )
+            v < CENTER_MID_BAND_MAX_KMH -> lerp(
+                CENTER_MID_MIN_M, CENTER_MID_MAX_M,
+                (v - CENTER_LOW_BAND_MAX_KMH) / (CENTER_MID_BAND_MAX_KMH - CENTER_LOW_BAND_MAX_KMH)
+            )
+            else -> lerp(
+                CENTER_HIGH_MIN_M, CENTER_HIGH_MAX_M,
+                (v - CENTER_MID_BAND_MAX_KMH) / 40.0
+            )
+        }
+    }
+
+    /** v0.69 (1): 거리(m)가 중앙 화살표 탄력 전환 범위 안인가(전방 0.5초 예측 거리로 판정). */
+    fun withinCenterTurnRange(speedKmh: Double, distM: Double): Boolean =
+        distM.isFinite() && distM >= 0.0 && predictedDistM(distM, speedKmh) <= centerTurnRangeM(speedKmh)
+
+    /**
+     * v0.69 (1): 하단 3분할 중앙 안내 화살표용 게이트 — 속도별 탄력 거리 밖에서는 `straight`,
+     * 안이면 원래 방향을 그대로 둔다. 도착·출발·직진은 그대로, 거리를 모르면 그대로 표시한다.
+     * 차선 유지·합류(`keep`/`merge`/`lane`)는 기존 차선변경 거리 규칙을 쓴다.
+     */
+    fun gatedCenterManeuverForDisplay(maneuver: String, distM: Double, speedKmh: Double): String {
+        if (maneuver.isBlank()) return maneuver
+        val m = maneuver.lowercase(java.util.Locale.US)
+        if (m.contains("arrive") || m.contains("depart") || m.contains("start") ||
+            m.contains("straight") || m.contains("continue")) return maneuver
+        if (!distM.isFinite() || distM < 0.0) return maneuver
+        val lane = m.contains("keep") || m.contains("merge") || m.contains("lane")
+        val within = if (lane) withinLaneChangeRange(speedKmh, distM) else withinCenterTurnRange(speedKmh, distM)
+        return if (within) maneuver else "straight"
+    }
+
     /**
      * v6.0 P0-4: 안내 방향(stateManeuver)을 **탄력 거리 안에서만** 회전으로 보낸다 — 밖은 "straight".
      * 4.6km 전부터 좌회전 화살표가 3분할 중앙을 차지하던 문제를 막는다.

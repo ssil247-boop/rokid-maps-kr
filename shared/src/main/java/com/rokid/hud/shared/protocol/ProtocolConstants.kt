@@ -74,6 +74,13 @@ object ProtocolConstants {
     const val FIELD_ROAD_CLASS = "rdCls"
     /** v2.27: 지금 주행 중인 도로명(예: `경부고속도로`) — 고속도로 배지 옆 표시 */
     const val FIELD_ROAD_NAME = "rdNm"
+    /** v0.69 (6): 현재 주행 위치/도로명 강화 표시 — 고속도로명(`경부고속도로`) 또는 `인천 서구 가정동` */
+    const val FIELD_LOCATION_LABEL = "locLb"
+    /** v0.69 (8): 출발지·도착지 상세(건물명·관공서명·주차장명 + 행정동)와 건물 외곽선 폴리곤 */
+    const val FIELD_ORIGIN_DETAIL = "orgDt"
+    const val FIELD_DEST_DETAIL = "dstDt"
+    const val FIELD_ORIGIN_OUTLINE = "orgOl"
+    const val FIELD_DEST_OUTLINE = "dstOl"
     /**
      * v2.28: 좌·우회전 차선 칸 코드 — `L,L,-,-` (L 좌회전 · R 우회전 · U 유턴 · S 직진 · `-` 불가).
      * 안경은 칸 수만큼 하단 회전 화살표 옆에 차선 박스를 그린다.

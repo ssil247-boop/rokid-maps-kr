@@ -75,6 +75,14 @@ data class StateMessage(
     val nextTurnDistM: Int = -1,
     /** v6.8: 연속 회전(헷갈리는 구간) 주의요망 — 가운데 칸에 `주의요망` 배지 + 진한 방향 표시 */
     val nextTurnCaution: Boolean = false,
+    /** v0.69 (6): 현재 주행 위치/도로명 강화 표시 — 고속도로명 또는 `인천 서구 가정동` (없으면 빈 문자열) */
+    val locationLabel: String = "",
+    /** v0.69 (8): 출발지·도착지 상세 명칭(건물명·관공서명·주차장명 + 행정동) */
+    val originDetail: String = "",
+    val destDetail: String = "",
+    /** v0.69 (8): 출발지·도착지 건물 외곽선 폴리곤 — `PlaceOutlineCodec` 형식(`lat,lng;lat,lng;…`) */
+    val originOutline: String = "",
+    val destOutline: String = "",
     /**
      * v3.5: 하단 3분할 HUD 왼쪽 아이콘 모드 — `driving`(승용차) | `walking`(사람) | `bus` | `subway`.
      * 빈 문자열이면 안경이 [travelMode] 로 추정한다(구버전 폰 호환).

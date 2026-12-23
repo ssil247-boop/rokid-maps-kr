@@ -133,11 +133,12 @@ class V641FixesTest {
         assertTrue(xml.contains("android:id=\"@+id/linkStageText\""))
         for (id in listOf("radioModeDriving", "radioModeWalking", "radioModeTransit", "radioModeBicycle")) {
             val blk = xml.substringAfter("android:id=\"@+id/$id\"").substringBefore("/>")
-            assertTrue("$id singleLine", blk.contains("android:singleLine=\"true\""))
-            assertTrue("$id maxLines", blk.contains("android:maxLines=\"1\""))
+            // v0.69 (2): 칩 문구가 `도보 2...` 로 잘리던 문제 — 2줄(이동수단 / 예상 시간) 허용·11sp
+            assertTrue("$id maxLines 2", blk.contains("android:maxLines=\"2\""))
+            assertTrue("$id singleLine 없음", !blk.contains("android:singleLine=\"true\""))
             assertTrue("$id ellipsize", blk.contains("android:ellipsize=\"end\""))
-            assertTrue("$id 12sp", blk.contains("android:textSize=\"12sp\""))
-            // 라디오 원형 버튼을 없애 텍스트가 1줄에 들어가게 한다(선택 상태는 bg_choice_chip 녹색으로 표시)
+            assertTrue("$id 11sp", blk.contains("android:textSize=\"11sp\""))
+            // 라디오 원형 버튼을 없애 텍스트가 칩 안에 들어가게 한다(선택 상태는 bg_choice_chip 녹색으로 표시)
             assertTrue("$id button null", blk.contains("android:button=\"@null\""))
             assertTrue("$id bg", blk.contains("android:background=\"@drawable/bg_choice_chip\""))
         }

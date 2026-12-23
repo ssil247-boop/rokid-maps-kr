@@ -554,7 +554,8 @@ class NavigationManager(
         val turn = currentGuidanceTurn(lat, lng) ?: return Pair(StructureKind.NONE, "")
         if (turn.distanceM > 450.0) return Pair(StructureKind.NONE, "")
         val step = turn.step
-        val kind = StructureAdvancePolicy.kindOf(step.instruction, step.roadName)
+        // v0.69 (4): TMAP turnType(120 고가도로 / 124 고가도로옆)도 함께 본다 — 고가 진입 vs 옆길 구분
+        val kind = StructureAdvancePolicy.kindOf(step.instruction, step.roadName, step.turnType)
         if (kind == StructureKind.NONE || kind == StructureKind.UNDERPASS) return Pair(StructureKind.NONE, "")
         val name = StructureAdvancePolicy.nameOf(kind, step.instruction, step.facilityName, step.roadName)
         return Pair(kind, name)

@@ -194,6 +194,12 @@ object ProtocolCodec {
         if (msg.mobileCameraNotice) put(ProtocolConstants.FIELD_MOBILE_CAMERA_NOTICE, true)
         if (msg.tollFareSource.isNotEmpty()) put(ProtocolConstants.FIELD_TOLL_FARE_SOURCE, msg.tollFareSource)
         if (msg.highwayAheads.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_AHEADS, msg.highwayAheads)
+        // v0.69 (6)(8): 현재 위치/도로명 표시 · 출발/도착 상세 명칭과 건물 외곽선
+        if (msg.locationLabel.isNotEmpty()) put(ProtocolConstants.FIELD_LOCATION_LABEL, msg.locationLabel)
+        if (msg.originDetail.isNotEmpty()) put(ProtocolConstants.FIELD_ORIGIN_DETAIL, msg.originDetail)
+        if (msg.destDetail.isNotEmpty()) put(ProtocolConstants.FIELD_DEST_DETAIL, msg.destDetail)
+        if (msg.originOutline.isNotEmpty()) put(ProtocolConstants.FIELD_ORIGIN_OUTLINE, msg.originOutline)
+        if (msg.destOutline.isNotEmpty()) put(ProtocolConstants.FIELD_DEST_OUTLINE, msg.destOutline)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -641,7 +647,13 @@ object ProtocolCodec {
                         alightAlert = json.optString(ProtocolConstants.FIELD_ALIGHT_ALERT, ""),
                         mobileCameraNotice = json.optBoolean(ProtocolConstants.FIELD_MOBILE_CAMERA_NOTICE, false),
                         tollFareSource = json.optString(ProtocolConstants.FIELD_TOLL_FARE_SOURCE, ""),
-                        highwayAheads = json.optString(ProtocolConstants.FIELD_HIGHWAY_AHEADS, "")
+                        highwayAheads = json.optString(ProtocolConstants.FIELD_HIGHWAY_AHEADS, ""),
+                        // v0.69 (6)(8): 현재 위치/도로명 표시 · 출발/도착 상세와 건물 외곽선 (없으면 빈 문자열)
+                        locationLabel = json.optString(ProtocolConstants.FIELD_LOCATION_LABEL, ""),
+                        originDetail = json.optString(ProtocolConstants.FIELD_ORIGIN_DETAIL, ""),
+                        destDetail = json.optString(ProtocolConstants.FIELD_DEST_DETAIL, ""),
+                        originOutline = json.optString(ProtocolConstants.FIELD_ORIGIN_OUTLINE, ""),
+                        destOutline = json.optString(ProtocolConstants.FIELD_DEST_OUTLINE, "")
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {

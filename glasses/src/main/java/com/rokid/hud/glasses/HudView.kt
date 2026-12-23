@@ -759,37 +759,46 @@ class HudView @JvmOverloads constructor(
         // v5.2 (#14): 차량은 폰이 보낸 교차로 안내 방향(stateManeuver)을 우선 쓴다 —
         //   3분할 중앙 아이콘·AR 화살표·카메라 차선폭 보정이 같은 방향을 본다.
         // v6.0 P0-4: 차량은 탄력 거리 밖에서 회전 화살표를 'straight' 로 숨긴다(원거리 4.6km 화살표 방지).
-        if (isWalking()) HudRenderPolicy.walkingManeuver(state.maneuver, state.nextManeuver)
-        else com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedManeuverForDisplay(
-            state.effectiveManeuver(), state.distToNextStep, (state.speed * 3.6f).toDouble()
+        // v0.69 (3): 안내 문장이 `대각선` 이면 방향 표기가 비거나 straight 여도 대각선 화살표로 그린다.
+        if (isWalking()) com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
+            HudRenderPolicy.walkingManeuver(state.maneuver, state.nextManeuver), activeInstruction()
+        )
+        else com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay(
+            com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
+                state.effectiveManeuver(), state.instruction
+            ),
+            state.distToNextStep, (state.speed * 3.6f).toDouble()
         )
 
     /**
-     * v6.8 (A-01): **하단 3분할 중앙 안내 화살표 ↔ 우측 미니맵 방향 일치**.
-     * 미니맵은 `turnExitHeadingDeg - displayBearingDeg` 각도로 다음 회전 방향을 그리므로,
-     * 중앙 화살표도 같은 기하 각도(왼쪽 < 0 · 오른쪽 > 0)를 우선한다. 탄력 게이트로 직진으로 숨긴
-     * 원거리에서는 기존 `activeManeuver()` 의 직진 규칙을 그대로 유지한다.
+     * v6.8 (A-01) → v0.69 (1·3·5): **하단 3분할 중앙 안내 화살표 방향**.
+     *
+     *  - 안내 문장 `대각선` → 대각선(좌상/우상) 화살표로 보완한다.
+     *  - 속도별 탄력 거리(저속 300~350m · 중속 500~700m · 고속 800~1000m) 밖은 **직진(↑)** 으로 둔다.
+     *    거리 글자는 실제 남은 거리 그대로다.
+     *  - 안내 방향 표기에 좌/우가 있으면(좌회전·우회전·대각선·급회전) **그 좌/우를 절대 뒤집지 않는다**.
+     *    v6.8 은 경로 기하 각도(`turnExitHeadingDeg - displayBearingDeg`)를 우선해 좌/우를 뒤집거나
+     *    대각선(|각도| < 25°)을 직진으로 덮어쓸 수 있었다. 이제 기하는 방향 표기가 직진/미상일 때만 보완한다.
      */
     private fun tripleCenterManeuver(): String {
-        val base = activeManeuver()
-        if (base.isEmpty()) return base
-        val key = maneuverKey(state.effectiveManeuver())
-        // 회전교차로·유턴·도착·출발은 기하 좌/우로 덮지 않는다
-        if (key == "roundabout" || key == "uturn" || key == "arrive" || key == "depart") return base
-        // 원거리 탄력 게이트로 직진 표시 중이면 그대로 직진(조기 화살표 방지 규칙 유지)
-        if (base == "straight" && maneuverKey(state.effectiveManeuver()) == "straight") return base
+        if (isWalking()) return activeManeuver()
+        val raw = com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
+            state.effectiveManeuver(), state.instruction
+        )
+        if (raw.isEmpty()) return raw
+        val gated = com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay(
+            raw, state.distToNextStep, (state.speed * 3.6f).toDouble()
+        )
+        // 원거리 탄력 게이트로 직진 표시 중이면 그대로 직진 — 기하 각도로 다시 회전 화살표를 띄우지 않는다
+        if (gated == "straight" && com.rokid.hud.shared.guide.CenterManeuverPolicy.key(raw) != "straight") {
+            return "straight"
+        }
         val turnKnown = state.turnLat != 0.0 || state.turnLng != 0.0
         val exitHeading = if (turnKnown) HudRenderPolicy.turnExitHeadingDeg(state.waypoints, state.turnLat, state.turnLng) else null
         val delta = exitHeading?.let { d ->
-            val rel = ((d - displayBearingDeg) % 360.0 + 540.0) % 360.0 - 180.0
-            rel
+            ((d - displayBearingDeg) % 360.0 + 540.0) % 360.0 - 180.0
         }
-        if (delta != null) {
-            if (delta > 25.0 && delta < 160.0) return "right"
-            if (delta < -25.0 && delta > -160.0) return "left"
-            if (delta >= -25.0 && delta <= 25.0) return "straight"
-        }
-        return base
+        return com.rokid.hud.shared.guide.CenterManeuverPolicy.resolveCenter(gated, delta)
     }
 
     /** 도보 화면의 안내 문장 — 다음 회전 문장이 있으면 그것을 쓴다. */
@@ -2693,6 +2702,15 @@ class HudView @JvmOverloads constructor(
             val cx = left + maxWidth / 2
             canvas.drawText("\u2713", cx, top + 24f, checkPaint)
             canvas.drawText("목적지에 도착했습니다!", cx, top + 52f, arrivedPaint)
+            // v0.69 (8): 도착지 상세 명칭(건물명·관공서명·주차장명 + 행정동)
+            if (state.destDetail.isNotBlank()) {
+                val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = hudBrightGreen; typeface = Typeface.MONOSPACE; textSize = 13f
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.drawText(truncateText(state.destDetail, detailPaint, maxWidth), cx, top + 72f, detailPaint)
+                return 76f
+            }
             return 56f
         }
 
@@ -2704,8 +2722,9 @@ class HudView @JvmOverloads constructor(
         val distPaint = Paint(textPaint).apply { textSize = 18f; textAlign = Paint.Align.RIGHT }
         val textLeft = left + arrowSize + 6f
         val statusText = transitStatusLine(includeStopInfo = compact)
-        // v2.27: 고속도로 구분 배지 — 전체화면은 따로 한 줄(테두리 상자), 미니 띠는 상태줄에 붙인다.
-        val highwayBadge = HudRenderPolicy.highwayBadgeText(state.roadClass, state.roadName)
+        // v2.27 → v0.69 (6): 고속도로는 고속도로명, 일반도로는 시·도 군·구·동 배지
+        val highwayBadge = HudRenderPolicy.locationBadgeText(state.locationLabel, state.roadClass, state.roadName, state.highwayGuide)
+        val structureBadge = HudRenderPolicy.tripleStructureLabel(state.structureKind, state.structureName)
         val stopLine = if (compact) "" else state.transitStopInfo
         val landmarkName = if (isWalking()) state.nextLandmark.ifBlank { state.landmark } else state.landmark
         val landmarkLine = landmarkName.takeIf { it.isNotBlank() }?.let { "$it 앞" } ?: ""
@@ -2720,6 +2739,7 @@ class HudView @JvmOverloads constructor(
         // v2.28: 배지 줄 — `고속도로` · `지하차도 진입/우측 옆길` · `고속도로 진입`. 일반도로에서는 그리지 않는다.
         val badges = ArrayList<String>(3)
         if (highwayBadge.isNotBlank()) badges.add(highwayBadge)
+        if (structureBadge.isNotBlank()) badges.add(structureBadge)
         HudRenderPolicy.underpassBadgeText(state.underpass, state.underpassName).let {
             if (it.isNotBlank()) badges.add(it)
         }
@@ -3164,11 +3184,14 @@ class HudView @JvmOverloads constructor(
         size: Float,
         maneuver: String,
         color: Int = hudBrightGreen,
-        weight: Float = 1f
+        weight: Float = 1f,
+        /** v0.69 (4·7): 고가·지하차도 상황에서 진한(굵은) 화살표로 그린다 */
+        bold: Boolean = false
     ) {
         arrowShaftPaint.color = color
         arrowHeadPaint.color = color
-        arrowShaftPaint.strokeWidth = (size * 0.14f * weight).coerceAtLeast(2f)
+        val effectiveWeight = if (bold) weight * 1.35f else weight
+        arrowShaftPaint.strokeWidth = (size * 0.14f * effectiveWeight).coerceAtLeast(2f)
         when (maneuverKey(maneuver)) {
             "arrive" -> canvas.drawCircle(cx, cy, size * 0.26f, arrowHeadPaint)
             "depart", "straight" -> drawStraightArrow(canvas, cx, cy, size, 0f)
@@ -4406,6 +4429,9 @@ class HudView @JvmOverloads constructor(
                 com.rokid.hud.shared.guide.LaneForkKind.HIGHWAY_EXIT -> drawTripleHighwayExitGraphic(canvas, w, h, forkKind)
                 com.rokid.hud.shared.guide.LaneForkKind.MERGE -> drawTripleMergeGraphic(canvas, w, h, forkKind)
                 com.rokid.hud.shared.guide.LaneForkKind.OVERPASS -> drawTripleOverpassGraphic(canvas, w, h, forkKind)
+                // v0.69 (4·7): 고가도로 옆길 · 지하차도 옆길(지상 측도) 그림
+                com.rokid.hud.shared.guide.LaneForkKind.OVERPASS_SIDE -> drawTripleOverpassSideGraphic(canvas, w, h, forkKind)
+                com.rokid.hud.shared.guide.LaneForkKind.UNDERPASS_SIDE -> drawTripleUnderpassSideGraphic(canvas, w, h, forkKind)
                 else -> drawTripleLaneArrows(canvas, w, h)
             }
         }
@@ -4427,6 +4453,9 @@ class HudView @JvmOverloads constructor(
         val rowCy = (row[1] + row[3]) / 2f
         val idle = state.instruction.isBlank()
         val arrived = !idle && isArrivedScreen()
+        // v0.69 (4·7): 고가·지하차도 상황에서는 가운데 화살표를 진하게 그린다(문구·그림과 3종 세트)
+        val structureBold = state.underpass.isNotBlank() ||
+            state.structureKind == "overpass" || state.structureKind == "overpass_side"
 
         if (idle) {
             // 안내가 없을 때(안전운전·대기) — 상단 대신 가운데 구역에 짧게 브랜드 표시
@@ -4494,7 +4523,7 @@ class HudView @JvmOverloads constructor(
             val startX = cx - groupW / 2f
             // v6.8 (A-07): 연속 회전 주의요망 구간에서는 안내 방향을 더 진하게(굵게) 그린다
             drawManeuverArrow(canvas, startX + iconSize / 2f, rowCy, iconSize, centerManeuver,
-                weight = if (state.nextTurnCaution) 1.35f else 1f)
+                weight = if (state.nextTurnCaution) 1.35f else 1f, bold = structureBold)
             if (distW > 0f) {
                 canvas.drawText(
                     rowText, startX + iconSize + gap,
@@ -4508,7 +4537,11 @@ class HudView @JvmOverloads constructor(
         val walkingDest = if (isWalkingHud()) {
             HudRenderPolicy.tripleWalkingDestinationLabel(state.destName, state.remainingDestDistM)
         } else ""
+        // v0.69 (8): 도착 화면에서는 도착지 상세 명칭(건물명·관공서명·주차장명 + 행정동)을 보여 준다
+        val arrivedDetail = if (arrived && state.destDetail.isNotBlank()) state.destDetail else ""
+        val structureLabel = HudRenderPolicy.tripleStructureLabel(state.structureKind, state.structureName)
         val roadText = when {
+            arrivedDetail.isNotBlank() -> arrivedDetail
             walkingDest.isNotBlank() -> walkingDest
             // v5.3 (#1): 탑승 중 현재 정류장 + 남은 정거장 수(`남동구청 · 3정거장 남음`)
             HudRenderPolicy.tripleTransitStopLabel(state.transitStopInfo, state.travelMode, state.iconMode).isNotBlank() ->
@@ -4516,8 +4549,11 @@ class HudView @JvmOverloads constructor(
             // v5.3: 고속도로·IC/JC 안내(예: `경인고속도로 진입`)가 있으면 도로명 줄에 먼저 띄운다
             HudRenderPolicy.tripleHighwayGuideLabel(state.highwayGuide).isNotBlank() ->
                 HudRenderPolicy.tripleHighwayGuideLabel(state.highwayGuide)
+            // v0.69 (4): 고가도로 진입 / 고가도로 옆길 문구
+            structureLabel.isNotBlank() -> structureLabel
             else -> HudRenderPolicy.tripleRoadLabel(
-                activeInstruction(), state.roadName, state.underpass, state.underpassName, state.highwayEntry
+                activeInstruction(), state.roadName, state.underpass, state.underpassName, state.highwayEntry,
+                state.structureKind, state.structureName, state.locationLabel
             )
         }
         val roadRect = HudRenderPolicy.tripleRoadRect(w, h)
@@ -4547,8 +4583,10 @@ class HudView @JvmOverloads constructor(
             val caution = HudRenderPolicy.tripleCautionBadge(state.cautionText, state.cautionDistM)
             if (caution.isNotBlank()) badges.add(caution)
         }
-        val hw = HudRenderPolicy.highwayBadgeText(state.roadClass, state.roadName)
+        val hw = HudRenderPolicy.locationBadgeText(state.locationLabel, state.roadClass, state.roadName, state.highwayGuide)
         if (hw.isNotBlank() && hw != warn?.text) badges.add(hw)
+        // v0.69 (8): 출발 단계에서는 출발지 상세 명칭을 배지로 표시한다
+        if (state.currentStepIndex == 0 && state.originDetail.isNotBlank()) badges.add("출발 ${state.originDetail}")
         if (warn == null && HudRenderPolicy.isHighwayCaution(state.highwayEntry)) badges.add("진입 주의")
         if (badges.isNotEmpty()) {
             val badgeRow = HudRenderPolicy.tripleBadgeRect(w, h)
@@ -4908,6 +4946,72 @@ class HudView @JvmOverloads constructor(
     }
 
     /**
+     * v0.69 (4): **고가도로 옆길 그림** — 고가 상판·교각은 흐리게 반대편에 두고, 지상 옆길(측도)로
+     * 진행하는 밝고 굵은 화살표를 강조한다. `고가도로 진입`(drawTripleOverpassGraphic, 위로 올라가는 도형)과
+     * 명확히 구분된다.
+     */
+    private fun drawTripleOverpassSideGraphic(canvas: Canvas, w: Float, h: Float, kind: com.rokid.hud.shared.guide.LaneForkKind) {
+        val r = HudRenderPolicy.tripleTunnelPortalRect(w, h)
+        val cx = (r[0] + r[2]) / 2f
+        val top = r[1] + 2f
+        val bottom = r[3] - 1f
+        val side = when (state.highwayGuideSide) {
+            "left" -> -1
+            "right" -> 1
+            else -> com.rokid.hud.shared.guide.LaneForkPolicy.sideFor(activeManeuver(), state.highwayEntry, state.underpass).let { if (it == 0) 1 else it }
+        }
+        val gap = 15f
+        val dim = forkStroke(hudMapGreen, 1.8f).apply { alpha = 160 }
+        val bright = forkStroke(hudBrightGreen, 4.6f)
+        // 1) 반대편 고가 상판 + 교각 (흐리게) — 위로 올라가는 고가도로 진입과 구분
+        val ox = cx - side * gap
+        val deckY = top + (bottom - top) * 0.30f
+        canvas.drawRoundRect(ox - 16f, deckY - 4f, ox + 16f, deckY + 3f, 2f, 2f, dim)
+        canvas.drawLine(ox - 10f, deckY + 3f, ox - 10f, bottom, dim)
+        canvas.drawLine(ox + 10f, deckY + 3f, ox + 10f, bottom, dim)
+        canvas.drawLine(ox, deckY + 3f, ox, bottom, forkStroke(hudMapGreen, 1.1f))
+        // 2) 지상 옆길 — 굵은 밝은 화살표
+        val gx = cx + side * gap
+        canvas.drawLine(gx - side * 8f, bottom, gx - side * 8f, top + 10f, forkStroke(hudMapGreen, 1.2f))
+        canvas.drawLine(gx + side * 8f, bottom, gx + side * 8f, top + 10f, forkStroke(hudMapGreen, 1.2f))
+        canvas.drawLine(gx, bottom, gx, top + 4f, bright)
+        forkArrowHead(canvas, gx, top + 1f, 0f, -1f, 9f, forkFill(hudBrightGreen))
+    }
+
+    /**
+     * v0.69 (7): **지하차도 옆길(지상 측도) 그림** — 반대편은 지면 아래로 내려가는 지하차도 입구(흐리게),
+     * 우리 경로는 지상을 따라가는 밝고 굵은 화살표. `지하차도 진입`(drawTripleUnderpassPortal)과 구분된다.
+     */
+    private fun drawTripleUnderpassSideGraphic(canvas: Canvas, w: Float, h: Float, kind: com.rokid.hud.shared.guide.LaneForkKind) {
+        val r = HudRenderPolicy.tripleTunnelPortalRect(w, h)
+        val cx = (r[0] + r[2]) / 2f
+        val top = r[1] + 2f
+        val bottom = r[3] - 1f
+        val side = if (state.underpass == "side_left") -1 else 1
+        val gap = 15f
+        val midY = top + (bottom - top) * 0.36f
+        val dim = forkStroke(hudMapGreen, 1.8f).apply { alpha = 160 }
+        val bright = forkStroke(hudBrightGreen, 4.6f)
+        // 1) 지면선
+        canvas.drawLine(cx - 42f, midY, cx + 42f, midY, forkStroke(hudMapGreen, 1.2f))
+        // 2) 반대편 지하차도 입구 (흐리게) — 지면 아래 U자 통로 + 아래 방향 화살표
+        val ux = cx - side * gap
+        val portal = Path().apply {
+            moveTo(ux - 9f, midY); lineTo(ux - 9f, bottom)
+            moveTo(ux + 9f, midY); lineTo(ux + 9f, bottom)
+            moveTo(ux - 9f, bottom); lineTo(ux + 9f, bottom)
+        }
+        canvas.drawPath(portal, dim)
+        forkArrowHead(canvas, ux, bottom - 5f, 0f, 1f, 5f, forkFill(hudMapGreen))
+        // 3) 우리 경로 = 지상 옆길 — 굵은 밝은 화살표
+        val gx = cx + side * gap
+        canvas.drawLine(gx - side * 8f, bottom, gx - side * 8f, midY, forkStroke(hudMapGreen, 1.2f))
+        canvas.drawLine(gx + side * 8f, bottom, gx + side * 8f, midY, forkStroke(hudMapGreen, 1.2f))
+        canvas.drawLine(gx, bottom, gx, top + 4f, bright)
+        forkArrowHead(canvas, gx, top + 1f, 0f, -1f, 9f, forkFill(hudBrightGreen))
+    }
+
+    /**
      * v6.7 (7): **고속도로 이정표** — 우측 상단(배터리·알림 칩 아래, 3분할 띠 위)에
      * 전방 주요 IC/JC 최대 3줄 + 남은 거리를 오른쪽 정렬로 그린다(`JC 공항신도시JC 9.8km`).
      * 폰이 실제 경로 스텝에서만 보내므로 데이터가 없으면 아무것도 그리지 않는다.
@@ -5262,6 +5366,9 @@ class HudView @JvmOverloads constructor(
                 val ay = ((aFy * TILE_SIZE - gpxY) * scale + cy).toFloat()
                 drawTripleRouteArrow(canvas, ax, ay, arrow.bearingDeg.toFloat())
             }
+            // v0.69 (8): 출발·도착 건물 윤곽(외곽선) — OSM building 폴리곤
+            drawTriplePlaceOutline(canvas, state.destOutline, gpxX, gpxY, n, scale, cx, cy, hudBrightGreen)
+            drawTriplePlaceOutline(canvas, state.originOutline, gpxX, gpxY, n, scale, cx, cy, hudGreen)
         }
         canvas.restore()
 
@@ -5312,6 +5419,36 @@ class HudView @JvmOverloads constructor(
             }
             canvas.drawText("© OSM", left + mw - 1.5f, top + mh - 1.5f, ap)
         } catch (_: Exception) {}
+    }
+
+    /**
+     * v0.69 (8): 미니맵 위 **건물 윤곽(외곽선)** — 회전된 지도 좌표계 안에서 닫힌 폴리곤을 그린다.
+     * 데이터는 폰이 OSM `building` 폴리곤에서만 보낸다(없으면 빈 문자열 → 아무것도 그리지 않는다).
+     */
+    private fun drawTriplePlaceOutline(
+        canvas: Canvas, encoded: String, gpxX: Double, gpxY: Double, n: Double, scale: Float,
+        cx: Float, cy: Float, color: Int
+    ) {
+        val pts = com.rokid.hud.shared.guide.PlaceOutlineCodec.decode(encoded)
+        if (pts.size < 4) return
+        val path = Path()
+        for ((i, p) in pts.withIndex()) {
+            val fx = (p[1] + 180.0) / 360.0 * n
+            val latRad = Math.toRadians(p[0])
+            val fy = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * n
+            val x = ((fx * TILE_SIZE - gpxX) * scale + cx).toFloat()
+            val y = ((fy * TILE_SIZE - gpxY) * scale + cy).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL; this.color = color; alpha = 36
+        }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.8f; strokeJoin = Paint.Join.ROUND; this.color = color
+        }
+        canvas.drawPath(path, fillPaint)
+        canvas.drawPath(path, strokePaint)
     }
 
     /** v4.6: 경로 위 방향 화살표(▲) — 회전된 지도 좌표계 안에서 [bearingDeg] 방향으로 그린다. */

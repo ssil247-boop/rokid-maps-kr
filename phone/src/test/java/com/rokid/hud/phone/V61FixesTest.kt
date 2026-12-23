@@ -132,11 +132,14 @@ class V61FixesTest {
     // ── N-03: 폰이 rawManeuver 를 함께 보낸다 ────────────────────────────────
     @Test
     fun `N_03 폰의 두 상태 빌더가 rawManeuver 를 탄력 게이트 전 방향으로 싣는다`() {
-        assertTrue(svcSrc.contains("val rawManeuver = if (driving) (turn?.step?.maneuver ?: nav?.currentManeuver.orEmpty()) else \"\""))
-        assertTrue(svcSrc.contains("val rawManeuver = if (driving) (turn?.step?.maneuver ?: navigationManager?.currentManeuver.orEmpty()) else \"\""))
+        // v0.69 (3): 안내 문장의 대각선 보완(inferFromInstruction)을 거친 뒤 탄력 게이트한다
+        assertEquals(
+            "rawManeuver 빌더 2곳", 2,
+            Regex("""val rawManeuver = if \(driving\) com\.rokid\.hud\.shared\.guide\.CenterManeuverPolicy\.inferFromInstruction\(""").findAll(svcSrc).count()
+        )
         assertTrue("stateManeuver 빌더 2곳 + 데모 1곳", Regex("rawManeuver = rawManeuver,").findAll(svcSrc).count() >= 2)
-        // 표시용 stateManeuver 게이트는 그대로 유지
-        assertTrue(svcSrc.contains("val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedManeuverForDisplay("))
+        // 표시용 stateManeuver 게이트는 v0.69 중앙 탄력 거리 게이트로 유지
+        assertTrue(svcSrc.contains("val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay("))
     }
 
     // ── N-04: 구간단속 길이 추정 directionCode 일치 종점 우선 ──────────────

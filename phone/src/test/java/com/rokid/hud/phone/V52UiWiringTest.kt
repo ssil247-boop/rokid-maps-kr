@@ -171,7 +171,7 @@ class V52UiWiringTest {
         assertEquals(2, Regex("""stateManeuver = stateManeuver,""").findAll(svc).count())
         assertEquals(2, Regex("""roadAlertKind = roadAlert\?\.first\?\.kind\.orEmpty\(\),""").findAll(svc).count())
         // v6.0 P0-4: stateManeuver 는 탄력 거리 게이트를 거쳐 straight/회전으로 결정된다
-        assertTrue(svc.contains("val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedManeuverForDisplay("))
+        assertTrue(svc.contains("val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay("))
         assertTrue(svc.contains("turn?.step?.maneuver ?: nav?.currentManeuver.orEmpty()"))
         assertTrue(svc.contains("turn?.step?.maneuver ?: navigationManager?.currentManeuver.orEmpty()"))
         assertTrue(svc.contains("stateManeuver = if (demoDriving) frame.maneuver else \"\""))

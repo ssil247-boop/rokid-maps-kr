@@ -27,6 +27,8 @@ enum class StructureKind(val key: String) {
     NONE(""),
     UNDERPASS("underpass"),
     OVERPASS("overpass"),
+    /** v0.69 (4): 고가도로 옆길(지상 측도) — 고가 상판을 두고 지상 도로로 진행 */
+    OVERPASS_SIDE("overpass_side"),
     TUNNEL("tunnel"),
     EXIT("exit"),
     MERGE("merge");
@@ -37,6 +39,7 @@ enum class StructureKind(val key: String) {
         fun fromKey(key: String?): StructureKind = when (key?.trim()?.lowercase()) {
             UNDERPASS.key -> UNDERPASS
             OVERPASS.key -> OVERPASS
+            OVERPASS_SIDE.key -> OVERPASS_SIDE
             TUNNEL.key -> TUNNEL
             EXIT.key -> EXIT
             MERGE.key -> MERGE
@@ -56,7 +59,9 @@ object StructureAdvancePolicy {
     /** 지하차도 표기 — [UnderpassClassifier] 와 같은 기준. */
     private val UNDERPASS_TOKENS = listOf("지하차도", "지하도로", "토끼굴")
     /** 고가도로 표기. */
-    private val OVERPASS_TOKENS = listOf("고가도로", "고가 도로", "고가교", "고가 진입", "고가 옆", "고가로")
+    private val OVERPASS_TOKENS = listOf("고가도로", "고가 도로", "고가교", "고가 진입", "고가 옆", "고가로", "고가옆", "고가도로옆", "고가도로 옆")
+    /** v0.69 (4): 고가도로 **옆길**(지상 측도) 표기 — `고가도로옆`, `고가 옆`, `측도`, `옆길`. */
+    private val SIDE_TOKENS = listOf("옆길", "옆도로", "옆", "측도")
     /** 터널 표기. */
     private val TUNNEL_TOKENS = listOf("터널")
     /** 진출 표기 — 고속도로·도시고속도로 진출로. */
@@ -68,14 +73,19 @@ object StructureAdvancePolicy {
      * 안내문구·도로명에서 구조물 종류를 판정한다.
      * 우선순위: 지하차도 → 고가도로 → 터널 → 진출 → 합류.
      */
-    fun kindOf(instruction: String?, roadName: String? = null): StructureKind {
+    fun kindOf(instruction: String?, roadName: String? = null, turnType: Int = 0): StructureKind {
+        // v0.69 (4): TMAP 공식 turnType — 120 고가도로(진입), 124 고가도로옆(지상 옆길)
+        if (turnType == 124) return StructureKind.OVERPASS_SIDE
+        if (turnType == 120) return StructureKind.OVERPASS
         val text = listOf(instruction.orEmpty(), roadName.orEmpty()).joinToString(" ").trim()
         if (text.isEmpty()) return StructureKind.NONE
         if (UNDERPASS_TOKENS.any { text.contains(it) }) return StructureKind.UNDERPASS
         // `고가` 는 단독보다 `고가도로`·`고가로`·`고가 진입` 같은 복합 표기를 우선한다.
-        if (OVERPASS_TOKENS.any { text.contains(it) }) return StructureKind.OVERPASS
-        // `고가` 뒤에 도로가 붙지 않은 표기(`고가 진입` 등)도 포함하되 `최고가` 같은 단어는 피한다.
-        if (Regex("(^|[\\s—\\-])고가($|[\\s—\\-])").containsMatchIn(text)) return StructureKind.OVERPASS
+        if (OVERPASS_TOKENS.any { text.contains(it) } || Regex("(^|[\\s—\\-])고가($|[\\s—\\-])").containsMatchIn(text)) {
+            // v0.69 (4): 고가도로 표기 + 옆길 표기(옆·측도·옆길) → 고가도로 옆길
+            if (SIDE_TOKENS.any { text.contains(it) } && !text.contains("진입")) return StructureKind.OVERPASS_SIDE
+            return StructureKind.OVERPASS
+        }
         if (TUNNEL_TOKENS.any { text.contains(it) }) return StructureKind.TUNNEL
         if (EXIT_TOKENS.any { text.contains(it) }) return StructureKind.EXIT
         if (MERGE_TOKENS.any { text.contains(it) }) return StructureKind.MERGE
@@ -88,6 +98,7 @@ object StructureAdvancePolicy {
         val suffix = when (kind) {
             StructureKind.UNDERPASS -> "지하차도"
             StructureKind.OVERPASS -> "고가도로"
+            StructureKind.OVERPASS_SIDE -> "고가도로"
             StructureKind.TUNNEL -> "터널"
             else -> return ""
         }
@@ -114,6 +125,7 @@ object StructureAdvancePolicy {
         val n = name.trim()
         return when (kind) {
             StructureKind.OVERPASS -> "약 $d 앞에 ${n.ifBlank { "고가도로" }} 진입입니다."
+            StructureKind.OVERPASS_SIDE -> "약 $d 앞에 ${n.ifBlank { "고가도로" }} 옆길입니다."
             StructureKind.TUNNEL -> "약 $d 앞에 ${n.ifBlank { "터널" }} 진입입니다."
             StructureKind.EXIT -> if (n.isBlank()) "약 $d 앞에 진출로입니다." else "약 $d 앞에 $n 진출입니다."
             StructureKind.MERGE -> if (n.isBlank()) "약 $d 앞에 합류 구간입니다." else "약 $d 앞에 $n 합류입니다."
@@ -125,6 +137,7 @@ object StructureAdvancePolicy {
     fun defaultLabel(kind: StructureKind): String = when (kind) {
         StructureKind.UNDERPASS -> "지하차도"
         StructureKind.OVERPASS -> "고가도로"
+        StructureKind.OVERPASS_SIDE -> "고가도로 옆길"
         StructureKind.TUNNEL -> "터널"
         StructureKind.EXIT -> "진출로"
         StructureKind.MERGE -> "합류 구간"

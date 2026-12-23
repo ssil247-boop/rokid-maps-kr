@@ -527,7 +527,7 @@ class V62FixesTest {
         assertFalse("INTERNET 는 이미 있음", manifest.contains("ACCESS_BACKGROUND_LOCATION"))
         // 버전 61/6.2
         val gradle = repoFile("phone/build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 71"))
-        assertTrue(gradle.contains("versionName = \"6.8\""))
+        assertTrue(gradle.contains("versionCode = 72"))
+        assertTrue(gradle.contains("versionName = \"0.69\""))
     }
 }

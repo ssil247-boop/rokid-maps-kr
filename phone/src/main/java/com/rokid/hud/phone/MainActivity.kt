@@ -267,6 +267,8 @@ class MainActivity : AppCompatActivity() {
     private var modeEstimateRequestId: Int = 0
     private var modeEstimateForDest: SearchResult? = null
     private var placePinMarker: Marker? = null
+    /** v0.69 (8): 선택 장소(출발·도착)의 OSM building 건물 윤곽 오버레이 */
+    private var placeOutlineOverlay: Polygon? = null
     /** v5.3: 메인 지도 위에 띄우는 선택 경로선(안내 전 미리보기) */
     private var idleRouteOverlays: List<Overlay> = emptyList()
     /** v5.3 (#6): 이 세션에서 카카오 로컬 검색이 꺼져 있음(`OPEN_MAP_AND_LOCAL` 미설정 403)을 확인한 경우 */
@@ -4204,9 +4206,41 @@ class MainActivity : AppCompatActivity() {
             placePinMarker = m
             navMapView.controller.animateTo(GeoPoint(place.lat, place.lng))
             navMapView.invalidate()
+            // v0.69 (8): 장소의 건물 윤곽(OSM building)을 지도에 외곽선으로 그린다
+            loadPlaceOutlineOnMap(place.lat, place.lng)
         } catch (e: Exception) {
             recordNonFatal("showPlaceSheet", e)
         }
+    }
+
+    /**
+     * v0.69 (8): 선택한 장소의 건물 윤곽(OSM Overpass building 폴리곤)을 폰 지도에 외곽선으로 그린다.
+     * 데이터가 없으면 아무것도 그리지 않는다(지어내지 않는다).
+     */
+    private fun loadPlaceOutlineOnMap(lat: Double, lng: Double) {
+        Thread {
+            val encoded = try { PlaceDetailClient.buildingOutline(lat, lng) } catch (_: Exception) { "" }
+            if (encoded.isBlank()) return@Thread
+            val pts = com.rokid.hud.shared.guide.PlaceOutlineCodec.decode(encoded)
+            if (pts.size < 4) return@Thread
+            runOnUiThread {
+                try {
+                    if (!::navMapView.isInitialized) return@runOnUiThread
+                    placeOutlineOverlay?.let { navMapView.overlays.remove(it) }
+                    val poly = Polygon().apply {
+                        setPoints(pts.map { GeoPoint(it[0], it[1]) })
+                        outlinePaint.color = Color.parseColor("#00E676")
+                        outlinePaint.strokeWidth = 6f
+                        fillPaint.color = Color.parseColor("#3300E676")
+                        title = "건물 윤곽 (OSM)"
+                    }
+                    navMapView.overlays.add(poly)
+                    placeOutlineOverlay = poly
+                    navMapView.invalidate()
+                } catch (_: Exception) {
+                }
+            }
+        }.start()
     }
 
     /** 시트를 닫으면 검색 목록(있으면)이 다시 보인다. */

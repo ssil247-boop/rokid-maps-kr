@@ -1,5 +1,6 @@
 package com.rokid.hud.phone
 import com.rokid.hud.shared.guide.LaneGuidePolicy
+import com.rokid.hud.shared.guide.LocationLabelPolicy
 import com.rokid.hud.shared.guide.SppLinkPolicy
 import com.rokid.hud.shared.guide.ArrivalSummaryPolicy
 
@@ -492,6 +493,18 @@ class HudStreamingService : Service() {
     @Volatile private var destinationName: String = ""
     @Volatile private var destinationLat: Double = 0.0
     @Volatile private var destinationLng: Double = 0.0
+
+    // ── v0.69 (6·8): 현재 위치 행정동 · 출발/도착 상세 명칭 · 건물 외곽선 ──
+    @Volatile private var adminLabelCache: String = ""
+    @Volatile private var adminLabelLat: Double = 0.0
+    @Volatile private var adminLabelLng: Double = 0.0
+    @Volatile private var adminLabelAtMs: Long = 0L
+    @Volatile private var adminLookupRunning: Boolean = false
+    @Volatile private var originDetail: String = ""
+    @Volatile private var destDetail: String = ""
+    @Volatile private var originOutline: String = ""
+    @Volatile private var destOutline: String = ""
+    private var placeDetailGen: Int = 0
 
     // ── v2.22: 어린이보호구역(공공데이터 표준데이터 내장 DB) ──
     private val schoolZoneDb: KoreaSchoolZoneDb by lazy { KoreaSchoolZoneDb.getInstance(applicationContext) }
@@ -1243,6 +1256,8 @@ class HudStreamingService : Service() {
         destinationName = destName.trim()
         destinationLat = destLat
         destinationLng = destLng
+        // v0.69 (8): 출발/도착 상세 명칭·건물 외곽선을 백그라운드로 준비한다
+        loadPlaceDetailsAsync(destLat, destLng)
         // v3.6: 실제 길안내 ↔ 가상 테스트 엄격한 상호 배제 — 가상 테스트를 완전히 정리한 뒤에만 시작한다.
         val plan = modeArbiter.planReal()
         demoPrepareGen++
@@ -1284,6 +1299,8 @@ class HudStreamingService : Service() {
         destinationName = destName.trim()
         destinationLat = destLat
         destinationLng = destLng
+        // v0.69 (8): 출발/도착 상세 명칭·건물 외곽선을 백그라운드로 준비한다
+        loadPlaceDetailsAsync(destLat, destLng)
         // v3.6: 가상 테스트·기존 실제 안내를 완전히 정리한 뒤에만 새 안내를 시작한다.
         val plan = modeArbiter.planReal()
         demoPrepareGen++
@@ -2470,7 +2487,8 @@ class HudStreamingService : Service() {
     fun sendSummary(result: RouteResult) {
         val isTransit = TravelMode.fromKey(result.mode) == TravelMode.TRANSIT
         val msg = SummaryMessage(
-            points = result.summaryPoints,
+            // v0.69 (8): 출발·도착 요약 포인트에 상세 명칭(건물명·관공서명·주차장명 + 행정동)을 붙인다
+            points = com.rokid.hud.shared.guide.PlaceDetailPolicy.enrichSummary(result.summaryPoints, originDetail, destDetail),
             mode = result.mode,
             totalDistance = result.totalDistance,
             totalDuration = result.totalDuration,
@@ -3597,6 +3615,65 @@ class HudStreamingService : Service() {
     }
 
     /** 현재 stored 위치·속도·제한속도로 안경 State 메시지를 만든다. 위치를 아직 모르면 null. */
+    // ── v0.69 (6·8): 현재 위치 행정동 · 출발/도착 상세 명칭 · 건물 외곽선 ─────────────
+
+    /**
+     * v0.69 (6): 현재 위치 표시 — 고속도로면 고속도로명, 일반도로면 시·도 군·구·동.
+     * 행정동은 백그라운드 역지오코딩(약 150m 이동 또는 45초마다) 캐시를 쓰고,
+     * 없으면(오프라인·실패) 기존 roadName 으로 안전 폴백한다.
+     */
+    private fun computeLocationLabel(
+        lat: Double, lng: Double, roadClass: String, roadName: String, highwayGuide: HighwayGuide?
+    ): String {
+        val guideText = if (highwayGuide != null) V53HighwayGuidancePolicy.hudText(highwayGuide) else ""
+        val highway = roadClass.trim().lowercase() == "highway" || LocationLabelPolicy.isHighwayName(roadName)
+        if (!highway) updateAdminLabelAsync(lat, lng)
+        return LocationLabelPolicy.locationLabelFor(roadClass, roadName, adminLabelCache, guideText)
+    }
+
+    private fun updateAdminLabelAsync(lat: Double, lng: Double) {
+        if ((lat == 0.0 && lng == 0.0) || adminLookupRunning) return
+        val now = System.currentTimeMillis()
+        val first = adminLabelLat == 0.0 && adminLabelLng == 0.0
+        val moved = first || haversineM(lat, lng, adminLabelLat, adminLabelLng) > 150.0
+        if (!moved && now - adminLabelAtMs < 45_000L) return
+        adminLookupRunning = true
+        adminLabelLat = lat; adminLabelLng = lng; adminLabelAtMs = now
+        Thread {
+            try {
+                val info = PlaceDetailClient.reverse(applicationContext, lat, lng)
+                if (info.adminLabel.isNotBlank()) adminLabelCache = info.adminLabel
+            } catch (_: Exception) {
+            } finally {
+                adminLookupRunning = false
+            }
+        }.start()
+    }
+
+    /**
+     * v0.69 (8): 출발지(현재 위치)와 도착지의 상세 명칭(건물명·관공서명·주차장명 + 행정동)과
+     * 건물 외곽선(OSM building 폴리곤)을 백그라운드로 준비한다. 실패하면 빈 문자열로 둔다.
+     */
+    private fun loadPlaceDetailsAsync(destLat: Double, destLng: Double) {
+        val gen = ++placeDetailGen
+        val oLat = if (lastLat != 0.0 || lastLng != 0.0) lastLat else 0.0
+        val oLng = if (lastLat != 0.0 || lastLng != 0.0) lastLng else 0.0
+        val dName = destinationName
+        originDetail = ""; destDetail = ""; originOutline = ""; destOutline = ""
+        Thread {
+            try {
+                val o = if (oLat != 0.0 || oLng != 0.0) PlaceDetailClient.detailAndOutline(applicationContext, oLat, oLng, "") else Pair("", "")
+                val d = PlaceDetailClient.detailAndOutline(applicationContext, destLat, destLng, dName)
+                if (gen != placeDetailGen) return@Thread
+                originDetail = o.first
+                originOutline = o.second
+                destDetail = d.first
+                destOutline = d.second
+            } catch (_: Exception) {
+            }
+        }.start()
+    }
+
     private fun currentStateMessage(): StateMessage? {
         val nav = navigationManager
         val hasFix = lastLat != 0.0 || lastLng != 0.0
@@ -3657,14 +3734,18 @@ class HudStreamingService : Service() {
         val highwayAheads = if (driving && hasFix && (roadClass.isHighway || highwayGuide != null || entry?.highway?.key == "enter" || tmapRoadCategory == 0 || tmapRoadCategory == 1)) {
             nav?.highwayAheads(lat, lng).orEmpty()
         } else emptyList()
-        // v6.0 P0-4: 탄력 거리 밖에서는 회전 화살표를 straight 로 — 원거리 조기 화살표 제거
-        val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedManeuverForDisplay(
+        // v0.69 (1·3): 안내 문장의 `대각선` 을 방향 표기로 보완한 뒤, 속도별 탄력 거리(300~1000m) 밖은 직진으로 둔다
+        val rawManeuver = if (driving) com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
             turn?.step?.maneuver ?: nav?.currentManeuver.orEmpty(),
+            turn?.step?.instruction ?: nav?.currentInstruction.orEmpty()
+        ) else ""
+        val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay(
+            rawManeuver,
             turn?.distanceM ?: distToNext,
             speedKmh.toDouble()
         ) else ""
-        // v6.1 N-03: 차선 강조·요약 라벨용 원래 방향(탄력 게이트 전) — 안경이 stateManeuver 와 분리해 표시
-        val rawManeuver = if (driving) (turn?.step?.maneuver ?: nav?.currentManeuver.orEmpty()) else ""
+        // v0.69 (6): 현재 주행 위치/도로명 — 고속도로명 또는 시·도 군·구·동
+        val locationLabel = if (driving) computeLocationLabel(lat, lng, roadClass.key, roadName, highwayGuide) else ""
         // v5.2 (#13): 음성으로 등록한 도로 알림(공사중 그림 아이콘 등) — 가까운 것 하나
         val roadAlert = if (driving && hasFix) roadAlertStore.ahead(lat, lng) else null
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
@@ -3774,7 +3855,13 @@ class HudStreamingService : Service() {
             // v6.7: 이동식 카메라 즉시 표시 · 통행료 출처 · 고속도로 이정표
             mobileCameraNotice = driving && System.currentTimeMillis() < mobileCameraNoticeUntilMs,
             tollFareSource = if (driving) tollFareSourceKey else "",
-            highwayAheads = com.rokid.hud.shared.guide.HighwaySignboardPolicy.encode(highwayAheads)
+            highwayAheads = com.rokid.hud.shared.guide.HighwaySignboardPolicy.encode(highwayAheads),
+            // v0.69 (6)(8): 현재 위치/도로명 표시 · 출발/도착 상세와 건물 외곽선
+            locationLabel = locationLabel,
+            originDetail = originDetail,
+            destDetail = destDetail,
+            originOutline = originOutline,
+            destOutline = destOutline
         ).let { WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay(it))) }
     }
 
@@ -4116,14 +4203,18 @@ class HudStreamingService : Service() {
             navigationManager?.highwayAheads(outLat, outLng).orEmpty()
         } else emptyList()
         // v5.2 (#14): 교차로 안내 방향 — 3분할 중앙·AR 화살표·차선폭 보정 통일 기준
-        // v6.0 P0-4: 탄력 거리(turnRange) 밖에서는 회전 화살표를 straight 로 — 원거리 조기 화살표 제거
-        val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedManeuverForDisplay(
+        // v0.69 (1·3): 안내 문장 `대각선` 보완 후 속도별 탄력 거리(300~1000m) 밖은 직진으로 둔다
+        val rawManeuver = if (driving) com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
             turn?.step?.maneuver ?: navigationManager?.currentManeuver.orEmpty(),
+            turn?.step?.instruction ?: navigationManager?.currentInstruction.orEmpty()
+        ) else ""
+        val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay(
+            rawManeuver,
             turn?.distanceM ?: distToNext,
             speedKmh.toDouble()
         ) else ""
-        // v6.1 N-03: 차선 강조·요약 라벨용 원래 방향(탄력 게이트 전)
-        val rawManeuver = if (driving) (turn?.step?.maneuver ?: navigationManager?.currentManeuver.orEmpty()) else ""
+        // v0.69 (6): 현재 주행 위치/도로명 — 고속도로명 또는 시·도 군·구·동
+        val locationLabel = if (driving) computeLocationLabel(outLat, outLng, roadClass.key, roadName, highwayGuide) else ""
         // v5.2 (#13): 음성으로 등록한 도로 알림(공사중 그림 아이콘 등)
         val roadAlert = if (driving) roadAlertStore.ahead(outLat, outLng) else null
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
@@ -4228,7 +4319,13 @@ class HudStreamingService : Service() {
                 // v6.7: 이동식 카메라 즉시 표시 · 통행료 출처 · 고속도로 이정표
                 mobileCameraNotice = driving && System.currentTimeMillis() < mobileCameraNoticeUntilMs,
                 tollFareSource = if (driving) tollFareSourceKey else "",
-                highwayAheads = com.rokid.hud.shared.guide.HighwaySignboardPolicy.encode(highwayAheads))
+                highwayAheads = com.rokid.hud.shared.guide.HighwaySignboardPolicy.encode(highwayAheads),
+                // v0.69 (6)(8): 현재 위치/도로명 표시 · 출발/도착 상세와 건물 외곽선
+                locationLabel = locationLabel,
+                originDetail = originDetail,
+                destDetail = destDetail,
+                originOutline = originOutline,
+                destOutline = destOutline)
         ))))).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }
