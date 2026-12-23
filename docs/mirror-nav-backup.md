@@ -1,5 +1,11 @@
 # 순정 내비(네이버지도·카카오내비·티맵) 연동 백업 — `backup/v5.7-mirror-nav`
 
+> **v6.6.2(2026-12-23, `versionCode 69`) 원문 확인·복사 패치** — 파서 추측 수정 없이 진단만 보강:
+> ① `MirrorNotificationDiagnostic.formatRawPreview` — `[t]/[x]/[b]/[l]/[s]/[u]/[rv]/[extras]`, (없음) 자리표시, 500자 상한, **메모리 전용**(로그·파일·네트워크·BT·GitHub 전송 0).
+> ② 리스너는 도착·파싱 성공·비내비 가드 통과 FAIL 때만 원문 미리보기를 기록. 도착 원문 로그 제거(글자 수만).
+> ③ 세부 설정 `순정 내비 알림 연동` 카드 `진단:` 줄 바로 아래 `마지막 알림 원문 (내 폰에만 표시 · 외부 전송 0)` 박스 + **`원문 복사`** 버튼(ClipboardManager).
+> 연동 OFF(기본)·v6.4.2 BT SPP·v6.6/6.6.1 가드 불변.
+
 > **v6.6.1(2026-12-23, `versionCode 68`) 핫픽스** — v6.6 실기기 `EXTRA 17자 / RV 0줄 · 파싱 FAIL` 원인 제거:
 > ① `RemoteViewsTextExtractor` 3뷰(`bigContentView`·`contentView`·`headsUpContentView`) + Layer 1 `mActions` 리플렉션
 >    (`setText`·`setContentDescription`·`setImageResource` 리소스 이름 → 방향 힌트, 중첩 `mNestedViews`) + Layer 2

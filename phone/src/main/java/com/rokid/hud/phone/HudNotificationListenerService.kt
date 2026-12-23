@@ -33,6 +33,8 @@ import androidx.core.content.ContextCompat
  *   3. 구조 진단 1줄(`EX17/RV0 · cv1/bcv1/hv0 · mAct=9 · txb · FAIL(패턴미일치) · err=…`).
  *   4. 비지원 패키지(시스템 `다른 앱 위에 표시` 알림 등) · 비진행중(`isOngoing=false`) 이면서 파싱 실패인
  *      알림은 유효한 내비 상태·진단을 덮어쓰지 않는다(유효한 진행 중 알림이 없을 때만 FAIL 진단 기록).
+ * - **v6.6.2**: 설정 카드 원문 확인·복사 패치 — 진행 중 순정 내비 알림(도착·파싱 성공·가드 통과 FAIL)일 때만
+ *   원문 미리보기를 메모리([MirrorNotificationDiagnostic.recordRawPreview])에 기억한다(로그·파일·네트워크·BT·GitHub 전송 0).
  * - **접근성 서비스·화면 크롤링 없음** — 순수 `NotificationListenerService` 만 사용한다.
  * - 서비스는 하나만 등록한다(중복 서비스 등록 금지) — Manifest 에 이 서비스 하나만 선언돼 있다.
  * - 연동 설정 OFF(기본)면 `handleMirrorNotification`·`scanActiveMirrorNotifications` 모두 즉시 빠져나가
@@ -242,8 +244,12 @@ class HudNotificationListenerService : NotificationListenerService() {
                     error = rvError
                 )
             )
+            // v6.6.2: 원문 확인·복사용 미리보기(메모리에만 · 로그 금지)
+            recordMirrorRawPreview(title, text, bigText, textLines, summaryText, subText, rv.texts, extraKeys)
             streamingService?.onMirrorArrivalText(combined)
-            Log.d(TAG, "External nav arrival text detected: ${combined.take(80)}")
+            // v6.6.2: 원문 텍스트는 절대 Log 에 남기지 않는다(글자 수만)
+            val arrivalChars = combined.length
+            Log.d(TAG, "External nav arrival text detected: chars=$arrivalChars")
             return true
         }
 
@@ -269,6 +275,8 @@ class HudNotificationListenerService : NotificationListenerService() {
                     error = rvError
                 )
             )
+            // v6.6.2: 원문 확인·복사용 미리보기(메모리에만 · 로그 금지)
+            recordMirrorRawPreview(title, text, bigText, textLines, summaryText, subText, rv.texts, extraKeys)
             streamingService?.onExternalNavNotification(parsed)
             Log.d(TAG, "External nav notification: ${parsed.source.key} mode=${parsed.mode} rv=${rv.texts.size} hint=${rv.imageHints.size} mAct=${rv.actionsCount}")
             return true
@@ -302,7 +310,36 @@ class HudNotificationListenerService : NotificationListenerService() {
                 error = rvError
             )
         )
+        // v6.6.2: 비내비 가드를 통과한 진행 중 내비 알림만 원문 미리보기를 남긴다(메모리에만 · 로그 금지)
+        recordMirrorRawPreview(title, text, bigText, textLines, summaryText, subText, rv.texts, extraKeys)
         return false
+    }
+
+    /**
+     * v6.6.2: 설정 카드 `마지막 알림 원문`·`원문 복사`용 미리보기를 메모리에만 기억한다.
+     *
+     * - 호출 시점: 도착 문구 · 파싱 성공 · 비내비 가드를 통과한 진행 중 내비 FAIL 때만(비내비·시스템 알림 제외).
+     * - **로그·파일·네트워크·BT·GitHub 로 보내지 않는다** — [MirrorNotificationDiagnostic] 메모리뿐이다.
+     */
+    private fun recordMirrorRawPreview(
+        title: String?,
+        text: String?,
+        bigText: String?,
+        textLines: List<String>,
+        summaryText: String?,
+        subText: String?,
+        rvTexts: List<String>,
+        extraKeys: String
+    ) {
+        try {
+            MirrorNotificationDiagnostic.recordRawPreview(
+                MirrorNotificationDiagnostic.formatRawPreview(
+                    title = title, text = text, bigText = bigText,
+                    textLines = textLines, summaryText = summaryText, subText = subText,
+                    rvTexts = rvTexts, extraKeys = extraKeys
+                )
+            )
+        } catch (_: Throwable) {}
     }
 
     /**

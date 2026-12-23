@@ -13,14 +13,23 @@ package com.rokid.hud.phone
  *   - `t x b l s u` = EXTRA 키 존재 축약(title · text · bigText · textLines · summary · subText) — 없으면 `-`
  *   - 마지막 = `OK(차량)` / `OK` / `FAIL(패턴미일치)` / `도착문구`, 예외가 있으면 `· err=<예외 클래스 이름>`
  * - 자동 시작 결과(`자동 시작: 켜짐 …` / `자동 시작: 차단됨 … 배터리 최적화 예외`)도 함께 보관한다.
+ *
+ * v6.6.2: **원문 확인·복사(로컬 전용)** — 마지막으로 수신한 진행 중 순정 내비 알림의 원문 미리보기를
+ * 메모리에만([rawPreview]) 보관한다. 설정 카드에서 눈으로 보고 `원문 복사` 버튼으로 폰 클립보드에 복사만
+ * 할 수 있다 — **파일·`Log.*`·네트워크·BT·GitHub 어디로도 보내지 않는다.** 최대 [RAW_MAX_CHARS]자.
  */
 object MirrorNotificationDiagnostic {
 
     @Volatile private var lastLine: String = ""
     @Volatile private var lastAtMs: Long = 0L
     @Volatile private var autoStartLine: String = ""
+    /** v6.6.2: 마지막 진행 중 순정 내비 알림의 원문 미리보기(메모리 전용 · 기본 빈 문자열). */
+    @Volatile private var rawPreview: String = ""
 
     const val PLACEHOLDER = "진단: 아직 순정 내비 알림을 받지 않았습니다"
+    const val RAW_PLACEHOLDER = "아직 수신된 순정 내비 알림 원문이 없습니다"
+    const val RAW_MAX_CHARS = 500
+    private const val RAW_NONE = "(없음)"
     const val AUTO_START_DEFAULT =
         "자동 시작: 순정 내비 알림이 오면 Balni 내비가 자동으로 켜집니다 (순정 내비 + 안경 앱만 켜 두면 됨 · 차단 시 배터리 최적화 예외 필요)"
 
@@ -162,9 +171,80 @@ object MirrorNotificationDiagnostic {
 
     fun autoStartMessage(): String = autoStartLine.ifBlank { AUTO_START_DEFAULT }
 
+    // ── v6.6.2: 원문 확인·복사 (로컬 전용 · 로그·전송 없음) ─────────────────────
+
+    /**
+     * v6.6.2: 원문 미리보기 문자열을 만든다.
+     *
+     * ```
+     * [t] <title 또는 (없음)>
+     * [x] <text 또는 (없음)>
+     * [b] <bigText 또는 (없음)>
+     * [l] <textLines 를 / 로 이음 — 있을 때만>
+     * [s] <summaryText — 있을 때만>
+     * [u] <subText — 있을 때만>
+     * [rv] <RemoteViews 글자 — 있을 때만>
+     * [extras] <EXTRA 키 축약 — 있을 때만>
+     * ```
+     * 전체 길이는 [capRaw] 로 [RAW_MAX_CHARS]자 이하로 자른다.
+     */
+    fun formatRawPreview(
+        title: String?,
+        text: String?,
+        bigText: String?,
+        textLines: List<String> = emptyList(),
+        summaryText: String? = null,
+        subText: String? = null,
+        rvTexts: List<String> = emptyList(),
+        extraKeys: String = ""
+    ): String {
+        fun value(s: String?): String = s?.trim()?.takeIf { it.isNotEmpty() } ?: RAW_NONE
+        fun joined(list: List<String>): String = list
+            .mapNotNull { it.trim().takeIf { s -> s.isNotEmpty() } }
+            .joinToString(" / ")
+        val sb = StringBuilder(128)
+        sb.append("[t] ").append(value(title)).append('\n')
+        sb.append("[x] ").append(value(text)).append('\n')
+        sb.append("[b] ").append(value(bigText)).append('\n')
+        val lines = joined(textLines)
+        if (lines.isNotEmpty()) sb.append("[l] ").append(lines).append('\n')
+        summaryText?.trim()?.takeIf { it.isNotEmpty() }?.let { sb.append("[s] ").append(it).append('\n') }
+        subText?.trim()?.takeIf { it.isNotEmpty() }?.let { sb.append("[u] ").append(it).append('\n') }
+        val rv = joined(rvTexts)
+        if (rv.isNotEmpty()) sb.append("[rv] ").append(rv).append('\n')
+        extraKeys.trim().takeIf { it.isNotEmpty() }?.let { sb.append("[extras] ").append(it).append('\n') }
+        return capRaw(sb.toString().trimEnd())
+    }
+
+    /** v6.6.2: 원문 미리보기 길이 상한(기본 500자). 넘치면 말줄임표로 자른다. */
+    fun capRaw(raw: String, max: Int = RAW_MAX_CHARS): String {
+        val t = raw.trim()
+        if (max <= 0) return ""
+        if (t.length <= max) return t
+        if (max == 1) return "…"
+        return t.take(max - 1) + "…"
+    }
+
+    /** v6.6.2: 원문 미리보기를 메모리에만 기억한다(진행 중 순정 내비 알림일 때만 리스너가 호출). */
+    fun recordRawPreview(raw: String) {
+        rawPreview = capRaw(raw)
+    }
+
+    /** v6.6.2: 마지막 원문 미리보기(없으면 빈 문자열). */
+    fun rawPreview(): String = rawPreview
+
+    /** v6.6.2: 설정 카드 표시용 — 아직 없으면 안내 문구. */
+    fun rawPreviewOrDefault(): String = rawPreview.ifBlank { RAW_PLACEHOLDER }
+
+    /** v6.6.2: 원문 미리보기만 비운다(진단 줄은 유지). */
+    fun clearRawPreview() {
+        rawPreview = ""
+    }
+
     fun reset() {
         lastLine = ""
         lastAtMs = 0L
         autoStartLine = ""
+        rawPreview = ""
     }
 }

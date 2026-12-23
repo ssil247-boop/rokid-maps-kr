@@ -102,6 +102,50 @@
         android:textSize="11sp"
         android:typeface="monospace" />
 
+    <!-- v6.6.2: 마지막 알림 원문 (내 폰에만 표시 · 외부 전송 0) + 원문 복사 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/bg_raw_box"
+        android:padding="10dp"
+        android:layout_marginTop="6dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="마지막 알림 원문 (내 폰에만 표시 · 외부 전송 0)"
+            android:textColor="#90A4AE"
+            android:textSize="11sp" />
+
+        <TextView
+            android:id="@+id/mirrorNavRawText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="아직 수신된 순정 내비 알림 원문이 없습니다"
+            android:textColor="#E0E0E0"
+            android:textSize="11sp"
+            android:typeface="monospace"
+            android:lineSpacingExtra="1dp" />
+
+        <Button
+            android:id="@+id/btnCopyMirrorRaw"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginTop="6dp"
+            android:gravity="center"
+            android:text="원문 복사"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FFCC80"
+            android:textSize="12sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:paddingHorizontal="14dp" />
+    </LinearLayout>
+
     <!-- v6.6: 알림 수신 시 스트리밍 서버 자동 시작 + 배터리 최적화 예외 안내 -->
     <TextView
         android:id="@+id/mirrorNavAutoStartText"

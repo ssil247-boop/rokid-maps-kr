@@ -364,6 +364,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var mirrorNavStatusText: TextView
     /** v6.6: 순정 내비 알림 연동 1줄 진단 (원문 없이 패턴·줄 수·파싱 결과만) */
     private lateinit var mirrorNavDiagText: TextView
+    /** v6.6.2: 마지막 순정 내비 알림 원문 미리보기 (내 폰에만 표시 · 외부 전송 0) */
+    private lateinit var mirrorNavRawText: TextView
+    /** v6.6.2: 원문 복사 버튼 (클립보드로만 복사) */
+    private lateinit var btnCopyMirrorRaw: Button
     /** v6.6: 알림 수신 시 스트리밍 서버 자동 시작 안내 */
     private lateinit var mirrorNavAutoStartText: TextView
     private lateinit var btnMirrorNotifAccess: Button
@@ -2038,6 +2042,9 @@ class MainActivity : AppCompatActivity() {
         // v6.6: 1줄 진단 · 자동 시작 안내
         mirrorNavDiagText = findViewById(R.id.mirrorNavDiagText)
         mirrorNavAutoStartText = findViewById(R.id.mirrorNavAutoStartText)
+        // v6.6.2: 원문 확인·복사
+        mirrorNavRawText = findViewById(R.id.mirrorNavRawText)
+        btnCopyMirrorRaw = findViewById(R.id.btnCopyMirrorRaw)
 
         switchTts.isChecked = getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)
         // v5.2 (#5): 마일·피트 설정 삭제 — 항상 km/m (기존 저장값은 무시)
@@ -2812,6 +2819,7 @@ class MainActivity : AppCompatActivity() {
             sendCurrentSettings()
         }
         btnMirrorNotifAccess.setOnClickListener { openNotificationListenerSettings() }
+        btnCopyMirrorRaw.setOnClickListener { copyMirrorRawPreview() }
         refreshMirrorNavStatus()
 
         switchTurnAlert.setOnCheckedChangeListener { _, isChecked ->
@@ -5709,6 +5717,21 @@ class MainActivity : AppCompatActivity() {
         if (::mirrorNavAutoStartText.isInitialized) {
             mirrorNavAutoStartText.text = MirrorNotificationDiagnostic.autoStartMessage()
         }
+        // v6.6.2: 마지막 알림 원문 미리보기 (내 폰에만 표시 · 외부 전송 0)
+        if (::mirrorNavRawText.isInitialized) {
+            mirrorNavRawText.text = MirrorNotificationDiagnostic.rawPreviewOrDefault()
+        }
+    }
+
+    /** v6.6.2: 마지막 순정 내비 알림 원문을 폰 클립보드로 복사한다(로컬 전용 · 외부 전송 없음). */
+    private fun copyMirrorRawPreview() {
+        val raw = try { MirrorNotificationDiagnostic.rawPreview() } catch (_: Exception) { "" }
+        if (raw.isBlank()) {
+            Toast.makeText(this, "복사할 원문이 없습니다", Toast.LENGTH_SHORT).show()
+            return
+        }
+        copyToClipboard("Balni 내비 순정 알림 원문", raw)
+        Toast.makeText(this, "원문을 복사했습니다", Toast.LENGTH_SHORT).show()
     }
 
     /** 설정 화면에서 알림 접근을 허용하고 돌아오면 연동 스위치를 자동으로 ON 한다. */
