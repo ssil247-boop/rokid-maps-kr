@@ -100,6 +100,18 @@ object MirrorNavPolicy {
     fun isFresh(notifiedAtMs: Long, nowMs: Long, ttlMs: Long = MIRROR_STALE_MS): Boolean =
         notifiedAtMs > 0L && nowMs >= notifiedAtMs && nowMs - notifiedAtMs <= ttlMs
 
+    /**
+     * v6.6.1: 파싱 실패한 순정 내비 패키지 알림이 기존 내비 상태·진단을 덮어쓰지 않아야 하는가.
+     * - 진행 중이 아니면(`isOngoing=false`) 광고·일반 알림으로 보고 무시.
+     * - 유효한 진행 중 내비 알림이 이미 떠 있으면 기존 진단 줄을 유지.
+     * - 진행 중이고 유효한 내비 알림이 없을 때만 FAIL 진단을 기록한다(false).
+     */
+    fun shouldIgnoreNonNav(ongoing: Boolean, hasValidActiveNav: Boolean): Boolean = !ongoing || hasValidActiveNav
+
+    /** v6.6.1: 파싱 실패 진단을 기록해도 되는가(= 진행 중 + 유효한 내비 알림 없음). */
+    fun shouldRecordFailDiagnostic(ongoing: Boolean, hasValidActiveNav: Boolean): Boolean =
+        !shouldIgnoreNonNav(ongoing, hasValidActiveNav)
+
     /** 앱 공통 maneuver 키를 연동 HUD 용으로 정규화한다. */
     fun normalizeManeuver(maneuver: String?): String {
         val m = maneuver?.trim()?.lowercase(Locale.ROOT)?.replace('-', '_')?.replace(' ', '_') ?: return ""

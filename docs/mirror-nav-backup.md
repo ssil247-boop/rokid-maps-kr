@@ -1,5 +1,13 @@
 # 순정 내비(네이버지도·카카오내비·티맵) 연동 백업 — `backup/v5.7-mirror-nav`
 
+> **v6.6.1(2026-12-23, `versionCode 68`) 핫픽스** — v6.6 실기기 `EXTRA 17자 / RV 0줄 · 파싱 FAIL` 원인 제거:
+> ① `RemoteViewsTextExtractor` 3뷰(`bigContentView`·`contentView`·`headsUpContentView`) + Layer 1 `mActions` 리플렉션
+>    (`setText`·`setContentDescription`·`setImageResource` 리소스 이름 → 방향 힌트, 중첩 `mNestedViews`) + Layer 2
+>    `createPackageContext(pkg, CONTEXT_IGNORE_SECURITY)` 기반 `apply()` 폴백 · `applyError`/`reflectError` 구조 진단.
+> ② `EXTRA_TEXT_LINES`·`EXTRA_SUMMARY_TEXT` 폴백 글자. ③ 확장 1줄 진단(`EX/RV · cv/bcv/hv · mAct · txb · OK/FAIL · err`).
+> ④ 비내비·비진행중·`다른 앱 위에 표시` 알림이 유효한 내비 진단·상태를 덮어쓰지 않는 가드(`MirrorNavPolicy.shouldIgnoreNonNav`).
+> 연동 OFF(기본)·v6.4.2 BT SPP 불변.
+
 > **v6.6(2026-12-23, `versionCode 67`) 추가 수정** — `backup/v6.5-pre-v6.6`(`501674f`) 보존 뒤:
 > ① 이미 떠 있는 알림 `activeNotifications` 즉시 스캔(리스너 연결·서비스 바인딩·연동 ON·안경 재연결)
 > ② 90초 stale 해제 제거(6시간 안전 상한 · 알림 제거/연동 OFF 때만 해제)

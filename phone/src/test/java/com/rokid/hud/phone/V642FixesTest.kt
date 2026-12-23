@@ -160,10 +160,10 @@ class V642FixesTest {
     fun `V642_7 버전은 6_4_2 versionCode 65 이고 알려진 0 하드코딩 비밀값이 없다`() {
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phoneGradle.contains("versionCode = 67"))
-        assertTrue(phoneGradle.contains("versionName = \"6.6\""))
-        assertTrue(glassesGradle.contains("versionCode = 67"))
-        assertTrue(glassesGradle.contains("versionName = \"6.6\""))
+        assertTrue(phoneGradle.contains("versionCode = 68"))
+        assertTrue(phoneGradle.contains("versionName = \"6.6.1\""))
+        assertTrue(glassesGradle.contains("versionCode = 68"))
+        assertTrue(glassesGradle.contains("versionName = \"6.6.1\""))
         val svc = repoFile("phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt").readText()
         assertTrue(!svc.contains("ghp_") && !svc.contains("github_pat_"))
     }

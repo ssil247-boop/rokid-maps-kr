@@ -189,7 +189,7 @@ class V66MirrorFixesTest {
         // 소스: bigContentView/contentView apply + try/catch + contentDescription/리소스 이름
         assertTrue(rvExtractor.contains("n.bigContentView"))
         assertTrue(rvExtractor.contains("n.contentView"))
-        assertTrue(rvExtractor.contains("rv.apply(context, parent)"))
+        assertTrue(rvExtractor.contains("rv.apply("))
         assertTrue(rvExtractor.contains("catch (t: Throwable)"))
         assertTrue(rvExtractor.contains("root.contentDescription"))
         assertTrue(rvExtractor.contains("getResourceEntryName(id)"))
@@ -214,30 +214,31 @@ class V66MirrorFixesTest {
     }
 
     @Test
-    fun `V66_6 1줄 진단 문구는 원문 없이 패턴_줄수_파싱결과만 보여준다`() {
+    fun `V66_6 1줄 진단 문구는 원문 없이 구조 신호와 파싱결과만 보여준다`() {
+        // v6.6.1: 형식 확장(EX/RV · cv/bcv/hv · mAct · EXTRA키 · OK/FAIL · err) — 기본값은 아래처럼 채워진다
         assertEquals(
-            "수신: 네이버 · EXTRA 0자 / RV 3줄 · 파싱 OK (차량)",
+            "수신: 네이버 · EX0/RV3 · cv0/bcv0/hv0 · mAct=-1 · - · OK(차량)",
             MirrorNotificationDiagnostic.format("naver", 0, 3, parsedOk = true, mode = "driving")
         )
         assertEquals(
-            "수신: 네이버 · EXTRA 0자 / RV 2줄 · 파싱 FAIL (패턴 미일치)",
+            "수신: 네이버 · EX0/RV2 · cv0/bcv0/hv0 · mAct=-1 · - · FAIL(패턴미일치)",
             MirrorNotificationDiagnostic.format("naver", 0, 2, parsedOk = false)
         )
         assertEquals(
-            "수신: 티맵 · EXTRA 12자 / RV 실패 · 파싱 FAIL (패턴 미일치)",
+            "수신: 티맵 · EX12/RV실패 · cv0/bcv0/hv0 · mAct=-1 · - · FAIL(패턴미일치)",
             MirrorNotificationDiagnostic.format("tmap", 12, 0, rvFailed = true, parsedOk = false)
         )
         assertEquals(
-            "수신: 카카오 · EXTRA 0자 / RV 3줄 · 파싱 OK (대중교통)",
+            "수신: 카카오 · EX0/RV3 · cv0/bcv0/hv0 · mAct=-1 · - · OK(대중교통)",
             MirrorNotificationDiagnostic.format("kakao", 0, 3, parsedOk = true, mode = "transit")
         )
         assertEquals(
-            "수신: 네이버 · EXTRA 0자 / RV 4줄 · 도착 문구 감지",
+            "수신: 네이버 · EX0/RV4 · cv0/bcv0/hv0 · mAct=-1 · - · 도착문구",
             MirrorNotificationDiagnostic.formatArrival("naver", 0, 4)
         )
         assertEquals(MirrorNotificationDiagnostic.PLACEHOLDER, MirrorNotificationDiagnostic.latestOrDefault())
-        MirrorNotificationDiagnostic.record("수신: 네이버 · EXTRA 0자 / RV 4줄 · 파싱 OK (차량)", 123L)
-        assertEquals("수신: 네이버 · EXTRA 0자 / RV 4줄 · 파싱 OK (차량)", MirrorNotificationDiagnostic.latestOrDefault())
+        MirrorNotificationDiagnostic.record("수신: 네이버 · EX0/RV3 · cv1/bcv1/hv0 · mAct=4 · txb · OK(차량)", 123L)
+        assertEquals("수신: 네이버 · EX0/RV3 · cv1/bcv1/hv0 · mAct=4 · txb · OK(차량)", MirrorNotificationDiagnostic.latestOrDefault())
         assertEquals(123L, MirrorNotificationDiagnostic.lastUpdatedAtMs())
         assertFalse("원문 글자가 진단 줄에 들어가지 않는다", MirrorNotificationDiagnostic.latest().contains("경인교육대학교"))
 
@@ -352,9 +353,9 @@ class V66MirrorFixesTest {
 
     @Test
     fun `V66_10 버전은 6_6 versionCode 67 이다`() {
-        assertTrue(phoneGradle.contains("versionCode = 67"))
-        assertTrue(phoneGradle.contains("versionName = \"6.6\""))
-        assertTrue(glassesGradle.contains("versionCode = 67"))
-        assertTrue(glassesGradle.contains("versionName = \"6.6\""))
+        assertTrue(phoneGradle.contains("versionCode = 68"))
+        assertTrue(phoneGradle.contains("versionName = \"6.6.1\""))
+        assertTrue(glassesGradle.contains("versionCode = 68"))
+        assertTrue(glassesGradle.contains("versionName = \"6.6.1\""))
     }
 }

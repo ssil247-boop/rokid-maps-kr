@@ -25,7 +25,14 @@ import androidx.core.content.ContextCompat
  *      보이는 글자(거리·지명·도착시각·남은시간)와 회전 아이콘 힌트를 꺼내 해석한다.
  *   3. 지원 내비 알림이 오면 연동 ON 일 때만 [HudStreamingService] 스트리밍 서버를 자동 시작한다
  *      (Android 12+ 백그라운드 시작 제한은 try/catch 로 막고 설정 카드에 안내를 남긴다).
- *   4. 설정 카드에 1줄 진단([MirrorNotificationDiagnostic])을 남긴다 — 원문 없이 패턴·줄 수·파싱 결과만.
+ *   4. 설정 카드에 1줄 진단([MirrorNotificationDiagnostic])을 남긴다 — 원문 없이 구조 신호만.
+ * - **v6.6.1**: 실기기 `EXTRA 17자 / RV 0줄 · 파싱 FAIL` 핫픽스
+ *   1. [RemoteViewsTextExtractor] 가 `bigContentView`·`contentView`·`headsUpContentView` 3뷰를 모두 보고
+ *      `mActions` 리플렉션(Layer 1) → 패키지 컨텍스트 `apply()`(Layer 2) 순으로 꺼낸다.
+ *   2. `EXTRA_TEXT_LINES`(CharSequence[]) · `EXTRA_SUMMARY_TEXT` 도 추가 폴백 글자로 넣는다.
+ *   3. 구조 진단 1줄(`EX17/RV0 · cv1/bcv1/hv0 · mAct=9 · txb · FAIL(패턴미일치) · err=…`).
+ *   4. 비지원 패키지(시스템 `다른 앱 위에 표시` 알림 등) · 비진행중(`isOngoing=false`) 이면서 파싱 실패인
+ *      알림은 유효한 내비 상태·진단을 덮어쓰지 않는다(유효한 진행 중 알림이 없을 때만 FAIL 진단 기록).
  * - **접근성 서비스·화면 크롤링 없음** — 순수 `NotificationListenerService` 만 사용한다.
  * - 서비스는 하나만 등록한다(중복 서비스 등록 금지) — Manifest 에 이 서비스 하나만 선언돼 있다.
  * - 연동 설정 OFF(기본)면 `handleMirrorNotification`·`scanActiveMirrorNotifications` 모두 즉시 빠져나가
@@ -106,7 +113,7 @@ class HudNotificationListenerService : NotificationListenerService() {
         sbn ?: return
         if (sbn.packageName == packageName) return
 
-        // v6.5 → v6.6: 순정 내비 알림 연동 ON 이면 지원 앱 알림을 연동 경로(RemoteViews 포함)로 먼저 처리.
+        // v6.6 → v6.6.1: 순정 내비 알림 연동 ON 이면 지원 앱 알림을 연동 경로(RemoteViews 포함)로 먼저 처리.
         if (handleMirrorNotification(sbn)) return
 
         val extras = sbn.notification.extras
@@ -186,17 +193,37 @@ class HudNotificationListenerService : NotificationListenerService() {
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+        // v6.6.1: 추가 폴백 글자 — EXTRA_TEXT_LINES(CharSequence[]) · EXTRA_SUMMARY_TEXT
+        val textLines: List<String> = try {
+            extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+                ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                ?: emptyList()
+        } catch (_: Throwable) { emptyList() }
+        val summaryText: String? = try {
+            extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()
+        } catch (_: Throwable) { null }
 
-        // v6.6: 네이버지도 차량 알림처럼 EXTRA 가 비고 커스텀 RemoteViews 로만 오는 알림은 레이아웃에서 글자를 꺼낸다.
-        val rv = RemoteViewsTextExtractor.extract(this, sbn.notification)
-        val extraChars = listOf(title, text, subText, bigText).sumOf { it?.trim()?.length ?: 0 }
-        val rvFailed = rv.attempted && rv.failed && rv.texts.isEmpty()
+        // v6.6.1: 네이버지도 차량 알림처럼 EXTRA 가 비고 커스텀 RemoteViews 로만 오는 알림은 3뷰·mActions 로 꺼낸다.
+        val rv = RemoteViewsTextExtractor.extract(this, sbn.notification, sbn.packageName)
+        val extraChars = listOf(title, text, subText, bigText, summaryText).sumOf { it?.trim()?.length ?: 0 } +
+            textLines.sumOf { it.length }
+        val extraKeys = MirrorNotificationDiagnostic.extraKeyFlags(
+            hasTitle = !title.isNullOrBlank(),
+            hasText = !text.isNullOrBlank(),
+            hasBigText = !bigText.isNullOrBlank(),
+            hasTextLines = textLines.isNotEmpty(),
+            hasSummaryText = !summaryText.isNullOrBlank(),
+            hasSubText = !subText.isNullOrBlank()
+        )
+        val rvFailed = rv.rvFailed
+        val rvError = listOf(rv.applyError, rv.reflectError)
+            .filter { it.isNotBlank() }.distinct().joinToString("/")
         val sourceKey = MirrorNavSource.fromPackage(sbn.packageName)?.key.orEmpty()
 
         // 도착·안내 종료 문구 판정 — `안내종료` 버튼 라벨은 제외(도착이 아니다).
         val combined = buildList {
-            add(bigText); add(text); add(subText); add(title)
-            addAll(rv.texts)
+            add(bigText); add(text); add(subText); add(summaryText); add(title)
+            addAll(textLines); addAll(rv.texts)
         }
             .mapNotNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } }
             .filterNot { AutoExitOnArrivalPolicy.isActionButtonLabel(it) }
@@ -205,7 +232,15 @@ class HudNotificationListenerService : NotificationListenerService() {
 
         if (AutoExitOnArrivalPolicy.isArrivalText(combined)) {
             MirrorNotificationDiagnostic.record(
-                MirrorNotificationDiagnostic.formatArrival(sourceKey, extraChars, rv.texts.size, rvFailed)
+                MirrorNotificationDiagnostic.formatArrival(
+                    sourceKey, extraChars, rv.texts.size, rvFailed,
+                    hasContentView = rv.hasContentView,
+                    hasBigContentView = rv.hasBigContentView,
+                    hasHeadsUpContentView = rv.hasHeadsUpContentView,
+                    actionsCount = rv.actionsCount,
+                    extraKeys = extraKeys,
+                    error = rvError
+                )
             )
             streamingService?.onMirrorArrivalText(combined)
             Log.d(TAG, "External nav arrival text detected: ${combined.take(80)}")
@@ -214,24 +249,80 @@ class HudNotificationListenerService : NotificationListenerService() {
 
         val parsed = ExternalNavNotificationParser.parse(
             sbn.packageName, title, text, subText, bigText,
-            remoteViewsTexts = rv.texts, iconHint = rv.iconHint
+            remoteViewsTexts = rv.texts, iconHint = rv.iconHint,
+            textLines = textLines, summaryText = summaryText
         )
+        if (parsed != null) {
+            MirrorNotificationDiagnostic.record(
+                MirrorNotificationDiagnostic.format(
+                    sourceKey = sourceKey,
+                    extraChars = extraChars,
+                    rvLines = rv.texts.size,
+                    rvFailed = rvFailed,
+                    parsedOk = true,
+                    mode = parsed.mode,
+                    hasContentView = rv.hasContentView,
+                    hasBigContentView = rv.hasBigContentView,
+                    hasHeadsUpContentView = rv.hasHeadsUpContentView,
+                    actionsCount = rv.actionsCount,
+                    extraKeys = extraKeys,
+                    error = rvError
+                )
+            )
+            streamingService?.onExternalNavNotification(parsed)
+            Log.d(TAG, "External nav notification: ${parsed.source.key} mode=${parsed.mode} rv=${rv.texts.size} hint=${rv.imageHints.size} mAct=${rv.actionsCount}")
+            return true
+        }
+
+        // v6.6.1: 비내비 알림(광고·비진행중·시스템 오버레이 등)은 유효한 내비 상태·진단을 덮어쓰지 않는다.
+        //          - 진행 중이 아니면(isOngoing=false) 파싱 실패 진단조차 남기지 않는다.
+        //          - 유효한 진행 중 내비 알림이 이미 떠 있으면 기존 진단 줄을 유지한다.
+        //          - 진행 중인데 파싱 실패이고 유효한 내비 알림이 없을 때만 진단을 기록(다음 핫픽스 단서).
+        val ongoing = sbn.isOngoing || (sbn.notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
+        val validActive = hasValidActiveNavNotification(excluding = sbn)
+        if (MirrorNavPolicy.shouldIgnoreNonNav(ongoing, validActive)) {
+            Log.d(
+                TAG,
+                "순정 내비 알림 아님 — 진단 유지: pkg=${sbn.packageName} ongoing=$ongoing rv=${rv.texts.size} mAct=${rv.actionsCount}"
+            )
+            return false
+        }
         MirrorNotificationDiagnostic.record(
             MirrorNotificationDiagnostic.format(
                 sourceKey = sourceKey,
                 extraChars = extraChars,
                 rvLines = rv.texts.size,
                 rvFailed = rvFailed,
-                parsedOk = parsed != null,
-                mode = parsed?.mode.orEmpty()
+                parsedOk = false,
+                hasContentView = rv.hasContentView,
+                hasBigContentView = rv.hasBigContentView,
+                hasHeadsUpContentView = rv.hasHeadsUpContentView,
+                actionsCount = rv.actionsCount,
+                extraKeys = extraKeys,
+                error = rvError
             )
         )
-        if (parsed != null) {
-            streamingService?.onExternalNavNotification(parsed)
-            Log.d(TAG, "External nav notification: ${parsed.source.key} mode=${parsed.mode} rv=${rv.texts.size} hint=${rv.imageHints.size}")
-            return true
-        }
         return false
+    }
+
+    /**
+     * v6.6.1: 지금 떠 있는 다른 알림 중 **유효하게 파싱되는 진행 중 순정 내비 알림**이 있는가.
+     * 파싱 실패한 비내비 알림이 기존 진단·상태를 덮어쓰지 않게 하는 가드다.
+     */
+    private fun hasValidActiveNavNotification(excluding: StatusBarNotification? = null): Boolean {
+        return try {
+            val active = activeNotifications ?: return false
+            active.any { other ->
+                other.packageName != packageName &&
+                    ExternalNavNotificationParser.isSupportedPackage(other.packageName) &&
+                    !(excluding != null && other.packageName == excluding.packageName &&
+                        other.id == excluding.id && other.tag == excluding.tag) &&
+                    (other.isOngoing || (other.notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) &&
+                    parseForCheck(other) != null
+            }
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     /**
@@ -278,10 +369,14 @@ class HudNotificationListenerService : NotificationListenerService() {
             val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
             val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
             val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
-            val rv = RemoteViewsTextExtractor.extract(this, sbn.notification)
+            val textLines: List<String> = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+                ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } } ?: emptyList()
+            val summaryText = extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()
+            val rv = RemoteViewsTextExtractor.extract(this, sbn.notification, sbn.packageName)
             ExternalNavNotificationParser.parse(
                 sbn.packageName, title, text, subText, bigText,
-                remoteViewsTexts = rv.texts, iconHint = rv.iconHint
+                remoteViewsTexts = rv.texts, iconHint = rv.iconHint,
+                textLines = textLines, summaryText = summaryText
             )
         } catch (_: Throwable) {
             null

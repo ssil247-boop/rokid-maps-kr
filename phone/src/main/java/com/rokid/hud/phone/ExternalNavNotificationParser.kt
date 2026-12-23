@@ -137,12 +137,16 @@ object ExternalNavNotificationParser {
         bigText: String? = null,
         // v6.6: 커스텀 RemoteViews 에서 꺼낸 글자 조각(네이버지도 차량 알림 등)과 아이콘 힌트(회전 방향)
         remoteViewsTexts: List<String> = emptyList(),
-        iconHint: String = ""
+        iconHint: String = "",
+        // v6.6.1: 추가 폴백 — Notification.EXTRA_TEXT_LINES · EXTRA_SUMMARY_TEXT
+        textLines: List<String> = emptyList(),
+        summaryText: String? = null
     ): MirrorNavState? {
         val source = MirrorNavSource.fromPackage(packageName) ?: return null
         // bigText 가 가장 자세하고, title 은 앱 이름인 경우가 많아 마지막에 붙인다.
-        val parts = (listOf(bigText, text, subText, title)
+        val parts = (listOf(bigText, text, subText, summaryText, title)
             .mapNotNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } } +
+            textLines.mapNotNull { it.trim().takeIf { s -> s.isNotEmpty() } } +
             remoteViewsTexts.mapNotNull { it.trim().takeIf { s -> s.isNotEmpty() } })
             .distinct()
         if (parts.isEmpty()) return null
@@ -382,13 +386,18 @@ object ExternalNavNotificationParser {
         return ""
     }
 
-    /** v6.6: RemoteViews ImageView 힌트(contentDescription·리소스 이름)에서 회전 방향을 읽는다 — 없으면 "". */
+    /**
+     * v6.6: RemoteViews ImageView 힌트(contentDescription·리소스 이름)에서 회전 방향을 읽는다 — 없으면 "".
+     * v6.6.1: 리소스 이름 끝 한 글자 관례(`ic_arrow_l` · `turn_r`)도 좌/우로 읽는다.
+     */
     fun parseManeuverFromHint(hint: String?): String {
         val h = hint?.trim()?.lowercase(Locale.ROOT).orEmpty()
         if (h.isEmpty()) return ""
         if (h.contains("유턴") || h.contains("uturn") || h.contains("u_turn") || h.contains("u-turn")) return "uturn"
-        if (h.contains("좌회전") || h.contains("좌측") || h.contains("left")) return "left"
-        if (h.contains("우회전") || h.contains("우측") || h.contains("right")) return "right"
+        if (h.contains("좌회전") || h.contains("좌측") || h.contains("left") ||
+            Regex("(^|[^a-z])l($|[^a-z])").containsMatchIn(h)) return "left"
+        if (h.contains("우회전") || h.contains("우측") || h.contains("right") ||
+            Regex("(^|[^a-z])r($|[^a-z])").containsMatchIn(h)) return "right"
         if (h.contains("직진") || h.contains("straight")) return "straight"
         if (h.contains("회전교차로") || h.contains("roundabout")) return "roundabout"
         return ""
