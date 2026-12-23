@@ -303,7 +303,11 @@ data class StateMessage(
     /** v6.7 (5): 통행료 출처 — `tmap`(경로 요금) | `estimate`(예상 요금 · 출처 미확인). 없으면 빈 문자열 */
     val tollFareSource: String = "",
     /** v6.7 (7): 전방 주요 IC/JC 최대 3개 + 남은 거리 — `HighwaySignboardPolicy.encode` 직렬화 문자열 */
-    val highwayAheads: String = ""
+    val highwayAheads: String = "",
+    /** v0.70 (휴게소-01): 전방 고속도로 휴게소 이름·남은 거리(m)·표시 한 줄 (없으면 빈 문자열·-1) */
+    val restAreaName: String = "",
+    val restAreaDistM: Int = -1,
+    val restAreaText: String = ""
 )
 
 data class Waypoint(

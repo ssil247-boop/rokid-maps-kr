@@ -35,8 +35,10 @@ object SpeedCameraVoicePolicy {
 
     /** 단속 종류 이름 — v6.2 S-07: typeMask 비트로 과속·신호·둘 다를 구분한다.
      *  (신호단속 전용 58.6%까지 "신호과속 단속 구간"으로 읽던 문제 수정) */
-    fun kindLabel(isSignal: Boolean, isSection: Boolean, isMobile: Boolean, hasSpeedBit: Boolean = true): String = when {
+    fun kindLabel(isSignal: Boolean, isSection: Boolean, isMobile: Boolean, hasSpeedBit: Boolean = true, isSectionEnd: Boolean = false): String = when {
         isMobile -> "이동식 단속 카메라"
+        // v0.70 (SC-06): 종점 카메라도 "구간단속 구간"으로 예고하던 문제 — 종점은 따로 부른다
+        isSection && isSectionEnd -> "구간단속 종점"
         isSection -> "구간단속 구간"
         isSignal && hasSpeedBit -> "신호·과속 단속 구간"
         isSignal && !hasSpeedBit -> "신호 단속 구간"
@@ -57,7 +59,8 @@ object SpeedCameraVoicePolicy {
         typeMask: Int = SpeedCamera.TYPE_SPEED,
         isSection: Boolean = false,
         isMobile: Boolean = false,
-        distanceM: Int = SpeedAlertPolicy.ADVANCE_SPOKEN_M
+        distanceM: Int = SpeedAlertPolicy.ADVANCE_SPOKEN_M,
+        isSectionEnd: Boolean = false
     ): String {
         val d = distancePhrase(distanceM)
         if (isMobile) {
@@ -68,7 +71,7 @@ object SpeedCameraVoicePolicy {
         val section = isSection || (typeMask and SpeedCamera.TYPE_SECTION) != 0
         val speedBit = (typeMask and SpeedCamera.TYPE_SPEED) != 0 || section || typeMask == 0
         val limitPart = if (limitKmh > 0) "시속 ${limitKmh}킬로미터 " else ""
-        return "약 ${d} 앞에 ${limitPart}${kindLabel(signal, section, false, speedBit)}입니다."
+        return "약 ${d} 앞에 ${limitPart}${kindLabel(signal, section, false, speedBit, isSectionEnd)}입니다."
     }
 
     /** 카메라 한 곳의 600m 예고 문장 — [SpeedCamera] 그대로 받는 편의 함수. */
@@ -78,7 +81,8 @@ object SpeedCameraVoicePolicy {
             typeMask = camera.typeMask,
             isSection = camera.isSection,
             isMobile = camera.isMobile,
-            distanceM = distanceM
+            distanceM = distanceM,
+            isSectionEnd = camera.isSectionEnd
         )
 
     /** 이 거리에서 600m 예고를 띄워야 하는가 — 640m 안(허용 범위). */

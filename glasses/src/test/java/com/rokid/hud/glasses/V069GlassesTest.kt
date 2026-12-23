@@ -30,7 +30,8 @@ class V069GlassesTest {
         assertTrue(fn.contains("ElasticDisplayPolicy.gatedCenterManeuverForDisplay("))
         assertTrue(fn.contains("CenterManeuverPolicy.resolveCenter(gated, delta)"))
         // 원거리 게이트로 직진 표시 중이면 기하로 다시 회전 화살표를 띄우지 않는다
-        assertTrue(fn.contains("if (gated == \"straight\" && com.rokid.hud.shared.guide.CenterManeuverPolicy.key(raw) != \"straight\")"))
+        // v0.70 (화살표-01): 게이트 전 rawManeuver 기준 가드
+        assertTrue(fn.contains("if (gated == \"straight\" && com.rokid.hud.shared.guide.CenterManeuverPolicy.key(preGate.ifEmpty { raw }) != \"straight\")"))
         // v6.8 의 기하 우선 좌/우 직접 대입 제거
         assertFalse(fn.contains("return \"right\""))
         assertFalse(fn.contains("return \"left\""))

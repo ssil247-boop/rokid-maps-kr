@@ -3052,12 +3052,26 @@ class MainActivity : AppCompatActivity() {
             sb.append("\n아직 제보한 내역이 없습니다. 길안내 중 [📷 카메라 제보]·[🚦 속도 제보]·음성 제보로 등록한 내역이 여기에 표시됩니다.")
         }
         val text = sb.toString().trimEnd()
-        AlertDialog.Builder(this)
+        val builder = AlertDialog.Builder(this)
             .setTitle("📋 내 제보 내역")
             .setMessage(text)
             .setPositiveButton("복사") { _, _ -> copyToClipboard("Balni 내비 제보 내역", text); Toast.makeText(this, "제보 내역을 복사했습니다", Toast.LENGTH_SHORT).show() }
             .setNegativeButton("닫기", null)
-            .show()
+        // v0.70 (MC-01): 이동식 카메라 제보 삭제 UI — 최근 1건을 지운다(예전에는 삭제 방법이 없었다)
+        if (mobile.isNotEmpty()) {
+            builder.setNeutralButton("📷 이동식 최근 1건 삭제") { _, _ ->
+                try {
+                    val store = MobileCameraStore(File(filesDir, MobileCameraStore.FILE_NAME))
+                    val latest = store.active().firstOrNull()
+                    if (latest != null) {
+                        store.remove(latest)
+                        Toast.makeText(this, "이동식 카메라 제보 1건을 삭제했습니다", Toast.LENGTH_SHORT).show()
+                    }
+                } catch (_: Exception) {}
+                showReportHistoryDialog()
+            }
+        }
+        builder.show()
     }
 
     /** v4.4: 세부 설정 → 자체 크래시 기록 보기 (최근 기록 · 복사 · 지우기). */

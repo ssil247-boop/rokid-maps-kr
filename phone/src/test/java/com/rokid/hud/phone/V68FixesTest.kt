@@ -112,8 +112,11 @@ class V68FixesTest {
         assertTrue(naver.contains("51 -> \"고속도로 진출\""))
         assertTrue(naver.contains("52 -> \"도시고속도로 진입\""))
         assertTrue(naver.contains("53 -> \"도시고속도로 진출\""))
-        assertTrue(naver.contains("51, 53, 58, 60, 67, 69, 78, 79, 80 -> \"exit\""))
-        assertTrue(naver.contains("50, 52, 57, 59, 66, 68, 75, 76, 77 -> \"ramp\""))
+        // v0.70 (화살표-04): 진출/진입 좌우별 매핑
+        assertTrue(naver.contains("58, 60, 79 -> \"exit\""))
+        assertTrue(naver.contains("67, 69, 80 -> \"exit\""))
+        assertTrue(naver.contains("57, 59, 76 -> \"ramp\""))
+        assertTrue(naver.contains("66, 68, 77 -> \"ramp\""))
         val kakao = repoFile("phone/src/main/java/com/rokid/hud/phone/KakaoDirectionsClient.kt").readText()
         assertTrue(kakao.contains("if (t.contains(\"회전교차로\") || t.contains(\"회전 교차로\") || t.contains(\"로터리\")) return \"roundabout\""))
         assertTrue(kakao.contains("IC\\\\s*출구"))
@@ -216,10 +219,10 @@ class V68FixesTest {
     fun `V68_9 버전 71 과 6_8 그리고 보존 항목이 남아 있다`() {
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phoneGradle.contains("versionCode = 72"))
-        assertTrue(phoneGradle.contains("versionName = \"0.69\""))
-        assertTrue(glassesGradle.contains("versionCode = 72"))
-        assertTrue(glassesGradle.contains("versionName = \"0.69\""))
+        assertTrue(phoneGradle.contains("versionCode = 73"))
+        assertTrue(phoneGradle.contains("versionName = \"0.70\""))
+        assertTrue(glassesGradle.contains("versionCode = 73"))
+        assertTrue(glassesGradle.contains("versionName = \"0.70\""))
         // 절대 보존: BT SPP UUID · 원문 박스 · 비공개 저장소 · 서명 해시 0
         assertTrue(repoFile("shared/src/main/java/com/rokid/hud/shared/protocol/ProtocolConstants.kt").readText().contains("e7a1c4f0-4b2e-4f8a-9c1d-b0a1714a7101"))
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/MirrorNotificationDiagnostic.kt").readText().contains("formatRawPreview"))

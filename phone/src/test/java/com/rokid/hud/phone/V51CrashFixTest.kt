@@ -59,9 +59,10 @@ class V51CrashFixTest {
     @Test
     fun `laneTurnsAt 은 스텝이 비어 있을 때 조기 반환하고 nextIndex 도 안전 가드를 쓴다`() {
         val nav = repoFile("phone/src/main/java/com/rokid/hud/phone/NavigationManager.kt").readText()
-        val laneStart = nav.indexOf("fun laneTurnsAt(")
+        // v0.70: laneTurnsAt 은 laneTurnsInternal 로 위임 — 본문은 laneTurnsInternal 에서 검사한다
+        val laneStart = nav.indexOf("private fun laneTurnsInternal(")
         assertTrue(laneStart >= 0)
-        val laneBody = nav.substring(laneStart, minOf(nav.length, laneStart + 1400))
+        val laneBody = nav.substring(laneStart, minOf(nav.length, laneStart + 1800))
         assertTrue("laneTurnsAt 이 StepIndexGuard 를 쓴다", laneBody.contains("StepIndexGuard.indexOrNull(currentStepIndex, stepList.size) ?: return \"\""))
         assertFalse(
             "laneTurnsAt 에 옛 coerceIn(0, steps.size - 1) 이 남으면 안 된다",

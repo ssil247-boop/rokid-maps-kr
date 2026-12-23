@@ -15,9 +15,13 @@ import java.util.Locale
  */
 object CenterManeuverPolicy {
 
-    /** 방향 표기 문자열을 8종 키로 정규화한다(안경 `HudView.maneuverKey` 와 같은 규칙). */
+    /** 방향 표기 문자열을 키로 정규화한다(안경 `HudView.maneuverKey` 와 같은 규칙).
+     *  v0.70 (화살표-17): `-`·공백을 밑줄로 정규화해 `u-turn`/`keep left` 도 같은 키로 읽는다.
+     *  v0.70 (LA-06): `merge`/`fork`/`ramp`/`exit` 는 직진이 아니라 별도 키로 둬 게이트 밖에서 기하로
+     *  좌/우 화살표가 되지 않게 한다. */
     fun key(maneuver: String?): String {
         val m = maneuver?.trim()?.lowercase(Locale.US).orEmpty()
+            .replace('-', '_').replace(' ', '_')
         if (m.isEmpty()) return "straight"
         return when {
             m.contains("arrive") -> "arrive"
@@ -32,8 +36,18 @@ object CenterManeuverPolicy {
             m.contains("keep_right") || m.contains("keepright") -> "slight_right"
             m.contains("left") -> "left"
             m.contains("right") -> "right"
+            m.contains("merge") -> "merge"
+            m.contains("fork") -> "fork"
+            m.contains("ramp") -> "ramp"
+            m.contains("exit") -> "exit"
             else -> "straight"
         }
+    }
+
+    /** 게이트 밖에서 기하 각도로 좌/우를 보완해도 되는(방향 표기가 없는) 키인가. */
+    fun allowsGeometric(maneuver: String?): Boolean = when (key(maneuver)) {
+        "merge", "fork", "ramp", "exit" -> true
+        else -> false
     }
 
     /** 방향 표기의 좌/우 부호 — 왼쪽 계열 −1, 오른쪽 계열 +1, 그 밖 0. */
@@ -83,12 +97,15 @@ object CenterManeuverPolicy {
         val k = key(base)
         if (k == "roundabout" || k == "uturn" || k == "arrive" || k == "depart") return base
         if (sideSign(base) != 0) return base
+        // v0.70 (화살표-09): 명시적 "직진" 안내는 기하 보완 대상이 아니다 — 문구는 "직진", 화살표만 ↱/↰ 금지.
+        //   기하 보완은 방향 표기가 없는 분기(merge/fork/ramp/exit)와 빈 표기에만 허용한다.
+        if (!allowsGeometric(base)) return base
         val d = geometricDeltaDeg
-        if (d == null || !d.isFinite()) return base
+        if (d == null || !d.isFinite()) return "straight"
         return when {
             d > GEOMETRIC_MIN_DEG && d < GEOMETRIC_MAX_DEG -> "right"
             d < -GEOMETRIC_MIN_DEG && d > -GEOMETRIC_MAX_DEG -> "left"
-            else -> base
+            else -> "straight"
         }
     }
 

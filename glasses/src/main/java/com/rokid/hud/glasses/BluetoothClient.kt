@@ -354,8 +354,13 @@ class BluetoothClient(
                     locationLabel = parsed.msg.locationLabel,
                     originDetail = parsed.msg.originDetail,
                     destDetail = parsed.msg.destDetail,
-                    originOutline = parsed.msg.originOutline,
-                    destOutline = parsed.msg.destOutline,
+                    // v0.70 (opt P1-4): 폰이 외곽선을 첫 2건 State 에만 싣는다 — 빈 값이면 직전 외곽선 유지(안내 중), 안내 밖이면 비움
+                    originOutline = parsed.msg.originOutline.ifEmpty { if (parsed.msg.guideActive) currentState.originOutline else "" },
+                    destOutline = parsed.msg.destOutline.ifEmpty { if (parsed.msg.guideActive) currentState.destOutline else "" },
+                    // v0.70 (휴게소-01)
+                    restAreaName = parsed.msg.restAreaName,
+                    restAreaDistM = parsed.msg.restAreaDistM,
+                    restAreaText = parsed.msg.restAreaText,
                     // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
                     iconMode = parsed.msg.iconMode,
                     transitArrivalText = parsed.msg.transitArrivalText,

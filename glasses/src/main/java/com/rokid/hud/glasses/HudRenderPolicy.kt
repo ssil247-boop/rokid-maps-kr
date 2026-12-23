@@ -2312,9 +2312,16 @@ object HudRenderPolicy {
         underpass == "enter" || structureKind == "tunnel"
 
     /** 미니맵에 진입부 강조 꺾쇠(`>>`)를 그릴지 — 고가·진출·합류·고속도로 진입(주의). */
-    fun tripleShowsEntryChevrons(underpass: String?, highwayEntry: String?, structureKind: String?): Boolean =
+    // v0.70 (화살표-16): 고속도로 진출(highwayGuideKind == "exit")도 미니맵 강조 꺾쇠를 그린다
+    fun tripleShowsEntryChevrons(
+        underpass: String?,
+        highwayEntry: String?,
+        structureKind: String?,
+        highwayGuideKind: String? = null
+    ): Boolean =
         highwayEntry == "enter" || highwayEntry == "caution" ||
-            structureKind == "overpass" || structureKind == "exit" || structureKind == "merge"
+            structureKind == "overpass" || structureKind == "exit" || structureKind == "merge" ||
+            highwayGuideKind == "exit"
 
     /**
      * 경로선을 따라 [aheadM] 만큼 앞선 지점의 (위도, 경도). 경로가 2점 미만이거나 aheadM<0 이면 null.

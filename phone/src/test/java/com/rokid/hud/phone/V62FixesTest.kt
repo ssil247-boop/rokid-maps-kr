@@ -248,8 +248,13 @@ class V62FixesTest {
         val all = listOf(leftCam, rightCam)
         assertFalse(SpeedLimitResolver.cameraDirectionMatches(leftCam, lat0, lng0, north, all))
         assertTrue(SpeedLimitResolver.cameraDirectionMatches(rightCam, lat0, lng0, north, all))
-        // 형제가 없으면 보수적으로 유지
-        assertTrue(SpeedLimitResolver.cameraDirectionMatches(leftCam, lat0, lng0, north, listOf(leftCam)))
+        // v0.70 (SC-02): 형제가 없고 측방 -3.5m 이하(왼쪽)면 반대차선 카메라로 기각한다
+        assertFalse(SpeedLimitResolver.cameraDirectionMatches(leftCam, lat0, lng0, north, listOf(leftCam)))
+        // 우리 차선(오른쪽)에 형제가 있으면 왼쪽 카메라도 기각
+        assertFalse(SpeedLimitResolver.cameraDirectionMatches(leftCam, lat0, lng0, north, listOf(leftCam, rightCam)))
+        // 측방이 -3.5m 보다 오른쪽(중앙선 부근)인 카메라는 유지된다
+        val nearCenter = SpeedCamera(lat0 + 200.0 / 110_540.0, lng0 - 2.0 / (111_320.0 * cos(Math.toRadians(lat0))), 60, directionCode = 1)
+        assertTrue(SpeedLimitResolver.cameraDirectionMatches(nearCenter, lat0, lng0, north, listOf(nearCenter)))
         // directionCode 0/3 은 항상 통과
         assertTrue(SpeedLimitResolver.cameraDirectionMatches(leftCam.copy(directionCode = 0), lat0, lng0, north, all))
         assertTrue(SpeedLimitResolver.cameraDirectionMatches(leftCam.copy(directionCode = 3), lat0, lng0, north, all))
@@ -527,7 +532,7 @@ class V62FixesTest {
         assertFalse("INTERNET 는 이미 있음", manifest.contains("ACCESS_BACKGROUND_LOCATION"))
         // 버전 61/6.2
         val gradle = repoFile("phone/build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 72"))
-        assertTrue(gradle.contains("versionName = \"0.69\""))
+        assertTrue(gradle.contains("versionCode = 73"))
+        assertTrue(gradle.contains("versionName = \"0.70\""))
     }
 }

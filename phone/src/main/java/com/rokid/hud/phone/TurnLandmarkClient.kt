@@ -339,6 +339,9 @@ object TurnLandmarkClient {
                 val (elLat, elLng) = centerOf(el) ?: continue
                 haversineM(lat, lng, elLat, elLng) to Double.NaN
             }
+            // v0.70 (LA-09): 조회 시점 진행 방위로 좌우를 정렬해 캐시하지 않는다 —
+            //   **way 가 그려진 방향 기준 차선 + wayBearingDeg** 를 저장하고 읽을 때 lanesForHeading 으로 정렬한다.
+            //   (같은 교차로를 반대 방향으로 다시 지날 때 좌우가 뒤집힌 캐시가 재사용되던 문제)
             val reverse = headingDeg.isFinite() && !segBearing.isNaN() &&
                 shouldReverseLaneOrder(segBearing, headingDeg)
             var lanes: List<LaneInfo>
@@ -346,11 +349,12 @@ object TurnLandmarkClient {
             if (reverse) {
                 lanes = if (backwardRaw.isNotBlank()) parseTurnLanes(backwardRaw)
                     else parseTurnLanes(forwardRaw).reversed()
-                orientedDeg = Double.NaN
+                orientedDeg = if (segBearing.isNaN()) Double.NaN else ((segBearing + 180.0) % 360.0)
             } else {
-                lanes = if (forwardRaw.isNotBlank()) parseTurnLanes(forwardRaw)
-                    else parseTurnLanes(backwardRaw).reversed()
-                orientedDeg = if (headingDeg.isFinite() && !segBearing.isNaN()) Double.NaN else segBearing
+                // way 진행 방향 태그가 없고 반대 방향 태그만 있는 way 는 건너뛴다(반대 방향 태그 왜곡 방지)
+                if (forwardRaw.isBlank()) continue
+                lanes = parseTurnLanes(forwardRaw)
+                orientedDeg = segBearing
             }
             if (lanes.isEmpty()) continue
             // v5.7: valid 는 항상 true — 방향 판정은 LaneGuidePolicy.laneCells 가 한다.

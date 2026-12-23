@@ -43,6 +43,13 @@ class GuidanceTurnTracker {
         distanceAt: (Int) -> Double
     ): Int? {
         var idx = if (currentStepIndex == 0) 1 else currentStepIndex
+        // v0.70 (LA-02): 연속 교차로 간격이 150m 보다 좁으면 currentStepIndex 가 앞 교차로를 다 지나기도
+        //   전에 다음 교차로로 넘어간다. 아직 추적 중인 이전 회전점이 **지나지 않았으면** 그것을 계속 안내한다.
+        if (trackedIndex in 0 until idx && trackedIndex < stepCount && hasPoint(trackedIndex)) {
+            val dTracked = kotlin.math.abs(distanceAt(trackedIndex))
+            if (dTracked < minDistM) minDistM = dTracked
+            if (dTracked <= minDistM + PASSED_MARGIN_M) return trackedIndex
+        }
         while (idx < stepCount) {
             if (!hasPoint(idx)) {
                 idx++

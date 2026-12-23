@@ -44,7 +44,8 @@ class SpeedLimitOverrideStore(
         const val MIN_KMH = 10
         const val MAX_KMH = 160
         const val KEY_OVERRIDES = "speed_limit_overrides_v1"
-        fun isValidKmh(v: Int): Boolean = v in MIN_KMH..MAX_KMH
+        // v0.70 (속도-10): 법정 10단위 제한속도만 허용(10..160, %10==0) — RoadCategory.isLegalLimitKmh 와 통일
+        fun isValidKmh(v: Int): Boolean = RoadCategory.isLegalLimitKmh(v)
     }
 
     private fun normalizeRoad(name: String): String =

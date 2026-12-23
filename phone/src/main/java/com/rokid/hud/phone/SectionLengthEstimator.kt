@@ -25,12 +25,24 @@ object SectionLengthEstimator {
             dirMatched.isNotEmpty() -> dirMatched
             else -> candidates.filter { it.directionCode == 0 }
         }
-        if (dirPool.isEmpty()) return null
         // 2) 같은 도로명 해시 우선(해시 0이면 같은 도로명을 확인할 수 없으므로 해시 조건 없이)
         val pool = if (cam.roadNameHash != 0) dirPool.filter { it.roadNameHash == cam.roadNameHash } else dirPool
-        if (pool.isEmpty()) return null
-        return pool.map { it to haversineM(cam.lat, cam.lng, it.lat, it.lng) }
-            .filter { it.second in MIN_ESTIMATE_M..MAX_ESTIMATE_M }
+        val sameDir = if (dirPool.isNotEmpty() && pool.isNotEmpty()) {
+            pool.map { it to haversineM(cam.lat, cam.lng, it.lat, it.lng) }
+                .filter { it.second in MIN_ESTIMATE_M..MAX_ESTIMATE_M }
+                .minByOrNull { it.second }
+        } else null
+        if (sameDir != null) return sameDir
+        // v0.70 (SC-05): 같은 방향 종점이 없으면 **종점이 선언한 길이**(end.sectionLenM>0)와
+        //   측정 거리가 ±25% 안에 드는 종점을 후보로 채택한다(반대방향이어도 거리 일치로 확인).
+        return candidates.map { it to haversineM(cam.lat, cam.lng, it.lat, it.lng) }
+            .filter { (_, dist) ->
+                dist in MIN_ESTIMATE_M..MAX_ESTIMATE_M
+            }
+            .filter { (end, dist) ->
+                val declared = end.sectionLenM
+                declared > 0 && kotlin.math.abs(dist - declared) <= declared * 0.25
+            }
             .minByOrNull { it.second }
     }
 

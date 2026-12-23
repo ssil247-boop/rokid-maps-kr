@@ -147,10 +147,11 @@ object V53HighwayGuidancePolicy {
                 direction = beforeBang
             }
         }
+        // v0.70 (화살표-04): 네이버의 "좌측/우측"·TMAP "전방" 표기 인식
         val side = when {
-            t.contains("왼쪽") -> "왼쪽"
-            t.contains("오른쪽") -> "오른쪽"
-            t.contains("직진") || t.contains("12시") -> "직진"
+            t.contains("왼쪽") || t.contains("좌측") -> "왼쪽"
+            t.contains("오른쪽") || t.contains("우측") -> "오른쪽"
+            t.contains("직진") || t.contains("전방") || t.contains("12시") -> "직진"
             else -> ""
         }
         return Triple(highway, direction, side)

@@ -570,7 +570,15 @@ class NavigationManager(
      * 회전 지점 조회([TurnLandmarkClient])로 모은 OSM `turn:lanes` 가 있으면 그것을 쓰고,
      * 없으면 [LaneGuidePolicy] 의 한국 도로 표준 기본값을 쓴다.
      */
-    fun laneTurnsAt(lat: Double, lng: Double): String {
+    fun laneTurnsAt(lat: Double, lng: Double): String = laneTurnsInternal(lat, lng, gated = true)
+
+    /**
+     * v0.70 (LA-05): 폰 2.5D 분기 카드용 — **8초 게이트 없이** 지금 안내 중인 회전(currentGuidanceTurn)
+     * 기준 차선 코드를 돌려준다. 거리·방향·문구·차선이 모두 같은 회전 기준이 된다.
+     */
+    fun rawLaneTurnsAt(lat: Double, lng: Double): String = laneTurnsInternal(lat, lng, gated = false)
+
+    private fun laneTurnsInternal(lat: Double, lng: Double, gated: Boolean): String {
         if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return ""
         // v5.1 (크래시 수정): 길안내 시작 직후 경로를 계산하는 동안은 isNavigating=true 인데 steps 가 아직 비어 있다.
         //   v3.6 부터 이 함수가 currentStepIndex 를 steps.size - 1 범위로 가두는 coerceIn 을 먼저 불러
@@ -584,13 +592,17 @@ class NavigationManager(
         val turn = currentGuidanceTurn(lat, lng)
         // v5.9 (1): 차선 안내도 속도별 탄력 거리 안에서만 띄운다 — 몇 km 전부터 미리 표시하지 않는다.
         val speedKmhForLane = if (lastSpeed > 0f) lastSpeed * 3.6 else Double.NaN
-        if (turn != null && !com.rokid.hud.shared.guide.ElasticDisplayPolicy.withinLaneRange(speedKmhForLane, turn.distanceM)) {
-            return ""
+        if (gated) {
+            // v0.70 (LA-12): turn 이 null 이어도 게이트를 건너뛰지 않는다
+            if (turn == null) return ""
+            if (!com.rokid.hud.shared.guide.ElasticDisplayPolicy.withinLaneRange(speedKmhForLane, turn.distanceM)) {
+                return ""
+            }
         }
         val idx = turn?.index
             ?: StepIndexGuard.indexOrNull(currentStepIndex, stepList.size) ?: return ""
         val step = stepList.getOrNull(idx) ?: return ""
-        val lanes = step.lanes.ifEmpty { turnPoints[idx]?.lanes.orEmpty() }
+        val lanes = step.lanes.ifEmpty { turnPoints[idx]?.lanesForHeading(lastFix?.bearingDeg)?.ifEmpty { null }.orEmpty() }
         val baseCells = LaneGuidePolicy.laneCells(step.maneuver, lanes)
         // v3.9: 안경테 1회 터치 음성 보정("4차선 마지막 차선 직좌 표시로 변경")이 있으면 그 교차로에서 우선 적용한다.
         val overrides = try {

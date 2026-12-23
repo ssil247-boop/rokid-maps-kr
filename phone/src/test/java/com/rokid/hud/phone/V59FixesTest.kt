@@ -69,8 +69,8 @@ class V59FixesTest {
 
     @Test
     fun `1 차선 안내는 속도별 탄력 거리 안에서만 표시하고 글래스도 같은 정책을 쓴다`() {
-        val idx = nav.indexOf("fun laneTurnsAt(")
-        val body = nav.substring(idx, minOf(nav.length, idx + 1500))
+        val idx = nav.indexOf("private fun laneTurnsInternal(")
+        val body = nav.substring(idx, minOf(nav.length, idx + 1800))
         assertTrue(body.contains("ElasticDisplayPolicy.withinLaneRange(speedKmhForLane, turn.distanceM)"))
         assertTrue(nav.contains("val speedKmhForLane = if (lastSpeed > 0f) lastSpeed * 3.6 else Double.NaN"))
         val glassesPolicy = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudRenderPolicy.kt").readText()
@@ -279,7 +279,7 @@ class V59FixesTest {
         assertFalse(TmapClient.roundaboutHint("만수사거리 방면 우회전", 13))
         assertFalse(TmapClient.roundaboutHint("고속도로 진입", 101))
         val osrm = repoFile("$phoneSrc/OsrmClient.kt").readText()
-        assertTrue(osrm.contains("type == \"roundabout\" || type == \"rotary\" || type == \"roundabout turn\" || type == \"exit roundabout\" -> \"roundabout\""))
+        assertTrue(osrm.contains("type == \"roundabout\" || type == \"rotary\" || type == \"roundabout turn\" || type == \"exit roundabout\" || type == \"exit rotary\" -> \"roundabout\""))
     }
 
     // ── 8. 실시간 교통 ───────────────────────────────────────────────────

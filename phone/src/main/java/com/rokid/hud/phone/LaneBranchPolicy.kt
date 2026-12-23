@@ -48,8 +48,8 @@ object LaneBranchPolicy {
     /** 이 거리 안에서만 2.5D 분기 그림을 띄운다(m). */
     const val SHOW_RANGE_M = 400.0
 
-    /** 기본 차선 수(차선 정보가 없을 때) */
-    const val DEFAULT_LANES = 3
+    /** 기본 차선 수(차선 정보가 없을 때) — v0.70 (LA-05): 안경 기본 4칸과 통일 */
+    const val DEFAULT_LANES = 4
 
     private val JUNCTION_TOKENS = listOf(
         "ic", "jc", "나들목", "분기점", "진출입로", "진출로", "진출", "합류", "램프", "인터체인지"
@@ -77,9 +77,10 @@ object LaneBranchPolicy {
         val m = maneuver?.trim()?.lowercase().orEmpty()
         if (m.isEmpty()) return false
         if (m.contains("arrive") || m.contains("depart")) return false
+        // v0.70 (LA-13): roundabout 도 회전 계열로 인식한다
         return m.contains("left") || m.contains("right") || m.contains("uturn") || m.contains("u_turn") ||
             m.contains("u turn") || m.contains("ramp") || m.contains("fork") || m.contains("merge") ||
-            m.contains("exit")
+            m.contains("exit") || m.contains("roundabout") || m.contains("rotary")
     }
 
     /** 분기 방향 — 좌/우/유턴/직진. IC/JC의 `진출`은 문구의 좌우 표현을 따른다. */
@@ -182,14 +183,15 @@ object LaneBranchPolicy {
         }
     }
 
-    /** 차선 정보가 없을 때 회전 방향에 맞는 기본 차선 코드. */
+    /** 차선 정보가 없을 때 회전 방향에 맞는 기본 차선 코드 — v0.70 (LA-05): 4칸 통일, 유턴은 `U`. */
     fun defaultCodes(maneuver: String?): List<String> {
-        val m = maneuver?.trim()?.lowercase().orEmpty()
+        val m = maneuver?.trim()?.lowercase()?.replace('-', '_')?.replace(' ', '_').orEmpty()
         return when {
-            m.contains("uturn") || m.contains("u_turn") || m.contains("u turn") -> listOf("L", "-", "-")
-            m.contains("left") -> listOf("L", "-", "-")
-            m.contains("right") -> listOf("-", "-", "R")
-            else -> listOf("S", "S", "S")
+            m.contains("uturn") || m.contains("u_turn") || m.contains("roundabout") || m.contains("rotary") ->
+                listOf("U", "-", "-", "-")
+            m.contains("left") -> listOf("L", "-", "-", "-")
+            m.contains("right") -> listOf("-", "-", "-", "R")
+            else -> listOf("S", "S", "S", "S")
         }
     }
 }

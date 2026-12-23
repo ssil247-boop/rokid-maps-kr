@@ -62,7 +62,11 @@ data class SpeedLimitInputs(
     /** v6.3 지시 1: 표준노드링크 경량 인덱스의 공식 max_spd(없으면 -1) */
     val nodeLinkLimitKmh: Int = -1,
     /** v6.8: 한국도로공사 공식 구간별 제한속도 CSV 조회값(고속국도 본선, 없으면 -1) */
-    val officialHighwayLimitKmh: Int = -1
+    val officialHighwayLimitKmh: Int = -1,
+    /** v0.70 (속도-03): 도로명/등급으로 고속도로 본선임이 확인됨 — TMAP 등급이 없어도 공식 CSV 우선 */
+    val highwayRoadClass: Boolean = false,
+    /** v0.70 (RD-01): 편도 차로수(모르면 -1) — 일반도로 편도 2차로 이상이면 법정 기본 80 */
+    val lanesPerDirection: Int = -1
 )
 
 /** 판정 결과 — 제한속도와 그 근거. */
@@ -76,13 +80,16 @@ data class SpeedLimitChoice(val limitKmh: Int, val source: SpeedLimitSource)
  */
 object RoadCategory {
 
-    /** 도로 등급의 표준 제한속도(km/h). 모르면 -1. */
-    fun standardKmh(category: Int): Int = when (category) {
+    /**
+     * 도로 등급의 표준 제한속도(km/h). 모르면 -1.
+     * v0.70 (RD-01): 도로교통법 시행규칙 제19조(2026-12-03 시행) 기준 —
+     *   일반도로(그 외) 60, **편도 2차로 이상 80**. 국도·국지도·지방도 모두 60 이 기본이고
+     *   편도 차로수([lanes])를 알면 2차로 이상일 때 80 을 쓴다(도시부 50 구분은 데이터 있을 때만).
+     */
+    fun standardKmh(category: Int, lanes: Int = -1): Int = when (category) {
         0 -> 100      // 고속국도
         1 -> 80       // 도시고속화도로
-        2 -> 60       // 국도
-        3 -> 60       // 국가지원지방도
-        4 -> 50       // 지방도
+        2, 3, 4 -> if (lanes >= 2) 80 else 60  // 국도·국지도·지방도 — 편도 2차로↑ 80, 기본 60
         5, 6, 7 -> 50 // 주요도로
         8 -> 40       // 기타도로
         9 -> 30       // 이면도로
@@ -125,7 +132,7 @@ object RoadCategory {
     fun rangeKmh(category: Int): Pair<Int, Int>? = when (category) {
         0 -> 70 to 120        // 고속국도: 60 이하·120 초과는 이상치
         1 -> 70 to 110        // 도시고속화도로: 60 이하·110 초과는 이상치
-        2 -> 40 to 90         // 국도
+        2 -> 30 to 90         // v0.70 (RD-03): 국도 30 카메라(보호구역 포함)도 허용
         3, 4 -> 30 to 80      // 국가지원지방도·지방도
         5, 6, 7 -> 40 to 80   // 주요도로: 30 이하(이면도로 값)는 이상치
         8 -> 10 to 70         // 기타도로
@@ -165,10 +172,12 @@ class SpeedLimitResolver {
         }
 
         /**
-         * v6.2 P1-A2: 카메라 directionCode 와 진행 방향 일치 여부(보수적).
+         * v6.2 P1-A2 → v0.70 (SC-02): 카메라 directionCode 와 진행 방향 일치 여부(보수적).
          *  - 0(미기재)·3(양방향) → 일치.
-         *  - 우리 진행 방향의 왼쪽(측방 < -4m)에 있고 같은 도로·같은 근처(60m 안) 오른쪽에
-         *    다른 directionCode 형제 카메라가 있으면 반대방향 카메라로 본다.
+         *  - **같은 위치(≤15m)에 다른 directionCode 쌍**이 있으면 측방 양수(우리 차선) 쪽만 우리 방향으로 본다.
+         *  - 오른쪽(측방 > 0)에 다른 drc 형제 카메라가 있으면 왼쪽에 있는 이 카메라는 반대방향으로 기각.
+         *  - 형제 카메라가 없으면 측방이 −3.5m 이하(반대차선으로 볼 근거)인 카메라는 기각한다 — 농촌 국도
+         *    한 방향 단속 배치에서 반대차선 카메라가 600m 예고·300m 경고를 울리던 오경보 수정.
          */
         fun cameraDirectionMatches(
             cam: SpeedCamera,
@@ -180,15 +189,21 @@ class SpeedLimitResolver {
             if (cam.directionCode == 0 || cam.directionCode == 3) return true
             if (headingDeg == null || !headingDeg.isFinite()) return true
             val latSide = signedLateralM(lat, lng, headingDeg, cam.lat, cam.lng)
-            if (latSide >= -CAMERA_CENTER_BAND_M) return true
+            val closePair = allCameras.any { other ->
+                other !== cam && other.directionCode != 0 && other.directionCode != 3 &&
+                    other.directionCode != cam.directionCode &&
+                    haversineM(cam.lat, cam.lng, other.lat, other.lng) <= 15.0
+            }
+            if (closePair) return latSide >= 0.0
             val hasOppositeOnRight = allCameras.any { other ->
                 other !== cam && other.directionCode != 0 && other.directionCode != 3 &&
                     other.directionCode != cam.directionCode &&
                     (cam.roadNameHash == 0 || other.roadNameHash == 0 || cam.roadNameHash == other.roadNameHash) &&
                     haversineM(cam.lat, cam.lng, other.lat, other.lng) <= CAMERA_SIBLING_RANGE_M &&
-                    signedLateralM(lat, lng, headingDeg, other.lat, other.lng) > CAMERA_CENTER_BAND_M
+                    signedLateralM(lat, lng, headingDeg, other.lat, other.lng) > 0.0
             }
-            return !hasOppositeOnRight
+            if (hasOppositeOnRight) return false
+            return latSide > -3.5
         }
     }
 
@@ -213,29 +228,31 @@ class SpeedLimitResolver {
             return SpeedLimitChoice(input.sectionLimitKmh, SpeedLimitSource.SECTION)
         }
         // v3.6: 사용자가 직접 제보한 제한속도 — 보호구역·구간단속 밖에서 최우선
-        // v6.7 (8): 저장소와 같은 10~160 범위만 인정한다(범위 밖 값 무시)
-        if (input.userOverrideKmh in 10..160) {
+        // v0.70 (속도-10): 법정 10단위(10..160, %10==0)만 인정 — "제한속도 55" 같은 값이 그대로 뜨지 않게
+        if (RoadCategory.isLegalLimitKmh(input.userOverrideKmh)) {
             return SpeedLimitChoice(input.userOverrideKmh, SpeedLimitSource.USER_OVERRIDE)
-        }
-        // v6.8 (F-04): 전방 카메라 제한속도도 법정 10단위·등급별 카메라 범위를 통과해야 쓴다
-        //   (고속국도 옆 30·70 카메라가 본선을 덮던 오표시, 등급 미상 30 카메라 오표시 차단)
-        if (input.cameraAheadLimitKmh > 0 && RoadCategory.cameraPlausible(input.cameraAheadLimitKmh, category)) {
-            return SpeedLimitChoice(input.cameraAheadLimitKmh, SpeedLimitSource.CAMERA_AHEAD)
         }
 
         val osmOk = input.osmLimitKmh > 0 && RoadCategory.isPlausible(input.osmLimitKmh, category)
         val tmapOk = input.tmapLimitKmh > 0 && RoadCategory.isPlausible(input.tmapLimitKmh, category)
         val officialOk = input.officialHighwayLimitKmh in 60..130 && input.officialHighwayLimitKmh % 10 == 0
 
-        // v6.8: 고속국도 본선은 **한국도로공사 공식 구간별 제한속도**가 1순위다.
-        //   (OSM 100 기본값·TMAP 소통속도·등급 표준 100 이 110/120/80 구간을 덮던 문제 차단)
-        if (category == 0 && officialOk) {
+        // v6.8 → v0.70 (속도-02·03): 고속도로 본선(등급 0 또는 도로명 고속도로)은 한국도로공사 공식
+        //   구간별 제한속도가 **전방 단속카메라(300m)·OSM 보다 먼저**다 — 램프·요금소 80/100 카메라가
+        //   본선 110/120 을 덮지 않게 한다. TMAP 등급이 -1 이어도 highwayRoadClass 면 공식 우선.
+        if (officialOk && (category == 0 || input.highwayRoadClass)) {
             return SpeedLimitChoice(input.officialHighwayLimitKmh, SpeedLimitSource.OFFICIAL_HIGHWAY)
+        }
+        // v6.8 (F-04): 전방 카메라 제한속도도 법정 10단위·등급별 카메라 범위를 통과해야 쓴다
+        //   (고속국도 옆 30·70 카메라가 본선을 덮던 오표시, 등급 미상 30 카메라 오표시 차단)
+        if (input.cameraAheadLimitKmh > 0 && RoadCategory.cameraPlausible(input.cameraAheadLimitKmh, category)) {
+            return SpeedLimitChoice(input.cameraAheadLimitKmh, SpeedLimitSource.CAMERA_AHEAD)
         }
         // 4) OSM — 진행 방위와 나란한 도로만 골라 왔으므로 TMAP 보다 정확하다.
         if (osmOk) return SpeedLimitChoice(input.osmLimitKmh, SpeedLimitSource.OSM)
-        // 4-b) v6.3: 표준노드링크 공식 max_spd 보강 (OSM 누락·오류 시)
-        if (input.nodeLinkLimitKmh in 10..140 && input.nodeLinkLimitKmh % 10 == 0) {
+        // 4-b) v6.3: 표준노드링크 공식 max_spd 보강 — v0.70 (속도-10) 등급 상식 범위도 검증
+        if (input.nodeLinkLimitKmh in 10..140 && input.nodeLinkLimitKmh % 10 == 0 &&
+            RoadCategory.isPlausible(input.nodeLinkLimitKmh, category)) {
             return SpeedLimitChoice(input.nodeLinkLimitKmh, SpeedLimitSource.NODE_LINK)
         }
         // 4-c) v6.8: 공식 고속도로 CSV 값이 남아 있으면(등급이 0이 아니게 잡힌 경우) 여기서도 인정
@@ -243,7 +260,7 @@ class SpeedLimitResolver {
         // 5) TMAP — 등급 상식 범위 안일 때만.
         if (tmapOk) return SpeedLimitChoice(input.tmapLimitKmh, SpeedLimitSource.TMAP)
         // 둘 다 이상치거나 없으면 도로 등급 표준 제한속도.
-        val standard = RoadCategory.standardKmh(category)
+        val standard = RoadCategory.standardKmh(category, input.lanesPerDirection)
         if (standard > 0) return SpeedLimitChoice(standard, SpeedLimitSource.ROAD_CATEGORY_STANDARD)
         // 등급도 모르면 값이라도 있는 쪽(이상치는 이미 걸러졌다).
         if (osmOk) return SpeedLimitChoice(input.osmLimitKmh, SpeedLimitSource.OSM)

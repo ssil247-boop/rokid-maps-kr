@@ -229,8 +229,9 @@ class V67FixesTest {
         assertTrue(svc.contains("val activeRoadHash: Int = if (tmapLimitAtMs > 0 && now - tmapLimitAtMs <= ROAD_LIMIT_TTL_MS &&"))
         assertTrue(svc.contains("cam.roadNameHash != activeRoadHash"))
         // 카메라 제한값의 등급 타당성 검사
-        assertTrue(svc.contains("if (cameraAheadLimitKmh > 0 && !RoadCategory.cameraPlausible(cameraAheadLimitKmh, tmapRoadCategory)) cameraAheadLimitKmh = -1"))
-        assertTrue(svc.contains("val camSpeedPlausible = best.maxspeedKmh > 0 && best.hasSpeedEnforcement && RoadCategory.isPlausible(best.maxspeedKmh, tmapRoadCategory)"))
+        // v0.70 (속도-04): TMAP 등급은 캐시가 유효할 때만 쓰는 effCategory 로 검증한다
+        assertTrue(svc.contains("if (cameraAheadLimitKmh > 0 && !RoadCategory.cameraPlausible(cameraAheadLimitKmh, effCategory)) cameraAheadLimitKmh = -1"))
+        assertTrue(svc.contains("val camSpeedPlausible = best.maxspeedKmh > 0 && best.hasSpeedEnforcement"))
         // 존재 확인용 소스 계약 — 제한속도 우선순위 함수가 남아 있다
         assertTrue(parserSrc.contains("isMobileCameraReport"))
     }
@@ -239,10 +240,10 @@ class V67FixesTest {
     fun `V67_9 버전 70 과 6_7 그리고 기존 보존 사항`() {
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phoneGradle.contains("versionCode = 72"))
-        assertTrue(phoneGradle.contains("versionName = \"0.69\""))
-        assertTrue(glassesGradle.contains("versionCode = 72"))
-        assertTrue(glassesGradle.contains("versionName = \"0.69\""))
+        assertTrue(phoneGradle.contains("versionCode = 73"))
+        assertTrue(phoneGradle.contains("versionName = \"0.70\""))
+        assertTrue(glassesGradle.contains("versionCode = 73"))
+        assertTrue(glassesGradle.contains("versionName = \"0.70\""))
         // 보존: v6.4.2 전용 BT SPP UUID · v6.5~6.6.2 순정 연동·원문 박스 · 비공개 저장소 기본값
         assertTrue(repoFile("shared/src/main/java/com/rokid/hud/shared/protocol/ProtocolConstants.kt").readText().contains("e7a1c4f0-4b2e-4f8a-9c1d-b0a1714a7101"))
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/MirrorNotificationDiagnostic.kt").readText().contains("formatRawPreview"))

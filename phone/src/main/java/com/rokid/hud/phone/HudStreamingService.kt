@@ -190,6 +190,25 @@ class HudStreamingService : Service() {
     @Volatile private var sppLastRejectReason = ""
     private val clients = CopyOnWriteArrayList<BufferedWriter>()
 
+    // ── v0.70 (opt P1-3): BT 송신 단일 큐 — 메인스레드가 writer 잠금을 기다리지 않게 한다 ──
+    private val txExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "balni-bt-tx").apply { isDaemon = true }
+    }
+    @Volatile private var txPendingState: String? = null
+    private val txStateScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** v0.70 (opt P1-4): 같은 State 문자열은 다시 보내지 않는다(중복 fix 등) */
+    @Volatile private var lastEncodedState: String? = null
+    /** v0.70 (opt P1-4): 정적 건물 외곽선은 경로 시작 후 첫 몇 건만 싣는다(안경은 빈 값이면 직전 값 유지) */
+    @Volatile private var outlineSendBudget: Int = 0
+    /** v0.70 (P1-2): Fused fix 를 받은 뒤에는 GPS_PROVIDER 폴백을 끄고 중복 fix 를 버린다 */
+    @Volatile private var fusedFixSeen = false
+    /** v0.70 (휴게소-01): 고속도로 휴게소 자산·안내 상태 */
+    private var restAreas: List<com.rokid.hud.shared.guide.RestArea>? = null
+    private val restAreaAnnounced = HashMap<String, Int>() // key → 마지막 단계(1=사전, 2=직전)
+    @Volatile private var restAreaName: String = ""
+    @Volatile private var restAreaDistM: Int = -1
+    @Volatile private var restAreaText: String = ""
+
     /** 안경 SPP 클라이언트 수 — 폰 화면 진단 표시에 쓴다. */
     val connectedClientCount: Int get() = clients.size
 
@@ -615,6 +634,13 @@ class HudStreamingService : Service() {
     private val cameraLastDist = HashMap<String, Double>()
     /** v6.0 H1-08: 카메라 전방 부호 거리(m) — 4초 GPS 간격에서도 통과(전방→후방 부호 변화)를 감지한다 */
     private val cameraLastForward = HashMap<String, Double>()
+    /** v0.70 (SC-01): 직전 tick 에서 전방(ahead)으로 판정됐던 카메라인지 — '통과' 판정은 전방이었던 카메라에만 적용 */
+    private val cameraLastAhead = HashMap<String, Boolean>()
+    /** v0.70 (SC-01): 활성 구간 서명(도로 해시·directionCode·시점 좌표) — 짝 맞는 종점만 해제·중복 시점 무시 */
+    private var activeSectionHash: Int = 0
+    private var activeSectionDrc: Int = -1
+    private var activeSectionStartLat: Double = 0.0
+    private var activeSectionStartLng: Double = 0.0
     private val cameraPassedAt = HashMap<String, Long>()
     private var lastCameraChimeMs: Long = 0L
     /** v2.24: 티맵 스타일 과속 경고음(AudioTrack PCM 합성, 실패 시 ToneGenerator 대체) */
@@ -747,7 +773,17 @@ class HudStreamingService : Service() {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
                 )
             } catch (e2: Exception) {
-                Log.e(TAG, "startForeground 실패: ${e2.message}")
+                // v0.70 (opt P1-5): 위치 권한이 회수된 상태에서 LOCATION 타입이 SecurityException 을 내면
+                //   CONNECTED_DEVICE 만으로라도 startForeground 해 앱이 죽지 않게 한다.
+                Log.w(TAG, "startForeground(location) 실패, 연결기기 타입만으로 시작: ${e2.message}")
+                try {
+                    ServiceCompat.startForeground(
+                        this, NOTIFICATION_ID, buildNotification(),
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                    )
+                } catch (e3: Exception) {
+                    Log.e(TAG, "startForeground 실패: ${e3.message}")
+                }
             }
         }
     }
@@ -811,6 +847,10 @@ class HudStreamingService : Service() {
         auxExecutor.shutdownNow()
         landmarkExecutor.shutdownNow()
         mirrorLaneExecutor.shutdownNow()
+        txExecutor.shutdownNow()
+        // v0.70 (opt P1-5): Overpass 제한속도 클라이언트 실행기 종료(서비스 재생성 시 스레드 누적 방지)
+        try { speedLimitClient.close() } catch (_: Exception) {}
+        updateHandler.removeCallbacksAndMessages(null)
         locationCallback?.let { fusedLocationClient?.removeLocationUpdates(it) }
         systemLocationListener?.let { l ->
             try { systemLocationManager?.removeUpdates(l) } catch (_: Exception) {}
@@ -932,6 +972,10 @@ class HudStreamingService : Service() {
                 // v3.9: 톨게이트 요금·차종 안내에 쓸 경로 결과(TMAP totalFare·고속도로 거리)
                 currentRouteResultForToll = result
                 if (reroute) resetGuidanceTrackersForReroute()
+                // v0.70 (opt P1-4): 새 경로 — 외곽선 전송 예산 리셋(첫 2건 State 에 싣는다)·상태 캐시 초기화
+                outlineSendBudget = 2
+                lastEncodedState = null
+                restAreaAnnounced.clear()
                 // v6.4: 항목별 실패 격리 — 하나가 예외를 내도 나머지 전송·UI 콜백이 중단되지 않는다.
                 try {
                     sendRoute(result.waypoints, result.totalDistance, result.totalDuration, result.mode, PhoneNavMapPolicy.walkRangesOf(result), result.trafficRanges)
@@ -1796,7 +1840,18 @@ class HudStreamingService : Service() {
             // v6.4.1: 모의주행도 '길안내 중'으로 알리고 세대 번호를 실어 보낸다 — 안경의
             //   3상태(폰 대기 중/경로 수신 대기)·resync 판정이 실제 안내와 같게 동작한다.
             guideSeq = guideSeq,
-            guideActive = true
+            guideActive = true,
+            // v0.70 (P1-1): 세 번째 빌더(모의주행)도 나머지 빌더와 같은 필드 집합을 싣는다(StateBuilderGoldenTest)
+            arrivalSummary = arrivalSummaryText,
+            arrivalEco = arrivalEcoText,
+            alightAlert = navigationManager?.alightAlertText.orEmpty(),
+            originDetail = originDetail,
+            destDetail = destDetail,
+            originOutline = "",
+            destOutline = "",
+            restAreaName = restAreaName,
+            restAreaDistM = restAreaDistM,
+            restAreaText = restAreaText
         )))
     }
 
@@ -2555,7 +2610,53 @@ class HudStreamingService : Service() {
         Log.i(TAG, "resync 요청 처리 — ${parts.size}건 재전송 (route=${cachedRouteMsg?.waypoints?.size ?: 0}pts, step=${cachedStepMsg?.instruction?.length ?: 0}자, gseq=$guideSeq)")
     }
 
+    /**
+     * v0.70 (opt P1-3): 메인스레드는 큐에 넣기만 한다 — writer synchronized 대기로 인한 ANR·멈춤 차단.
+     * 실제 write 는 단일 송신 스레드(balni-bt-tx)가 순서대로(State 는 최신값으로 합쳐) 처리한다.
+     */
     private fun broadcast(json: String): Int {
+        if (clients.isEmpty()) return 0
+        if (!txExecutor.isShutdown) {
+            try { txExecutor.execute { broadcastNow(json) } } catch (_: Exception) { broadcastNow(json) }
+        }
+        return clients.size
+    }
+
+    /** State 전용 — 아직 안 보낸 이전 State 가 있으면 최신값 하나로 합쳐 보낸다(coalesce). */
+    private fun enqueueState(json: String): Int {
+        if (clients.isEmpty()) return 0
+        txPendingState = json
+        if (txStateScheduled.compareAndSet(false, true)) {
+            if (!txExecutor.isShutdown) {
+                try {
+                    txExecutor.execute {
+                        try {
+                            while (true) {
+                                val j = txPendingState
+                                txPendingState = null
+                                txStateScheduled.set(false)
+                                if (j != null) broadcastNow(j)
+                                if (txPendingState == null || !txStateScheduled.compareAndSet(false, true)) break
+                            }
+                        } catch (_: Exception) {
+                            txStateScheduled.set(false)
+                        }
+                    }
+                } catch (_: Exception) { txStateScheduled.set(false) }
+            } else txStateScheduled.set(false)
+        }
+        return clients.size
+    }
+
+    /** v0.70 (opt P1-4): 정적 외곽선은 경로 시작 후 첫 2건의 State 에만 싣는다. */
+    private fun outlineBudgetPair(o: String, d: String): Pair<String, String> {
+        if (outlineSendBudget <= 0) return "" to ""
+        outlineSendBudget--
+        return o to d
+    }
+
+    private fun broadcastNow(json: String): Int {
+        if (clients.isEmpty()) return 0
         val dead = mutableListOf<BufferedWriter>()
         var sent = 0
         for (writer in clients) {
@@ -2595,6 +2696,8 @@ class HudStreamingService : Service() {
     private val stateTtsGate = com.rokid.hud.shared.guide.HudAdaptivePolicy.TtsGate()
 
     private fun broadcastState(force: Boolean = false) {
+        // v0.70 (opt P1-4): 안경이 연결돼 있지 않으면 State 계산·인코딩·재전송을 생략한다
+        if (clients.isEmpty()) return
         // v6.0 2단계: State 전송 300ms 스로틀(같은 주기의 중복 전송을 합침 — 즉시 동기화는 force)
         val nowMs = System.currentTimeMillis()
         if (!force && lastStateBroadcastMs > 0L && nowMs - lastStateBroadcastMs in 0 until 300L) return
@@ -2608,7 +2711,10 @@ class HudStreamingService : Service() {
             )
             else -> return
         }
-        if (broadcast(ProtocolCodec.encodeState(msg)) > 0) {
+        val json = ProtocolCodec.encodeState(msg)
+        if (json == lastEncodedState) return
+        lastEncodedState = json
+        if (enqueueState(json) > 0) {
             lastStateBroadcastMs = System.currentTimeMillis()
         }
     }
@@ -3316,6 +3422,11 @@ class HudStreamingService : Service() {
         locationCallback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 val loc = result.lastLocation ?: result.locations.lastOrNull() ?: return
+                // v0.70 (opt P1-2): Fused 가 fix 를 주기 시작하면 중복 GPS_PROVIDER 폴백을 해제한다
+                if (!fusedFixSeen) {
+                    fusedFixSeen = true
+                    disableSystemGpsFallback()
+                }
                 onLocationUpdate(loc)
             }
         }
@@ -3375,6 +3486,15 @@ class HudStreamingService : Service() {
      * 바로 채우고, NETWORK_PROVIDER(실내 Wi‑Fi·기지국 기반) 업데이트도 함께 등록한다.
      * 위치가 이미 있으면 더 새·더 정확한 fix 만 반영해 Fused 결과를 덮어쓰지 않는다.
      */
+    /** v0.70 (opt P1-2): Fused fix 수신 후 중복 LocationManager GPS_PROVIDER 수신 해제. */
+    private fun disableSystemGpsFallback() {
+        try {
+            systemLocationListener?.let { l -> systemLocationManager?.removeUpdates(l) }
+        } catch (_: Exception) {}
+        systemLocationListener = null
+        Log.i(TAG, "Fused fix 수신 — LocationManager GPS_PROVIDER 폴백 해제")
+    }
+
     @SuppressLint("MissingPermission")
     private fun startSystemLocationFallback(fine: Boolean, coarse: Boolean) {
         if (!fine && !coarse) return
@@ -3534,9 +3654,12 @@ class HudStreamingService : Service() {
         val nav = navigationManager ?: return LaneBranchModel.HIDDEN
         if (!nav.isNavigating || nav.activeModeKey != TravelMode.DRIVING.key) return LaneBranchModel.HIDDEN
         val (lat, lng) = getLastLocation()
-        val dist = nav.getDisplayDistanceToNextStep(lat, lng)
-        val step = nav.steps.getOrNull(nav.currentStepIndex) ?: return LaneBranchModel.HIDDEN
-        return LaneBranchPolicy.build(dist, step.maneuver, step.instruction, nav.laneTurnsAt(lat, lng))
+        // v0.70 (LA-05): 거리·방향·문구·차선을 모두 **같은 회전(currentGuidanceTurn)** 기준으로 맞추고,
+        //   차선은 8초 게이트 없는 rawLaneTurnsAt 을 쓴다(안경 기본 4칸과 통일).
+        val turn = nav.currentGuidanceTurn(lat, lng)
+        val dist = turn?.distanceM ?: nav.getDisplayDistanceToNextStep(lat, lng)
+        val step = turn?.step ?: nav.steps.getOrNull(nav.currentStepIndex) ?: return LaneBranchModel.HIDDEN
+        return LaneBranchPolicy.build(dist, step.maneuver, step.instruction, nav.rawLaneTurnsAt(lat, lng))
     }
 
     private data class V5State(
@@ -3713,7 +3836,7 @@ class HudStreamingService : Service() {
         // v2.27: 고속도로 구간 제한속도 보정(옆 일반도로 오인 방지)
         if (driving) speedLimit = HighwayClassifier.effectiveSpeedLimitKmh(speedLimit, roadClass)
         // v6.0 H1-07: 구간단속 제한속도는 고속도로 기본값(100)으로 덮지 않는다
-        if (driving && sectionTracker.isActive && sectionLimitKmh > 0) speedLimit = sectionLimitKmh
+        if (driving && sectionTracker.isActive && sectionLimitKmh > 0 && !inSchoolZone) speedLimit = sectionLimitKmh
         if (hasFix && speedLimit > 0 && driving) currentLimitKmh = speedLimit
         val overSpeed = speedLimit > 0 && speedKmh > speedLimit + overspeedToleranceKmh()
         val camDist = if (driving) cameraDistM else -1
@@ -3766,6 +3889,7 @@ class HudStreamingService : Service() {
         )
         lastStructureKind = structure?.first?.key.orEmpty()
         lastStructureName = structure?.second.orEmpty()
+        val outlinePair = outlineBudgetPair(originOutline, destOutline)
         return StateMessage(
             lat, lng, bearing, lastSpeed, lastAccuracy,
             speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
@@ -3860,8 +3984,12 @@ class HudStreamingService : Service() {
             locationLabel = locationLabel,
             originDetail = originDetail,
             destDetail = destDetail,
-            originOutline = originOutline,
-            destOutline = destOutline
+            originOutline = outlinePair.first,
+            destOutline = outlinePair.second,
+            // v0.70 (휴게소-01): 고속도로 휴게소 사전 안내
+            restAreaName = restAreaName,
+            restAreaDistM = restAreaDistM,
+            restAreaText = restAreaText
         ).let { WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay(it))) }
     }
 
@@ -4060,6 +4188,8 @@ class HudStreamingService : Service() {
         // v5.9 (6): 기지국·Wi-Fi(NETWORK) 위치와 너무 부정확한 fix 는 아예 반영하지 않는다.
         val provider = loc.provider.orEmpty()
         if (provider.contains("network", ignoreCase = true)) return
+        // v0.70 (opt P1-2): Fused 가 이미 fix 를 주고 있으면 같은 주기의 GPS_PROVIDER 중복 fix 는 버린다
+        if (fusedFixSeen && provider == android.location.LocationManager.GPS_PROVIDER) return
         // v6.2 A1: (0,0)·NaN·해외 좌표는 첫 fix 포함 거부 — (0,0)→서울 14,023km 오류 원천 차단.
         val rawLat0 = loc.latitude
         val rawLng0 = loc.longitude
@@ -4146,6 +4276,8 @@ class HudStreamingService : Service() {
         // 전방 과속 단속 카메라·구간단속·어린이보호구역·과속 알림음은 상태 메시지보다 먼저 갱신한다.
         updateSpeedCameraState(loc)
         updateSchoolZoneState(loc)
+        // v0.70 (휴게소-01): 고속도로 본선 주행 중 다가오는 휴게소 이름·남은 거리 안내
+        updateRestAreaState(outLat, outLng, lastHeadingDeg ?: displayBearing, loc.speed.coerceAtLeast(0f) * 3.6f, roadName)
         // v3.9: 도로표지판/위험구간 · 톨게이트 요금 · 주차장/건물 내 판정
         updateRoadSignState(loc)
         updateTollgateState(loc)
@@ -4158,7 +4290,8 @@ class HudStreamingService : Service() {
         // v2.27: 고속도로 구간에서는 옆 일반도로의 낮은 제한속도를 쓰지 않고 고속도로 기본값으로 보정한다.
         if (driving) speedLimit = HighwayClassifier.effectiveSpeedLimitKmh(speedLimit, roadClass)
         // v6.0 H1-07: 구간단속 제한속도(예: 70)는 고속도로 기본값으로 덮지 않는다
-        if (driving && sectionTracker.isActive && sectionLimitKmh > 0) speedLimit = sectionLimitKmh
+        // v0.70 (SC-04): 어린이보호구역 30km/h 가 구간단속에 덮이지 않게 한다
+        if (driving && sectionTracker.isActive && sectionLimitKmh > 0 && !inSchoolZone) speedLimit = sectionLimitKmh
         if (speedLimit > 0 && driving) currentLimitKmh = speedLimit
         val speedKmh = loc.speed.coerceAtLeast(0f) * 3.6f
         val overSpeed = speedLimit > 0 && speedKmh > speedLimit + overspeedToleranceKmh()
@@ -4239,7 +4372,10 @@ class HudStreamingService : Service() {
         )
         lastStructureKind = structure?.first?.key.orEmpty()
         lastStructureName = structure?.second.orEmpty()
-        broadcast(ProtocolCodec.encodeState(WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay(
+        val outlinePair = outlineBudgetPair(originOutline, destOutline)
+        // v0.70 (opt P1-4): 안경이 없으면 State 인코딩을 하지 않는다
+        if (clients.isNotEmpty()) {
+        val stateJson = ProtocolCodec.encodeState(WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay(
             StateMessage(outLat, outLng, displayBearing, speedForNav, loc.accuracy,
                 speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
                 transitStopInfo = navigationManager?.transitStopInfo ?: "",
@@ -4324,10 +4460,24 @@ class HudStreamingService : Service() {
                 locationLabel = locationLabel,
                 originDetail = originDetail,
                 destDetail = destDetail,
-                originOutline = originOutline,
-                destOutline = destOutline)
-        ))))).let { sent ->
-            if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
+                originOutline = outlinePair.first,
+                destOutline = outlinePair.second,
+                // v0.70 (P1-1): fix 마다 빠지던 5개 필드 복원 — resync·도착 요약·내릴 역 배너가 0.8초마다 지워지던 회귀 수정
+                guideSeq = guideSeq,
+                guideActive = navigationManager?.isNavigating == true || isDemoRunning(),
+                arrivalSummary = arrivalSummaryText,
+                arrivalEco = arrivalEcoText,
+                alightAlert = navigationManager?.alightAlertText.orEmpty(),
+                // v0.70 (휴게소-01): 고속도로 휴게소 사전 안내
+                restAreaName = restAreaName,
+                restAreaDistM = restAreaDistM,
+                restAreaText = restAreaText)
+        ))))
+        // v0.70 (opt P1-4): 같은 State 는 다시 보내지 않는다
+        if (stateJson != lastEncodedState) {
+            lastEncodedState = stateJson
+            if (enqueueState(stateJson) > 0) lastStateBroadcastMs = System.currentTimeMillis()
+        }
         }
         // v5.4: 순정 내비 연동 중 — 회전 300m 이내면 보조 차선 조회를 예약한다(캐시·쿨다운 게이트).
         try { maybeQueryMirrorLaneHint() } catch (_: Exception) {}
@@ -4395,8 +4545,9 @@ class HudStreamingService : Service() {
         schoolZoneName = st.zone.displayName
         // v6.8 (A-08 / E-01): 내장 보호구역은 전부 반경 150m 원이라 대로·고속 본선에서 30이 덮였다.
         //   도로 등급(tmapRoadCategory)과 중심 거리로 실제 보호구역 도로 구간 안일 때만 30을 적용한다.
+        val zoneEvidence = cameraAheadLimitKmh in 20..30 || cameraLimitKmh in 20..30
         val guardedInZone = com.rokid.hud.shared.guide.SchoolZoneGuardPolicy.effective(
-            st.inZone, st.distanceM, tmapRoadCategory
+            st.inZone, st.distanceM, tmapRoadCategory, zoneEvidence
         )
         inSchoolZone = guardedInZone
         // v6.1 N-06: 제한속도 하향 예고 코치 — distanceM 은 구역 **중심**까지 거리라 경계까지 남은 거리로 판정
@@ -4417,7 +4568,7 @@ class HudStreamingService : Service() {
             // 진입 전 경고와 구역 안 진입 안내가 겹치지 않게 15초 간격을 둔다.
             if (now - lastSchoolZoneAtMs > 15_000L) {
                 lastSchoolZoneAtMs = now
-                uiCallback?.onSchoolZoneAlert(st.distanceM, st.zone.displayName, st.inZone)
+                uiCallback?.onSchoolZoneAlert(st.distanceM, st.zone.displayName, guardedInZone)
             }
         }
     }
@@ -5090,10 +5241,18 @@ class HudStreamingService : Service() {
                 if (kind.isEmpty() || p == null) {
                     "현재 위치를 확인하지 못해 $label 설정을 반영하지 못했습니다."
                 } else if (kind == "mobile_camera") {
-                    // 이동식 카메라 해제는 따로 저장소가 없으므로 로컬 알림 해제로 처리
-                    val n = roadAlertStore.removeNear("mobile_camera", p.first, p.second)
-                    broadcastStateNow()
-                    if (n > 0) "이동식 카메라 지정을 해제했습니다." else "해제할 이동식 카메라가 없습니다."
+                    // v0.70 (MC-01): 실제 이동식 카메라 저장소(MobileCameraStore)에서 가장 가까운 제보를 지운다.
+                    //   예전에는 다른 저장소(roadAlertStore)만 지워서 "이동식 카메라 없어졌어"가 항상 실패했다.
+                    val nearest = try { mobileCameraStore.nearby(p.first, p.second, 120.0).firstOrNull() } catch (_: Exception) { null }
+                    if (nearest != null) {
+                        try { mobileCameraStore.remove(nearest) } catch (_: Exception) {}
+                        submitRoadReport("mobile_camera", "remove", p.first, p.second)
+                        broadcastStateNow()
+                        "이동식 카메라 제보를 해제했습니다."
+                    } else {
+                        roadAlertStore.removeNear("mobile_camera", p.first, p.second)
+                        "해제할 이동식 카메라가 없습니다."
+                    }
                 } else if (kind == "school_zone") {
                     executeFieldReport(FieldReportCommand.SetSchoolZone(cmd.add))
                 } else if (cmd.add) {
@@ -5343,20 +5502,28 @@ class HudStreamingService : Service() {
         val approved = if (override == null) {
             try { ApprovedSpeedLimitDb.find(applicationContext, lat, lng, roadName) } catch (_: Exception) { null }
         } else null
+        val nodeLimit = nodeLinkLimitAt(lat, lng)
+        // v0.70 (속도-03·04): 도로명이 고속도로면 등급이 없어도 공식 CSV 우선 · TMAP 등급은 캐시가 유효할 때만
+        val roadClassNow = navigationManager?.displayState()?.roadClass ?: RoadClass.GENERAL
+        val highwayByRoad = V53HighwayGuidancePolicy.isHighwayName(roadName) ||
+            roadClassNow.key == RoadClass.HIGHWAY.key
+        val effectiveCategory = if (tmapCacheValid(lat, lng)) tmapRoadCategory else -1
         val choice = speedLimitResolver.resolve(
             SpeedLimitInputs(
                 inSchoolZone = inSchoolZone,
-                sectionActive = sectionRemainingM >= 0,
+                // v0.70 (SC-08): 길이 미상 구간도 트래커 활성으로 판정한다
+                sectionActive = sectionTracker.isActive,
                 sectionLimitKmh = sectionLimitKmh,
                 cameraAheadLimitKmh = cameraAheadLimitKmh,
                 osmLimitKmh = osm,
                 tmapLimitKmh = tmap,
-                tmapRoadCategory = tmapRoadCategory,
+                tmapRoadCategory = effectiveCategory,
                 userOverrideKmh = override?.limitKmh ?: approved?.limitKmh ?: -1,
                 // v6.3 지시 1: 기기에 경량 표준노드링크 인덱스가 있으면 공식 max_spd 로 보강(없으면 -1 → 기존 폴백)
-                nodeLinkLimitKmh = nodeLinkLimitAt(lat, lng),
+                nodeLinkLimitKmh = nodeLimit,
                 // v6.8: 한국도로공사 「고속도로 구간별 제한속도」 공식 CSV(15085958) — 고속 본선 1순위
-                officialHighwayLimitKmh = officialHighwayLimitFor(lat, lng, roadName)
+                officialHighwayLimitKmh = officialHighwayLimitFor(lat, lng, roadName),
+                highwayRoadClass = highwayByRoad
             )
         )
         if (choice.limitKmh > 0 && choice.limitKmh != lastLoggedLimitKmh) {
@@ -5423,6 +5590,17 @@ class HudStreamingService : Service() {
         return true
     }
 
+    /** v0.70 (속도-04): TMAP 캐시(제한속도·도로등급)가 지금 위치·방위에서 유효한가. */
+    private fun tmapCacheValid(lat: Double, lng: Double): Boolean {
+        val now = System.currentTimeMillis()
+        if (tmapLimitAtMs <= 0 || now - tmapLimitAtMs > ROAD_LIMIT_TTL_MS) return false
+        if (haversineM(lat, lng, tmapLimitLat, tmapLimitLng) > ROAD_LIMIT_VALID_M) return false
+        val heading = lastHeadingDeg
+        if (heading != null && tmapLimitHeading != null &&
+            angleDelta(heading, tmapLimitHeading!!) >= ROAD_LIMIT_TURN_DEG) return false
+        return true
+    }
+
     /**
      * TMAP Road API 제한속도 캐시 — v2.24: 유효 반경 80m · 회전(45°) 시 무효화.
      * 없거나 무효면 백그라운드로 다시 조회하고 -1 을 돌려준다.
@@ -5462,6 +5640,67 @@ class HudStreamingService : Service() {
 
     // ── 전방 과속 단속 카메라 + 과속 시 '띠링띠링' ──────────────────────────
 
+    private fun restAreasOrEmpty(): List<com.rokid.hud.shared.guide.RestArea> {
+        restAreas?.let { return it }
+        val loaded = try {
+            applicationContext.assets.open(com.rokid.hud.shared.guide.RestAreaPolicy.ASSET_FILE)
+                .bufferedReader(Charsets.UTF_8).use { r ->
+                    com.rokid.hud.shared.guide.RestAreaPolicy.parseCsv(r.readText())
+                }
+        } catch (e: Exception) {
+            Log.w(TAG, "휴게소 CSV 로드 실패: ${e.message}")
+            emptyList()
+        }
+        restAreas = loaded
+        return loaded
+    }
+
+    /**
+     * v0.70 (휴게소-01): 고속도로 본선 주행 중 다가오는 휴게소를 속도별 탄력 거리로 안내한다.
+     *  사전 안내(80km/h 1km · 100km/h 1.5km · 120km/h 2km) + 직전 안내(300~500m) 각 1회.
+     */
+    private fun updateRestAreaState(lat: Double, lng: Double, headingDeg: Float?, speedKmh: Float, roadName: String) {
+        if (!isDrivingGuidance() || roadName.isBlank() ||
+            !V53HighwayGuidancePolicy.isHighwayName(roadName)) {
+            restAreaName = ""; restAreaDistM = -1; restAreaText = ""
+            return
+        }
+        val areas = restAreasOrEmpty()
+        if (areas.isEmpty()) { restAreaName = ""; restAreaDistM = -1; restAreaText = ""; return }
+        val ahead = com.rokid.hud.shared.guide.RestAreaPolicy.nearestAhead(
+            areas, lat, lng, headingDeg, roadName
+        )
+        if (ahead == null) {
+            restAreaName = ""; restAreaDistM = -1; restAreaText = ""
+            return
+        }
+        val speed = speedKmh.toDouble()
+        val nearM = com.rokid.hud.shared.guide.RestAreaPolicy.nearRangeM(speed)
+        val advanceM = com.rokid.hud.shared.guide.RestAreaPolicy.advanceRangeM(speed)
+        val stage = when {
+            ahead.forwardM <= nearM -> 2
+            ahead.forwardM <= advanceM -> 1
+            else -> 0
+        }
+        if (stage == 0) {
+            restAreaName = ""; restAreaDistM = -1; restAreaText = ""
+            return
+        }
+        restAreaName = ahead.area.name
+        restAreaDistM = ahead.forwardM.roundToInt()
+        restAreaText = com.rokid.hud.shared.guide.RestAreaPolicy.displayText(ahead.area.name, ahead.forwardM)
+        val prev = restAreaAnnounced[ahead.area.key] ?: 0
+        if (stage > prev) {
+            restAreaAnnounced[ahead.area.key] = stage
+            val text = if (stage >= 2) {
+                com.rokid.hud.shared.guide.RestAreaPolicy.nearText(ahead.area.name, ahead.forwardM)
+            } else {
+                com.rokid.hud.shared.guide.RestAreaPolicy.advanceText(ahead.area.name, ahead.forwardM)
+            }
+            announceGuidance(text)
+        }
+    }
+
     /** 현재 안내가 차량 모드인지(도보·대중교통 구간이면 false). */
     private fun isDrivingGuidance(): Boolean {
         val mode = navigationManager?.activeModeKey ?: ""
@@ -5473,6 +5712,10 @@ class HudStreamingService : Service() {
         cameraDistM = -1
         cameraLimitKmh = -1
         cameraAheadLimitKmh = -1
+        // v0.70 (속도-04): 종료·모드 변경 시 TMAP 도로등급 캐시 잔류 제거
+        tmapRoadCategory = -1
+        tmapRoadName = ""
+        tmapLimitAtMs = 0L
         cameraIsMobileFlag = false
         lastCameraChimeMs = 0L
         prevFixLat = 0.0
@@ -5480,6 +5723,7 @@ class HudStreamingService : Service() {
         lastHeadingDeg = null
         cameraLastDist.clear()
         cameraLastForward.clear()
+        cameraLastAhead.clear()
         // v4.6: 600m 예고 기록·띵동~ 게이트도 함께 초기화
         cameraAdvanceTracker.reset()
         cameraZoneSpeeding = false
@@ -5499,6 +5743,19 @@ class HudStreamingService : Service() {
         sectionAvgKmh = -1f
         sectionLengthKnown = true
         sectionAnnouncer.reset()
+        activeSectionHash = 0
+        activeSectionDrc = -1
+        activeSectionStartLat = 0.0
+        activeSectionStartLng = 0.0
+    }
+
+    /** v0.70 (SC-01): 종점 카메라가 지금 활성 구간과 같은 도로·방향인가(반대방향 종점은 해제하지 않는다). */
+    private fun sectionEndMatches(cam: SpeedCamera): Boolean {
+        if (activeSectionHash != 0 && cam.roadNameHash != 0 && cam.roadNameHash != activeSectionHash) return false
+        val drc = cam.directionCode
+        val active = activeSectionDrc
+        if (drc == 0 || drc == 3 || active <= 0 || active == 3) return true
+        return drc == active
     }
 
     /**
@@ -5515,6 +5772,16 @@ class HudStreamingService : Service() {
 
     /** 구간단속 시점을 통과했을 때 구간 추적을 시작한다(종점까지 제한속도·남은 거리·평균 속도). */
     private fun startActiveSection(cam: SpeedCamera, lat: Double, lng: Double, now: Long) {
+        // v0.70 (SC-03): 다차로 중복 시점 레코드(같은 도로·방향·80m 안)는 재시작하지 않는다(진입 음성·차임 중복 방지)
+        if (sectionTracker.isActive && activeSectionHash == cam.roadNameHash &&
+            (activeSectionDrc == cam.directionCode || cam.directionCode == 0 || cam.directionCode == 3) &&
+            haversineM(activeSectionStartLat, activeSectionStartLng, cam.lat, cam.lng) < 80.0) {
+            return
+        }
+        activeSectionHash = cam.roadNameHash
+        activeSectionDrc = cam.directionCode
+        activeSectionStartLat = cam.lat
+        activeSectionStartLng = cam.lng
         val estimated = if (cam.sectionLenM > 0) cam.sectionLenM else estimateSectionLengthM(cam, lat, lng)
         sectionLengthKnown = estimated > 0
         val trackerLen = if (estimated > 0) estimated else UNKNOWN_SECTION_FALLBACK_M
@@ -5630,9 +5897,11 @@ class HudStreamingService : Service() {
             if (d > CAMERA_LOOKAHEAD_M) {
                 cameraLastDist.remove(key)
                 cameraLastForward.remove(key)
+                cameraLastAhead.remove(key)
                 continue
             }
             if (cameraPassedAt.containsKey(key)) continue
+            val prevAhead = cameraLastAhead[key] == true
             val prevD = cameraLastDist[key]
             // v6.0 H1-08: 진행 방위 기준 전방 부호 거리 — 4초 간격(약 66m)에서도 전방(+)→후방(−) 전환으로 통과 감지
             val fwdNow: Double = if (heading != null) {
@@ -5641,17 +5910,20 @@ class HudStreamingService : Service() {
                 d * kotlin.math.cos(Math.toRadians(an.toDouble()))
             } else Double.NaN
             val prevFwd = cameraLastForward[key]
-            val passedByDistance = prevD != null && prevD <= CAMERA_PASSED_DIST_M && d > prevD + 12.0
-            val passedBySign = prevFwd != null && fwdNow.isFinite() && prevFwd.isFinite() &&
+            // v0.70 (SC-01): 직전에 전방(ahead)으로 판정됐던 카메라만 '통과'로 본다 — 반대차선·옆 도로 카메라가
+            //   통과로 찍혀 방금 연 구간을 즉시 해제하거나 반대방향 시점으로 거짓 구간을 열던 버그 수정.
+            val mobileSelfReport = cam.isMobile && prevD != null && prevD < 5.0
+            val passedByDistance = prevAhead && !mobileSelfReport && prevD != null && prevD <= CAMERA_PASSED_DIST_M && d > prevD + 12.0
+            val passedBySign = prevAhead && !mobileSelfReport && prevFwd != null && fwdNow.isFinite() && prevFwd.isFinite() &&
                 prevFwd > 0.0 && prevFwd <= CAMERA_LOOKAHEAD_M && fwdNow < -3.0
             if (passedByDistance || passedBySign) {
                 cameraPassedAt[key] = now
                 cameraLastDist.remove(key)
                 cameraLastForward.remove(key)
-                // 구간단속 시점을 지나면 종점까지 구간 추적을 시작하고, 종점을 지나면 해제한다.
+                cameraLastAhead.remove(key)
+                // 구간단속 시점을 지나면 종점까지 구간 추적을 시작하고, 짝 맞는 종점을 지나면 해제한다(SC-01).
                 if (cam.isSectionStart) startActiveSection(cam, lat, lng, now)
-                // v6.0 H1-04: 길이를 모르는 구간도 종점 카메라를 지나면 해제한다
-                else if (cam.isSectionEnd && sectionTracker.isActive) clearActiveSection()
+                else if (cam.isSectionEnd && sectionTracker.isActive && sectionEndMatches(cam)) clearActiveSection()
                 continue
             }
             cameraLastDist[key] = d
@@ -5662,16 +5934,21 @@ class HudStreamingService : Service() {
                 val forward = d * kotlin.math.cos(Math.toRadians(angle.toDouble()))
                 val lateral = d * kotlin.math.sin(Math.toRadians(angle.toDouble()))
                 // v6.0 P0-3: 옛 slope(0.28) 삭제 — 각도 30° + 측방 18m 고정(도로명 해시 0일 때도 각도 제한 유지)
+                // v0.70 (MC-03): 이동식 카메라는 측방 22m 까지 허용
+                val lateralLimit = if (cam.isMobile) 22.0 else CAMERA_LATERAL_BASE_M
+                val hashMismatch = cam.roadNameHash != 0 && activeRoadHash != 0 && cam.roadNameHash != activeRoadHash
+                val veryAligned = angle <= 12f && lateral <= 8.0
+                // v0.70 (RD-04): 도로명 해시가 달라도 150m 안에서 진행선과 거의 나란하면(노선명 차이 등) 허용
                 angle <= CAMERA_AHEAD_HALF_ANGLE_DEG && forward > 0.0 &&
-                    lateral <= CAMERA_LATERAL_BASE_M &&
-                    // 현재 도로명과 카메라 도로명이 다르면(교차 도로) 가까울 때만 인정한다.
-                    !(cam.roadNameHash != 0 && activeRoadHash != 0 && cam.roadNameHash != activeRoadHash && d > 70.0) &&
-                    // v6.2 P1-A2: directionCode 로 반대방향 카메라를 걸러 낸다
+                    lateral <= lateralLimit &&
+                    (!hashMismatch || d <= 70.0 || (d <= 150.0 && veryAligned)) &&
+                    // v6.2 P1-A2 → v0.70 (SC-02): directionCode 로 반대방향 카메라를 걸러 낸다
                     SpeedLimitResolver.cameraDirectionMatches(cam, lat, lng, heading, allCameras)
             } else {
                 // 방위를 모르면 거리가 줄어드는 카메라만 전방으로 본다.
                 prevD != null && d < prevD - 0.5
             }
+            cameraLastAhead[key] = ahead
             if (!ahead) continue
             if (d < bestDist) {
                 bestDist = d
@@ -5696,12 +5973,18 @@ class HudStreamingService : Service() {
         )
         // v6.2 S-14: 신호전용(과속 비트 없는) 카메라의 maxspeed 는 제한속도 후보로 쓰지 않는다.
         cameraAheadLimitKmh = if (bestDist <= CAMERA_LIMIT_RANGE_M && best.maxspeedKmh > 0 && best.hasSpeedEnforcement) best.maxspeedKmh else cameraAhead
+        // v0.70 (속도-04): TMAP 등급은 캐시가 유효할 때만 쓴다
+        val effCategory = if (tmapCacheValid(lat, lng)) tmapRoadCategory else -1
         // v6.7 (8): 도로 등급 상식 범위 밖의 카메라 제한값(예: 고속국도 옆 50)은 도로 제한속도로 쓰지 않는다
-        if (cameraAheadLimitKmh > 0 && !RoadCategory.cameraPlausible(cameraAheadLimitKmh, tmapRoadCategory)) cameraAheadLimitKmh = -1
-        val camSpeedPlausible = best.maxspeedKmh > 0 && best.hasSpeedEnforcement && RoadCategory.isPlausible(best.maxspeedKmh, tmapRoadCategory)
+        if (cameraAheadLimitKmh > 0 && !RoadCategory.cameraPlausible(cameraAheadLimitKmh, effCategory)) cameraAheadLimitKmh = -1
+        // v0.70 (RD-02): 보호구역(protectedZone) 카메라의 30 은 보호구역 근처(150m 안)에서만 도로 제한으로 채택한다
+        if (cameraAheadLimitKmh in 20..30 && best.protectedZone != 0 && bestDist > 150.0) cameraAheadLimitKmh = -1
+        val camSpeedPlausible = best.maxspeedKmh > 0 && best.hasSpeedEnforcement &&
+            (RoadCategory.isPlausible(best.maxspeedKmh, effCategory) ||
+                (best.protectedZone != 0 && best.maxspeedKmh in 20..30 && bestDist <= 150.0))
         val limit = when {
             camSpeedPlausible -> best.maxspeedKmh
-            best.maxspeedKmh > 0 && best.isSignalOnly && RoadCategory.isPlausible(best.maxspeedKmh, tmapRoadCategory) -> best.maxspeedKmh  // 표시용 도로 제한으로만
+            best.maxspeedKmh > 0 && best.isSignalOnly && RoadCategory.isPlausible(best.maxspeedKmh, effCategory) -> best.maxspeedKmh  // 표시용 도로 제한으로만
             sectionTracker.isActive && sectionLimitKmh > 0 -> sectionLimitKmh
             else -> effectiveSpeedLimitKmh(lat, lng)
         }
@@ -5716,8 +5999,12 @@ class HudStreamingService : Service() {
 
         // TTS 1회: 카메라가 처음 ~600m 안으로 들어왔을 때 — v4.6 TMAP식 사전 예고
         //   `약 600미터 앞에 시속 50킬로미터 신호과속 단속 구간입니다.` (허용 범위 640m, 카메라당 1회)
-        if (cameraAdvanceTracker.shouldAnnounce(best.key, bestDist, now)) {
-            val advance = SpeedCameraVoicePolicy.advanceText(limit, best.typeMask, best.isSection, best.isMobile)
+        // v0.70 (SC-06): 300m 안이면 사전 예고를 생략하고, 실제 남은 거리·종점 구분으로 읽는다
+        if (bestDist > 300.0 && cameraAdvanceTracker.shouldAnnounce(best.key, bestDist, now)) {
+            val advance = SpeedCameraVoicePolicy.advanceText(
+                limit, best.typeMask, best.isSection, best.isMobile,
+                distanceM = bestDist.roundToInt(), isSectionEnd = best.isSectionEnd
+            )
             if (advance.isNotBlank()) uiCallback?.onSpeedCameraAdvance(advance)
         }
         // TTS 1회: 카메라가 처음 300m 안으로 들어왔을 때 (2차 짧은 안내 — '경고음만' 설정이면 생략)
@@ -6176,14 +6463,11 @@ class HudStreamingService : Service() {
             val names = ArrayList<String>()
             if (roadName.isNotBlank()) names.add(roadName)
             if (tmapRoadName.isNotBlank()) names.add(tmapRoadName)
+            // v0.70 (속도-03): 인천대로(서인천 이남 일반도로 50~60)는 경인고속도로 공식 구간을 쓰지 않는다
+            if (names.any { it.contains("인천대로") }) return -1
             val road = names.firstOrNull { V53HighwayGuidancePolicy.isHighwayName(it) } ?: return -1
-            val context = ArrayList<String>()
-            context.add(road)
-            context.addAll(navigationManager?.upcomingStepTexts() ?: emptyList())
-            cachedHighwayGuide?.let { g ->
-                if (g.icName.isNotBlank()) context.add(g.icName)
-                if (g.direction.isNotBlank()) context.add(g.direction)
-            }
+            // v0.70 (속도-01·07): 문맥에서 도로명·방면 문자열을 빼고 **다음 1~2스텝의 지명만** 넘긴다
+            val context = (navigationManager?.upcomingStepTexts() ?: emptyList()).take(2)
             com.rokid.hud.shared.guide.HighwaySpeedLimitPolicy.resolveLimit(rows, road, context, 100)
         } catch (_: Exception) { -1 }
     }
@@ -6192,8 +6476,8 @@ class HudStreamingService : Service() {
     private fun highwaySideKey(guide: HighwayGuide?): String {
         val side = guide?.side?.trim().orEmpty()
         return when {
-            side.contains("왼쪽") -> "left"
-            side.contains("오른쪽") -> "right"
+            side.contains("왼쪽") || side.contains("좌측") -> "left"
+            side.contains("오른쪽") || side.contains("우측") -> "right"
             else -> ""
         }
     }

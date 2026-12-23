@@ -267,7 +267,9 @@ class V46TmapBenchmarkTest {
         assertTrue(svc.contains("private const val CAMERA_LOOKAHEAD_M = com.rokid.hud.shared.guide.SpeedCameraRangePolicy.LOOKAHEAD_M"))
         assertTrue(svc.contains("private const val CAMERA_ALERT_RANGE_M = 300.0"))
         assertTrue(svc.contains("cameraAdvanceTracker.shouldAnnounce(best.key, bestDist, now)"))
-        assertTrue(svc.contains("SpeedCameraVoicePolicy.advanceText(limit, best.typeMask, best.isSection, best.isMobile)"))
+        // v0.70 (SC-06): 실제 거리·종점 구분 인자를 넘긴다
+        assertTrue(svc.contains("SpeedCameraVoicePolicy.advanceText("))
+        assertTrue(svc.contains("distanceM = bestDist.roundToInt(), isSectionEnd = best.isSectionEnd"))
         assertTrue(svc.contains("uiCallback?.onSpeedCameraAdvance(advance)"))
         // 안내 종료(stopNavigation)에서도 게이트·예고 기록 초기화
         assertTrue(svc.contains("speedAlertGate.reset()"))

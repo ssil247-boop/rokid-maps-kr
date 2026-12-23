@@ -282,7 +282,8 @@ class V60FixesTest {
         assertEquals(100, HighwayClassifier.effectiveSpeedLimitKmh(50, RoadClass.HIGHWAY))
         assertEquals(100, HighwayClassifier.effectiveSpeedLimitKmh(-1, RoadClass.HIGHWAY))
         val svc = repoFile("phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt").readText()
-        assertTrue(svc.contains("if (driving && sectionTracker.isActive && sectionLimitKmh > 0) speedLimit = sectionLimitKmh"))
+        // v0.70 (SC-04): 보호구역 30 이 구간단속에 덮이지 않도록 !inSchoolZone 조건이 붙는다
+        assertTrue(svc.contains("if (driving && sectionTracker.isActive && sectionLimitKmh > 0 && !inSchoolZone) speedLimit = sectionLimitKmh"))
     }
 
     @Test

@@ -210,6 +210,10 @@ data class HudState(
     /** v0.69 (8): 출발지·도착지 건물 외곽선 폴리곤 — `PlaceOutlineCodec` 형식 */
     val originOutline: String = "",
     val destOutline: String = "",
+    /** v0.70 (휴게소-01): 전방 고속도로 휴게소 이름·남은 거리·표시 한 줄 */
+    val restAreaName: String = "",
+    val restAreaDistM: Int = -1,
+    val restAreaText: String = "",
     /**
      * v3.5: 하단 3분할 HUD 왼쪽 아이콘 모드 — `driving`(승용차) | `walking`(사람) | `bus` | `subway`.
      * 빈 문자열이면 [travelMode] 로 추정한다(구버전 폰 호환).

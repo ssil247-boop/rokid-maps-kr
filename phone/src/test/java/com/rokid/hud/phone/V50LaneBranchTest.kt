@@ -68,14 +68,15 @@ class V50LaneBranchTest {
 
     @Test
     fun `차선 정보가 없으면 회전 방향으로 기본 차선을 만든다`() {
+        // v0.70 (LA-05): 안경 기본 4칸과 통일 — 우회전은 끝차로, 유턴은 U
         val right = LaneBranchPolicy.build(100.0, "right", "우회전 — 만수사거리", "")
-        assertEquals(listOf("-", "-", "R"), right.lanes.map { it.code })
-        assertEquals(listOf(2), right.highlight)
+        assertEquals(listOf("-", "-", "-", "R"), right.lanes.map { it.code })
+        assertEquals(listOf(3), right.highlight)
         val left = LaneBranchPolicy.build(100.0, "left", "좌회전 — 시청앞", null)
-        assertEquals(listOf("L", "-", "-"), left.lanes.map { it.code })
+        assertEquals(listOf("L", "-", "-", "-"), left.lanes.map { it.code })
         assertEquals("left", left.branchSide)
         val straight = LaneBranchPolicy.build(250.0, "straight", "만수 교차로", "")
-        assertEquals(listOf("S", "S", "S"), straight.lanes.map { it.code })
+        assertEquals(listOf("S", "S", "S", "S"), straight.lanes.map { it.code })
         assertEquals("straight", straight.branchSide)
     }
 

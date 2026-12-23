@@ -340,6 +340,8 @@ object OsrmClient {
             // v6.8 (C-03): `roundabout turn` · `exit roundabout` + 출구 번호(maneuver.exit) 지원
             "roundabout", "rotary", "roundabout turn" -> "회전교차로 진입$road"
             "exit roundabout" -> if (exitNumber != null) "회전교차로 ${exitNumber}번째 출구$road" else "회전교차로 진출$road"
+            // v0.70 (화살표-15): OSRM `exit rotary` 미매핑 수정
+            "exit rotary" -> if (exitNumber != null) "회전교차로 ${exitNumber}번째 출구$road" else "회전교차로 진출$road"
             "notification" -> name.ifBlank { "계속 진행" }
             else -> "계속 진행$road"
         }
@@ -366,7 +368,7 @@ object OsrmClient {
         type == "depart" -> "depart"
         // v5.9 (7): 회전교차로는 좌/우가 아니라 회전교차로 화살표·안내로 통일한다.
         // v6.8 (C-03): `roundabout turn`·`exit roundabout`·`maneuver.exit` 까지 회전교차로로 묶는다.
-        type == "roundabout" || type == "rotary" || type == "roundabout turn" || type == "exit roundabout" -> "roundabout"
+        type == "roundabout" || type == "rotary" || type == "roundabout turn" || type == "exit roundabout" || type == "exit rotary" -> "roundabout"
         type == "on ramp" -> "ramp"
         type == "off ramp" -> "exit"
         else -> normalizeModifier(modifier)

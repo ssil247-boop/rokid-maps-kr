@@ -134,7 +134,9 @@ class V68PoliciesTest {
         assertTrue(SchoolZoneGuardPolicy.effective(true, 79, 2))
         assertFalse(SchoolZoneGuardPolicy.effective(true, 90, 2))
         // 등급을 모르면 기존처럼 반경 안 인정
-        assertTrue(SchoolZoneGuardPolicy.effective(true, 140, -1))
+        // v0.70 (속도-05): 등급 미상은 기본 false — 보호구역 표지·30 카메라 근거가 있을 때만 인정
+        assertFalse(SchoolZoneGuardPolicy.effective(true, 140, -1))
+        assertTrue(SchoolZoneGuardPolicy.effective(true, 140, -1, zoneEvidence = true))
         assertFalse(SchoolZoneGuardPolicy.effective(false, 10, -1))
     }
 

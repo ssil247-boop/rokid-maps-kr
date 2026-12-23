@@ -59,23 +59,72 @@ object HighwaySpeedLimitPolicy {
         return n
     }
 
-    /** 도로명에 맞는 노선 행들 — 접두 일치(`제2경인`은 `제2경인선`, `경인`은 `경인선`만)을 우선한다. */
+    /**
+     * v0.70 (속도-08): 도로명 이명·지선 별칭표 — 공식 CSV 의 노선명과 도로명이 다른 노선을 잇는다.
+     *  예) 평택파주고속도로 → `평택화성 수원문산선`, 서울외곽순환고속도로 → `수도권제1순환선`,
+     *      호남고속도로지선 → `호남선지선`.
+     */
+    private val ROUTE_ALIASES: Map<String, String> = mapOf(
+        "평택파주" to "평택화성 수원문산선",
+        "서울문산" to "평택화성 수원문산선",
+        "서울외곽순환" to "수도권제1순환선",
+        "인천공항" to "인천국제공항선",
+        "인천국제공항" to "인천국제공항선",
+        "용인서울" to "용인서울 오산화성선",
+        "광주원주" to "제2영동선",
+        "남해제1지선" to "남해제1지선",
+        "남해제2지선" to "남해제2지선",
+        "남해제1" to "남해제1지선",
+        "남해제2" to "남해제2지선",
+        "호남지선" to "호남선지선",
+        "중앙지선" to "중앙선지선",
+        "중부내륙지선" to "중부내륙선지선",
+        "새만금포항지선" to "새만금포항선의지선"
+    )
+
+    /** `…선지선` 처럼 기본 노선에 파생된 지선 행인가(접두 오염 방지). */
+    private fun isDerivedBranchRoute(rk: String): Boolean =
+        rk.endsWith("선지선") || rk.endsWith("선의지선")
+
+    /** 도로명에 맞는 노선 행들 — 별칭·정확 접두를 우선하고 파생 지선(`…선지선`)은 기본 노선에 섞지 않는다. */
     fun rowsForRoad(rows: List<HighwaySpeedRow>, roadName: String?): List<HighwaySpeedRow> {
         val key = routeKeyOfRoadName(roadName)
         if (key.isEmpty()) return emptyList()
-        // 정확 접두: 노선명이 key 로 시작하고 그 다음이 선/공백/괄호/끝
+        val compactKey = key.replace(" ", "")
+        // 1) 별칭 — 도로명 → 공식 노선명
+        val alias = ROUTE_ALIASES[compactKey]
+        if (alias != null) {
+            val a = alias.replace(" ", "")
+            val aliasRows = rows.filter { r -> r.routeName.replace(" ", "").startsWith(a) }
+            if (aliasRows.isNotEmpty()) return aliasRows
+        }
+        // 1-b) 도로명이 `…고속도로지선`·`…고속도로제N지선` 형태면 `…선지선`·`…제N지선` 노선을 찾는다.
+        val roadCompact = roadName?.trim().orEmpty().replace(" ", "")
+        if (roadCompact.endsWith("지선") && roadCompact.contains("고속도로")) {
+            val before = roadCompact.substringBefore("고속도로")
+            val afterHighway = roadCompact.substringAfter("고속도로").removeSuffix("지선") // "" 또는 "제1"
+            val branchRows = rows.filter { r ->
+                val rk = r.routeName.replace(" ", "")
+                rk.startsWith(before) && rk.endsWith("지선") && (afterHighway.isEmpty() || rk.contains(afterHighway))
+            }
+            if (branchRows.isNotEmpty()) return branchRows
+        }
+        // 2) 정확 접두: 노선명이 key 로 시작하고 그 다음이 선/공백/괄호/끝 — 단 `…선지선` 파생은 제외
         val exact = rows.filter { r ->
             val rk = r.routeName.replace(" ", "")
-            rk.startsWith(key) && (rk.length == key.length || rk[key.length] in "선(" || rk.length > key.length && rk[key.length] == '(')
+            if (!rk.startsWith(compactKey)) return@filter false
+            val rest = rk.substring(compactKey.length)
+            if (rest.isEmpty()) return@filter true
+            if (rest.startsWith("선지선") || rest.startsWith("선의지선")) return@filter false
+            rest[0] in "선("
         }
         if (exact.isNotEmpty()) return exact
-        // `중부내륙` → `중부내륙선` 등 key 가 노선명 안에 포함(단, 다른 노선의 접미와 겹치지 않게 최단 노선명 우선)
-        val contains = rows.filter { it.routeName.replace(" ", "").contains(key) }
+        // 3) key 가 노선명 안에 포함(단, 다른 노선의 접미와 겹치지 않게 최단 노선명 우선)
+        val contains = rows.filter { it.routeName.replace(" ", "").contains(compactKey) }
         if (contains.isEmpty()) return emptyList()
         val minLen = contains.minOf { it.routeName.length }
         val shortest = contains.filter { it.routeName.length == minLen }
-        // 같은 길이에 `중앙선`·`중앙선지선` 처럼 더 긴 파생이 섞이면 접두 그룹만
-        val prefix = shortest.filter { it.routeName.replace(" ", "").startsWith(key) }
+        val prefix = shortest.filter { it.routeName.replace(" ", "").startsWith(compactKey) }
         return if (prefix.isNotEmpty()) prefix else shortest
     }
 
@@ -83,6 +132,30 @@ object HighwaySpeedLimitPolicy {
         s.replace(" ", "").replace("인근", "").replace("부근", "")
             .replace("IC", "", ignoreCase = true).replace("JCT", "", ignoreCase = true)
             .replace("JC", "", ignoreCase = true).replace("TG", "", ignoreCase = true)
+
+    /**
+     * v0.70 (속도-01): 지명 대조 — 정규화 결과가 2자 이하인 짧은 지명(`울산IC`→`울산`)은
+     * 문자열 부분일치 대신 **IC/JCT/TG 접미가 붙은 원문 토큰**으로만 대조한다(다른 지명·도로명 오매칭 차단).
+     */
+    private fun placeMatches(rawName: String, contextCompact: String): Boolean {
+        val n = normPlace(rawName)
+        if (n.length < 2) return false
+        if (n.length <= 2) {
+            val compactRaw = rawName.replace(" ", "").replace("인근", "").replace("부근", "")
+            return contextCompact.contains(compactRaw, ignoreCase = true)
+        }
+        return contextCompact.contains(n)
+    }
+
+    /** 문맥 목록에서 이 지명이 처음 나타난 위치(없으면 -1). */
+    private fun firstIndex(items: List<String>, rawName: String): Int {
+        val n = normPlace(rawName)
+        if (n.length < 2) return -1
+        for ((i, c) in items.withIndex()) {
+            if (placeMatches(rawName, c)) return i
+        }
+        return -1
+    }
 
     private fun intLimit(raw: String, fallback: Int): Int {
         val n = raw.filter { it.isDigit() }.toIntOrNull() ?: return fallback
@@ -98,26 +171,34 @@ object HighwaySpeedLimitPolicy {
     fun resolveLimit(rows: List<HighwaySpeedRow>, roadName: String?, contextText: List<String> = emptyList(), defaultKmh: Int = 100): Int {
         val candidates = rowsForRoad(rows, roadName)
         if (candidates.isEmpty()) return -1
-        val contextCompact = contextText.joinToString(" ").replace(" ", "")
-        // 1) 구간 특정 — 시점/종점 이름이 안내문에 있으면 그 구간
-        val matched = candidates.filter { r ->
-            val s = normPlace(r.startName)
-            val e = normPlace(r.endName)
-            (s.length >= 2 && contextCompact.contains(s)) || (e.length >= 2 && contextCompact.contains(e))
+        // v0.70 (속도-01·07): 문맥은 **안내 지명만** — 도로명·방면 문자열은 호출부에서 빼고,
+        //   한 항목(스텝)이 앞 지점에 해당한다는 전제로 순서를 유지한다.
+        val items = contextText.map { it.replace(" ", "") }.filter { it.isNotEmpty() }
+        val contextCompact = items.joinToString(" ")
+        // 1) 구간 특정 — 시점/종점 지명이 안내문에 있으면 그 구간
+        val scored = candidates.mapNotNull { r ->
+            val s = placeMatches(r.startName, contextCompact)
+            val e = placeMatches(r.endName, contextCompact)
+            if (!s && !e) null else Triple(r, (if (s) 1 else 0) + (if (e) 1 else 0), e && !s)
         }
-        if (matched.isNotEmpty()) {
-            // 안내문에서 더 멀리? 구간 길이로 가중해 가장 많이 겹치는 행을 고른다
-            val best = matched.maxByOrNull { r ->
-                val s = normPlace(r.startName); val e = normPlace(r.endName)
-                (if (s.length >= 2 && contextCompact.contains(s)) 1 else 0) + (if (e.length >= 2 && contextCompact.contains(e)) 1 else 0)
-            }!!
-            // 진행 방향: 안내문에 종점 이름이 있으면 종점 방향, 시점 이름이 있으면 기점 방향
-            val s = normPlace(best.startName); val e = normPlace(best.endName)
-            val hasEnd = e.length >= 2 && contextCompact.contains(e)
-            val hasStart = s.length >= 2 && contextCompact.contains(s)
+        if (scored.isNotEmpty()) {
+            // 점수(두 지점 모두 겹침) 최대 → 동점이면 앞 지점이 종점인 행(진입 전 구간) 우선
+            val best = scored.sortedWith(
+                compareByDescending<Triple<HighwaySpeedRow, Int, Boolean>> { it.second }
+                    .thenByDescending { it.third }
+            ).first().first
+            val iS = firstIndex(items, best.startName)
+            val iE = firstIndex(items, best.endName)
+            val hasStart = iS >= 0
+            val hasEnd = iE >= 0
             val limit = when {
-                hasEnd && !hasStart -> best.toEndKmh
-                hasStart && !hasEnd -> best.toStartKmh
+                hasStart && hasEnd -> {
+                    // v0.70 (속도-06): 양 끝이 다 문맥에 있으면 **가장 가까운(먼저 나오는) 지점**을 기준으로 방향을 정한다.
+                    //   오원4교(앞)·횡성휴게소(지난) → start 인 오원4교 방향 = 기점방향 80.
+                    if (iS <= iE) best.toStartKmh else best.toEndKmh
+                }
+                hasStart -> best.toStartKmh
+                hasEnd -> best.toEndKmh
                 else -> maxOf(best.toStartKmh, best.toEndKmh)
             }
             return intLimit(limit.toString(), defaultKmh)

@@ -200,6 +200,10 @@ object ProtocolCodec {
         if (msg.destDetail.isNotEmpty()) put(ProtocolConstants.FIELD_DEST_DETAIL, msg.destDetail)
         if (msg.originOutline.isNotEmpty()) put(ProtocolConstants.FIELD_ORIGIN_OUTLINE, msg.originOutline)
         if (msg.destOutline.isNotEmpty()) put(ProtocolConstants.FIELD_DEST_OUTLINE, msg.destOutline)
+        // v0.70 (휴게소-01): 고속도로 휴게소 안내
+        if (msg.restAreaName.isNotEmpty()) put(ProtocolConstants.FIELD_REST_AREA_NAME, msg.restAreaName)
+        if (msg.restAreaDistM >= 0) put(ProtocolConstants.FIELD_REST_AREA_DIST, msg.restAreaDistM)
+        if (msg.restAreaText.isNotEmpty()) put(ProtocolConstants.FIELD_REST_AREA_TEXT, msg.restAreaText)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -653,7 +657,11 @@ object ProtocolCodec {
                         originDetail = json.optString(ProtocolConstants.FIELD_ORIGIN_DETAIL, ""),
                         destDetail = json.optString(ProtocolConstants.FIELD_DEST_DETAIL, ""),
                         originOutline = json.optString(ProtocolConstants.FIELD_ORIGIN_OUTLINE, ""),
-                        destOutline = json.optString(ProtocolConstants.FIELD_DEST_OUTLINE, "")
+                        destOutline = json.optString(ProtocolConstants.FIELD_DEST_OUTLINE, ""),
+                        // v0.70 (휴게소-01)
+                        restAreaName = json.optString(ProtocolConstants.FIELD_REST_AREA_NAME, ""),
+                        restAreaDistM = json.optInt(ProtocolConstants.FIELD_REST_AREA_DIST, -1),
+                        restAreaText = json.optString(ProtocolConstants.FIELD_REST_AREA_TEXT, "")
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {

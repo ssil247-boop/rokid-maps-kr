@@ -59,7 +59,8 @@ object StructureAdvancePolicy {
     /** 지하차도 표기 — [UnderpassClassifier] 와 같은 기준. */
     private val UNDERPASS_TOKENS = listOf("지하차도", "지하도로", "토끼굴")
     /** 고가도로 표기. */
-    private val OVERPASS_TOKENS = listOf("고가도로", "고가 도로", "고가교", "고가 진입", "고가 옆", "고가로", "고가옆", "고가도로옆", "고가도로 옆")
+    // v0.70 (화살표-14): 네이버 Directions5 의 "고가차로 진입/옆길" 표기 추가
+    private val OVERPASS_TOKENS = listOf("고가도로", "고가 도로", "고가교", "고가 진입", "고가 옆", "고가로", "고가옆", "고가도로옆", "고가도로 옆", "고가차로")
     /** v0.69 (4): 고가도로 **옆길**(지상 측도) 표기 — `고가도로옆`, `고가 옆`, `측도`, `옆길`. */
     private val SIDE_TOKENS = listOf("옆길", "옆도로", "옆", "측도")
     /** 터널 표기. */

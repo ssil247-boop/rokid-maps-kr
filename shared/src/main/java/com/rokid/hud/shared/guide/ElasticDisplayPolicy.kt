@@ -94,22 +94,18 @@ object ElasticDisplayPolicy {
 
     private fun lerp(a: Double, b: Double, t: Double): Double = a + (b - a) * t.coerceIn(0.0, 1.0)
 
-    /** v0.69 (1): 하단 3분할 중앙 회전 화살표를 전환하는 속도별 탄력 거리(m). */
+    /**
+     * v0.70 (LA-08): 하단 3분할 중앙 회전 화살표를 전환하는 속도별 탄력 거리(m) — **연속 보간**.
+     *  v0.69 는 40·80km/h 경계에서 350→500m, 700→800m 로 불연속 점프했다(경계 왕복 시 화살표 깜빡임).
+     *  이제 앵커 (5→300) · (40→500) · (80→800) · (120→1000) 을 선형 보간하고 120 이상은 1000m 로 둔다.
+     */
     fun centerTurnRangeM(speedKmh: Double): Double {
         val v = effectiveSpeedKmh(speedKmh)
         return when {
-            v < CENTER_LOW_BAND_MAX_KMH -> lerp(
-                CENTER_LOW_MIN_M, CENTER_LOW_MAX_M,
-                (v - 5.0) / (CENTER_LOW_BAND_MAX_KMH - 5.0)
-            )
-            v < CENTER_MID_BAND_MAX_KMH -> lerp(
-                CENTER_MID_MIN_M, CENTER_MID_MAX_M,
-                (v - CENTER_LOW_BAND_MAX_KMH) / (CENTER_MID_BAND_MAX_KMH - CENTER_LOW_BAND_MAX_KMH)
-            )
-            else -> lerp(
-                CENTER_HIGH_MIN_M, CENTER_HIGH_MAX_M,
-                (v - CENTER_MID_BAND_MAX_KMH) / 40.0
-            )
+            v <= 40.0 -> lerp(300.0, 500.0, (v - 5.0) / 35.0)
+            v <= 80.0 -> lerp(500.0, 800.0, (v - 40.0) / 40.0)
+            v <= 120.0 -> lerp(800.0, 1000.0, (v - 80.0) / 40.0)
+            else -> 1000.0
         }
     }
 

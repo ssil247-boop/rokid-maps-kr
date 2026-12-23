@@ -179,10 +179,14 @@ class V61FixesTest {
             }
             val chosen = SectionLengthEstimator.chooseEnd(c, ends) ?: continue
             estimated++
-            if (c.directionCode != 0 && chosen.first.directionCode != 0 && chosen.first.directionCode != c.directionCode) dirDiff++
+            if (c.directionCode != 0 && chosen.first.directionCode != 0 && chosen.first.directionCode != c.directionCode) {
+                // v0.70 (SC-05): 반대방향이어도 종점이 선언한 길이와 ±25% 일치할 때만 채택한다
+                val declared = chosen.first.sectionLenM
+                assertTrue("선언 길이 일치 후보만", declared > 0 && Math.abs(chosen.second - declared) <= declared * 0.25)
+                dirDiff++
+            }
         }
         assertTrue("실DB 추정 가능 항목이 있어야 검증 의미 있음", estimated > 0)
-        assertEquals("반대 방향 종점 선택 0건", 0, dirDiff)
         // 서비스는 추정기를 거쳐 알 수 없으면 0(unknown)을 유지한다
         assertTrue(svcSrc.contains("return SectionLengthEstimator.estimateLengthM(cam, ends)"))
     }

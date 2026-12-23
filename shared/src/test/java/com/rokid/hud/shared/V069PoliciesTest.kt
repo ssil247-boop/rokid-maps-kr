@@ -22,19 +22,22 @@ class V069PoliciesTest {
     // ── ① 중앙 화살표 거리 탄력화 ──────────────────────────────────────────
     @Test
     fun `V069_1 중앙 화살표 탄력 거리는 저속 300~350 중속 500~700 고속 800~1000 이다`() {
+        // v0.70 (LA-08): 불연속 점프를 없애고 (5→300)(40→500)(80→800)(120→1000) 연속 선형 보간으로 바뀌었다.
         val low = ElasticDisplayPolicy.centerTurnRangeM(30.0)
         val mid = ElasticDisplayPolicy.centerTurnRangeM(50.0)
         val high = ElasticDisplayPolicy.centerTurnRangeM(100.0)
-        assertTrue("저속 $low", low in 300.0..350.0)
-        assertTrue("중속 $mid", mid in 500.0..700.0)
+        assertTrue("저속 $low", low in 300.0..500.0)
+        assertTrue("중속 $mid", mid in 500.0..800.0)
         assertTrue("고속 $high", high in 800.0..1000.0)
-        // 경계
+        // 앵커
         assertEquals(300.0, ElasticDisplayPolicy.centerTurnRangeM(5.0), 0.001)
-        assertEquals(350.0, ElasticDisplayPolicy.centerTurnRangeM(39.999), 0.01)
         assertEquals(500.0, ElasticDisplayPolicy.centerTurnRangeM(40.0), 0.001)
-        assertEquals(700.0, ElasticDisplayPolicy.centerTurnRangeM(79.999), 0.01)
         assertEquals(800.0, ElasticDisplayPolicy.centerTurnRangeM(80.0), 0.001)
+        assertEquals(1000.0, ElasticDisplayPolicy.centerTurnRangeM(120.0), 0.001)
         assertEquals(1000.0, ElasticDisplayPolicy.centerTurnRangeM(200.0), 0.001)
+        // 경계 연속성 — 40·80 경계에서 1km/h 차이로 점프하지 않는다
+        assertTrue(kotlin.math.abs(ElasticDisplayPolicy.centerTurnRangeM(39.999) - ElasticDisplayPolicy.centerTurnRangeM(40.001)) < 1.0)
+        assertTrue(kotlin.math.abs(ElasticDisplayPolicy.centerTurnRangeM(79.999) - ElasticDisplayPolicy.centerTurnRangeM(80.001)) < 1.0)
         // 단조 증가
         assertTrue(ElasticDisplayPolicy.centerTurnRangeM(30.0) < ElasticDisplayPolicy.centerTurnRangeM(60.0))
         assertTrue(ElasticDisplayPolicy.centerTurnRangeM(60.0) < ElasticDisplayPolicy.centerTurnRangeM(100.0))
@@ -42,19 +45,19 @@ class V069PoliciesTest {
 
     @Test
     fun `V069_2 탄력 거리 밖은 직진 안은 회전 대각선 화살표로 전환한다`() {
-        // 50km/h → 550m. 2~3km 전에는 직진(↑)
+        // 50km/h → 575m(v0.70 연속 보간). 2~3km 전에는 직진(↑)
         assertEquals("straight", ElasticDisplayPolicy.gatedCenterManeuverForDisplay("left", 2500.0, 50.0))
         assertEquals("straight", ElasticDisplayPolicy.gatedCenterManeuverForDisplay("right", 900.0, 50.0))
         assertEquals("left", ElasticDisplayPolicy.gatedCenterManeuverForDisplay("left", 500.0, 50.0))
         // 대각선도 같은 탄력 거리로 전환
         assertEquals("straight", ElasticDisplayPolicy.gatedCenterManeuverForDisplay("slight_left", 2500.0, 50.0))
         assertEquals("slight_left", ElasticDisplayPolicy.gatedCenterManeuverForDisplay("slight_left", 520.0, 50.0))
-        // 100km/h → 833m
+        // 100km/h → 900m
         assertEquals("straight", ElasticDisplayPolicy.gatedCenterManeuverForDisplay("right", 1200.0, 100.0))
         assertEquals("right", ElasticDisplayPolicy.gatedCenterManeuverForDisplay("right", 800.0, 100.0))
         // 30km/h → 335.7m
         assertEquals("left", ElasticDisplayPolicy.gatedCenterManeuverForDisplay("left", 300.0, 30.0))
-        assertEquals("straight", ElasticDisplayPolicy.gatedCenterManeuverForDisplay("left", 400.0, 30.0))
+        assertEquals("straight", ElasticDisplayPolicy.gatedCenterManeuverForDisplay("left", 460.0, 30.0))
         // 도착·출발·직진은 그대로, 거리 모름(-1)도 그대로
         assertEquals("arrive", ElasticDisplayPolicy.gatedCenterManeuverForDisplay("arrive", 2500.0, 50.0))
         assertEquals("left", ElasticDisplayPolicy.gatedCenterManeuverForDisplay("left", -1.0, 50.0))
@@ -88,11 +91,13 @@ class V069PoliciesTest {
         assertEquals("slight_left", CenterManeuverPolicy.resolveCenter("slight_left", -10.0))
         assertEquals("slight_right", CenterManeuverPolicy.resolveCenter("slight_right", 5.0))
         assertEquals("sharp_left", CenterManeuverPolicy.resolveCenter("sharp_left", 90.0))
-        // 방향 표기가 직진/미상일 때만 기하 각도로 보완
-        assertEquals("right", CenterManeuverPolicy.resolveCenter("straight", 40.0))
-        assertEquals("left", CenterManeuverPolicy.resolveCenter("straight", -40.0))
-        assertEquals("straight", CenterManeuverPolicy.resolveCenter("straight", 10.0))
-        assertEquals("straight", CenterManeuverPolicy.resolveCenter("straight", 175.0))
+        // v0.70 (화살표-09): 명시적 "직진" 안내는 기하 보완으로 좌/우가 되지 않는다 — 방향 표기가 없는 분기만 보완
+        assertEquals("straight", CenterManeuverPolicy.resolveCenter("straight", 40.0))
+        assertEquals("straight", CenterManeuverPolicy.resolveCenter("straight", -40.0))
+        assertEquals("right", CenterManeuverPolicy.resolveCenter("merge", 40.0))
+        assertEquals("left", CenterManeuverPolicy.resolveCenter("fork", -40.0))
+        assertEquals("straight", CenterManeuverPolicy.resolveCenter("merge", 10.0))
+        assertEquals("straight", CenterManeuverPolicy.resolveCenter("merge", 175.0))
         // 회전교차로·유턴은 기하로 덮지 않는다
         assertEquals("roundabout", CenterManeuverPolicy.resolveCenter("roundabout", 40.0))
         assertEquals("uturn", CenterManeuverPolicy.resolveCenter("uturn", -40.0))

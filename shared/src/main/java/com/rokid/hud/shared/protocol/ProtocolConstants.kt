@@ -185,6 +185,10 @@ object ProtocolConstants {
     const val FIELD_TOLL_FARE_SOURCE = "tllSrc"
     /** v6.7: 전방 주요 IC/JC 최대 3개 + 남은 거리(직렬화: `JC|공항신도시JC|9800` 줄바꿈). 없으면 생략 */
     const val FIELD_HIGHWAY_AHEADS = "hwAhead"
+    // v0.70 (휴게소-01): 고속도로 휴게소 사전 안내
+    const val FIELD_REST_AREA_NAME = "raN"
+    const val FIELD_REST_AREA_DIST = "raD"
+    const val FIELD_REST_AREA_TEXT = "raT"
     /** v6.3: 안경 화면 밝기 자동 커브 ON/OFF·강도(SettingsMessage, 기본 ON·1.0) */
     const val FIELD_BRIGHTNESS_AUTO = "bAuto"
     const val FIELD_BRIGHTNESS_STRENGTH = "bStr"

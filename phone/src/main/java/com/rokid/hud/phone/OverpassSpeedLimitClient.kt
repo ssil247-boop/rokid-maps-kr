@@ -77,6 +77,11 @@ class OverpassSpeedLimitClient {
 
     private val executor = Executors.newSingleThreadExecutor()
 
+    /** v0.70 (opt P1-5): 서비스 onDestroy 에서 실행기 스레드를 종료한다(서비스 재생성 시 스레드 누적 방지). */
+    fun close() {
+        try { executor.shutdownNow() } catch (_: Exception) {}
+    }
+
     /**
      * 현재 위치 주변의 제한속도(km/h)를 돌려준다. 캐시가 없거나 30분 TTL 이 지났으면 백그라운드로 새로 조회한다.
      * 모르면 -1.
@@ -373,11 +378,17 @@ internal fun isDrivableHighway(highway: String): Boolean = when (highway.lowerca
  * 실제 거리(m)에 이 가중치를 더해 점수가 가장 낮은 후보를 채택한다.
  */
 internal fun highwayPenalty(highway: String): Double = when (highway.lowercase()) {
-    "motorway", "motorway_link" -> 0.0
-    "trunk", "trunk_link" -> 0.5
-    "primary", "primary_link" -> 1.0
-    "secondary", "secondary_link" -> 2.0
-    "tertiary", "tertiary_link" -> 4.0
+    // v0.70 (속도-09): 램프 링크(_link)는 본선보다 가산 페널티 — 램프 maxspeed 가 본선을 덮지 않게 한다
+    "motorway" -> 0.0
+    "motorway_link" -> 10.0
+    "trunk" -> 0.5
+    "trunk_link" -> 10.5
+    "primary" -> 1.0
+    "primary_link" -> 9.0
+    "secondary" -> 2.0
+    "secondary_link" -> 10.0
+    "tertiary" -> 4.0
+    "tertiary_link" -> 12.0
     "unclassified", "residential" -> 8.0
     "living_street" -> 10.0
     // v6.2 P2-01: 주차장 통로(service)가 2m 거리로 20m 옆 본선을 덮지 않게 페널티를 크게 올린다(12→30)

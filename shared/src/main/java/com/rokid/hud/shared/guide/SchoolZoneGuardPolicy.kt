@@ -20,14 +20,18 @@ object SchoolZoneGuardPolicy {
     const val MAJOR_ROAD_ZONE_RADIUS_M = 30
     const val NATIONAL_ROAD_ZONE_RADIUS_M = 80
 
-    /** 이 도로 등급에서 보호구역 30km/h 제한을 적용할지. */
-    fun effective(inZone: Boolean, zoneDistM: Int, roadCategory: Int): Boolean {
+    /**
+     * 이 도로 등급에서 보호구역 30km/h 제한을 적용할지.
+     * v0.70 (속도-05): 등급 미상(-1 등)은 기본 false(대로 우선) — 다만 보호구역 표지·30 카메라 같은
+     *   근거([zoneEvidence])가 있으면 인정한다. 150m 원이 대로 본선까지 30으로 덮던 문제를 막는다.
+     */
+    fun effective(inZone: Boolean, zoneDistM: Int, roadCategory: Int, zoneEvidence: Boolean = false): Boolean {
         if (!inZone) return false
         return when (roadCategory) {
             0, 1 -> false
             5, 6, 7 -> zoneDistM in 0..MAJOR_ROAD_ZONE_RADIUS_M
             2, 3, 4 -> zoneDistM in 0..NATIONAL_ROAD_ZONE_RADIUS_M
-            else -> true
+            else -> zoneEvidence
         }
     }
 }

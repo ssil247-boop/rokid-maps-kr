@@ -131,9 +131,14 @@ object LaneGuidePolicy {
             val cells = lanes.map { lane -> if (!lane.valid) CODE_NONE else codeFromDirections(lane.directions) }
             return if (cells.none { it != CODE_NONE }) defaultCells(CODE_ROUNDABOUT) else trim(cells, CODE_ROUNDABOUT)
         }
+        // v0.70 (LA-04): 대각선(slight/sharp)·차선 유지(keep) 안내에서 차선 자료가 없으면
+        //   `L,-,-,-` 같은 4칸 기본값을 지어내지 않는다 — 실제 자료가 있을 때만 표시한다.
+        val diagonal = maneuver.lowercase().let {
+            it.contains("slight") || it.contains("sharp") || it.contains("keep")
+        }
         if (lanes.isEmpty()) {
             // v3.6: 직진은 실제 차선 자료가 있을 때만 보여 준다 — 기본값으로 모든 차선을 강조하지 않는다.
-            return if (straight) emptyList() else defaultCells(code)
+            return if (straight || diagonal) emptyList() else defaultCells(code)
         }
         if (straight) {
             // v3.6: 직진 안내 — 직진 가능한 차선을 균형 있게 권장한다.
@@ -143,6 +148,9 @@ object LaneGuidePolicy {
             //   직진 중에는 같은 차선의 우회전·좌회전·유턴을 떼어 내 `S` 하나만 남긴다.
             //   (우회전·좌회전 전용 차선은 여전히 `-` 로 권장하지 않는다.)
             val cells = lanes.map { lane ->
+                // v0.70 (LA-03): 직진 분기도 다른 분기와 같이 `lane.valid` 를 검사한다 — OSRM 의
+                //   `valid=false`(다른 도로 차선)가 직진 차선으로 밝게 강조되던 버그 수정.
+                if (!lane.valid) return@map CODE_NONE
                 val full = codeFromDirections(lane.directions)
                 if (full.contains(CODE_STRAIGHT)) CODE_STRAIGHT else CODE_NONE
             }
@@ -180,10 +188,15 @@ object LaneGuidePolicy {
         else -> emptyList()
     }
 
-    /** 최대 [MAX_LANES] 칸으로 자른다 — 우회전은 끝차로가 보이도록 뒤에서, 좌회전은 앞에서 자른다. */
+    /**
+     * 최대 [MAX_LANES] 칸으로 자른다 — 우회전은 끝차로가 보이도록 뒤에서, 좌회전은 앞에서 자른다.
+     * v0.70 (LA-07): 6차로 이상 직진에서 **강조 차선이 잘리지 않게** — 마지막 칸이 강조면 뒤에서 자른다.
+     */
     private fun trim(cells: List<String>, code: String): List<String> {
         if (cells.size <= MAX_LANES) return cells
-        return if (code == CODE_RIGHT) cells.takeLast(MAX_LANES) else cells.take(MAX_LANES)
+        if (code == CODE_RIGHT) return cells.takeLast(MAX_LANES)
+        if (cells.last() != CODE_NONE) return cells.takeLast(MAX_LANES)
+        return cells.take(MAX_LANES)
     }
 
     /** 프로토콜 문자열(`L,L,-,-`)로 — 안경이 칸 수만큼 상자를 그린다. */

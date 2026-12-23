@@ -546,6 +546,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         exitWhenStoppedRunnable?.let { mainHandler.removeCallbacks(it) }
         mainHandler.removeCallbacks(laneTickRunnable)
         mainHandler.removeCallbacks(localVoiceTimeout)
+        // v0.70 (opt P1-5): 15초 배터리 보고 루프 제거 — Activity 파괴 후에도 깨어나던 배터리 누수
+        mainHandler.removeCallbacks(batteryReportRunnable)
         try { localVoiceRecognizer?.destroy() } catch (_: Exception) {}
         localVoiceRecognizer = null
         stopLightSensor()

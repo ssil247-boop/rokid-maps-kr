@@ -82,7 +82,8 @@ object LaneForkPolicy {
     private fun isTurnManeuver(m: String): Boolean {
         if (m.isEmpty()) return false
         if (m.contains("straight") || m.contains("arrive") || m.contains("depart") || m.contains("start")) return false
-        return m.contains("left") || m.contains("right") || m.contains("uturn") || m.contains("u turn") ||
-            m.contains("roundabout") || m.contains("fork") || m.contains("ramp") || m.contains("keep")
+        val norm = m.replace('-', '_').replace(' ', '_')
+        return m.contains("left") || m.contains("right") || norm.contains("uturn") || norm.contains("u_turn") || m.contains("u turn") ||
+            m.contains("roundabout") || m.contains("rotary") || m.contains("fork") || m.contains("ramp") || m.contains("keep")
     }
 }
