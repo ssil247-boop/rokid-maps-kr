@@ -206,8 +206,9 @@ class V65MirrorNavTest {
 
     @Test
     fun `V65_8 연동 OFF 기본이면 v6_4_2 자체 내비와 똑같이 동작한다`() {
-        // 알림 리스너는 설정 ON 일 때만 순정 내비 알림을 해석한다
-        assertTrue(listener.contains("if (MirrorNavSetting.loadCached(this) && ExternalNavNotificationParser.isSupportedPackage(sbn.packageName)) {"))
+        // 알림 리스너는 설정 ON 일 때만 순정 내비 알림을 해석한다 (v6.6: handleMirrorNotification 진입 가드)
+        assertTrue(listener.contains("private fun handleMirrorNotification(sbn: StatusBarNotification): Boolean {\n        if (!MirrorNavSetting.loadCached(this)) return false"))
+        assertTrue(listener.contains("if (!ExternalNavNotificationParser.isSupportedPackage(sbn.packageName)) return false"))
         // mirrorNavActive: 설정 OFF → false → applyMirrorOverlay 가 원본 StateMessage 를 그대로 돌려준다
         assertTrue(svc.contains("internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {\n        if (!MirrorNavSetting.loadCached(applicationContext)) return false\n        if (mirrorNavState == null) return false\n        return MirrorNavPolicy.isFresh(mirrorNavAtMs, nowMs)\n    }"))
         assertTrue(svc.contains("internal fun applyMirrorOverlay(msg: StateMessage): StateMessage {\n        if (!mirrorNavActive()) return msg"))
@@ -228,18 +229,19 @@ class V65MirrorNavTest {
     @Test
     fun `V65_9 연동 ON 이면 알림을 즉시 안경으로 보내고 제거_90초 stale 이면 해제한다`() {
         // 알림 수신 → 해석 → 서비스
-        assertTrue(listener.contains("val parsed = ExternalNavNotificationParser.parse(sbn.packageName, title, text, subText, bigText)"))
+        assertTrue(listener.contains("val parsed = ExternalNavNotificationParser.parse(\n            sbn.packageName, title, text, subText, bigText,"))
         assertTrue(listener.contains("streamingService?.onExternalNavNotification(parsed)"))
-        // 알림 제거 — 같은 앱의 다른 진행 중 알림이 없을 때만 해제
-        assertTrue(listener.contains("if (!hasOtherActiveNotification(sbn.packageName)) {"))
+        // 알림 제거 — 같은 앱의 다른 진행 중 내비 알림이 없을 때만 해제 (v6.6)
+        assertTrue(listener.contains("if (MirrorNavSetting.loadCached(this) && !hasOtherActiveNavNotification(sbn)) {"))
         assertTrue(listener.contains("streamingService?.onExternalNavNotificationRemoved(sbn.packageName)"))
         assertTrue(svc.contains("fun onExternalNavNotificationRemoved(packageName: String)"))
         assertTrue(svc.contains("mirrorNavState = null"))
         assertTrue(svc.contains("mirrorNavAtMs = 0L"))
-        // 90초 stale — MirrorNavPolicy.isFresh(MIRROR_STALE_MS)
-        assertEquals(90_000L, MirrorNavPolicy.MIRROR_STALE_MS)
+        // v6.6: 90초 stale 해제 제거 — 정차 중에는 유지, 6시간 안전 상한(MirrorNavPolicy.isFresh)
+        assertEquals(21_600_000L, MirrorNavPolicy.MIRROR_STALE_MS)
         assertTrue(MirrorNavPolicy.isFresh(1_000L, 1_000L + 90_000L))
-        assertFalse(MirrorNavPolicy.isFresh(1_000L, 1_000L + 90_001L))
+        assertTrue(MirrorNavPolicy.isFresh(1_000L, 1_000L + 300_001L))
+        assertFalse(MirrorNavPolicy.isFresh(1_000L, 1_000L + 21_600_001L))
         assertFalse("알림 시각 없음", MirrorNavPolicy.isFresh(0L, 1_000L))
         assertTrue(svc.contains("return MirrorNavPolicy.isFresh(mirrorNavAtMs, nowMs)"))
         // 오버레이가 안경으로 mirrorMode=true 를 싣는다
@@ -305,9 +307,9 @@ class V65MirrorNavTest {
 
     @Test
     fun `V65_12 버전은 6_5 versionCode 66 이다`() {
-        assertTrue(phoneGradle.contains("versionCode = 66"))
-        assertTrue(phoneGradle.contains("versionName = \"6.5\""))
-        assertTrue(glassesGradle.contains("versionCode = 66"))
-        assertTrue(glassesGradle.contains("versionName = \"6.5\""))
+        assertTrue(phoneGradle.contains("versionCode = 67"))
+        assertTrue(phoneGradle.contains("versionName = \"6.6\""))
+        assertTrue(glassesGradle.contains("versionCode = 67"))
+        assertTrue(glassesGradle.contains("versionName = \"6.6\""))
     }
 }

@@ -14,8 +14,19 @@ import java.util.Locale
  */
 object MirrorNavPolicy {
 
-    /** 알림이 끊긴 뒤에도 연동 HUD 를 유지하는 시간(ms) — 순정 앱이 알림을 지우면 즉시 해제된다. */
-    const val MIRROR_STALE_MS = 90_000L
+    /**
+     * v6.6: 알림이 끊긴 뒤에도 연동 HUD 를 유지하는 **안전 상한(6시간)**.
+     *
+     * - v6.5 의 90초 stale 해제는 정차·신호 대기 중 순정 앱이 알림을 새로 올리지 않으면
+     *   `폰 대기 중`으로 되돌아가는 원인이었다(네이버 대중교통 1회 동작 후 해제).
+     * - 이제 연동 상태는 `onNotificationRemoved` 가 같은 패키지의 **진행 중 내비 알림이 더 없다**고
+     *   확인하거나 사용자가 `순정 내비 연동 OFF` 를 누를 때까지 유지한다. 6시간은 기기 꺼짐·앱 종료
+     *   같은 비정상 종료에 대한 방어 상한일 뿐이다.
+     */
+    const val MIRROR_STALE_MS = 6L * 60L * 60L * 1000L // 21_600_000L — 6시간 안전 상한
+
+    /** v6.6: 90초 stale 해제가 사라졌는지 확인하는 옛 상수 이름(참고용). */
+    const val LEGACY_MIRROR_STALE_MS = 90_000L
 
     /** 보조 차선 힌트를 띄우는 최대 회전 거리(m). */
     const val LANE_HINT_RANGE_M = 300
@@ -85,7 +96,7 @@ object MirrorNavPolicy {
         return "이미 고른 목적지 '$name' ${appNameWithIga(app)} 있습니다.\n지금 ${appNameWithRo(app)} 길안내를 넘길까요?"
     }
 
-    /** 마지막 순정 알림 시각이 아직 유효한가. */
+    /** 마지막 순정 알림 시각이 아직 유효한가 — v6.6: 기본 상한 6시간(정차 중에는 절대 해제되지 않는다). */
     fun isFresh(notifiedAtMs: Long, nowMs: Long, ttlMs: Long = MIRROR_STALE_MS): Boolean =
         notifiedAtMs > 0L && nowMs >= notifiedAtMs && nowMs - notifiedAtMs <= ttlMs
 

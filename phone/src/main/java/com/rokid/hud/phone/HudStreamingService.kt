@@ -60,6 +60,8 @@ class HudStreamingService : Service() {
         private const val NOTIFICATION_ID = 1
         /** v2.17: 폰 앱 '연결 끊기' 명령 액션 */
         const val ACTION_DISCONNECT = "com.rokid.hud.phone.action.DISCONNECT"
+        /** v6.6: 순정 내비 알림 수신 시 [HudNotificationListenerService] 가 요청하는 스트리밍 서버 자동 시작 액션 */
+        const val ACTION_START_MIRROR_SERVER = "com.rokid.hud.phone.action.START_MIRROR_SERVER"
         /** v4.5: 이 프로세스에서 스트리밍 서비스가 실제로 살아 있는지 — 화면 재생성 뒤 상태 복원에 쓴다. */
         @Volatile private var processRunning = false
         /** v4.5: Activity 가 화면 재생성·복귀 때 서비스 생존 여부를 확인한다. */
@@ -646,6 +648,11 @@ class HudStreamingService : Service() {
             Log.i(TAG, "ACTION_DISCONNECT 수신 — 안경 연결 종료")
             disconnectAndStop()
             return START_NOT_STICKY
+        }
+        // v6.6: 순정 내비 알림이 오면 알림 리스너가 이 액션으로 스트리밍 서버를 자동 시작한다.
+        //       아래 일반 시작 경로를 그대로 탄다(이미 running 이면 초기화 없이 서비스만 유지).
+        if (intent?.action == ACTION_START_MIRROR_SERVER) {
+            Log.i(TAG, "ACTION_START_MIRROR_SERVER 수신 — 순정 내비 알림 연동 자동 시작 (running=$running)")
         }
         processRunning = true
         startForegroundWithTypes()
@@ -2722,7 +2729,7 @@ class HudStreamingService : Service() {
         transitTickHandler.postDelayed(transitTicker, TRANSIT_TIME_TICK_MS)
     }
 
-    private fun sendToClient(writer: BufferedWriter, json: String) {
+    private fun sendToClient(writer: BufferedWriter, json: String): Boolean {
         try {
             // v6.0 C5-01: 타일 응답도 같은 잠금으로 직렬화
             synchronized(writer) {
@@ -2730,9 +2737,30 @@ class HudStreamingService : Service() {
                 writer.newLine()
                 writer.flush()
             }
+            return true
         } catch (e: Exception) {
-            Log.w(TAG, "Send to client failed: ${e.message}")
+            // v6.6: 죽은/좀비 소켓이 남아 `폰 1대` 거짓 표시·다음 재연결을 방해하지 않도록 즉시 걷어낸다.
+            Log.w(TAG, "Send to client failed: ${e.javaClass.simpleName} ${e.message}")
+            dropDeadWriter(writer)
+            return false
         }
+    }
+
+    /** v6.6: 전송 실패한 writer 를 clients·clientSessions 에서 함께 제거하고 소켓을 닫는다. */
+    private fun dropDeadWriter(writer: BufferedWriter) {
+        try {
+            val removed = clients.remove(writer)
+            val deadSessions = clientSessions.filter { it.writer === writer }
+            if (deadSessions.isNotEmpty()) {
+                clientSessions.removeAll(deadSessions.toSet())
+                for (s in deadSessions) {
+                    try { s.socket.close() } catch (_: Exception) {}
+                }
+            }
+            if (removed || deadSessions.isNotEmpty()) {
+                uiCallback?.onGlassesLinkChanged(clientSessions.size)
+            }
+        } catch (_: Exception) {}
     }
 
     private fun handleTileRequest(z: Int, x: Int, y: Int, id: String, writer: BufferedWriter) {
@@ -2827,9 +2855,19 @@ class HudStreamingService : Service() {
         return out.toByteArray()
     }
 
+    /**
+     * v6.6: 안경 소켓 한 개의 인사(hello_ack) · 캐시 재전송 · 읽기 반복을 **전용 데몬 스레드**로 돌린다.
+     *
+     * - [acceptLoop] 는 이 함수에서 즉시 돌아간다 — 좀비 소켓이 hello_ack·재전송의 write/flush 에서
+     *   멈춰도 다음 안경 재연결을 막지 못한다(`폰 1대 · 안경 서버 미응답`·`좀 늦지만 된다` 원인 제거).
+     * - 소켓 하나당 스레드 하나(daemon) — 앱 종료를 붙잡지 않는다. 실패 시 소켓·세션을 정리한다.
+     */
     private fun runClientReader(session: ClientSession) {
-        Thread {
+        Thread({
             try {
+                // v6.6: 연결 직후 가벼운 hello_ack JSON 1줄 + 캐시 재전송을 이 안경 전용 스레드에서 보낸다.
+                sendToClient(session.writer, ProtocolCodec.encodeHelloAck())
+                resendCachedState(session.writer)
                 val reader = BufferedReader(InputStreamReader(session.socket.inputStream, Charsets.UTF_8))
                 while (running) {
                     val line = reader.readLine() ?: break
@@ -2904,7 +2942,7 @@ class HudStreamingService : Service() {
                 clients.remove(session.writer)
                 uiCallback?.onGlassesLinkChanged(clientSessions.size)
             }
-        }.start()
+        }, "client-reader-${session.writer.hashCode()}").apply { isDaemon = true }.start()
     }
 
     @SuppressLint("MissingPermission")
@@ -2956,17 +2994,16 @@ class HudStreamingService : Service() {
                         // v6.3: 먼저 등록하고 재전송한다 — 재전송 중 새 경로·안내가 생겨도 broadcast 가 이 안경에 닿는다.
                         clientSessions.add(session)
                         clients.add(writer)
-                        // v6.4.1: 연결 직후 가벼운 hello_ack JSON 1줄을 먼저 보낸다 — 안경은 3초 안에
-                        //   유효 JSON 1줄을 받아야 BT 연결을 확정한다(엉뚱한 채널에 붙은 가짜 연결 차단).
-                        sendToClient(writer, ProtocolCodec.encodeHelloAck())
-                        resendCachedState(writer)
                         Log.i(TAG, "$label client registered — clients=${clients.size} route=${cachedRouteMsg?.waypoints?.size ?: 0}pts step=${cachedStepMsg?.instruction?.length ?: 0}자 gseq=$guideSeq")
                         // 안경이 막 연결됐으면 주요 지점을 바로 한 번 채워 준다(다음 틱을 기다리지 않게).
                         landmarkTickHandler.post { refreshLandmarks() }
                         // v2.21: 안경 앱 자동 펌업 판단(version_info 가 도착할 시간을 조금 준다).
                         uiCallback?.onGlassesLinkChanged(clientSessions.size)
                         scheduleAutoPushCheck()
+                        // v6.6: hello_ack 인사·캐시 재전송·읽기는 안경별 전용 데몬 스레드에서 — acceptLoop 는 즉시 다음 연결을 받는다.
                         runClientReader(session)
+                        // v6.6: 안경이 다시 붙으면 연동 ON 일 때 떠 있는 순정 내비 알림을 재스캔한다.
+                        requestMirrorNotificationScan()
                     } catch (e: Exception) {
                         if (running) Log.w(TAG, "$label accept failed: ${e.message}")
                     }
@@ -5734,16 +5771,26 @@ class HudStreamingService : Service() {
         }, 400L)
     }
 
-    /** v5.4: 연동 설정이 바뀌면 즉시 안경 상태를 갱신하고 보조 차선 조회를 예약한다. */
+    /** v5.4 → v6.6: 연동 설정이 바뀌면 즉시 안경 상태를 갱신하고 보조 차선 조회를 예약한다. */
     fun onExternalNavSettingChanged() {
         // v5.5: 연동 ON 으로 바뀌면 잡혀 있던 통화 모드·오디오 포커스·TTS·경고음을 즉시 해제한다
         if (MirrorNavPolicy.shouldReleaseAudioForMirror(MirrorNavSetting.loadCached(applicationContext))) {
             releaseAudioForMirror()
+            // v6.6: 연동 ON 전환 순간 이미 떠 있던 순정 내비 알림을 즉시 스캔한다.
+            requestMirrorNotificationScan()
         }
         mainHandler.post {
             broadcastStateNow()
             maybeQueryMirrorLaneHint()
         }
+    }
+
+    /** v6.6: 알림 리스너에게 `activeNotifications` 재스캔을 요청한다(연동 ON 일 때만 · 실패해도 0). */
+    private fun requestMirrorNotificationScan() {
+        try {
+            if (!MirrorNavSetting.loadCached(applicationContext)) return
+            HudNotificationListenerService.requestActiveScan()
+        } catch (_: Throwable) {}
     }
 
     /**
@@ -5757,7 +5804,7 @@ class HudStreamingService : Service() {
         try { warningChime.release() } catch (_: Exception) {}
     }
 
-    /** v5.4: 지금 연동 HUD 가 유효한가 — 설정 ON + 최근 순정 알림(90초 안). */
+    /** v5.4 → v6.6: 지금 연동 HUD 가 유효한가 — 설정 ON + 순정 알림 있음 + 6시간 안전 상한 안(정차 중에는 해제되지 않음). */
     internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {
         if (!MirrorNavSetting.loadCached(applicationContext)) return false
         if (mirrorNavState == null) return false

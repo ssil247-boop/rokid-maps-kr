@@ -84,6 +84,8 @@ object ExternalNavNotificationParser {
     // 도착 예정 시각 — `도착 19:12`, `도착 예정 19:12`, `오후 7:12 도착`
     private val ETA_AFTER = Regex("도착\\s*(?:예정\\s*)?(?:(오전|오후)\\s*)?(\\d{1,2}:\\d{2})")
     private val ETA_BEFORE = Regex("(?:(오전|오후)\\s*)?(\\d{1,2}:\\d{2})\\s*(?:도착|도착\\s*예정)")
+    // v6.6: 네이버지도 차량 알림 `6.8km · 오후 3:10 · 19분` — `도착` 없이 오전/오후 시각만 오는 형식
+    private val ETA_AMPM_ONLY = Regex("(오전|오후)\\s*(\\d{1,2}):(\\d{2})")
 
     // 남은 시간 — `38분`, `1시간 20분`, `38분 남음`
     private val REMAIN_MINUTES = Regex("(?:남은\\s*)?(?:(\\d+)\\s*시간\\s*)?(\\d+)\\s*분(?:\\s*남음)?")
@@ -132,12 +134,16 @@ object ExternalNavNotificationParser {
         title: String?,
         text: String?,
         subText: String? = null,
-        bigText: String? = null
+        bigText: String? = null,
+        // v6.6: 커스텀 RemoteViews 에서 꺼낸 글자 조각(네이버지도 차량 알림 등)과 아이콘 힌트(회전 방향)
+        remoteViewsTexts: List<String> = emptyList(),
+        iconHint: String = ""
     ): MirrorNavState? {
         val source = MirrorNavSource.fromPackage(packageName) ?: return null
         // bigText 가 가장 자세하고, title 은 앱 이름인 경우가 많아 마지막에 붙인다.
-        val parts = listOf(bigText, text, subText, title)
-            .mapNotNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } }
+        val parts = (listOf(bigText, text, subText, title)
+            .mapNotNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } } +
+            remoteViewsTexts.mapNotNull { it.trim().takeIf { s -> s.isNotEmpty() } })
             .distinct()
         if (parts.isEmpty()) return null
         val content = parts.joinToString(" \n ").replace(Regex("[\\r\\t]+"), " ")
@@ -147,12 +153,18 @@ object ExternalNavNotificationParser {
         val etaText = parseEta(normalized)
         val remainText = parseRemain(normalized)
         val camera = parseCamera(normalized)
-        val maneuver = parseManeuver(normalized)
+        val maneuver = parseManeuver(normalized, iconHint)
 
         // 남은 시간·거리 문구는 회전 거리 후보에서 뺀다(예: `도착 19:12 · 38분 · 24.5km` 의 24.5km).
         val withoutRemain = stripRemainClauses(normalized, etaText, remainText)
         val distanceM = parseDistance(withoutRemain)
-        val roadNameForDriving = parseRoadName(withoutRemain, mode)
+        // v6.6: 거리·방향·시각·남은 시간 중 하나라도 있는 내비 알림일 때만 `~로` 접미사 없는 지명을 도로명으로 쓴다
+        //       (일반 광고·안내 알림이 지명 하나로 내비 상태로 오인되지 않게).
+        val navSignal = distanceM >= 0 || maneuver.isNotEmpty() || etaText.isNotEmpty() ||
+            remainText.isNotEmpty() || camera.text.isNotEmpty() || camera.limitKmh > 0
+        val roadNameForDriving = parseRoadName(withoutRemain, mode).ifEmpty {
+            if (navSignal && mode == "driving") parseLandmarkName(withoutRemain) else ""
+        }
 
         if (mode == "transit") {
             val line = parseTransitLine(normalized)
@@ -254,6 +266,20 @@ object ExternalNavNotificationParser {
             val time = m.groupValues[2]
             return ("도착 " + (if (ampm.isNotEmpty()) "$ampm " else "") + time).trim()
         }
+        // v6.6: `오후 3:10` → `도착 15:10` (24시간제). `도착` 단어가 없는 네이버지도 차량 알림 형식.
+        ETA_AMPM_ONLY.find(text)?.let { m ->
+            val ampm = m.groupValues[1]
+            val h = m.groupValues[2].toIntOrNull() ?: return@let
+            val min = m.groupValues[3]
+            if (h !in 0..23) return@let
+            val h24 = when {
+                ampm == "오후" && h in 1..11 -> h + 12
+                ampm == "오후" && h == 12 -> 12
+                ampm == "오전" && h == 12 -> 0
+                else -> h
+            }
+            return "도착 " + String.format(Locale.US, "%02d:%s", h24, min)
+        }
         return ""
     }
 
@@ -339,7 +365,7 @@ object ExternalNavNotificationParser {
         return CameraInfo(limitKmh = limit, distM = dist, text = chip)
     }
 
-    private fun parseManeuver(text: String): String {
+    private fun parseManeuver(text: String, iconHint: String = ""): String {
         // 유턴이 좌회전보다 먼저 — `유턴 좌회전` 같은 문구에서 유턴 우선
         if (text.contains("유턴") || text.contains("U턴") || text.contains("U-turn") || text.contains("u-turn")) return "uturn"
         if (Regex("고속도로\\s*(?:진입|입구)|진입로").containsMatchIn(text)) return "highway_enter"
@@ -349,7 +375,22 @@ object ExternalNavNotificationParser {
         if (text.contains("분기")) return "fork"
         if (text.contains("회전교차로") || text.contains("로터리")) return "roundabout"
         if (text.contains("직진") || text.contains("계속")) return "straight"
+        // v6.6: 글자에 방향이 없으면 RemoteViews 회전 아이콘의 contentDescription·리소스 이름에서 읽는다.
+        val fromIcon = parseManeuverFromHint(iconHint)
+        if (fromIcon.isNotEmpty()) return fromIcon
         // 회전 문구가 없어도 거리·교차로 안내가 있으면 직진 안내로 본다
+        return ""
+    }
+
+    /** v6.6: RemoteViews ImageView 힌트(contentDescription·리소스 이름)에서 회전 방향을 읽는다 — 없으면 "". */
+    fun parseManeuverFromHint(hint: String?): String {
+        val h = hint?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (h.isEmpty()) return ""
+        if (h.contains("유턴") || h.contains("uturn") || h.contains("u_turn") || h.contains("u-turn")) return "uturn"
+        if (h.contains("좌회전") || h.contains("좌측") || h.contains("left")) return "left"
+        if (h.contains("우회전") || h.contains("우측") || h.contains("right")) return "right"
+        if (h.contains("직진") || h.contains("straight")) return "straight"
+        if (h.contains("회전교차로") || h.contains("roundabout")) return "roundabout"
         return ""
     }
 
@@ -400,6 +441,26 @@ object ExternalNavNotificationParser {
             if (token !in STOPWORDS && token.length >= 2 && looksLikeRoadName(token)) return token
         }
         if (mode == "transit") return ""
+        return ""
+    }
+
+    /**
+     * v6.6: 네이버지도 차량 알림의 목적지·학교·건물 이름(`경인교육대학교`)처럼 `~로/사거리` 접미사가 없는 지명.
+     * 거리·도착 시각·남은 시간 같은 다른 조각은 건너뛰고, 내비와 무관한 단어(지도·알림·안내·내비)는 쓰지 않는다.
+     */
+    private fun parseLandmarkName(text: String): String {
+        val clauses = text.split('\n', '·', '|', '•').map { it.trim() }.filter { it.isNotEmpty() }
+        for (c in clauses) {
+            if (c.length !in 2..16) continue
+            if (c.any { it.isDigit() }) continue
+            if (c.contains(' ')) continue
+            if (c in STOPWORDS) continue
+            if (AutoExitOnArrivalPolicy.isActionButtonLabel(c)) continue
+            if (c.contains("남은") || c.contains("도착") || c.contains("오전") || c.contains("오후")) continue
+            if (c.contains("지도") || c.contains("알림") || c.contains("안내") || c.contains("내비")) continue
+            if (!Regex("^[가-힣A-Za-z][가-힣A-Za-z0-9]*$").matches(c)) continue
+            return c
+        }
         return ""
     }
 

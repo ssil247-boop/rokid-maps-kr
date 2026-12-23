@@ -362,6 +362,10 @@ class MainActivity : AppCompatActivity() {
     /** 연동 모드 분기 박스 ON/OFF 스위치(기본 ON) */
     private lateinit var switchMirrorJunctionBox: Switch
     private lateinit var mirrorNavStatusText: TextView
+    /** v6.6: 순정 내비 알림 연동 1줄 진단 (원문 없이 패턴·줄 수·파싱 결과만) */
+    private lateinit var mirrorNavDiagText: TextView
+    /** v6.6: 알림 수신 시 스트리밍 서버 자동 시작 안내 */
+    private lateinit var mirrorNavAutoStartText: TextView
     private lateinit var btnMirrorNotifAccess: Button
     private var suppressMirrorNavListener = false
     private var pendingMirrorNavEnable = false
@@ -2031,6 +2035,9 @@ class MainActivity : AppCompatActivity() {
         switchMirrorJunctionBox = findViewById(R.id.switchMirrorJunctionBox)
         mirrorNavStatusText = findViewById(R.id.mirrorNavStatusText)
         btnMirrorNotifAccess = findViewById(R.id.btnMirrorNotifAccess)
+        // v6.6: 1줄 진단 · 자동 시작 안내
+        mirrorNavDiagText = findViewById(R.id.mirrorNavDiagText)
+        mirrorNavAutoStartText = findViewById(R.id.mirrorNavAutoStartText)
 
         switchTts.isChecked = getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)
         // v5.2 (#5): 마일·피트 설정 삭제 — 항상 km/m (기존 저장값은 무시)
@@ -2782,6 +2789,8 @@ class MainActivity : AppCompatActivity() {
             if (checked) releaseAudioForMirrorNow()
             refreshMirrorNavStatus()
             service?.onExternalNavSettingChanged()
+            // v6.6: 연동 ON 전환 순간 이미 떠 있는 순정 내비 알림을 즉시 스캔(리스너가 살아 있으면).
+            if (checked) try { HudNotificationListenerService.requestActiveScan() } catch (_: Exception) {}
             sendCurrentSettings()
         }
         switchMirrorLaneHint.isChecked = try { MirrorLaneHintSetting.load(this) } catch (_: Exception) { MirrorLaneHintSetting.DEFAULT_ON }
@@ -2923,6 +2932,8 @@ class MainActivity : AppCompatActivity() {
         settingsOverlay.visibility = View.VISIBLE
         selectSettingsPanel(panel)
         updateCrashSummary()
+        // v6.6: 세부 설정을 열 때 순정 내비 알림 연동 1줄 진단을 최신으로 갱신한다.
+        if (panel == PANEL_DETAIL) refreshMirrorNavStatus()
         hideKeyboard()
     }
 
@@ -5691,6 +5702,13 @@ class MainActivity : AppCompatActivity() {
         mirrorNavStatusText.setTextColor(if (enabled) 0xFF66BB6A.toInt() else 0xFFFFB74D.toInt())
         btnMirrorNotifAccess.text = if (enabled) "허용됨" else "설정으로 이동"
         btnMirrorNotifAccess.isEnabled = !enabled
+        // v6.6: 1줄 진단 + 자동 시작 안내
+        if (::mirrorNavDiagText.isInitialized) {
+            mirrorNavDiagText.text = MirrorNotificationDiagnostic.latestOrDefault()
+        }
+        if (::mirrorNavAutoStartText.isInitialized) {
+            mirrorNavAutoStartText.text = MirrorNotificationDiagnostic.autoStartMessage()
+        }
     }
 
     /** 설정 화면에서 알림 접근을 허용하고 돌아오면 연동 스위치를 자동으로 ON 한다. */
@@ -5705,6 +5723,7 @@ class MainActivity : AppCompatActivity() {
         releaseAudioForMirrorNow()
         refreshMirrorNavStatus()
         service?.onExternalNavSettingChanged()
+        try { HudNotificationListenerService.requestActiveScan() } catch (_: Exception) {}
         sendCurrentSettings()
         Toast.makeText(this, "순정 내비 알림 연동을 켰습니다", Toast.LENGTH_SHORT).show()
     }

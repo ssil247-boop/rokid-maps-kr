@@ -81,9 +81,10 @@ class V641FixesTest {
     @Test
     fun `V641_3 폰 핸드셰이크 응답·모의주행 캐시와 guideSeq·네트워크 폴백·하단 상태줄이 소스에 배선됐다`() {
         val svc = repoFile("phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt").readText()
-        // 핸드셰이크: accept 직후 hello_ack 1줄 + version_info 수신 시 즉시 응답
-        assertTrue(svc.contains("sendToClient(writer, ProtocolCodec.encodeHelloAck())"))
+        // 핸드셰이크: 연결 직후 hello_ack 1줄 + version_info 수신 시 즉시 응답
+        // (v6.6: acceptLoop 가 아니라 안경별 전용 스레드 runClientReader 안에서 보낸다)
         assertTrue(svc.contains("sendToClient(session.writer, ProtocolCodec.encodeHelloAck())"))
+        assertEquals(2, Regex("ProtocolCodec\\.encodeHelloAck\\(\\)").findAll(svc).count())
         // 모의주행 동기화
         val demoStep = svc.substringAfter("private fun sendDemoStep(").substringBefore("private fun sendDemoStepsList(")
         assertTrue(demoStep.contains("cachedStepMsg = msg"))

@@ -31,12 +31,32 @@ class AutoExitOnArrivalPolicyTest {
             "도착했습니다",
             "도착하였습니다",
             "안내를 종료합니다",
-            "안내 종료",
+            "안내 종료합니다",
             "안내가 종료되었습니다",
             "길안내를 마칩니다",
             "네이버지도 목적지 도착"
         )) {
             assertTrue("text=$t", AutoExitOnArrivalPolicy.isArrivalText(t))
+        }
+    }
+
+    @Test
+    fun `v6_6 안내종료 버튼 라벨은 도착 문구가 아니다`() {
+        // v6.6: 네이버지도 차량 알림의 `안내종료` 버튼 라벨(또는 `안내 종료` 버튼)만 단독으로 오면 도착이 아니다
+        for (t in listOf("안내종료", "안내 종료", "안내종료하기", "안내 종료하기", "종료")) {
+            assertTrue("button=$t", AutoExitOnArrivalPolicy.isActionButtonLabel(t))
+            assertFalse("button=$t", AutoExitOnArrivalPolicy.isArrivalText(t))
+        }
+        // 차량 안내 알림 조합에 버튼 라벨이 섞여도 도착이 아니다
+        assertFalse(
+            AutoExitOnArrivalPolicy.isArrivalText("69m 경인교육대학교 6.8km · 오후 3:10 · 19분 안내종료")
+        )
+        assertFalse(
+            AutoExitOnArrivalPolicy.isArrivalText("69m 경인교육대학교 6.8km · 오후 3:10 · 19분 안내 종료")
+        )
+        // 실제 종료·도착 문장은 그대로 도착으로 판정한다
+        for (t in listOf("안내를 종료합니다", "안내 종료합니다", "안내 종료되었습니다", "목적지 도착", "도착했습니다")) {
+            assertTrue("arrival=$t", AutoExitOnArrivalPolicy.isArrivalText(t))
         }
     }
 

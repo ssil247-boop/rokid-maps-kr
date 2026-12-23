@@ -2650,6 +2650,16 @@ object HudRenderPolicy {
     fun mirrorCenterBlank(mirrorMode: Boolean, maneuver: String?, distM: Int, laneHint: String?): Boolean =
         mirrorMode && !mirrorCenterLaneVisible(mirrorMode, maneuver, distM, laneHint)
 
+    /**
+     * v6.6: 연동 HUD 가운데 회전 방향 아이콘을 알 수 없을 때(maneuver 빈 값) — 직진 화살표로 오인시키지 않고
+     * 거리 글자만 텍스트로 보여 준다(텍스트 폴백). 거리도 없으면 false(아무 것도 그리지 않음).
+     */
+    fun mirrorTextOnlyFallback(maneuver: String?, distText: String?): Boolean =
+        maneuver.isNullOrBlank() && !distText.isNullOrBlank()
+
+    /** v6.6: 방향 아이콘 미감지 시 거리 아래에 붙이는 작은 안내 문구. */
+    const val MIRROR_NO_ICON_LABEL = "(아이콘 미감지)"
+
     /** v5.4: 보조 차선 4칸 코드 — 폰이 보낸 코드가 있으면 쓰고, 없으면 힌트 문구·방향으로 추정. */
     fun mirrorLaneCells(maneuver: String?, laneCodes: String?, laneHint: String?): List<String> {
         val raw = laneCodes?.split(',')?.map { it.trim().uppercase() }?.filter { it.isNotEmpty() }.orEmpty()

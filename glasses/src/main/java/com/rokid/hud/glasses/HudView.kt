@@ -3858,7 +3858,27 @@ class HudView @JvmOverloads constructor(
             val maneuver = com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedManeuverForDisplay(
                 state.stateManeuver.ifBlank { state.maneuver }, state.distToNextStep, (state.speed * 3.6f).toDouble()
             )
-            if (maneuver.isNotBlank() || distText.isNotBlank()) {
+            if (HudRenderPolicy.mirrorTextOnlyFallback(maneuver, distText)) {
+                // v6.6: 방향 아이콘을 읽지 못했을 때(네이버 RemoteViews 등) — 직진 화살표로 오인시키지 않고
+                //       거리 숫자만 텍스트로 보여 준다(텍스트 폴백).
+                val distPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = hudBrightGreen
+                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    textSize = HudRenderPolicy.TRIPLE_DIST_TEXT_SIZE
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.drawText(
+                    distText, cx,
+                    rowCy - (distPaint.descent() + distPaint.ascent()) / 2f - 9f, distPaint
+                )
+                val missPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = hudGreen
+                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+                    textSize = 10.5f
+                    textAlign = Paint.Align.CENTER
+                }
+                canvas.drawText(HudRenderPolicy.MIRROR_NO_ICON_LABEL, cx, rowCy + 17f, missPaint)
+            } else if (maneuver.isNotBlank() || distText.isNotBlank()) {
                 val distPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = hudBrightGreen
                     typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)

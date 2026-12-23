@@ -91,6 +91,27 @@
         android:textColor="#757575"
         android:textSize="11sp" />
 
+    <!-- v6.6: 순정 내비 알림 연동 1줄 진단 (원문 없이 패턴·줄 수·파싱 결과만) -->
+    <TextView
+        android:id="@+id/mirrorNavDiagText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="진단: 아직 순정 내비 알림을 받지 않았습니다"
+        android:textColor="#A5D6A7"
+        android:textSize="11sp"
+        android:typeface="monospace" />
+
+    <!-- v6.6: 알림 수신 시 스트리밍 서버 자동 시작 + 배터리 최적화 예외 안내 -->
+    <TextView
+        android:id="@+id/mirrorNavAutoStartText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:text="자동 시작: 순정 내비 알림이 오면 Balni 내비가 자동으로 켜집니다 (순정 내비 + 안경 앱만 켜 두면 됨 · 차단 시 배터리 최적화 예외 필요)"
+        android:textColor="#757575"
+        android:textSize="11sp" />
+
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"

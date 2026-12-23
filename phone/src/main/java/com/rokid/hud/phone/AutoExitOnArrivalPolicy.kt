@@ -51,17 +51,33 @@ object AutoExitOnArrivalPolicy {
     private val ETA_AFTER_ARRIVE = Regex("도착\\s*(?:예정\\s*)?(?:(?:오전|오후)\\s*)?\\d{1,2}:\\d{2}")
     private val ETA_BEFORE_ARRIVE = Regex("(?:(?:오전|오후)\\s*)?\\d{1,2}:\\d{2}\\s*(?:에\\s*)?도착")
 
+    /** v6.6: 순정 내비 알림의 `안내종료`·`안내 종료` **버튼 라벨** — 종료 문장이 아니다. */
+    private val ACTION_BUTTON_IN_TEXT = Regex("(?<![가-힣])안내\\s*종료(?![가-힣])")
+
+    /** v6.6: 알림 조각 전체가 `안내종료`/`안내 종료` 같은 동작 버튼 라벨 뿐인가. */
+    fun isActionButtonLabel(text: String?): Boolean {
+        val t = text?.trim().orEmpty()
+        if (t.isEmpty()) return false
+        return t == "안내종료" || t == "안내 종료" || t == "안내종료하기" || t == "안내 종료하기" ||
+            t == "종료" || t == "안내 끝내기"
+    }
+
     /**
      * 순정 내비 알림 문구가 **목적지 도착 / 안내 종료**를 뜻하는가.
      * `도착 19:12` 같은 ETA·`도착 예정`·`도착까지` 는 false.
+     * v6.6: 네이버지도 차량 알림의 `안내종료` 버튼 라벨은 도착 문장이 아니다 — 문장 속 버튼 라벨을 지우고
+     *       `안내를 종료합니다`·`안내 종료합니다`·`목적지 도착` 같은 **실제 종료·도착 문장**만 true.
      */
     fun isArrivalText(text: String?): Boolean {
-        val s = text?.trim().orEmpty()
+        val raw = text?.trim().orEmpty()
+        if (raw.isEmpty()) return false
+        if (isActionButtonLabel(raw)) return false
+        val s = ACTION_BUTTON_IN_TEXT.replace(raw, " ").replace(Regex("\\s{2,}"), " ").trim()
         if (s.isEmpty()) return false
         if (s.contains("목적지 도착") || s.contains("목적지에 도착")) return true
         if (s.contains("도착했습니다") || s.contains("도착하였습니다") || s.contains("도착함")) return true
-        if (s.contains("안내를 종료") || s.contains("안내 종료") || s.contains("안내가 종료") ||
-            s.contains("안내를 마칩니다") || s.contains("안내 종료합니다")) return true
+        if (s.contains("안내를 종료") || s.contains("안내 종료합니다") || s.contains("안내 종료했습니다") ||
+            s.contains("안내 종료되었") || s.contains("안내가 종료") || s.contains("안내를 마칩니다")) return true
         if (!s.contains("도착")) return false
         if (ETA_AFTER_ARRIVE.containsMatchIn(s) || ETA_BEFORE_ARRIVE.containsMatchIn(s)) return false
         if (s.contains("도착 예정") || s.contains("도착예정") || s.contains("도착까지") || s.contains("도착 전")) return false

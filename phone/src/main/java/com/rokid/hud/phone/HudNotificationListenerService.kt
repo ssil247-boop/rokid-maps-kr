@@ -9,6 +9,7 @@ import android.os.IBinder
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import androidx.core.content.ContextCompat
 
 /**
  * v2.x 알림 미러링 + **v5.4 순정 내비 알림 연동**을 함께 담당하는 유일한 알림 리스너 서비스.
@@ -17,13 +18,41 @@ import android.util.Log
  *   카카오내비·카카오맵)의 진행 중 알림을 [ExternalNavNotificationParser] 로 해석해
  *   [HudStreamingService.onExternalNavNotification] 로 넘긴다(안경 하단 3분할 연동 HUD).
  *   해석되지 않는 일반 알림은 기존 알림 미러링 경로를 그대로 탄다.
+ * - **v6.6**:
+ *   1. 리스너 연결·스트리밍 서비스 바인딩·연동 ON·안경 재연결 때 이미 떠 있는 `activeNotifications` 를
+ *      즉시 스캔한다([scanActiveMirrorNotifications]) — 알림을 새로 올리지 않는 순정 앱도 바로 잡힌다.
+ *   2. 네이버지도 차량 알림처럼 커스텀 `RemoteViews` 로만 오는 알림은 [RemoteViewsTextExtractor] 로
+ *      보이는 글자(거리·지명·도착시각·남은시간)와 회전 아이콘 힌트를 꺼내 해석한다.
+ *   3. 지원 내비 알림이 오면 연동 ON 일 때만 [HudStreamingService] 스트리밍 서버를 자동 시작한다
+ *      (Android 12+ 백그라운드 시작 제한은 try/catch 로 막고 설정 카드에 안내를 남긴다).
+ *   4. 설정 카드에 1줄 진단([MirrorNotificationDiagnostic])을 남긴다 — 원문 없이 패턴·줄 수·파싱 결과만.
  * - **접근성 서비스·화면 크롤링 없음** — 순수 `NotificationListenerService` 만 사용한다.
  * - 서비스는 하나만 등록한다(중복 서비스 등록 금지) — Manifest 에 이 서비스 하나만 선언돼 있다.
+ * - 연동 설정 OFF(기본)면 `handleMirrorNotification`·`scanActiveMirrorNotifications` 모두 즉시 빠져나가
+ *   v6.4.2 자체 내비와 100% 격리된다(알림 스캔 0 · 자동 시작 0 · 음소거 0).
  */
 class HudNotificationListenerService : NotificationListenerService() {
 
     companion object {
         private const val TAG = "HudNotifListener"
+
+        /** v6.6: 연결된 리스너 인스턴스 — 같은 프로세스의 서비스·Activity 가 재스캔을 요청할 때만 쓴다. */
+        @Volatile private var activeRequester: (() -> Unit)? = null
+
+        /**
+         * v6.6: 연동 ON 직후·안경 재연결 때 [HudStreamingService] 가 호출하는 안전한 재스캔 요청.
+         * 리스너가 연결돼 있지 않으면 false(크래시 없음).
+         */
+        fun requestActiveScan(): Boolean {
+            val req = activeRequester ?: return false
+            return try {
+                req()
+                true
+            } catch (t: Throwable) {
+                Log.w(TAG, "requestActiveScan 실패: ${t.javaClass.simpleName} ${t.message}")
+                false
+            }
+        }
     }
 
     private var streamingService: HudStreamingService? = null
@@ -31,8 +60,11 @@ class HudNotificationListenerService : NotificationListenerService() {
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            streamingService = (service as HudStreamingService.LocalBinder).getService()
-            bound = true
+            streamingService = (service as? HudStreamingService.LocalBinder)?.getService()
+            bound = streamingService != null
+            Log.i(TAG, "HudStreamingService 바인딩 완료 — 떠 있던 순정 내비 알림 재스캔")
+            // v6.6: 스트리밍 서비스 바인딩이 끝나면 그 사이 이미 떠 있던 알림을 다시 스캔한다.
+            scanActiveMirrorNotifications()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -43,49 +75,43 @@ class HudNotificationListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        val intent = Intent(this, HudStreamingService::class.java)
-        bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        activeRequester = { scanActiveMirrorNotifications() }
+        try {
+            val intent = Intent(this, HudStreamingService::class.java)
+            bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        } catch (e: Exception) {
+            Log.w(TAG, "HudStreamingService bind 실패: ${e.message}")
+        }
         Log.i(TAG, "Notification listener connected")
+        // v6.6: 리스너가 막 연결됐을 때 이미 떠 있는 순정 내비 알림을 즉시 스캔(바인딩 완료 후 한 번 더).
+        scanActiveMirrorNotifications()
     }
 
     override fun onListenerDisconnected() {
+        activeRequester = null
         if (bound) {
-            unbindService(connection)
+            try { unbindService(connection) } catch (_: Exception) {}
             bound = false
         }
+        streamingService = null
         super.onListenerDisconnected()
+    }
+
+    override fun onDestroy() {
+        activeRequester = null
+        super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         sbn ?: return
         if (sbn.packageName == packageName) return
 
+        // v6.5 → v6.6: 순정 내비 알림 연동 ON 이면 지원 앱 알림을 연동 경로(RemoteViews 포함)로 먼저 처리.
+        if (handleMirrorNotification(sbn)) return
+
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
-        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
-
-        // v6.5: 순정 내비 알림 연동 모드 — 지원 앱의 진행 중 알림을 해석해 연동 HUD 로 보낸다.
-        //       (v5.4~v5.7 기능을 backup/v5.7-mirror-nav 에서 복원, 기본 OFF)
-        if (MirrorNavSetting.loadCached(this) && ExternalNavNotificationParser.isSupportedPackage(sbn.packageName)) {
-            // 도착·안내 종료 문구(`목적지 도착`, `도착`, `안내를 종료` 등) — 도착 후 자동 종료 트리거
-            val combined = listOf(bigText, text, subText, title)
-                .mapNotNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } }
-                .distinct()
-                .joinToString(" ")
-            if (AutoExitOnArrivalPolicy.isArrivalText(combined)) {
-                streamingService?.onMirrorArrivalText(combined)
-                Log.d(TAG, "External nav arrival text detected: ${combined.take(80)}")
-                return
-            }
-            val parsed = ExternalNavNotificationParser.parse(sbn.packageName, title, text, subText, bigText)
-            if (parsed != null) {
-                streamingService?.onExternalNavNotification(parsed)
-                Log.d(TAG, "External nav notification: ${parsed.source.key} mode=${parsed.mode}")
-                return
-            }
-        }
 
         if (!getSharedPreferences("rokid_hud_prefs", Context.MODE_PRIVATE).getBoolean("stream_notifications", true)) return
 
@@ -105,20 +131,160 @@ class HudNotificationListenerService : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         sbn ?: return
         if (sbn.packageName == packageName) return
-        // v6.5: 순정 내비 알림이 사라졌을 때 — 같은 앱의 진행 중 알림이 더 없으면 연동 상태를 해제한다.
+        // v6.6: 순정 내비 알림이 사라졌을 때 — 같은 앱의 **진행 중 내비 알림**이 더 없을 때만 연동 상태를 해제한다.
         if (ExternalNavNotificationParser.isSupportedPackage(sbn.packageName)) {
-            if (!hasOtherActiveNotification(sbn.packageName)) {
+            if (MirrorNavSetting.loadCached(this) && !hasOtherActiveNavNotification(sbn)) {
                 streamingService?.onExternalNavNotificationRemoved(sbn.packageName)
             }
         }
         Log.d(TAG, "Notification removed: ${sbn.packageName}")
     }
 
-    private fun hasOtherActiveNotification(pkg: String): Boolean {
+    /**
+     * v6.6: 이미 떠 있는 진행 중 알림(`activeNotifications`)을 즉시 스캔해 연동 상태로 반영한다.
+     *
+     * - 연동 설정이 OFF 면 즉시 0 을 돌려준다(v6.4.2 자체 내비 100% 격리).
+     * - 리스너 연결·서비스 바인딩·연동 ON·안경 재연결 때 호출된다.
+     * - 오래된 알림부터 처리해 **가장 최신 알림**이 마지막에 반영되게 한다.
+     */
+    fun scanActiveMirrorNotifications(): Int {
+        if (!MirrorNavSetting.loadCached(this)) return 0
+        var handled = 0
+        try {
+            val active = activeNotifications ?: return 0
+            val navs = active
+                .filter { it.packageName != packageName && ExternalNavNotificationParser.isSupportedPackage(it.packageName) }
+                .sortedBy { it.postTime }
+            for (sbn in navs) {
+                try {
+                    if (handleMirrorNotification(sbn)) handled++
+                } catch (t: Throwable) {
+                    Log.w(TAG, "activeNotifications 항목 처리 실패: ${t.javaClass.simpleName} ${t.message}")
+                }
+            }
+            if (handled > 0) Log.i(TAG, "activeNotifications 스캔 — ${handled}건 반영")
+        } catch (t: Throwable) {
+            Log.w(TAG, "activeNotifications 스캔 실패: ${t.javaClass.simpleName} ${t.message}")
+        }
+        return handled
+    }
+
+    /**
+     * v6.6: 지원 내비 앱 알림 하나를 해석한다.
+     * @return true 면 순정 내비 알림으로 소비됨(일반 알림 미러링으로 내려보내지 않음)
+     */
+    private fun handleMirrorNotification(sbn: StatusBarNotification): Boolean {
+        if (!MirrorNavSetting.loadCached(this)) return false
+        if (sbn.packageName == packageName) return false
+        if (!ExternalNavNotificationParser.isSupportedPackage(sbn.packageName)) return false
+
+        // v6.6: 지원 내비 알림이 오면 스트리밍 서버를 자동으로 켠다(연동 ON 일 때만 · 실패해도 크래시 0).
+        ensureStreamingServiceStarted()
+
+        val extras = sbn.notification.extras
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+
+        // v6.6: 네이버지도 차량 알림처럼 EXTRA 가 비고 커스텀 RemoteViews 로만 오는 알림은 레이아웃에서 글자를 꺼낸다.
+        val rv = RemoteViewsTextExtractor.extract(this, sbn.notification)
+        val extraChars = listOf(title, text, subText, bigText).sumOf { it?.trim()?.length ?: 0 }
+        val rvFailed = rv.attempted && rv.failed && rv.texts.isEmpty()
+        val sourceKey = MirrorNavSource.fromPackage(sbn.packageName)?.key.orEmpty()
+
+        // 도착·안내 종료 문구 판정 — `안내종료` 버튼 라벨은 제외(도착이 아니다).
+        val combined = buildList {
+            add(bigText); add(text); add(subText); add(title)
+            addAll(rv.texts)
+        }
+            .mapNotNull { it?.trim()?.takeIf { s -> s.isNotEmpty() } }
+            .filterNot { AutoExitOnArrivalPolicy.isActionButtonLabel(it) }
+            .distinct()
+            .joinToString(" ")
+
+        if (AutoExitOnArrivalPolicy.isArrivalText(combined)) {
+            MirrorNotificationDiagnostic.record(
+                MirrorNotificationDiagnostic.formatArrival(sourceKey, extraChars, rv.texts.size, rvFailed)
+            )
+            streamingService?.onMirrorArrivalText(combined)
+            Log.d(TAG, "External nav arrival text detected: ${combined.take(80)}")
+            return true
+        }
+
+        val parsed = ExternalNavNotificationParser.parse(
+            sbn.packageName, title, text, subText, bigText,
+            remoteViewsTexts = rv.texts, iconHint = rv.iconHint
+        )
+        MirrorNotificationDiagnostic.record(
+            MirrorNotificationDiagnostic.format(
+                sourceKey = sourceKey,
+                extraChars = extraChars,
+                rvLines = rv.texts.size,
+                rvFailed = rvFailed,
+                parsedOk = parsed != null,
+                mode = parsed?.mode.orEmpty()
+            )
+        )
+        if (parsed != null) {
+            streamingService?.onExternalNavNotification(parsed)
+            Log.d(TAG, "External nav notification: ${parsed.source.key} mode=${parsed.mode} rv=${rv.texts.size} hint=${rv.imageHints.size}")
+            return true
+        }
+        return false
+    }
+
+    /**
+     * v6.6: 연동 ON 이고 스트리밍 서비스가 아직 안 떠 있으면 `HudStreamingService` 를 전경 서비스로 시작한다.
+     * Android 12+ 백그라운드 시작 제한(`ForegroundServiceStartNotAllowedException` 등)은 조용히 잡고
+     * 설정 카드 안내([MirrorNotificationDiagnostic.noteAutoStart])에 차단 사실을 남긴다.
+     */
+    private fun ensureStreamingServiceStarted() {
+        if (!MirrorNavSetting.loadCached(this)) return
+        if (HudStreamingService.isServiceRunning()) return
+        try {
+            val intent = Intent(this, HudStreamingService::class.java).apply {
+                action = HudStreamingService.ACTION_START_MIRROR_SERVER
+            }
+            ContextCompat.startForegroundService(this, intent)
+            MirrorNotificationDiagnostic.noteAutoStart(true)
+            Log.i(TAG, "순정 내비 알림 수신 — HudStreamingService 자동 시작 요청")
+        } catch (t: Throwable) {
+            val name = t.javaClass.simpleName
+            MirrorNotificationDiagnostic.noteAutoStart(false, name)
+            Log.w(TAG, "HudStreamingService 자동 시작 차단: $name ${t.message}")
+        }
+    }
+
+    /** v6.6: 방금 사라진 알림 말고 **같은 패키지의 진행 중 내비 알림**이 아직 남아 있는가. */
+    private fun hasOtherActiveNavNotification(removed: StatusBarNotification): Boolean {
         return try {
-            activeNotifications?.any { it.packageName == pkg } == true
-        } catch (_: Exception) {
+            val active = activeNotifications ?: return false
+            active.any { other ->
+                other.packageName == removed.packageName &&
+                    !(other.id == removed.id && other.tag == removed.tag) &&
+                    parseForCheck(other) != null
+            }
+        } catch (_: Throwable) {
             false
+        }
+    }
+
+    /** v6.6: 남아 있는 알림 하나가 내비 알림으로 해석되는지 확인(진단 기록 없음). */
+    private fun parseForCheck(sbn: StatusBarNotification): MirrorNavState? {
+        return try {
+            val extras = sbn.notification.extras
+            val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+            val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+            val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+            val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+            val rv = RemoteViewsTextExtractor.extract(this, sbn.notification)
+            ExternalNavNotificationParser.parse(
+                sbn.packageName, title, text, subText, bigText,
+                remoteViewsTexts = rv.texts, iconHint = rv.iconHint
+            )
+        } catch (_: Throwable) {
+            null
         }
     }
 }
