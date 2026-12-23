@@ -454,13 +454,36 @@ class NavigationManager(
     fun highwayGuideAt(lat: Double, lng: Double): HighwayGuide? {
         if (!isNavigating || travelMode != TravelMode.DRIVING || isWalkingGuidance || steps.isEmpty()) return null
         val turn = currentGuidanceTurn(lat, lng) ?: return null
-        if (turn.distanceM > V53HighwayGuidancePolicy.BANNER_RANGE_M) return null
         val step = turn.step
         val prev = steps.getOrNull(turn.index - 1)
         val next = steps.getOrNull(turn.index + 1)
         // 고속도로 진입 주의(경로는 일반도로·옆에 램프) 스텝은 기존 주의 안내가 맡는다.
         if (HighwayEntryPolicy.classifyStep(step, currentRoadClass, next) == HighwayEntryState.CAUTION) return null
-        return V53HighwayGuidancePolicy.guideFor(step, next, prev)
+        val guide = V53HighwayGuidancePolicy.guideFor(step, next, prev) ?: return null
+        // v6.8 (B-02 / H-02): 출구 음성은 2km부터 시작하는데 HUD 배너/그림은 1.1km 안에서만 떠
+        //   2km·1km 안내 중 화면이 비던 문제 — 출구(EXIT)는 2km(고속 탄력 최대 범위)까지 노출한다.
+        val range = if (guide.kind == HighwayGuideKind.EXIT) V53HighwayGuidancePolicy.EXIT_BANNER_RANGE_M
+                    else V53HighwayGuidancePolicy.BANNER_RANGE_M
+        if (turn.distanceM > range) return null
+        return guide
+    }
+
+    /**
+     * v6.8: 공식 고속도로 제한속도 구간 매칭용 — 지금부터 다음 12개 스텝의 안내문을 모은다.
+     * (지명을 지어내지 않고 실제 경로 스텝 텍스트만 쓴다.)
+     */
+    fun upcomingStepTexts(limit: Int = 12): List<String> {
+        val list = steps
+        if (list.isEmpty()) return emptyList()
+        val start = StepIndexGuard.indexOrNull(currentStepIndex, list.size) ?: 0
+        val out = ArrayList<String>()
+        for (i in start until minOf(list.size, start + limit)) {
+            val st = list[i]
+            for (f in listOf(st.guideName, st.guideText, st.instruction, st.landmark, st.facilityName)) {
+                if (f.isNotBlank()) out.add(f)
+            }
+        }
+        return out
     }
 
     /**
@@ -1509,7 +1532,15 @@ class NavigationManager(
             // v2.23: 실제 안내가 시작되는 순간(경로 확보) 한 번만 "길안내를 시작하겠습니다."를 읽는다.
             //        경로 재계산·경유지 추가·대중교통 경로 변경은 안내 중이므로 다시 읽지 않는다.
             if (isNavigating && steps.isNotEmpty()) {
-                guidanceVoice.onGuidanceStarted()?.let { callback.onGuidanceAnnouncement(it) }
+                guidanceVoice.onGuidanceStarted()?.let { start ->
+                    // v6.8 (C-4/C-5): 도보는 인도·횡단보도 우선(무단횡단 안내 금지), 자전거는 자전거도로 우선 안내를 시작 멘트에 붙인다.
+                    val suffix = when {
+                        travelMode == TravelMode.WALKING -> " " + WalkSafetyPolicy.WALKING_START_NOTICE
+                        travelMode == TravelMode.BICYCLE -> " " + WalkSafetyPolicy.BICYCLE_START_NOTICE
+                        else -> ""
+                    }
+                    callback.onGuidanceAnnouncement(start + suffix)
+                }
             }
             // v3.6: 경로 요약은 이 세션의 첫 경로 결과에서만 1회 허용한다.
             routeSummaryGate.onRouteCalculated()

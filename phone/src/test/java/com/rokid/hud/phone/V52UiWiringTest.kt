@@ -131,7 +131,7 @@ class V52UiWiringTest {
         val act = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudActivity.kt").readText()
         val bt = repoFile("glasses/src/main/java/com/rokid/hud/glasses/BluetoothClient.kt").readText()
         assertTrue(act.contains("btClient.sendHudAction(ACTION_VOICE_REPORT)"))
-        assertTrue(bt.contains("if (action == \"voice_report_trigger\" || action == \"voice_cancel\") markUserVoiceTap()"))
+        assertTrue(bt.contains("if (action == \"voice_report_trigger\" || action == \"voice_report_text\" || action == \"voice_cancel\") markUserVoiceTap()"))
         assertTrue(svc.contains("\"voice_report_trigger\" -> startVoiceFieldReport()"))
         assertTrue(svc.contains("private fun initVoiceFieldReporter()"))
         assertTrue(svc.contains("fun startVoiceFieldReport()"))

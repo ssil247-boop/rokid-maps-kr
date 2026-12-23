@@ -3841,7 +3841,15 @@ class MainActivity : AppCompatActivity() {
             showHomeWorkSheet(slot)
             return
         }
-        startNavigationTo(SearchResult("${slot.emoji} ${place.displayName()}".trim(), place.lat, place.lng))
+        // v6.8 (A-09): 우리집·회사 터치도 일반 검색과 **같은 시작 흐름** — 장소 시트(도착) → 이동수단 선택 →
+        //   길안내/모의주행 선택 후 진행한다(바로 경로·안내 시작하지 않는다).
+        val dest = SearchResult("${slot.emoji} ${place.displayName()}".trim(), place.lat, place.lng)
+        pendingPlaceQuery = place.displayName()
+        pendingPlaceRecordRecent = false
+        showingRecent = false
+        searchResults.visibility = View.GONE
+        refreshRecentButton()
+        showPlaceSheet(dest)
     }
 
     /** 목적지를 카드에 넣고 현재 이동 수단(차량/도보/대중교통)으로 바로 경로를 계산해 안내한다. */
@@ -4379,7 +4387,7 @@ class MainActivity : AppCompatActivity() {
         val pitch = V63Settings.ttsPitch(this)
         val voice = V63Settings.ttsVoice(this)
         val labels = arrayOf(
-            "안경 밝기 자동 커브: ${if (auto) "켜짐" else "꺼짐(수동 고정)"}",
+            "안경 밝기 자동(일출 후 평소(평균) 밝기 · 일몰 후·일출 전 최소 4/10): ${if (auto) "켜짐" else "꺼짐(수동 고정)"}",
             "밝기 자동 커브 강도: ${String.format(java.util.Locale.US, "%.2f", strength)}",
             "지하철 HUD 글자: ${if (big) "크게" else "보통"}",
             "지하철 HUD 음성: ${if (sVoice) "켜짐" else "꺼짐"}",
@@ -5093,7 +5101,7 @@ class MainActivity : AppCompatActivity() {
         etPoliceSignalKey.setText(keys.policeSignalKey)
         etSponsorUrl.setText(RouteApiSettings.loadSponsorUrl(this))
         // v6.2: 음성 피드백 비공개 저장소·토큰
-        // v6.4.1: 저장소를 비워 두면 기본 비공개 저장소(ssil247-boop/balni-navi-feedback)를 쓴다 — 빈칸이면 힌트로 보인다.
+        // v6.4.1: 저장소를 비워 두면 기본 비공개 저장소(ssil247-boop/Balni-navi-feedback-)를 쓴다 — 빈칸이면 힌트로 보인다.
         etFeedbackRepo.setText(FeedbackSettings.loadRepo(this))
         etFeedbackRepo.hint = FeedbackSettings.DEFAULT_FEEDBACK_REPO
         etFeedbackToken.setText(FeedbackSettings.loadToken(this))

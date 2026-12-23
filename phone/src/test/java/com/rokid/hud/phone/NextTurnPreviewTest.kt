@@ -41,19 +41,19 @@ class NextTurnPreviewTest {
             step("arrive", 37.5030, 127.0)
         )
         val p = NextTurnPreviewPolicy.find(steps, 1) { 114.4 }
-        assertEquals(NextTurnPreview("left", 110), p)
+        assertEquals(NextTurnPreview("left", 110, caution = false), p)
     }
 
     @Test
     fun `400m 이하는 예고하고 400m 를 넘거나 너무 가까우면 예고하지 않는다`() {
         val steps = listOf(step("right"), step("left"))
-        assertEquals(NextTurnPreview("left", 400), NextTurnPreviewPolicy.find(steps, 0) { 400.0 })
+        assertEquals(NextTurnPreview("left", 400, caution = false), NextTurnPreviewPolicy.find(steps, 0) { 400.0 })
         assertNull("401m", NextTurnPreviewPolicy.find(steps, 0) { 401.0 })
         assertNull("4m — 같은 교차로 안", NextTurnPreviewPolicy.find(steps, 0) { 4.0 })
         assertNull("NaN", NextTurnPreviewPolicy.find(steps, 0) { Double.NaN })
         assertNull("음수", NextTurnPreviewPolicy.find(steps, 0) { -10.0 })
         // 5m 는 유효
-        assertEquals(NextTurnPreview("left", 5), NextTurnPreviewPolicy.find(steps, 0) { 5.0 })
+        assertEquals(NextTurnPreview("left", 5, caution = true), NextTurnPreviewPolicy.find(steps, 0) { 5.0 })
     }
 
     @Test
@@ -90,7 +90,7 @@ class NextTurnPreviewTest {
         assertFalse(NextTurnPreviewPolicy.isTurnStep(step("arrive")))
 
         val steps = listOf(step("right"), step("uturn"))
-        assertEquals(NextTurnPreview("uturn", 60), NextTurnPreviewPolicy.find(steps, 0) { 58.0 })
+        assertEquals(NextTurnPreview("uturn", 60, caution = true), NextTurnPreviewPolicy.find(steps, 0) { 58.0 })
     }
 
     @Test
@@ -121,11 +121,11 @@ class NextTurnPreviewTest {
             positions[idx]!! - positions[current]!!
         }
         // A 를 안내 중: B 까지 110m → 예고
-        assertEquals(NextTurnPreview("left", 110), NextTurnPreviewPolicy.find(steps, 1, gapFrom(1)))
+        assertEquals(NextTurnPreview("left", 110, caution = false), NextTurnPreviewPolicy.find(steps, 1, gapFrom(1)))
         // B 를 안내 중: 다음 C 까지 600m → 400m 초과라 예고 없음
         assertNull(NextTurnPreviewPolicy.find(steps, 2, gapFrom(2)))
         // C 를 안내 중: D 까지 250m → 예고
-        assertEquals(NextTurnPreview("left", 250), NextTurnPreviewPolicy.find(steps, 3, gapFrom(3)))
+        assertEquals(NextTurnPreview("left", 250, caution = false), NextTurnPreviewPolicy.find(steps, 3, gapFrom(3)))
         // D 를 안내 중: 남은 건 도착뿐 → 예고 없음
         assertNull(NextTurnPreviewPolicy.find(steps, 4, gapFrom(4)))
     }

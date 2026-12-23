@@ -83,6 +83,7 @@ object ProtocolCodec {
         // v3.2: 다다음 회전 예고 — 가까운 연속 회전(≤400m)이 있을 때만 싣는다
         if (msg.nextTurnManeuver.isNotEmpty()) put(ProtocolConstants.FIELD_NEXT_TURN_MANEUVER, msg.nextTurnManeuver)
         if (msg.nextTurnDistM >= 0) put(ProtocolConstants.FIELD_NEXT_TURN_DIST, msg.nextTurnDistM)
+        if (msg.nextTurnCaution) put(ProtocolConstants.FIELD_NEXT_TURN_CAUTION, true)
         // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
         if (msg.iconMode.isNotEmpty()) put(ProtocolConstants.FIELD_ICON_MODE, msg.iconMode)
         if (msg.transitArrivalText.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_ARRIVAL, msg.transitArrivalText)
@@ -161,6 +162,7 @@ object ProtocolCodec {
         if (msg.transitBoardText.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_BOARD, msg.transitBoardText)
         if (msg.highwayGuide.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_GUIDE, msg.highwayGuide)
         if (msg.highwayGuideKind.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_GUIDE_KIND, msg.highwayGuideKind)
+        if (msg.highwayGuideSide.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_GUIDE_SIDE, msg.highwayGuideSide)
         // v5.4: 순정 내비 알림 연동 모드 — 기본 false 는 생략(구버전 완전 호환), 나머지도 빈 값이면 생략
         if (msg.mirrorMode) put(ProtocolConstants.FIELD_MIRROR_MODE, true)
         if (msg.mirrorSource.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_SOURCE, msg.mirrorSource)
@@ -505,6 +507,7 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_TYPE, ProtocolConstants.MessageType.HUD_ACTION)
         put(ProtocolConstants.FIELD_HUD_ACTION, msg.action)
         put(ProtocolConstants.FIELD_HUD_ACTION_VALUE, msg.value)
+        if (msg.text.isNotEmpty()) put(ProtocolConstants.FIELD_HUD_ACTION_TEXT, msg.text)
     }.toString()
 
     /** v2.22: 안경 배터리 보고 (안경 → 폰) */
@@ -552,6 +555,7 @@ object ProtocolCodec {
                         // v3.2: 다다음 회전 예고 — 없으면 빈 문자열·-1
                         nextTurnManeuver = json.optString(ProtocolConstants.FIELD_NEXT_TURN_MANEUVER, ""),
                         nextTurnDistM = json.optInt(ProtocolConstants.FIELD_NEXT_TURN_DIST, -1),
+                        nextTurnCaution = json.optBoolean(ProtocolConstants.FIELD_NEXT_TURN_CAUTION, false),
                         // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄 — 없으면 빈 문자열
                         iconMode = json.optString(ProtocolConstants.FIELD_ICON_MODE, ""),
                         transitArrivalText = json.optString(ProtocolConstants.FIELD_TRANSIT_ARRIVAL, ""),
@@ -609,6 +613,7 @@ object ProtocolCodec {
                         transitBoardText = json.optString(ProtocolConstants.FIELD_TRANSIT_BOARD, ""),
                         highwayGuide = json.optString(ProtocolConstants.FIELD_HIGHWAY_GUIDE, ""),
                         highwayGuideKind = json.optString(ProtocolConstants.FIELD_HIGHWAY_GUIDE_KIND, ""),
+                        highwayGuideSide = json.optString(ProtocolConstants.FIELD_HIGHWAY_GUIDE_SIDE, ""),
                         // v5.4: 순정 내비 알림 연동 — 없으면 기본값(false·빈 문자열)
                         mirrorMode = json.optBoolean(ProtocolConstants.FIELD_MIRROR_MODE, false),
                         mirrorSource = json.optString(ProtocolConstants.FIELD_MIRROR_SOURCE, ""),
@@ -879,7 +884,8 @@ object ProtocolCodec {
                 ProtocolConstants.MessageType.HUD_ACTION -> ParsedMessage.HudAction(
                     HudActionMessage(
                         action = json.optString(ProtocolConstants.FIELD_HUD_ACTION, ""),
-                        value = json.optInt(ProtocolConstants.FIELD_HUD_ACTION_VALUE, 0)
+                        value = json.optInt(ProtocolConstants.FIELD_HUD_ACTION_VALUE, 0),
+                        text = json.optString(ProtocolConstants.FIELD_HUD_ACTION_TEXT, "")
                     )
                 )
                 ProtocolConstants.MessageType.GLASSES_STATUS -> ParsedMessage.GlassesStatus(

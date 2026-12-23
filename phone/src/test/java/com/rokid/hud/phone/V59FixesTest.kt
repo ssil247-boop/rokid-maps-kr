@@ -279,7 +279,7 @@ class V59FixesTest {
         assertFalse(TmapClient.roundaboutHint("만수사거리 방면 우회전", 13))
         assertFalse(TmapClient.roundaboutHint("고속도로 진입", 101))
         val osrm = repoFile("$phoneSrc/OsrmClient.kt").readText()
-        assertTrue(osrm.contains("type == \"roundabout\" || type == \"rotary\" -> \"roundabout\""))
+        assertTrue(osrm.contains("type == \"roundabout\" || type == \"rotary\" || type == \"roundabout turn\" || type == \"exit roundabout\" -> \"roundabout\""))
     }
 
     // ── 8. 실시간 교통 ───────────────────────────────────────────────────

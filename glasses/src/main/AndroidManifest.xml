@@ -19,6 +19,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- v4.3: 안경 자체 전방 카메라로 실제 차선 라인에 차량 AR 사다리꼴 레일 정렬 -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- v6.8 (A-05): 안경 마이크 로컬 STT 음성 제보 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- v5.5 (#15640): Wake-on-Connect — 짧은 타임아웃(2.5초 이하)의 PARTIAL_WAKE_LOCK 만 사용 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />

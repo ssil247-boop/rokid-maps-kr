@@ -66,6 +66,10 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
     private var pcmBuffer: ByteArrayOutputStream? = null
     /** v6.4 지시 3: SpeechRecognizer 가 원시 PCM 을 주지 않는 기기용 직접 녹음 폴백 */
     private var directRecorder: DirectPcmRecorder? = null
+    /** v6.8: 부분 인식 결과 — 최종 결과가 NO_MATCH 로 끝나도 부분 결과가 있으면 그걸 쓴다 */
+    private var partialText: String = ""
+    /** v6.8: NO_MATCH 시 한 번 더 듣는다 */
+    private var retryUsed: Boolean = false
 
     private val directRecordRunnable = Runnable {
         if (!listening) return@Runnable
@@ -117,23 +121,29 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         mainHandler.postDelayed({ beginListening(sr) }, 260L)
         return true
     }
+    private fun buildRecognizerIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ko-KR")
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+        // v6.8: 부분 인식 결과를 받아 최종 결과가 NO_MATCH 여도 문장을 건진다
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
+    }
+
     private fun beginListening(sr: SpeechRecognizer) {
         if (listening) return
         listening = true
         pcmBuffer = ByteArrayOutputStream()
-        startSco()
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ko-KR")
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
-            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
-            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
-        }
+        partialText = ""
+        retryUsed = false
+        // v6.8 (A-05): SCO(블루투스 통화 오디오)를 잡으면 폰 마이크 입력이 안경/블루투스로 넘어가
+        //   SpeechRecognizer 가 무음(NO_MATCH, error=7)을 받는 실기기 피드백이 있었다.
+        //   음성 제보 STT 는 **폰 마이크를 직접** 쓴다(startSco 호출 제거). 안경 마이크는 안경 앱 로컬 STT 가 맡는다.
         try {
-            sr.startListening(intent)
+            sr.startListening(buildRecognizerIntent())
         } catch (e: Exception) {
             listening = false
             stopSco()
@@ -146,6 +156,35 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         mainHandler.postDelayed(directRecordRunnable, DIRECT_RECORD_START_DELAY_MS)
     }
 
+    /** v6.8: 인식 후보 목록을 최종 처리 — 명령으로 읽히는 후보 우선, 없으면 첫 후보를 기록·전달. */
+    private fun completeWithCandidates(texts: List<String>, directPcm: ByteArray?) {
+        val candidates = texts.map { it.trim() }.filter { it.isNotBlank() }
+        val parsedKnown = candidates.firstOrNull {
+            VoiceFieldReportParser.parse(it) !is FieldReportCommand.Unknown
+        }
+        val best = parsedKnown ?: candidates.firstOrNull().orEmpty()
+        if (best.isBlank()) {
+            saveFeedback(
+                sttText = "", command = "Unknown", applied = false,
+                note = "blank result" + if (directPcm != null) " direct_audio=${directPcm.size}B" else "",
+                directPcm = directPcm
+            )
+            listener.onError("음성을 듣지 못했습니다")
+        } else {
+            Log.i(TAG, "음성 제보 인식: $best")
+            val cmd = VoiceFieldReportParser.parse(best)
+            val unknown = cmd is FieldReportCommand.Unknown
+            saveFeedback(
+                sttText = best,
+                command = if (unknown) "Unknown" else cmd.javaClass.simpleName,
+                applied = !unknown,
+                note = if (unknown) "recorded_only" else "",
+                directPcm = directPcm
+            )
+            listener.onResult(best)
+        }
+    }
+
     private val timeoutRunnable = Runnable {
         if (!listening) return@Runnable
         listening = false
@@ -153,6 +192,11 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         try { recognizer?.cancel() } catch (_: Exception) {}
         stopSco()
         val directPcm = stopDirectRecorder()
+        if (partialText.isNotBlank()) {
+            // v6.8: 최종 결과가 오기 전 타임아웃이어도 부분 인식 문장이 있으면 그걸 처리한다
+            completeWithCandidates(listOf(partialText), directPcm)
+            return@Runnable
+        }
         saveFeedback(
             sttText = "", command = "Unknown", applied = false,
             note = "timeout" + if (directPcm != null) " direct_audio=${directPcm.size}B" else "",
@@ -220,17 +264,34 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
 
         override fun onEndOfSpeech() {}
         override fun onEvent(eventType: Int, params: Bundle?) {}
-        override fun onPartialResults(partialResults: Bundle?) {}
+        override fun onPartialResults(partialResults: Bundle?) {
+            // v6.8: 부분 인식 문장 보관 — 최종 결과(NO_MATCH) 실패 시에도 이 문장으로 제보를 반영한다
+            val t = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                ?.firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
+            if (t.isNotBlank()) partialText = t}
 
         override fun onError(error: Int) {
             mainHandler.post {
                 if (!listening) return@post
+                // v6.8: NO_MATCH·SPEECH_TIMEOUT 이면 한 번 더 듣는다(직접 녹음은 계속 유지)
+                if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) && !retryUsed) {
+                    retryUsed = true
+                    Log.i(TAG, "음성 제보 재시도 — error=$error")
+                    try { recognizer?.cancel(); recognizer?.startListening(buildRecognizerIntent()) } catch (_: Exception) {}
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    mainHandler.postDelayed(timeoutRunnable, MAX_LISTEN_MS)
+                    return@post
+                }
                 listening = false
                 mainHandler.removeCallbacks(timeoutRunnable)
                 mainHandler.removeCallbacks(directRecordRunnable)
                 stopSco()
                 val directPcm = stopDirectRecorder()
                 Log.w(TAG, "음성 제보 인식 오류: $error")
+                if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) && partialText.isNotBlank()) {
+                    completeWithCandidates(listOf(partialText), directPcm)
+                    return@post
+                }
                 val msg = when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "음성을 듣지 못했습니다"
                     SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "마이크 권한이 필요합니다"
@@ -255,34 +316,12 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
                 val directPcm = stopDirectRecorder()
                 val texts = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
                 // v6.7 (2): STT 후보가 여러 개면 해석 가능한(제한속도·이동식 카메라·차선·도로알림…) 후보를 먼저 고른다.
-                //   첫 후보가 오인식이어도 다른 후보가 명령으로 읽히면 그쪽을 쓴다.
-                val candidates = texts.map { it.trim() }.filter { it.isNotBlank() }
-                val parsedKnown = candidates.firstOrNull {
-                    VoiceFieldReportParser.parse(it) !is FieldReportCommand.Unknown
+                // v6.8: 최종 결과가 비면 부분 인식 문장으로 폴백한다.
+                if (texts.none { it.isNotBlank() } && partialText.isNotBlank()) {
+                    completeWithCandidates(listOf(partialText), directPcm)
+                    return@post
                 }
-                val best = parsedKnown ?: candidates.firstOrNull().orEmpty()
-                if (best.isBlank()) {
-                    saveFeedback(
-                        sttText = "", command = "Unknown", applied = false,
-                        note = "blank result" + if (directPcm != null) " direct_audio=${directPcm.size}B" else "",
-                        directPcm = directPcm
-                    )
-                    listener.onError("음성을 듣지 못했습니다")
-                } else {
-                    Log.i(TAG, "음성 제보 인식: $best")
-                    // v6.2: 즉시 반영 결과와 무관하게 모든 시도를 피드백으로 저장한다.
-                    // v6.7 (2): 알아듣지 못한 문장도 버리지 않고 원문 그대로 저장한다(applied=false · note=recorded_only).
-                    val cmd = VoiceFieldReportParser.parse(best)
-                    val unknown = cmd is FieldReportCommand.Unknown
-                    saveFeedback(
-                        sttText = best,
-                        command = if (unknown) "Unknown" else cmd.javaClass.simpleName,
-                        applied = !unknown,
-                        note = if (unknown) "recorded_only" else "",
-                        directPcm = directPcm
-                    )
-                    listener.onResult(best)
-                }
+                completeWithCandidates(texts, directPcm)
             }
         }
     }

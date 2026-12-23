@@ -577,6 +577,8 @@ class HudStreamingService : Service() {
      *  - 음성 제보 일괄 업로드를 WorkManager 에 위임(앱이 닫혀도 완료) → 안경 종료 신호 → 서비스 정리 → 폰 앱 종료
      */
     private fun scheduleEndAutoExit(reason: String, graceMs: Long) {
+        // v6.8: 자동 종료가 꺼져 있어도 피드백 업로드 예약은 먼저 한다
+        try { FeedbackUploadScheduler.enqueue(applicationContext) } catch (_: Exception) {}
         if (endAutoExitScheduled) return
         if (!autoExitSettingOn()) return
         endAutoExitScheduled = true
@@ -1379,6 +1381,8 @@ class HudStreamingService : Service() {
         uiCallback?.onNavigationStopped()
         // v3.4: 안내가 끝나면 기본(차량용 800ms) 위치 요청으로 돌린다.
         refreshLocationTuningIfNeeded()
+        // v6.8 (A-05): 내비 종료 시 **자동 종료 설정과 무관하게** 음성 제보 일괄 업로드를 예약한다.
+        try { FeedbackUploadScheduler.enqueue(applicationContext) } catch (_: Exception) {}
         // v6.4 지시 4: 사용자가 안내를 종료(취소·중지)한 경우(announce=true) — 피드백 업로드 예약 후
         //   종료 음성을 마칠 때까지 잠시 뒤 안경·폰 앱을 자동 종료한다.
         if (announce) scheduleEndAutoExit("stopped", END_AUTO_EXIT_ANNOUNCE_GRACE_MS)
@@ -2890,7 +2894,7 @@ class HudStreamingService : Service() {
                             is ParsedMessage.VoiceStart -> handleVoiceStart()
                             is ParsedMessage.VoiceAction -> handleVoiceAction(parsed.msg.action, parsed.msg.mode)
                             // v2.22: 안경 터치 메뉴·제보·결과 넘기기 동작
-                            is ParsedMessage.HudAction -> handleHudAction(parsed.msg.action, parsed.msg.value)
+                            is ParsedMessage.HudAction -> handleHudAction(parsed.msg.action, parsed.msg.value, parsed.msg.text)
                             // v6.3: 안경이 놓친 경로·안내를 다시 보내 달라고 요청 → 그 안경에게만 재전송
                             is ParsedMessage.Resync -> handleResync(session.writer)
                             // v2.22: 안경 배터리 보고 — 폰 화면 표시용
@@ -3645,10 +3649,12 @@ class HudStreamingService : Service() {
         val structure = if (driving && hasFix) nav?.structureAt(lat, lng) else null
         // v5.3 (#4·#5): 고속도로·IC/JC 진입·진출 안내 한 줄
         val highwayGuide = if (driving && hasFix) nav?.highwayGuideAt(lat, lng) else null
+        cachedHighwayGuide = highwayGuide
         lastHighwayGuideText = if (highwayGuide != null) V53HighwayGuidancePolicy.displayText(highwayGuide, turn?.distanceM ?: -1.0) else ""
         val laneTurns = if (driving && hasFix) nav?.laneTurnsAt(lat, lng).orEmpty() else ""
         // v6.7 (7): 고속도로 이정표 — 전방 주요 IC/JC 최대 3개 + 남은 거리(실제 경로 스텝 기반)
-        val highwayAheads = if (driving && hasFix && (roadClass.isHighway || highwayGuide != null || entry?.highway?.key == "enter")) {
+        // v6.8 (A-04): tmapRoadCategory 0/1(고속국도·도시고속)도 이정표 표시 조건에 넣는다(경인고속 국도 오인식 보완)
+        val highwayAheads = if (driving && hasFix && (roadClass.isHighway || highwayGuide != null || entry?.highway?.key == "enter" || tmapRoadCategory == 0 || tmapRoadCategory == 1)) {
             nav?.highwayAheads(lat, lng).orEmpty()
         } else emptyList()
         // v6.0 P0-4: 탄력 거리 밖에서는 회전 화살표를 straight 로 — 원거리 조기 화살표 제거
@@ -3687,6 +3693,7 @@ class HudStreamingService : Service() {
             transitBoardText = nav?.transitBoardText.orEmpty(),
             highwayGuide = if (highwayGuide != null) V53HighwayGuidancePolicy.hudText(highwayGuide) else "",
             highwayGuideKind = highwayGuide?.kind?.key.orEmpty(),
+            highwayGuideSide = highwaySideKey(highwayGuide),
             travelMode = nav?.activeModeKey ?: "",
             gpsQuality = gpsQualityKey(),
             cameraDistM = camDist,
@@ -3710,6 +3717,7 @@ class HudStreamingService : Service() {
             etaMinutes = etaMinutes,
             nextTurnManeuver = nextTurn?.maneuver.orEmpty(),
             nextTurnDistM = nextTurn?.distanceM ?: -1,
+            nextTurnCaution = nextTurn?.caution == true,
             // v3.5: 하단 3분할 왼쪽 아이콘 모드(차량·도보·버스·지하철)·대중교통 실시간 도착 HUD 한 줄
             iconMode = nav?.activeIconMode ?: "driving",
             transitArrivalText = nav?.transitArrivalText.orEmpty(),
@@ -4148,6 +4156,7 @@ class HudStreamingService : Service() {
                 transitBoardText = navigationManager?.transitBoardText.orEmpty(),
                 highwayGuide = if (highwayGuide != null) V53HighwayGuidancePolicy.hudText(highwayGuide) else "",
                 highwayGuideKind = highwayGuide?.kind?.key.orEmpty(),
+                highwayGuideSide = highwaySideKey(highwayGuide),
                 travelMode = navigationManager?.activeModeKey ?: "",
                 gpsQuality = gpsQualityKey(),
                 cameraDistM = if (driving) cameraDistM else -1,
@@ -4171,6 +4180,7 @@ class HudStreamingService : Service() {
                 etaMinutes = etaMinutes,
                 nextTurnManeuver = nextTurn?.maneuver.orEmpty(),
                 nextTurnDistM = nextTurn?.distanceM ?: -1,
+                nextTurnCaution = nextTurn?.caution == true,
                 // v3.5: 하단 3분할 왼쪽 아이콘 모드(차량·도보·버스·지하철)·대중교통 실시간 도착 HUD 한 줄
                 iconMode = navigationManager?.activeIconMode ?: "driving",
                 transitArrivalText = navigationManager?.transitArrivalText.orEmpty(),
@@ -4286,10 +4296,15 @@ class HudStreamingService : Service() {
         }
         schoolZoneDistM = st.distanceM
         schoolZoneName = st.zone.displayName
-        inSchoolZone = st.inZone
+        // v6.8 (A-08 / E-01): 내장 보호구역은 전부 반경 150m 원이라 대로·고속 본선에서 30이 덮였다.
+        //   도로 등급(tmapRoadCategory)과 중심 거리로 실제 보호구역 도로 구간 안일 때만 30을 적용한다.
+        val guardedInZone = com.rokid.hud.shared.guide.SchoolZoneGuardPolicy.effective(
+            st.inZone, st.distanceM, tmapRoadCategory
+        )
+        inSchoolZone = guardedInZone
         // v6.1 N-06: 제한속도 하향 예고 코치 — distanceM 은 구역 **중심**까지 거리라 경계까지 남은 거리로 판정
         //            (실DB 반경 150m → 중심 151~300m 접근 구간에서 1회 발동)
-        if (SchoolZoneCoachPolicy.shouldCoach(st.inZone, st.distanceM, st.zone.radiusM)) {
+        if (guardedInZone && SchoolZoneCoachPolicy.shouldCoach(st.inZone, st.distanceM, st.zone.radiusM)) {
             val key = "sz_drop_${st.zone.lat}_${st.zone.lng}"
             // v6.2 S-06/S-21: 하드코딩 30 대신 지금 해석되는 보호구역 제한속도(20 보호구역 포함)를 쓴다.
             val zoneLimit = schoolZoneEffectiveLimitKmh()
@@ -4299,7 +4314,7 @@ class HudStreamingService : Service() {
             }
         }
         // 구역 안에 이미 들어갔으면 다음 접근 때 다시 코치할 수 있게 래치를 풀어 둔다
-        if (st.inZone) limitDropCoachKey = ""
+        if (guardedInZone) limitDropCoachKey = ""
         if (st.firstWarn || st.justEntered) {
             val now = System.currentTimeMillis()
             // 진입 전 경고와 구역 안 진입 안내가 겹치지 않게 15초 간격을 둔다.
@@ -4676,10 +4691,10 @@ class HudStreamingService : Service() {
     // ── v2.22: 안경 터치 메뉴·제보 동작 ─────────────────────────────────────
 
     /** 안경 터치 메뉴·결과 넘기기 동작을 처리한다. */
-    private fun handleHudAction(action: String, value: Int) {
+    private fun handleHudAction(action: String, value: Int, text: String = "") {
         // v6.0 C5-02: SPP 판독 스레드에서 stopNavigation() 을 직접 부르지 않도록 메인 스레드로 위임
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler.post { handleHudAction(action, value) }
+            mainHandler.post { handleHudAction(action, value, text) }
             return
         }
         Log.i(TAG, "안경 동작: $action ($value)")
@@ -4692,6 +4707,8 @@ class HudStreamingService : Service() {
             "voice_command" -> handleVoiceStart()
             // v3.9: 안경테 1회 터치 → 음성 제보·보정 듣기
             "voice_report_trigger" -> startVoiceFieldReport()
+            // v6.8 (A-05): 안경 앱 로컬 STT 가 알아들은 음성 제보 텍스트
+            "voice_report_text" -> handleGlassesVoiceReportText(text)
             "voice_cancel" -> {
                 voiceNavigator?.cancel()
                 cancelVoiceFieldReport()
@@ -4760,6 +4777,38 @@ class HudStreamingService : Service() {
 
     // ── v3.9: 안경테 1회 터치 → 음성 제보·보정 ──────────────────────────────
 
+    /** v6.8: 안경 로컬 STT / 폰 STT 중 먼저 알아들은 문장 중복 방지 */
+    @Volatile private var lastVoiceReportText: String = ""
+    @Volatile private var lastVoiceReportAtMs: Long = 0L
+
+    /**
+     * v6.8 (A-05): **안경 앱 로컬 STT 결과** — 안경 마이크로 알아들은 문장을 그대로 받아 즉시 반영/기록한다.
+     * 폰 마이크 STT와 병렬로 시도하므로 먼저 온 문장을 쓰고, 같은 문장이 4초 안에 또 오면 무시한다.
+     */
+    private fun handleGlassesVoiceReportText(text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (t == lastVoiceReportText && now - lastVoiceReportAtMs < 4_000L) return
+        lastVoiceReportText = t
+        lastVoiceReportAtMs = now
+        // 폰 마이크로 듣고 있던 제보가 있으면 정리(이중 처리 방지)
+        try { cancelVoiceFieldReport() } catch (_: Exception) {}
+        val cmd = VoiceFieldReportParser.parse(t)
+        val unknown = cmd is FieldReportCommand.Unknown
+        // 안경 문장도 피드백 큐에 남긴다(텍스트·위치·속도 메타)
+        try {
+            voiceFieldReporter?.saveFeedback(
+                sttText = t,
+                command = if (unknown) "Unknown" else cmd.javaClass.simpleName,
+                applied = !unknown,
+                note = if (unknown) "recorded_only glasses_stt" else "glasses_stt"
+            )
+        } catch (_: Exception) {}
+        broadcastVoicePrompt("idle", "")
+        handleFieldReportResult(t)
+    }
+
     /** 안경·폰 상단 `[🎤 음성 제보]` 버튼 → 음성 듣기 시작. 사용할 수 없으면 false. */
     fun startVoiceFieldReport(): Boolean {
         // v5.2 (#8): 마이크 권한이 없으면 조용히 죽지 않고 안경·폰에 이유를 남긴다(권한은 앱 시작 시 요청).
@@ -4817,6 +4866,12 @@ class HudStreamingService : Service() {
     /** 음성 제보 인식 결과 문장 → [VoiceFieldReportParser] 로 해석해 즉시 반영·확인 음성. */
     private fun handleFieldReportResult(text: String) {
         val cmd = VoiceFieldReportParser.parse(text)
+        // v6.8 (A-05): `"목적지 ○○ 검색"` 같은 목적지 음성 의도는 VoiceNavigator 로 넘긴다
+        //   (예전에는 안경 1터치가 안내 종료 후 목적지 대화로 빠져 "다시 한 번 말씀해 주세요"가 반복됐다)
+        if (cmd is FieldReportCommand.Unknown) {
+            val forwarded = try { voiceNavigator?.onRecognizedText(text) == true } catch (_: Exception) { false }
+            if (forwarded) { broadcastVoicePrompt("idle", ""); return }
+        }
         val confirmation = executeFieldReport(cmd)
         broadcastVoicePrompt("idle", "")
         if (!confirmation.isNullOrBlank()) {
@@ -5202,7 +5257,9 @@ class HudStreamingService : Service() {
                 tmapRoadCategory = tmapRoadCategory,
                 userOverrideKmh = override?.limitKmh ?: approved?.limitKmh ?: -1,
                 // v6.3 지시 1: 기기에 경량 표준노드링크 인덱스가 있으면 공식 max_spd 로 보강(없으면 -1 → 기존 폴백)
-                nodeLinkLimitKmh = nodeLinkLimitAt(lat, lng)
+                nodeLinkLimitKmh = nodeLinkLimitAt(lat, lng),
+                // v6.8: 한국도로공사 「고속도로 구간별 제한속도」 공식 CSV(15085958) — 고속 본선 1순위
+                officialHighwayLimitKmh = officialHighwayLimitFor(lat, lng, roadName)
             )
         )
         if (choice.limitKmh > 0 && choice.limitKmh != lastLoggedLimitKmh) {
@@ -5543,7 +5600,7 @@ class HudStreamingService : Service() {
         // v6.2 S-14: 신호전용(과속 비트 없는) 카메라의 maxspeed 는 제한속도 후보로 쓰지 않는다.
         cameraAheadLimitKmh = if (bestDist <= CAMERA_LIMIT_RANGE_M && best.maxspeedKmh > 0 && best.hasSpeedEnforcement) best.maxspeedKmh else cameraAhead
         // v6.7 (8): 도로 등급 상식 범위 밖의 카메라 제한값(예: 고속국도 옆 50)은 도로 제한속도로 쓰지 않는다
-        if (cameraAheadLimitKmh > 0 && !RoadCategory.isPlausible(cameraAheadLimitKmh, tmapRoadCategory)) cameraAheadLimitKmh = -1
+        if (cameraAheadLimitKmh > 0 && !RoadCategory.cameraPlausible(cameraAheadLimitKmh, tmapRoadCategory)) cameraAheadLimitKmh = -1
         val camSpeedPlausible = best.maxspeedKmh > 0 && best.hasSpeedEnforcement && RoadCategory.isPlausible(best.maxspeedKmh, tmapRoadCategory)
         val limit = when {
             camSpeedPlausible -> best.maxspeedKmh
@@ -5996,6 +6053,56 @@ class HudStreamingService : Service() {
         getSharedPreferences(PREFS_HUD, MODE_PRIVATE).getBoolean(PREF_OVERSPEED_CHIME_ENABLED, true)
 
     /** v6.2 S-06: 지금 위치의 보호구역 제한속도 — 법정 30 상한 안에서 20 보호구역·전방 카메라 값을 반영. */
+    // ── v6.8: 공식 고속도로 구간별 제한속도(한국도로공사 CSV 15085958) ──
+    private var highwaySpeedRows: List<com.rokid.hud.shared.guide.HighwaySpeedRow>? = null
+
+    private fun highwaySpeedRowsOrEmpty(): List<com.rokid.hud.shared.guide.HighwaySpeedRow> {
+        highwaySpeedRows?.let { return it }
+        val loaded = try {
+            applicationContext.assets.open(com.rokid.hud.shared.guide.HighwaySpeedLimitPolicy.ASSET_FILE)
+                .bufferedReader(Charsets.UTF_8).use { r ->
+                    com.rokid.hud.shared.guide.HighwaySpeedLimitPolicy.parseCsv(r.readText())
+                }
+        } catch (e: Exception) {
+            Log.w(TAG, "공식 고속도로 제한속도 CSV 로드 실패: ${e.message}")
+            emptyList()
+        }
+        highwaySpeedRows = loaded
+        return loaded
+    }
+
+    /** 지금 도로명·경로 안내문에서 공식 구간 제한속도를 찾는다. 고속도로가 아니거나 모르면 -1. */
+    private fun officialHighwayLimitFor(lat: Double, lng: Double, roadName: String): Int {
+        return try {
+            val rows = highwaySpeedRowsOrEmpty()
+            if (rows.isEmpty()) return -1
+            val names = ArrayList<String>()
+            if (roadName.isNotBlank()) names.add(roadName)
+            if (tmapRoadName.isNotBlank()) names.add(tmapRoadName)
+            val road = names.firstOrNull { V53HighwayGuidancePolicy.isHighwayName(it) } ?: return -1
+            val context = ArrayList<String>()
+            context.add(road)
+            context.addAll(navigationManager?.upcomingStepTexts() ?: emptyList())
+            cachedHighwayGuide?.let { g ->
+                if (g.icName.isNotBlank()) context.add(g.icName)
+                if (g.direction.isNotBlank()) context.add(g.direction)
+            }
+            com.rokid.hud.shared.guide.HighwaySpeedLimitPolicy.resolveLimit(rows, road, context, 100)
+        } catch (_: Exception) { -1 }
+    }
+
+    /** v6.8: 고속도로 안내 좌/우 → 프로토콜 키(`left`|`right`). */
+    private fun highwaySideKey(guide: HighwayGuide?): String {
+        val side = guide?.side?.trim().orEmpty()
+        return when {
+            side.contains("왼쪽") -> "left"
+            side.contains("오른쪽") -> "right"
+            else -> ""
+        }
+    }
+
+    @Volatile private var cachedHighwayGuide: HighwayGuide? = null
+
     private fun schoolZoneEffectiveLimitKmh(): Int {
         val candidates = listOf(cameraAheadLimitKmh, sectionLimitKmh).filter { it in 10..SpeedLimitResolver.SCHOOL_ZONE_LIMIT_KMH }
         return candidates.minOrNull() ?: SpeedLimitResolver.SCHOOL_ZONE_LIMIT_KMH

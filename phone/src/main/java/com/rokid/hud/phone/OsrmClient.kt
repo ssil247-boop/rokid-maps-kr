@@ -256,9 +256,10 @@ object OsrmClient {
                     val type = m.getString("type")
                     val modifier = m.optString("modifier", "")
                     val name = s.optString("name", "")
+                    val exitNumber = if (m.has("exit")) m.optInt("exit", -1).takeIf { it in 1..20 } else null
 
                     steps.add(NavigationStep(
-                        instruction = buildInstruction(type, modifier, name),
+                        instruction = buildInstruction(type, modifier, name, exitNumber),
                         maneuver = toManeuverKey(type, modifier),
                         distance = s.getDouble("distance"),
                         duration = s.getDouble("duration"),
@@ -323,7 +324,7 @@ object OsrmClient {
             else -> ""
         }
 
-    private fun buildInstruction(type: String, modifier: String, name: String): String {
+    private fun buildInstruction(type: String, modifier: String, name: String, exitNumber: Int? = null): String {
         val road = if (name.isBlank()) "" else " — $name"
         return when (type) {
             "depart" -> if (name.isBlank()) "출발" else "출발 — $name"
@@ -336,8 +337,9 @@ object OsrmClient {
             "fork" -> "갈림길 ${modifierLabel(modifier)}$road"
             "end of road" -> "도로 끝 ${modifierLabel(modifier)}$road"
             "continue" -> "계속 진행$road"
-            "roundabout", "rotary" -> "회전교차로 진입$road"
-            "roundabout turn" -> "회전교차로 ${modifierLabel(modifier)}$road"
+            // v6.8 (C-03): `roundabout turn` · `exit roundabout` + 출구 번호(maneuver.exit) 지원
+            "roundabout", "rotary", "roundabout turn" -> "회전교차로 진입$road"
+            "exit roundabout" -> if (exitNumber != null) "회전교차로 ${exitNumber}번째 출구$road" else "회전교차로 진출$road"
             "notification" -> name.ifBlank { "계속 진행" }
             else -> "계속 진행$road"
         }
@@ -363,7 +365,10 @@ object OsrmClient {
         type == "arrive" -> "arrive"
         type == "depart" -> "depart"
         // v5.9 (7): 회전교차로는 좌/우가 아니라 회전교차로 화살표·안내로 통일한다.
-        type == "roundabout" || type == "rotary" -> "roundabout"
+        // v6.8 (C-03): `roundabout turn`·`exit roundabout`·`maneuver.exit` 까지 회전교차로로 묶는다.
+        type == "roundabout" || type == "rotary" || type == "roundabout turn" || type == "exit roundabout" -> "roundabout"
+        type == "on ramp" -> "ramp"
+        type == "off ramp" -> "exit"
         else -> normalizeModifier(modifier)
     }
 

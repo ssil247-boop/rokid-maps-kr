@@ -14,6 +14,8 @@ import android.os.Looper
 import androidx.core.content.FileProvider
 import java.io.File
 import android.os.Bundle
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.util.Log
 import android.view.KeyEvent
@@ -65,6 +67,15 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var lastSpokenInstruction = ""
+    // v6.8 (A-05): 안경 마이크 로컬 STT — 원터치 음성 제보 시 폰 마이크와 병렬로 듣는다
+    private var localVoiceRecognizer: SpeechRecognizer? = null
+    private var localVoiceActive = false
+    private val localVoiceTimeout = Runnable {
+        if (localVoiceActive) {
+            localVoiceActive = false
+            try { localVoiceRecognizer?.cancel() } catch (_: Exception) {}
+        }
+    }
 
     /** Set true when we start another activity (e.g. installer) so onStop doesn't exit the app. */
     private var launchingExternalActivity = false
@@ -205,6 +216,9 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             if (lp.screenBrightness != b) {
                 lp.screenBrightness = b
                 window.attributes = lp
+                // v6.8 C6: 일출 전·일몰 후 최소 밝기 `4/10`(0.40) — 실제 적용값을 로그로 남긴다
+                val level = com.rokid.hud.shared.guide.HudBrightnessPolicy.brightnessLevel(b)
+                Log.i(TAG, "안경 밝기 자동: ${level}/10 (screenBrightness=${String.format(Locale.US, "%.2f", b)}) 터널=$structureKind")
             }
             hudView.textAlpha = com.rokid.hud.shared.guide.HudBrightnessPolicy.textAlphaFor(b)
         } catch (_: Exception) {}
@@ -510,9 +524,11 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (event != null && event.action == KeyEvent.ACTION_DOWN) {
             val s = hudView.state
             // v3.9: 주행·안내 중 안경테 1회 터치(DPAD_CENTER/ENTER) → 폰 음성 제보·보정 듣기
-            if ((event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER) &&
-                s.btConnected && isNavigating(s) && !voicePromptActive(s)
-            ) {
+            // v6.8 (A-05): **안내가 끝난 뒤에도** 원터치 음성 오류 보고가 되도록 DPAD_CENTER 는 안내 중이 아니어도 받는다.
+            //   (안내 종료 후 1터치가 목적지 대화로 빠져 "다시 한 번 말씀해 주세요"가 반복되던 문제)
+            val voiceTapKey = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                (event.keyCode == KeyEvent.KEYCODE_ENTER && isNavigating(s))
+            if (voiceTapKey && s.btConnected && !voicePromptActive(s)) {
                 Log.i(TAG, "Touchpad single tap (${event.keyCode}) — voice field report")
                 handleSingleTap()
                 return true
@@ -529,6 +545,9 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onDestroy() {
         exitWhenStoppedRunnable?.let { mainHandler.removeCallbacks(it) }
         mainHandler.removeCallbacks(laneTickRunnable)
+        mainHandler.removeCallbacks(localVoiceTimeout)
+        try { localVoiceRecognizer?.destroy() } catch (_: Exception) {}
+        localVoiceRecognizer = null
         stopLightSensor()
         if (::laneCameraTracker.isInitialized) laneCameraTracker.release()
         try { unregisterReceiver(doubleBackReceiver) } catch (_: Exception) {}
@@ -619,15 +638,72 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             //   "여기 어린이보호구역이야 / 아냐", "4차선 마지막 차선 직좌 표시로 변경" 등을 말하면
             //   폰이 [VoiceFieldReportParser] 로 해석해 즉시 반영한다. ("안내취소"도 여기서 함께 처리)
             //   (경로 취소·카메라 제보·음성 명령 메뉴는 길게 누르기로 연다)
-            if (isNavigating(s)) {
-                btClient.sendHudAction(ACTION_VOICE_REPORT)
-                return
-            }
-            // 경로 없음 → 목적지 말하기
-            btClient.sendVoiceStart()
+            // v6.8 (A-05): 안내 중이든 아니든 원터치 = 음성 오류 보고(폰 STT + 안경 로컬 STT 병렬).
+            //   목적지 검색은 폰이 인식 문장에서 판단해 VoiceNavigator 로 넘긴다(`"목적지 ○○ 검색"`).
+            btClient.sendHudAction(ACTION_VOICE_REPORT)
+            startLocalVoiceReport()
             return
         }
         toggleLayout()
+    }
+
+    /**
+     * v6.8 (A-05): **안경 마이크 로컬 STT** — 안경 앱에서 직접 SpeechRecognizer 로 한 문장을 듣고,
+     * 인식문을 `voice_report_text` 로 폰에 보낸다. 폰 BT SPP 에는 오디오 채널이 없어(SPP 데이터 전용),
+     *  · 안경 마이크 → 안경 로컬 STT → 텍스트만 SPP 전송(이 경로)
+     *  · 폰 마이크 → 폰 SpeechRecognizer/AudioRecord(폴백)
+     * 두 경로를 **병렬로** 듣고 먼저 알아들은 문장을 폰이 채택한다.
+     * 안경에 SpeechRecognizer 가 없거나 권한이 없으면 조용히 폰 경로만 쓴다.
+     */
+    private fun startLocalVoiceReport() {
+        try {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) return
+            if (localVoiceActive) {
+                localVoiceActive = false
+                try { localVoiceRecognizer?.cancel() } catch (_: Exception) {}
+            }
+            if (localVoiceRecognizer == null) {
+                localVoiceRecognizer = SpeechRecognizer.createSpeechRecognizer(this).also {
+                    it.setRecognitionListener(object : android.speech.RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) {}
+                        override fun onBeginningOfSpeech() {}
+                        override fun onRmsChanged(rmsdB: Float) {}
+                        override fun onBufferReceived(buffer: ByteArray?) {}
+                        override fun onEndOfSpeech() {}
+                        override fun onError(error: Int) {
+                            localVoiceActive = false
+                        }
+                        override fun onResults(results: Bundle?) {
+                            if (!localVoiceActive) return
+                            localVoiceActive = false
+                            val t = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                                ?.firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
+                            if (t.isNotBlank()) {
+                                Log.i(TAG, "안경 로컬 STT 인식 — 폰으로 전송(${t.length}자)")
+                                btClient.sendHudAction("voice_report_text", 0, t)
+                            }
+                        }
+                        override fun onPartialResults(partialResults: Bundle?) {}
+                        override fun onEvent(eventType: Int, params: Bundle?) {}
+                    })
+                }
+            }
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ko-KR")
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+            }
+            localVoiceRecognizer?.startListening(intent)
+            localVoiceActive = true
+            mainHandler.removeCallbacks(localVoiceTimeout)
+            mainHandler.postDelayed(localVoiceTimeout, 12_000L)
+        } catch (e: Exception) {
+            localVoiceActive = false
+            Log.w(TAG, "안경 로컬 STT 시작 실패: ${e.message}")
+        }
     }
 
     /** 안내 중인지 — 경로선이 있고 도착 안내가 아닐 때. */
@@ -756,6 +832,9 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val hasCameraFeature = try { packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) } catch (_: Exception) { false }
         if (hasCameraFeature && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
             != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.CAMERA)
+        // v6.8 (A-05): 안경 마이크 로컬 STT 용
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.RECORD_AUDIO)
         if (needed.isNotEmpty()) {
             ActivityCompat.requestPermissions(this, needed.toTypedArray(), RC_BT)
         }

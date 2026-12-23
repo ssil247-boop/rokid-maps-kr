@@ -349,6 +349,7 @@ class BluetoothClient(
                     // v3.2: 다다음 회전 예고 — 가까운 연속 회전(≤400m)이 없으면 빈 문자열·-1
                     nextTurnManeuver = parsed.msg.nextTurnManeuver,
                     nextTurnDistM = parsed.msg.nextTurnDistM,
+                    nextTurnCaution = parsed.msg.nextTurnCaution,
                     // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
                     iconMode = parsed.msg.iconMode,
                     transitArrivalText = parsed.msg.transitArrivalText,
@@ -402,6 +403,7 @@ class BluetoothClient(
                     transitBoardText = parsed.msg.transitBoardText,
                     highwayGuide = parsed.msg.highwayGuide,
                     highwayGuideKind = parsed.msg.highwayGuideKind,
+                    highwayGuideSide = parsed.msg.highwayGuideSide,
                     // v5.4: 순정 내비 알림 연동 — 새 폰이 보낸 경우에만 덮어쓰고, 없으면 기본값(꺼짐)
                     mirrorMode = parsed.msg.mirrorMode,
                     mirrorSource = parsed.msg.mirrorSource,
@@ -719,15 +721,15 @@ class BluetoothClient(
     }
 
     /** v2.22: 터치 메뉴·음성 결과 넘기기 등 안경 동작을 폰에 알린다. */
-    fun sendHudAction(action: String, value: Int = 0) {
+    fun sendHudAction(action: String, value: Int = 0, text: String = "") {
         // v5.2 (#8): 안경테 1회 터치 음성 제보(`voice_report_trigger`)·취소는 **사용자가 연 음성 세션**이다.
         //   표시하지 않으면 내비 중 Step 메시지가 올 때마다 shouldClearVoicePrompt() 가
         //   폰이 막 보낸 "🎤 음성 제보 대기 중..." listening 상태를 지워 버려 반영이 끊겼다.
-        if (action == "voice_report_trigger" || action == "voice_cancel") markUserVoiceTap()
+        if (action == "voice_report_trigger" || action == "voice_report_text" || action == "voice_cancel") markUserVoiceTap()
         val w = writer ?: return
         try {
             synchronized(w) {
-                w.write(ProtocolCodec.encodeHudAction(HudActionMessage(action, value)))
+                w.write(ProtocolCodec.encodeHudAction(HudActionMessage(action, value, text)))
                 w.newLine()
                 w.flush()
             }

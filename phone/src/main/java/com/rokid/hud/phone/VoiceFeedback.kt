@@ -106,9 +106,9 @@ object FeedbackSettings {
     /**
      * v6.4.1: 발니님 기본 비공개 피드백 저장소 — 저장소 입력란이 비어 있을 때 이 이름을 쓴다.
      * 토큰은 절대 기본값·하드코딩 없음(발니님이 1회 입력). 업로드 전 항상 `private==true` 를 확인한다.
-     * (2026-12-23 기준 이 저장소는 아직 미생성 — 발니님이 직접 만들어야 자동 업로드가 동작한다)
+     * (2026-12-23 확인: 실제 비공개 저장소 `ssil247-boop/Balni-navi-feedback-` 존재 · feedback/ 업로드 확인)
      */
-    const val DEFAULT_FEEDBACK_REPO = "ssil247-boop/balni-navi-feedback"
+    const val DEFAULT_FEEDBACK_REPO = "ssil247-boop/Balni-navi-feedback-"
 
     fun loadRepo(store: KeyValueStore): String = store.getString(KEY_FEEDBACK_REPO, "")?.trim().orEmpty()
     fun loadToken(store: KeyValueStore): String = store.getString(KEY_FEEDBACK_TOKEN, "")?.trim().orEmpty()

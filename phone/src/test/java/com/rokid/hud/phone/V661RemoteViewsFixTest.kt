@@ -421,10 +421,10 @@ class V661RemoteViewsFixTest {
 
     @Test
     fun `V661_10 버전은 6_6_1 versionCode 68 이다`() {
-        assertTrue(phoneGradle.contains("versionCode = 70"))
-        assertTrue(phoneGradle.contains("versionName = \"6.7\""))
-        assertTrue(glassesGradle.contains("versionCode = 70"))
-        assertTrue(glassesGradle.contains("versionName = \"6.7\""))
+        assertTrue(phoneGradle.contains("versionCode = 71"))
+        assertTrue(phoneGradle.contains("versionName = \"6.8\""))
+        assertTrue(glassesGradle.contains("versionCode = 71"))
+        assertTrue(glassesGradle.contains("versionName = \"6.8\""))
         assertFalse(phoneGradle.contains("versionCode = 67"))
         assertFalse(glassesGradle.contains("versionCode = 67"))
     }

@@ -1341,18 +1341,20 @@ object HudRenderPolicy {
         )
 
     /** v6.7 (7): 이정표 줄 높이·글자 크기·오른쪽 여백(px) */
-    const val HIGHWAY_SIGNBOARD_LINE_H = 20f
+    // v6.8 (A-05 / H-12): 3번째 줄 글자 하강선이 테두리에 닿던 문제 — 줄 높이 20→21, 하단 여백 4px
+    const val HIGHWAY_SIGNBOARD_LINE_H = 21f
     const val HIGHWAY_SIGNBOARD_TEXT_SIZE = 14f
     const val HIGHWAY_SIGNBOARD_TOP = 52f
     const val HIGHWAY_SIGNBOARD_WIDTH = 170f
     const val HIGHWAY_SIGNBOARD_RIGHT_MARGIN = 8f
+    const val HIGHWAY_SIGNBOARD_BOTTOM_PAD = 4f
 
     /** v6.7 (7): 이정표 전체 사각형 (left, top, right, bottom) — 상단 우측 배터리(8~46) 아래·상단 알림 칩(10~46) 아래. */
     fun highwaySignboardRect(w: Float, h: Float, lineCount: Int): FloatArray {
         val n = lineCount.coerceIn(0, com.rokid.hud.shared.guide.HighwaySignboardPolicy.MAX_ITEMS)
         val width = minOf(HIGHWAY_SIGNBOARD_WIDTH, w - 16f)
         val right = w - HIGHWAY_SIGNBOARD_RIGHT_MARGIN
-        return floatArrayOf(right - width, HIGHWAY_SIGNBOARD_TOP, right, HIGHWAY_SIGNBOARD_TOP + n * HIGHWAY_SIGNBOARD_LINE_H)
+        return floatArrayOf(right - width, HIGHWAY_SIGNBOARD_TOP, right, HIGHWAY_SIGNBOARD_TOP + n * HIGHWAY_SIGNBOARD_LINE_H + HIGHWAY_SIGNBOARD_BOTTOM_PAD)
     }
 
     /** v6.7 (7): 이정표가 화면 안에 있고 배터리·알림 칩·3분할 띠와 겹치지 않는지(겹침 0 검사). */
@@ -2055,11 +2057,13 @@ object HudRenderPolicy {
      * 차량(16단계·0.7배, 반경 약 174m)보다 **1.43배 가까운 보행자 근접 반경(약 122m, 120~150m 급)** 으로
      * 자동 확대되어 골목 코너·진입 경로가 훨씬 크게 보인다. 타일 단계를 한 단계 올려 선명함도 챙긴다.
      */
-    const val TRIPLE_WALK_MAP_ZOOM = 17
-    const val TRIPLE_WALK_MAP_SCALE = 0.5f
+    // v6.8 (C-4): 도보는 느리게 걷는 만큼 미니맵을 더 크게·정밀하게 — 줌 18·배율 0.6 (반경 약 50m)
+    const val TRIPLE_WALK_MAP_ZOOM = 18
+    const val TRIPLE_WALK_MAP_SCALE = 0.6f
     /** 도보 미니맵 반경 목표 범위(m) — 단위 테스트·문서 기준 */
-    const val TRIPLE_WALK_RADIUS_MIN_M = 120.0
-    const val TRIPLE_WALK_RADIUS_MAX_M = 150.0
+    // v6.8 (C-4): 도보 미니맵 반경 약 45~58m (줌 18·배율 0.6)
+    const val TRIPLE_WALK_RADIUS_MIN_M = 45.0
+    const val TRIPLE_WALK_RADIUS_MAX_M = 58.0
     /** 초미니 지도 경로선 굵기(px) — 굵고 선명한 녹색 */
     const val TRIPLE_MAP_ROUTE_STROKE = 5.5f
     /** v3.8: 초미니 지도 도보 점선(•••) 굵기(px) */
@@ -2080,7 +2084,7 @@ object HudRenderPolicy {
      */
     const val TRIPLE_DYNAMIC_ZOOM_GAIN = 0.45f
 
-    /** v3.8: 초미니 지도 화면 배율 — 도보는 0.5, 차량·대중교통은 0.7. v5.0: dynamicZoom(0..1) 만큼 최대 1.45배 확대. */
+    /** v3.8: 초미니 지도 화면 배율 — v6.8 도보는 0.6, 차량·대중교통은 0.7. v5.0: dynamicZoom(0..1) 만큼 최대 1.45배 확대. */
     fun tripleMapScale(walking: Boolean, dynamicZoom: Float = 0f): Float {
         val base = if (walking) TRIPLE_WALK_MAP_SCALE else TRIPLE_MAP_SCALE
         val dz = if (dynamicZoom.isFinite()) dynamicZoom.coerceIn(0f, 1f) else 0f

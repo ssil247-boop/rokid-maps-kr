@@ -31,8 +31,12 @@ class HighwayExitVoiceTracker {
             announcedStages.clear()
         }
         val stages = HighwayExitPolicy.stageDistancesM(speedKmh)
+        // v6.8 (B-01): 실제 남은 거리보다 멀리 지나온 단계는 소진 처리한다.
+        //   - 단계 상수(2km/1km/500m)가 아니라 **실제 남은 거리**로 문구를 만든다(1.4km에서 "2km 앞" 금지).
+        //   - 속도 회복/스텝 전환으로 먼 단계가 뒤늦게 열려도 이미 지나온 먼 거리 단계는 다시 읽지 않는다.
         val stage = HighwayExitPolicy.nextStage(stages, distM, announcedStages) ?: return null
+        announcedStages.addAll(HighwayExitPolicy.fartherStages(stages, stage))
         announcedStages.add(stage)
-        return V53HighwayGuidancePolicy.advanceVoice(guide, stage.toDouble())
+        return V53HighwayGuidancePolicy.advanceVoice(guide, distM.coerceAtLeast(0.0))
     }
 }

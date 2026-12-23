@@ -35,6 +35,8 @@ enum class SpeedLimitSource {
     OSM,
     /** v6.3: 국토교통부 표준노드링크 공식 max_spd 보강 */
     NODE_LINK,
+    /** v6.8: 한국도로공사 「고속도로 구간별 제한속도」 공식 CSV(15085958) */
+    OFFICIAL_HIGHWAY,
     TMAP,
     ROAD_CATEGORY_STANDARD,
     NONE
@@ -58,7 +60,9 @@ data class SpeedLimitInputs(
     /** v3.6: 사용자 제보 제한속도(없으면 -1) — 가장 먼저 적용한다. */
     val userOverrideKmh: Int = -1,
     /** v6.3 지시 1: 표준노드링크 경량 인덱스의 공식 max_spd(없으면 -1) */
-    val nodeLinkLimitKmh: Int = -1
+    val nodeLinkLimitKmh: Int = -1,
+    /** v6.8: 한국도로공사 공식 구간별 제한속도 CSV 조회값(고속국도 본선, 없으면 -1) */
+    val officialHighwayLimitKmh: Int = -1
 )
 
 /** 판정 결과 — 제한속도와 그 근거. */
@@ -106,6 +110,18 @@ object RoadCategory {
     }
 
     /** 등급별 (최소, 최대) 상식 범위. 페리항로·미기재는 null(범위 판단 없음). */
+    /**
+     * v6.8 (F-04): **전방 단속카메라 제한속도** 채택 가능 범위.
+     *  - 등급을 모르면(-1) 30·40 같은 보호구역·이면도로 카메라 값은 기각한다(50 이상만).
+     *  - 고속국도(0)는 본선 카메라만 80~120 — 램프·합류부 70 카메라가 본선 110을 덮지 않게 한다.
+     */
+    fun cameraPlausible(speedKmh: Int, category: Int): Boolean {
+        if (!isLegalLimitKmh(speedKmh)) return false
+        if (category < 0) return speedKmh >= 50
+        if (category == 0) return speedKmh in 80..120
+        return isPlausible(speedKmh, category)
+    }
+
     fun rangeKmh(category: Int): Pair<Int, Int>? = when (category) {
         0 -> 70 to 120        // 고속국도: 60 이하·120 초과는 이상치
         1 -> 70 to 110        // 도시고속화도로: 60 이하·110 초과는 이상치
@@ -201,21 +217,29 @@ class SpeedLimitResolver {
         if (input.userOverrideKmh in 10..160) {
             return SpeedLimitChoice(input.userOverrideKmh, SpeedLimitSource.USER_OVERRIDE)
         }
-        // v6.7 (8): 전방 카메라 제한속도도 법정 10단위·도로등급 상식 범위를 통과해야 쓴다
-        //   (고속국도·주요도로 옆 30km/h 보호구역 카메라 값이 도로 제한을 덮던 오표시 차단)
-        if (input.cameraAheadLimitKmh > 0 && RoadCategory.isPlausible(input.cameraAheadLimitKmh, category)) {
+        // v6.8 (F-04): 전방 카메라 제한속도도 법정 10단위·등급별 카메라 범위를 통과해야 쓴다
+        //   (고속국도 옆 30·70 카메라가 본선을 덮던 오표시, 등급 미상 30 카메라 오표시 차단)
+        if (input.cameraAheadLimitKmh > 0 && RoadCategory.cameraPlausible(input.cameraAheadLimitKmh, category)) {
             return SpeedLimitChoice(input.cameraAheadLimitKmh, SpeedLimitSource.CAMERA_AHEAD)
         }
 
         val osmOk = input.osmLimitKmh > 0 && RoadCategory.isPlausible(input.osmLimitKmh, category)
         val tmapOk = input.tmapLimitKmh > 0 && RoadCategory.isPlausible(input.tmapLimitKmh, category)
+        val officialOk = input.officialHighwayLimitKmh in 60..130 && input.officialHighwayLimitKmh % 10 == 0
 
+        // v6.8: 고속국도 본선은 **한국도로공사 공식 구간별 제한속도**가 1순위다.
+        //   (OSM 100 기본값·TMAP 소통속도·등급 표준 100 이 110/120/80 구간을 덮던 문제 차단)
+        if (category == 0 && officialOk) {
+            return SpeedLimitChoice(input.officialHighwayLimitKmh, SpeedLimitSource.OFFICIAL_HIGHWAY)
+        }
         // 4) OSM — 진행 방위와 나란한 도로만 골라 왔으므로 TMAP 보다 정확하다.
         if (osmOk) return SpeedLimitChoice(input.osmLimitKmh, SpeedLimitSource.OSM)
         // 4-b) v6.3: 표준노드링크 공식 max_spd 보강 (OSM 누락·오류 시)
         if (input.nodeLinkLimitKmh in 10..140 && input.nodeLinkLimitKmh % 10 == 0) {
             return SpeedLimitChoice(input.nodeLinkLimitKmh, SpeedLimitSource.NODE_LINK)
         }
+        // 4-c) v6.8: 공식 고속도로 CSV 값이 남아 있으면(등급이 0이 아니게 잡힌 경우) 여기서도 인정
+        if (officialOk) return SpeedLimitChoice(input.officialHighwayLimitKmh, SpeedLimitSource.OFFICIAL_HIGHWAY)
         // 5) TMAP — 등급 상식 범위 안일 때만.
         if (tmapOk) return SpeedLimitChoice(input.tmapLimitKmh, SpeedLimitSource.TMAP)
         // 둘 다 이상치거나 없으면 도로 등급 표준 제한속도.

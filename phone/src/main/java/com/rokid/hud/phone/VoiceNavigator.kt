@@ -199,6 +199,37 @@ class VoiceNavigator(
         }
     }
 
+    /**
+     * v6.8 (A-05): 음성 제보 STT가 알아들은 문장이 **목적지 검색** 의도면 기존 목적지 음성 대화로 넘긴다.
+     *  - `"목적지 강남역 검색"` · `"강남역 찾아줘"` · `"목적지 우리집"` 같은 발화만 해당한다.
+     *  - 그 밖의 문장(제한속도·이동식 카메라·오류 보고)은 false 를 돌려 제보 파이프라인이 처리한다.
+     */
+    fun onRecognizedText(text: String): Boolean {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { onRecognizedText(text) }
+            return true
+        }
+        if (!isDestinationIntent(text)) return false
+        if (listening) stopListening()
+        active = true
+        session++
+        destination = null
+        candidates.clear()
+        waypointMode = false
+        selectedMode = currentModeFromPrefs()
+        listener.onActiveChanged(true)
+        handleDestinationText(text)
+        return true
+    }
+
+    private fun isDestinationIntent(text: String): Boolean {
+        val c = text.replace(" ", "")
+        if (VoiceDialogPolicy.parseDestinationQuery(text) != null) return true
+        if (c.startsWith("목적지") || c.startsWith("도착지")) return true
+        if (c.contains("경유지") || c.contains("경유") || c.contains("재검색")) return true
+        return false
+    }
+
     /** 안경 탭/제스처 또는 폰 UI에서 온 동작. */
     fun onGlassesAction(action: String, mode: String) {
         if (Looper.myLooper() != Looper.getMainLooper()) {

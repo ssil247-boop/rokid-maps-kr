@@ -231,27 +231,33 @@ object KakaoDirectionsClient {
     fun maneuverFromGuidance(guidance: String): String {
         val t = guidance.trim()
         if (t.isEmpty()) return "straight"
+        // v6.8 (C-02): 카카오 회전교차로 문구 인식 추가
+        if (t.contains("회전교차로") || t.contains("회전 교차로") || t.contains("로터리")) return "roundabout"
+        // v6.8 (B-05): 카카오 `IC 출구`(문구에 "고속도로" 없음)도 출구로 인식
+        if (t.contains("고속도로 출구") || t.contains("도시고속도로 출구") || Regex("IC\\s*출구").containsMatchIn(t) ||
+            t.contains("IC출구") || (t.contains("출구") && t.contains("고속도로"))) return "exit"
+        if (t.contains("고속도로 입구") || t.contains("도시고속도로 입구") || t.contains("IC 진입") || t.contains("고속도로 진입")) return "ramp"
         return when {
             t.contains("유턴") || t.contains("U턴") -> "uturn"
             t.contains("좌회전") -> "left"
             t.contains("우회전") -> "right"
             t.contains("왼쪽") && !t.contains("회전") -> "slight_left"
             t.contains("오른쪽") && !t.contains("회전") -> "slight_right"
-            t.contains("고속도로 입구") || t.contains("도시고속도로 입구") -> "ramp"
-            t.contains("고속도로 출구") || t.contains("도시고속도로 출구") -> "exit"
             t.contains("지하차도 진입") || t.contains("고가도로 옆길") || t.contains("고가 진입") -> "straight"
             else -> "straight"
         }
     }
 
-    /** 카카오 안내 문장 → TMAP 호환 `turnType`(고속도로 입구 101~103 · 출구 104~106 · 도시고속도로 출구 114~116). */
+    /** 카카오 안내 문장 → TMAP 호환 `turnType`(고속도로 입구 101~103 · 출구 104~106 · 도시고속도로 출구 114~116 · 회전교차로 72). */
     fun turnTypeFromGuidance(guidance: String): Int {
         val t = guidance.trim()
         return when {
-            t.contains("고속도로 입구") -> 101
-            t.contains("도시고속도로 입구") -> 111
-            t.contains("도시고속도로 출구") -> 114
-            t.contains("고속도로 출구") -> 104
+            t.contains("회전교차로") || t.contains("회전 교차로") || t.contains("로터리") -> 72
+            t.contains("고속도로 입구") || t.contains("고속도로 진입") -> 101
+            t.contains("도시고속도로 입구") || t.contains("도시고속도로 진입") -> 111
+            t.contains("도시고속도로 출구") || t.contains("도시고속도로 진출") -> 114
+            // v6.8 (B-05): `IC 출구`도 출구 코드로
+            t.contains("고속도로 출구") || t.contains("고속도로 진출") || Regex("IC\\s*출구").containsMatchIn(t) || t.contains("IC출구") -> 104
             else -> 0
         }
     }

@@ -158,7 +158,12 @@ object StepVoiceRules {
         if (canonical == "갈림길" || canonical == "진입로") {
             if (label.isNotBlank() && label != canonical && label != "직진") return label
         }
-        if (canonical == "회전교차로" && label.contains("회전교차로")) return label
+        if (canonical == "회전교차로") {
+            // v6.8 (C-04): 출구 번호(`2번째 출구`)가 있으면 함께 읽는다 — 회전교차로 2번째 출구
+            val exit = com.rokid.hud.shared.guide.RoundaboutPolicy.exitLabel(instruction)
+            if (exit.isNotBlank()) return "회전교차로 $exit"
+            if (label.contains("회전교차로")) return label
+        }
         return canonical
     }
 

@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
  *
  * 안드로이드에 의존하지 않아 JVM 단위 테스트로 검증한다.
  */
-data class NextTurnPreview(val maneuver: String, val distanceM: Int)
+data class NextTurnPreview(val maneuver: String, val distanceM: Int, val caution: Boolean = false)
 
 object NextTurnPreviewPolicy {
 
@@ -26,8 +26,29 @@ object NextTurnPreviewPolicy {
     /** 이보다 가까우면 같은 교차로 안의 회전으로 보고 예고를 띄우지 않는다(m). */
     const val MIN_GAP_M = 5.0
 
-    /** 이 스텝이 회전 안내(좌·우·유턴·회전교차로)인가. 직진·출발·도착은 아니다. */
-    fun isTurnStep(step: NavigationStep): Boolean = LaneGuidePolicy.showsForManeuver(step.maneuver)
+    /** v6.8: 연속 회전 `주의요망` 판정 거리 — 이 안에 다음 회전이 이어지면 헷갈리는 구간으로 본다. */
+    const val CAUTION_GAP_M = 80.0
+
+    /**
+     * 이 스텝이 회전 안내(좌·우·유턴·회전교차로)인가. 직진·출발·도착은 아니다.
+     * v6.8 (B-03 / H-13): 고속도로 출구·램프·분기(`ramp`/`exit`/`fork`)도 연속 분기 예고 대상에 포함한다.
+     */
+    fun isTurnStep(step: NavigationStep): Boolean {
+        if (LaneGuidePolicy.showsForManeuver(step.maneuver)) return true
+        val m = step.maneuver.trim().lowercase()
+        return m.contains("ramp") || m.contains("exit") || m.contains("fork") || m.contains("merge")
+    }
+
+    /**
+     * v6.8 (A-07): **연속 회전 주의요망** 판정 — 좌·우회전이 짧은 간격으로 이어지거나
+     * 급회전·유턴·회전교차로·고속 출구 분기처럼 헷갈리는 구간이면 true.
+     */
+    fun isCaution(maneuver: String, gapM: Double): Boolean {
+        val m = maneuver.trim().lowercase()
+        if (m.contains("sharp") || m.contains("uturn") || m.contains("u_turn") || m.contains("u turn") ||
+            m.contains("roundabout") || m.contains("rotary") || m.contains("exit") || m.contains("ramp") || m.contains("fork")) return true
+        return gapM.isFinite() && gapM <= CAUTION_GAP_M
+    }
 
     /**
      * 다다음 회전 예고를 찾는다.
@@ -49,7 +70,7 @@ object NextTurnPreviewPolicy {
             if (s.locationLat == 0.0 && s.locationLng == 0.0) return null
             val gap = gapFromCurrentTurn(s)
             if (gap.isNaN() || gap < MIN_GAP_M || gap > MAX_GAP_M) return null
-            return NextTurnPreview(s.maneuver, roundMeters(gap))
+            return NextTurnPreview(s.maneuver, roundMeters(gap), isCaution(s.maneuver, gap))
         }
         return null
     }

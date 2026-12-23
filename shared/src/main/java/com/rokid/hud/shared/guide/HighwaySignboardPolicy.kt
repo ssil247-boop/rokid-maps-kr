@@ -24,48 +24,74 @@ object HighwaySignboardPolicy {
     const val ITEM_SEP = "\n"
     const val FIELD_SEP = "|"
 
-    private val IC_JC_TG = Regex(
-        "([가-힣A-Za-z0-9]+)\\s?(?:하이패스)?\\s?(IC|JC|TG|나들목|분기점|요금소)"
-    )
-    /** 사진처럼 종류가 앞에 오는 표기 — `IC 공항입구JC` · `JC 공항신도시JC` · `IC 금산IC` */
+    /**
+     * v6.8 (A-01/02/03): 이정표 이름·종류 파싱 정규식.
+     *  - 접두형(종류가 앞): `IC 공항입구` · `IC 공항입구JC` · `IC(하이패스) 북장성` · `I.C. 금산` · `인터체인지 금산`
+     *  - 접미형(종류가 뒤): `공항신도시JC` · `금산IC` · `인천TG` · `북장성하이패스IC`
+     *  - 영문 단독 단어 오탐(`TRAFFIC` → `IC TRAFFIC`) 차단: 접미형 종류 앞 글자가 영문자면 거부한다.
+     */
     private val LEADING_KIND = Regex(
-        "^(IC|JC|TG|나들목|분기점|요금소)\\s+([가-힣A-Za-z0-9]+\\s?(?:하이패스)?\\s?(?:IC|JC|TG))"
+        "(?:^|[\\s—\\-:,(\\[])(IC|JC|TG|I\\.C\\.?|인터체인지|나들목|분기점|요금소)\\s*(?:\\(?\\s*하이패스\\s*\\)?)?\\s*([가-힣A-Za-z0-9]+(?:\\s?(?:하이패스)?\\s?(?:IC|JC|TG))?)"
     )
+    private val IC_JC_TG = Regex(
+        "([가-힣A-Za-z0-9]+)\\s?(?:하이패스)?\\s?((?<![A-Za-z])(?:IC|JC|TG)|나들목|분기점|요금소)"
+    )
+    /** `IC(하이패스)` 처럼 종류 뒤에 괄호가 붙은 표기의 괄호를 이름에서 뗀다. */
+    private val TRAILING_PAREN = Regex("\\(\\s*하이패스\\s*\\)|\\s+")
 
     /** IC/JC/TG/나들목/분기점/요금소 → 표준 종류 키(`JC`·`IC`·`TG`). 없으면 빈 문자열. */
-    fun kindOf(raw: String): String = when (raw.trim()) {
-        "JC", "분기점" -> "JC"
-        "IC", "나들목" -> "IC"
-        "TG", "요금소" -> "TG"
-        else -> raw.trim().uppercase(Locale.US)
+    fun kindOf(raw: String): String {
+        val r = raw.trim().replace(" ", "").uppercase(Locale.US)
+        return when {
+            r == "JC" || r == "분기점" || r == "분기점JCT" || r == "JCT" -> "JC"
+            r == "IC" || r == "나들목" || r == "I.C." || r == "I.C" || r == "IC." || r == "인터체인지" -> "IC"
+            r == "TG" || r == "요금소" -> "TG"
+            else -> r
+        }
+    }
+
+    /** 이름 정규화 — 괄호·공백 제거. 중복 판정용 키에서는 종류 접미도 뗀다. */
+    private fun cleanName(raw: String): String =
+        TRAILING_PAREN.replace(raw.trim(), "").trim()
+
+    private fun dedupeKey(name: String): String {
+        var n = name.replace(" ", "").uppercase(Locale.US)
+        for (suf in listOf("하이패스", "IC", "JC", "TG")) {
+            if (n.endsWith(suf) && n.length > suf.length) {
+                n = n.removeSuffix(suf)
+                break
+            }
+        }
+        return n
     }
 
     /** 문장에서 IC/JC/TG 하나를 뽑는다 — `공항신도시JC` → (`JC`, `공항신도시JC`), `IC 공항입구JC` → (`IC`, `공항입구JC`). 없으면 null. */
     fun parseMention(text: String?): Pair<String, String>? {
         val t = text?.trim().orEmpty()
         if (t.isEmpty()) return null
-        // 1) 종류가 앞에 오는 표기 — 앞의 종류(IC/JC/TG)를 그대로 쓴다
+        // 1) 종류가 앞에 오는 표기 — 문장 어디서나(예: `직진 — IC 공항입구JC`) 찾는다.
+        //    접두가 있으면 종류는 접두를 우선하고 이름은 접두 뒤 토큰을 쓴다(종류 뒤바뀜 방지).
         val lead = LEADING_KIND.find(t)
         if (lead != null) {
             val kind = kindOf(lead.groupValues[1])
-            val name = lead.groupValues[2].replace(" ", "")
+            val name = cleanName(lead.groupValues[2].replace(" ", ""))
             if (kind.isNotEmpty() && name.isNotEmpty()) return kind to name
         }
+        // 2) 접미형 `공항신도시JC`
         val m = IC_JC_TG.find(t) ?: return null
-        val token = m.groupValues[1].trim()
+        val token = cleanName(m.groupValues[1].trim())
         val kind = kindOf(m.groupValues[2])
         if (token.isEmpty() || kind.isEmpty()) return null
-        val name = when (kind) {
-            "IC", "JC", "TG" -> if (token.endsWith(kind, ignoreCase = true)) token else token + kind
-            else -> token
-        }
+        // 영문 단독 토큰 오탐(TRAFFIC 등) 거부: 토큰 전체가 영문 대문자이고 종류 접미가 앞 글자에 붙어 있으면 제외
+        if (token.all { it in 'A'..'Z' } && token.endsWith(kind) && token.length <= kind.length + 1) return null
+        val name = if (token.endsWith(kind, ignoreCase = true)) token else token + kind
         return kind to name
     }
 
-    /** 거리 문구 — `9.8km` · `7km` · `5.3km` · `800m` (100m 반올림, 소수점 `.0` 생략). */
+    /** 거리 문구 — `9.8km` · `7km` · `5.3km` · `950m` (1km 이상 100m 반올림, 1km 미만 10m 반올림 · 0m 금지). */
     fun distanceLabel(distM: Int): String {
         if (distM < 0) return ""
-        if (distM < 1000) return "${(distM / 100) * 100}m"
+        if (distM < 1000) return "${((distM + 5) / 10 * 10).coerceAtLeast(10)}m"
         val km10 = (distM / 100.0).roundToInt() // 100m 단위
         val km = km10 / 10.0
         return if (km10 % 10 == 0) "${km10 / 10}km" else String.format(Locale.US, "%.1fkm", km)
@@ -88,7 +114,9 @@ object HighwaySignboardPolicy {
             val kind = kindOf(it.kind)
             val name = it.name.trim()
             if (kind.isEmpty() || name.isEmpty()) continue
-            val key = "$kind|$name"
+            // v6.8 (A-02): 같은 지점이 종류만 바뀐 두 줄(`IC 공항입구JC`·`JC 공항입구JC`)로 중복되던 문제 —
+            //   종류를 뺀 이름 키로 한 번만 남긴다.
+            val key = dedupeKey(name)
             if (!seen.add(key)) continue
             picked.add(HighwayAheadItem(kind, name, it.distM))
             if (picked.size >= MAX_ITEMS) break

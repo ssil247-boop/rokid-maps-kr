@@ -27,6 +27,8 @@ object LaneGuidePolicy {
     const val CODE_UTURN = "U"
     const val CODE_STRAIGHT = "S"
     const val CODE_NONE = "-"
+    /** v6.8 (C-01): 회전교차로 진입 차선 — 유턴(`U`)이 아니라 진입 차선(직진 가능) 안내. */
+    const val CODE_ROUNDABOUT = "C"
 
     /** 안경에 그릴 수 있는 최대 차선 칸 수 — 하단 회전 박스 옆 폭(480px)에 들어가는 한계 */
     const val MAX_LANES = 5
@@ -37,13 +39,21 @@ object LaneGuidePolicy {
     /** 이 방향 안내에서 차선 박스를 띄우는가 — 좌·우회전과 유턴만. */
     fun showsForManeuver(maneuver: String): Boolean = turnCode(maneuver).isNotEmpty()
 
-    /** 방향 표기 → 칸 코드(좌 `L` · 우 `R` · 유턴 `U`). 그 밖은 빈 문자열. */
+    /** 회전교차로 안내인가. */
+    fun isRoundaboutManeuver(maneuver: String?): Boolean {
+        val m = maneuver?.trim()?.lowercase()?.replace('_', ' ')?.replace('-', ' ') ?: return false
+        return m.contains("roundabout") || m.contains("rotary") || m.contains("회전교차로")
+    }
+
+    /**
+     * 방향 표기 → 칸 코드(좌 `L` · 우 `R` · 유턴 `U` · 회전교차로 `C`). 그 밖은 빈 문자열.
+     * v6.8 (C-01): 회전교차로를 유턴(`U`)으로 바꾸던 버그 수정 — 진입 차선(`C`)으로 표시한다.
+     */
     fun turnCode(maneuver: String): String {
         val m = maneuver.trim().lowercase().replace('_', ' ').replace('-', ' ')
         if (m.isEmpty()) return ""
-        if (m.contains("uturn") || m.contains("u turn") || m.contains("roundabout") || m.contains("rotary")) {
-            return CODE_UTURN
-        }
+        if (m.contains("roundabout") || m.contains("rotary") || m.contains("회전교차로")) return CODE_ROUNDABOUT
+        if (m.contains("uturn") || m.contains("u turn")) return CODE_UTURN
         return when {
             m.contains("left") -> CODE_LEFT
             m.contains("right") -> CODE_RIGHT
@@ -114,6 +124,13 @@ object LaneGuidePolicy {
         val straight = isStraightManeuver(maneuver)
         val code = turnCode(maneuver)
         if (code.isEmpty() && !straight) return emptyList()
+        // v6.8 (C-01): 회전교차로 — 차선 자료가 있으면 각 차선의 허용 방향을 그대로 쓰고,
+        //   없으면 전 차선 진입 가능(직진 칸) 기본값을 보여 준다. 유턴 칸을 만들지 않는다.
+        if (code == CODE_ROUNDABOUT) {
+            if (lanes.isEmpty()) return defaultCells(CODE_ROUNDABOUT)
+            val cells = lanes.map { lane -> if (!lane.valid) CODE_NONE else codeFromDirections(lane.directions) }
+            return if (cells.none { it != CODE_NONE }) defaultCells(CODE_ROUNDABOUT) else trim(cells, CODE_ROUNDABOUT)
+        }
         if (lanes.isEmpty()) {
             // v3.6: 직진은 실제 차선 자료가 있을 때만 보여 준다 — 기본값으로 모든 차선을 강조하지 않는다.
             return if (straight) emptyList() else defaultCells(code)
@@ -156,6 +173,7 @@ object LaneGuidePolicy {
      *   우회전은 끝차로, 유턴은 첫차로.
      */
     fun defaultCells(code: String): List<String> = when (code) {
+        CODE_ROUNDABOUT -> listOf(CODE_STRAIGHT, CODE_STRAIGHT, CODE_STRAIGHT, CODE_STRAIGHT)
         CODE_UTURN -> listOf(CODE_UTURN, CODE_NONE, CODE_NONE, CODE_NONE)
         CODE_LEFT -> listOf(CODE_LEFT, CODE_NONE, CODE_NONE, CODE_NONE)
         CODE_RIGHT -> listOf(CODE_NONE, CODE_NONE, CODE_NONE, CODE_RIGHT)
@@ -238,6 +256,8 @@ object LaneGuidePolicy {
     fun emphasizedCell(code: String?, maneuver: String?): String {
         val norm = normalizeCell(code)
         if (norm == CODE_NONE) return CODE_NONE
+        // v6.8 (C-01): 회전교차로는 진입하는 모든 차선이 후보 — 유턴 칸으로 좁히지 않는다.
+        if (isRoundaboutManeuver(maneuver)) return norm
         return when (directionKey(maneuver)) {
             "left" -> if (norm.contains(CODE_LEFT)) norm else CODE_NONE
             "right" -> if (norm.contains(CODE_RIGHT)) norm else CODE_NONE

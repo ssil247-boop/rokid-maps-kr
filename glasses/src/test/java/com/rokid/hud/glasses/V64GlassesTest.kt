@@ -69,7 +69,7 @@ class V64GlassesTest {
         assertTrue(activity.contains("lastResyncGuideSeq"))
 
         val bt = repoFile("glasses/src/main/java/com/rokid/hud/glasses/BluetoothClient.kt").readText()
-        assertTrue(bt.contains("if (action == \"voice_report_trigger\" || action == \"voice_cancel\") markUserVoiceTap()"))
+        assertTrue(bt.contains("if (action == \"voice_report_trigger\" || action == \"voice_report_text\" || action == \"voice_cancel\") markUserVoiceTap()"))
         // 모든 hud_action 을 사용자 음성 세션으로 표시하던 중복 호출이 사라졌다
         assertFalse(bt.contains("markUserVoiceTap()\n        markUserVoiceTap()"))
     }

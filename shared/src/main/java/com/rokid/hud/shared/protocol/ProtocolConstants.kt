@@ -97,6 +97,8 @@ object ProtocolConstants {
     /** v3.2: 다다음 회전 예고 — 방향(`left`·`right`·`uturn`)과 현재 회전 지점부터의 거리(m). 없으면 생략. */
     const val FIELD_NEXT_TURN_MANEUVER = "ntMv"
     const val FIELD_NEXT_TURN_DIST = "ntD"
+    /** v6.8: 연속 회전 주의요망(가운데 칸 경고·진한 표시) */
+    const val FIELD_NEXT_TURN_CAUTION = "ntC"
     /** v3.5: 하단 3분할 HUD 왼쪽 아이콘 모드 — driving | walking | bus | subway. 없으면 생략. */
     const val FIELD_ICON_MODE = "icM"
     /** v3.5: 대중교통 실시간 도착 HUD 한 줄 (예: "72번 · 3분 후 도착"). 없으면 생략. */
@@ -197,6 +199,8 @@ object ProtocolConstants {
     const val FIELD_HIGHWAY_GUIDE = "hwG"
     /** v5.3: 고속도로 안내 종류 — `enter`|`exit`|`jc`|`ic`|`toll`|`direction`. 없으면 생략 */
     const val FIELD_HIGHWAY_GUIDE_KIND = "hwK"
+    /** v6.8: 고속도로 출구 좌/우(출구 그림 방향) */
+    const val FIELD_HIGHWAY_GUIDE_SIDE = "hwS"
     /** v5.4: 순정 내비 알림 연동 모드 — true 일 때만 싣는다(기본 false 생략, 하위 호환) */
     const val FIELD_MIRROR_MODE = "mirrorMode"
     /** v5.4: 순정 내비 알림 출처 — `naver` | `tmap` | `kakao`. 없으면 생략 */
@@ -237,6 +241,8 @@ object ProtocolConstants {
     const val FIELD_TRAFFIC_RANGES = "trfRg"
     /** v2.22: 안경 터치 메뉴·결과 넘기기 동작 (안경 → 폰) */
     const val FIELD_HUD_ACTION = "ha"
+    /** v6.8: 안경 로컬 STT 인식 텍스트(음성 제보) */
+    const val FIELD_HUD_ACTION_TEXT = "at"
     const val FIELD_HUD_ACTION_VALUE = "hv"
     /** v2.22: 안경 배터리(%) — 안경 → 폰 */
     const val FIELD_GLASSES_BATTERY = "gbat"

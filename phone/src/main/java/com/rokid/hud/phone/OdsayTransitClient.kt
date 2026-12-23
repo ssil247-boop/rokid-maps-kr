@@ -42,7 +42,11 @@ object OdsayTransitClient {
         if (key.isBlank()) {
             throw RouteApiKeyRequiredException("ODsay API 키가 없습니다. '경로 API 설정'에서 입력해 주세요.")
         }
-        val url = "$BASE_URL?SX=$fromLng&SY=$fromLat&EX=$toLng&EY=$toLat&OPT=0&apiKey=${URLEncoder.encode(key, "UTF-8")}"
+        // v6.8 (C-3): 대중교통 노선·시간표 변경을 매번 다시 확인하도록 현재 시각(searchDttm)과
+        //   전체 경로(SearchType=1: 시외열차·고속버스 포함)를 함께 요청한다.
+        val dttm = java.text.SimpleDateFormat("yyyyMMddHHmm", java.util.Locale.US)
+            .format(java.util.Date())
+        val url = "$BASE_URL?SX=$fromLng&SY=$fromLat&EX=$toLng&EY=$toLat&OPT=0&SearchType=1&searchDttm=$dttm&apiKey=${URLEncoder.encode(key, "UTF-8")}"
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             setRequestProperty("User-Agent", USER_AGENT)
             setRequestProperty("Accept", "application/json")

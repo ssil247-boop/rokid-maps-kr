@@ -144,7 +144,7 @@ class V67FixesTest {
         assertTrue(nav.contains("fun highwayAheads(lat: Double, lng: Double): List<HighwayAheadItem>"))
         assertTrue(nav.contains("HighwaySignboardPolicy.parseMention(it)"))
         assertTrue(nav.contains("return HighwaySignboardPolicy.sanitize(out)"))
-        assertTrue(svc.contains("val highwayAheads = if (driving && hasFix && (roadClass.isHighway || highwayGuide != null || entry?.highway?.key == \"enter\"))"))
+        assertTrue(svc.contains("val highwayAheads = if (driving && hasFix && (roadClass.isHighway || highwayGuide != null || entry?.highway?.key == \"enter\" || tmapRoadCategory == 0 || tmapRoadCategory == 1))"))
         assertTrue(svc.contains("highwayAheads = com.rokid.hud.shared.guide.HighwaySignboardPolicy.encode(highwayAheads)"))
         // 라운드트립
         val encoded = com.rokid.hud.shared.guide.HighwaySignboardPolicy.encode(
@@ -166,7 +166,8 @@ class V67FixesTest {
         // 90km/h — 2km·1km·500m 단계
         assertNull(tracker.announce(3, guide, 2500.0, 90f))
         val first = tracker.announce(3, guide, 1900.0, 90f)
-        assertNotNull(first); assertTrue(first!!.contains("2km"))
+        // v6.8 (B-01): 단계 상수(2km)가 아니라 실제 남은 거리(1.9km)로 말한다
+        assertNotNull(first); assertTrue(first!!.contains("1.9km"))
         assertNull("같은 단계 반복 없음", tracker.announce(3, guide, 1800.0, 90f))
         val second = tracker.announce(3, guide, 950.0, 90f)
         assertNotNull(second); assertTrue(second!!.contains("1km"))
@@ -228,7 +229,7 @@ class V67FixesTest {
         assertTrue(svc.contains("val activeRoadHash: Int = if (tmapLimitAtMs > 0 && now - tmapLimitAtMs <= ROAD_LIMIT_TTL_MS &&"))
         assertTrue(svc.contains("cam.roadNameHash != activeRoadHash"))
         // 카메라 제한값의 등급 타당성 검사
-        assertTrue(svc.contains("if (cameraAheadLimitKmh > 0 && !RoadCategory.isPlausible(cameraAheadLimitKmh, tmapRoadCategory)) cameraAheadLimitKmh = -1"))
+        assertTrue(svc.contains("if (cameraAheadLimitKmh > 0 && !RoadCategory.cameraPlausible(cameraAheadLimitKmh, tmapRoadCategory)) cameraAheadLimitKmh = -1"))
         assertTrue(svc.contains("val camSpeedPlausible = best.maxspeedKmh > 0 && best.hasSpeedEnforcement && RoadCategory.isPlausible(best.maxspeedKmh, tmapRoadCategory)"))
         // 존재 확인용 소스 계약 — 제한속도 우선순위 함수가 남아 있다
         assertTrue(parserSrc.contains("isMobileCameraReport"))
@@ -238,13 +239,13 @@ class V67FixesTest {
     fun `V67_9 버전 70 과 6_7 그리고 기존 보존 사항`() {
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phoneGradle.contains("versionCode = 70"))
-        assertTrue(phoneGradle.contains("versionName = \"6.7\""))
-        assertTrue(glassesGradle.contains("versionCode = 70"))
-        assertTrue(glassesGradle.contains("versionName = \"6.7\""))
+        assertTrue(phoneGradle.contains("versionCode = 71"))
+        assertTrue(phoneGradle.contains("versionName = \"6.8\""))
+        assertTrue(glassesGradle.contains("versionCode = 71"))
+        assertTrue(glassesGradle.contains("versionName = \"6.8\""))
         // 보존: v6.4.2 전용 BT SPP UUID · v6.5~6.6.2 순정 연동·원문 박스 · 비공개 저장소 기본값
         assertTrue(repoFile("shared/src/main/java/com/rokid/hud/shared/protocol/ProtocolConstants.kt").readText().contains("e7a1c4f0-4b2e-4f8a-9c1d-b0a1714a7101"))
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/MirrorNotificationDiagnostic.kt").readText().contains("formatRawPreview"))
-        assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/VoiceFeedback.kt").readText().contains("ssil247-boop/balni-navi-feedback"))
+        assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/VoiceFeedback.kt").readText().contains("ssil247-boop/Balni-navi-feedback-"))
     }
 }

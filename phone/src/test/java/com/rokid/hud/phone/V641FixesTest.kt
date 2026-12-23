@@ -11,7 +11,7 @@ import java.io.File
  *  1) 거짓 `ROKID 연결됨` 수정 — 안경 소켓 0대 `⏳ 안경 대기 (0대)` vs 1대 이상만 초록 `🔗 안경 연결됨 (N대)`
  *  2) 출발 전 NETWORK_PROVIDER 1회 폴백 정책(정확도·나이·국내·GPS fix 후 금지)
  *  3) 소스 배선(폰 hello_ack·모의주행 캐시/guideSeq·하단 안경전송 줄·타이틀 배지·이동수단 1줄 칩)
- *  4) 피드백 기본 비공개 저장소 `ssil247-boop/balni-navi-feedback`(토큰 하드코딩 0)
+ *  4) 피드백 기본 비공개 저장소 `ssil247-boop/Balni-navi-feedback-`(토큰 하드코딩 0)
  */
 class V641FixesTest {
 
@@ -154,7 +154,7 @@ class V641FixesTest {
 
     @Test
     fun `V641_5 피드백 저장소가 비어 있으면 기본 비공개 저장소 이름을 쓰고 토큰은 하드코딩하지 않는다`() {
-        assertEquals("ssil247-boop/balni-navi-feedback", FeedbackSettings.DEFAULT_FEEDBACK_REPO)
+        assertEquals("ssil247-boop/Balni-navi-feedback-", FeedbackSettings.DEFAULT_FEEDBACK_REPO)
         assertTrue(VoiceFeedbackPolicy.isValidRepoSlug(FeedbackSettings.DEFAULT_FEEDBACK_REPO))
         val store = FakeStore()
         // 저장 전: 저장소 칸은 비어 있고(힌트로 보임) 실제 업로드 계산용은 기본 저장소
@@ -176,7 +176,7 @@ class V641FixesTest {
         // 토큰 기본값·하드코딩 없음 — effectiveRepo 는 저장소 이름만 다룬다
         assertFalse(feedback.contains("DEFAULT_FEEDBACK_TOKEN"))
         val api = repoFile("phone/src/main/res/layout/settings_panel_api.xml").readText()
-        assertTrue(api.contains("android:hint=\"ssil247-boop/balni-navi-feedback\""))
+        assertTrue(api.contains("android:hint=\"ssil247-boop/Balni-navi-feedback-\""))
         val main = repoFile("phone/src/main/java/com/rokid/hud/phone/MainActivity.kt").readText()
         assertTrue(main.contains("etFeedbackRepo.hint = FeedbackSettings.DEFAULT_FEEDBACK_REPO"))
     }

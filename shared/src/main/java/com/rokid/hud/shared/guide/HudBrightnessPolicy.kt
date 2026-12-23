@@ -15,21 +15,30 @@ package com.rokid.hud.shared.guide
  */
 object HudBrightnessPolicy {
 
-    /** 낮 기본 밝기(상한 부스트) */
+    /** 낮 기본 밝기(상한 부스트) — 일출 후·일몰 전 평소 밝기 */
     const val DAY_BRIGHTNESS = 1.0f
-    /** 야간 최저 밝기 — 낮보다 훨씬 어둡게(눈부심 방지) */
-    const val NIGHT_BRIGHTNESS = 0.42f
-    /** 일출·일몰 무렵(황혼) 밝기 */
+    /**
+     * v6.8 C6 (발니님 최종 지시): **일출 전·일몰 후 = 최소 밝기(밝기 4)**.
+     * 안경 밝기는 1~10 단계로 보고, 최소 허용은 **4단계**(= screenBrightness 0.40)다.
+     * 10단계 = DAY_BRIGHTNESS(1.0), 4단계 = 0.40. 하드웨어가 다른 범위면 호출자가 0..1 로 클램프한다.
+     */
+    const val MIN_BRIGHTNESS_LEVEL = 4
+    const val MAX_BRIGHTNESS_LEVEL = 10
+    /** 최소 밝기 4단계 → 0..1 비율 (0.40) */
+    const val MIN_BRIGHTNESS = MIN_BRIGHTNESS_LEVEL / MAX_BRIGHTNESS_LEVEL.toFloat()
+    /** 야간 최저 밝기 — 낮보다 훨씬 어둡게(눈부심 방지). v6.8: 최소 밝기 4단계와 같은 값 */
+    const val NIGHT_BRIGHTNESS = MIN_BRIGHTNESS
+    /** 일출·일몰 무렵(황혼) 밝기 — v6.8부터 시간 기준으로는 쓰지 않음(호환 상수) */
     const val DUSK_BRIGHTNESS = 0.70f
     /** 터널 안 밝기 */
     const val TUNNEL_BRIGHTNESS = 0.34f
     /** 자동 커브를 하지 않은 상태(수동 고정) — 호출자가 창 밝기를 그대로 둔다 */
     const val NO_CHANGE = -1f
-    /** 주변광(lux) 판정 — 이보다 어두우면 야간 */
+    /** 주변광(lux) 판정 — 이보다 어두우면 야간(최소 밝기) */
     const val LUX_NIGHT_BELOW = 5.0f
     /** 이보다 밝으면 낮 */
     const val LUX_DAY_ABOVE = 150.0f
-    /** 일출·일몰 앞뒤 황혼 폭(분) */
+    /** 일출·일몰 앞뒤 황혼 폭(분) — 호환 상수 */
     const val DUSK_HALF_WINDOW_MIN = 40
     /** 강도 허용 범위 */
     const val MIN_STRENGTH = 0.5f
@@ -65,7 +74,7 @@ object HudBrightnessPolicy {
         return Pair(sunrise, sunset)
     }
 
-    /** 지금 시각(일출·일몰 기준)이 낮·황혼·밤 중 어디인가 */
+    /** 지금 시각(일출·일몰 기준)이 낮·황혼·밤 중 어디인가 (호환용 — v6.8 판정은 [isNightTime] 사용). */
     fun phaseFor(minuteOfDay: Int, sunriseMin: Int, sunsetMin: Int): String {
         val m = minuteOfDay
         return when {
@@ -74,6 +83,23 @@ object HudBrightnessPolicy {
             m in sunriseMin..sunsetMin -> "day"
             else -> "night"
         }
+    }
+
+    /**
+     * v6.8 C6: **일출 전·일몰 후 = 야간(최소 밝기)**.
+     * 일출 시각부터 일몰 시각까지(포함)가 낮이다. 자정 넘김(일출 > 일몰)은 일출 전을 야간으로 본다.
+     */
+    fun isNightTime(minuteOfDay: Int, sunriseMin: Int, sunsetMin: Int): Boolean {
+        if (sunriseMin == sunsetMin) return false
+        if (sunriseMin < sunsetMin) return minuteOfDay < sunriseMin || minuteOfDay >= sunsetMin
+        return minuteOfDay >= sunsetMin && minuteOfDay < sunriseMin
+    }
+
+    /** 0..1 밝기 → 1~10 단계(반올림, 4 미만이면 4로 올림 — 최소 밝기 4단계 보장). */
+    fun brightnessLevel(brightness: Float): Int {
+        if (!brightness.isFinite()) return MAX_BRIGHTNESS_LEVEL
+        val lv = kotlin.math.round(brightness.coerceIn(0f, 1f) * MAX_BRIGHTNESS_LEVEL).toInt()
+        return lv.coerceIn(MIN_BRIGHTNESS_LEVEL, MAX_BRIGHTNESS_LEVEL)
     }
 
     /** 주변광(lux)으로 본 위상 — lux < 0 이면 센서 없음(null) */
@@ -86,7 +112,12 @@ object HudBrightnessPolicy {
 
     /**
      * 최종 밝기(0..1). [manualFixed] 가 true 면 [NO_CHANGE](-1) — 수동 고정 모드.
-     * 우선순위: 터널 > 주변광 센서(있으면) > 일출·일몰 시각.
+     * v6.8 C6 발니님 최종 지시:
+     *  - **일출 후 = 평소 밝기(1.0)**
+     *  - **일출 전·일몰 후 = 최소 밝기(4단계 = 0.40)**
+     *  - 터널 안은 더 어둡게 [TUNNEL_BRIGHTNESS].
+     *  - 주변광 센서는 **더 어두운 쪽** 채택한다(센서가 밝아도 일몰 후면 최소 밝기 유지 — v6.3
+     *    "밝은 주변광이면 밤 시각에도 낮 밝기" 동작은 v6.8 최종 지시로 폐기).
      */
     fun brightnessFor(
         minuteOfDay: Int,
@@ -99,16 +130,18 @@ object HudBrightnessPolicy {
     ): Float {
         if (manualFixed) return NO_CHANGE
         val st = if (strength.isFinite()) strength.coerceIn(MIN_STRENGTH, MAX_STRENGTH) else 1.0f
-        val base: Float = if (inTunnel) TUNNEL_BRIGHTNESS else {
-            when (phaseFromLux(lux) ?: phaseFor(minuteOfDay, sunriseMin, sunsetMin)) {
-                "night" -> NIGHT_BRIGHTNESS
-                "dusk" -> DUSK_BRIGHTNESS
-                else -> DAY_BRIGHTNESS
-            }
+        val darkByTime = isNightTime(minuteOfDay, sunriseMin, sunsetMin)
+        val darkByLux = lux.isFinite() && lux >= 0f && lux < LUX_NIGHT_BELOW
+        val base: Float = when {
+            inTunnel -> TUNNEL_BRIGHTNESS
+            darkByTime || darkByLux -> MIN_BRIGHTNESS
+            else -> DAY_BRIGHTNESS
         }
-        // 강도: 1.0 → base 그대로. 1.5 → 낮은 더 어둡게/낮은 더 밝게(1.0 상한). 0.5 → 차이를 절반으로.
+        // v6.8 C6: 일출 전·일몰 후는 **항상 최소 밝기 4단계(0.40)** — 강도 설정으로 이 아래/위로 흔들지 않는다.
+        //   터널은 [TUNNEL_BRIGHTNESS]. 낮은 항상 평소 밝기(1.0).
+        if (base <= MIN_BRIGHTNESS) return base.coerceIn(0.05f, 1.0f)
         val diff = (DAY_BRIGHTNESS - base) * st
-        return (DAY_BRIGHTNESS - diff).coerceIn(0.05f, 1.0f)
+        return (DAY_BRIGHTNESS - diff).coerceIn(MIN_BRIGHTNESS, 1.0f)
     }
 
     /** 화면 글자 알파/대비 커브(0.75..1.0) — 야간에는 과한 밝기를 낮춰 눈부심을 줄인다. */

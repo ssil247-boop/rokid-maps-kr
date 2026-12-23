@@ -30,30 +30,38 @@ class V63PoliciesTest {
         val (sr, ss) = winter!!
         assertTrue("겨울 일출 $sr", sr in (7 * 60 + 20)..(8 * 60))
         assertTrue("겨울 일몰 $ss", ss in (17 * 60 + 0)..(17 * 60 + 50))
-        // 낮 12:00 → 1.0(상한 부스트), 밤 22:00 → 0.42(어둡게)
+        // v6.8 C6 최종 지시: 일출 후 = 평소 밝기(1.0), 일출 전·일몰 후 = 최소 밝기 4/10(0.40)
         val day = HudBrightnessPolicy.brightnessFor(12 * 60, sr, ss, inTunnel = false)
         val night = HudBrightnessPolicy.brightnessFor(22 * 60, sr, ss, inTunnel = false)
         assertEquals(1.0f, day, 0.001f)
-        assertEquals(HudBrightnessPolicy.NIGHT_BRIGHTNESS, night, 0.001f)
+        assertEquals(0.40f, night, 0.001f)
+        assertEquals(HudBrightnessPolicy.MIN_BRIGHTNESS, night, 0.001f)
+        assertEquals(4, HudBrightnessPolicy.MIN_BRIGHTNESS_LEVEL)
+        assertEquals(4, HudBrightnessPolicy.brightnessLevel(night))
+        assertEquals(10, HudBrightnessPolicy.brightnessLevel(day))
         assertTrue(night < day)
+        // 일출 시각부터 일몰 시각까지는 평소 밝기, 그 밖은 최소 밝기 4
+        assertEquals(1.0f, HudBrightnessPolicy.brightnessFor(sr, sr, ss, false), 0.001f)
+        assertEquals(1.0f, HudBrightnessPolicy.brightnessFor(sr + 30, sr, ss, false), 0.001f)
+        assertEquals(1.0f, HudBrightnessPolicy.brightnessFor(ss - 1, sr, ss, false), 0.001f)
+        assertEquals(0.40f, HudBrightnessPolicy.brightnessFor(ss, sr, ss, false), 0.001f)
+        assertEquals(0.40f, HudBrightnessPolicy.brightnessFor(sr - 1, sr, ss, false), 0.001f)
         // 터널은 더 어둡게
         val tunnel = HudBrightnessPolicy.brightnessFor(12 * 60, sr, ss, inTunnel = true)
         assertTrue(tunnel < night + 0.01f)
-        // 일출·일몰 무렵은 황혼
-        assertTrue(HudBrightnessPolicy.brightnessFor(ss - 10, sr, ss, false) < day)
-        // 강도: 1.5 면 더 어둡게, 0.5 면 차이가 절반
+        // 강도: 최소 밝기 4/10 아래로는 내리지 않는다(클램프)
         val nightStrong = HudBrightnessPolicy.brightnessFor(22 * 60, sr, ss, false, strength = 1.5f)
         val nightWeak = HudBrightnessPolicy.brightnessFor(22 * 60, sr, ss, false, strength = 0.5f)
-        assertTrue(nightStrong < night)
-        assertTrue(nightWeak > night)
+        assertEquals(0.40f, nightStrong, 0.001f)
+        assertEquals(0.40f, nightWeak, 0.001f)
         // 수동 고정이면 밝기를 바꾸지 않는다(-1)
         assertEquals(HudBrightnessPolicy.NO_CHANGE, HudBrightnessPolicy.brightnessFor(22 * 60, sr, ss, false, manualFixed = true), 0.0001f)
-        // 주변광 센서 보조: 아주 어두우면 낮에도 야간 커브
+        // 주변광 센서: 아주 어두우면 낮에도 최소 밝기(더 어두운 쪽 채택)
         val darkLux = HudBrightnessPolicy.brightnessFor(12 * 60, sr, ss, false, lux = 1.0f)
-        assertEquals(HudBrightnessPolicy.NIGHT_BRIGHTNESS, darkLux, 0.001f)
-        // 밝은 주변광이면 밤 시각에도 낮 밝기
+        assertEquals(0.40f, darkLux, 0.001f)
+        // 밝은 주변광이어도 일몰 후에는 최소 밝기 4 유지 (v6.8 최종 지시 — v6.3 밤-낮 커브 동작 폐기)
         val brightLux = HudBrightnessPolicy.brightnessFor(23 * 60, sr, ss, false, lux = 400f)
-        assertEquals(1.0f, brightLux, 0.001f)
+        assertEquals(0.40f, brightLux, 0.001f)
         assertTrue(HudBrightnessPolicy.textAlphaFor(0.4f) < HudBrightnessPolicy.textAlphaFor(1.0f))
     }
 

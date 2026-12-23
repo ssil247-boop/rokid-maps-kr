@@ -72,14 +72,27 @@ object V53HighwayGuidancePolicy {
     const val AT_TURN_M = 150.0
     /** 진입·진출·JC 전용 상세 배너를 띄우는 최대 거리(m). */
     const val BANNER_RANGE_M = 1100.0
+    /** v6.8 (B-02): 출구 HUD 배너/그림 범위 — 고속 출구 음성(2km)과 맞춘다. */
+    const val EXIT_BANNER_RANGE_M = 2000.0
 
     private val HIGHWAY_SUFFIXES = listOf("고속도로", "고속화도로", "도시고속도로", "자동차전용도로")
     private val MAIN_ROAD_SUFFIX = "대로"
+    /** v6.8 (E-02): 서울 도시고속도로 도로명 — 접미가 고속도로가 아니라 `~로` 로 끝난다. */
+    private val CITY_EXPRESSWAY_NAMES = listOf(
+        "올림픽대로", "강변북로", "내부순환로", "북부간선도로", "동부간선로", "서부간선로", "신월여의지하도로"
+    )
+    /**
+     * v6.8 (C-1): 경인고속도로 인천 기점~서인천IC(10.45km)는 2017-12-01 고속도로에서 해제돼 일반도로 **인천대로**가 됐다.
+     *   → `인천대로`는 고속도로가 아니다(제한속도 50km/h 구간·평면교차로 신설 중). 나머지 구간은 경인고속도로 그대로다.
+     */
+    private val GENERALIZED_OLD_HIGHWAY_NAMES = listOf("인천대로")
 
     /** 도로명이 고속도로·도시고속도로인가. */
     fun isHighwayName(name: String?): Boolean {
         val n = name?.trim().orEmpty()
         if (n.isBlank()) return false
+        if (GENERALIZED_OLD_HIGHWAY_NAMES.any { n.contains(it) }) return false
+        if (CITY_EXPRESSWAY_NAMES.any { n.contains(it) }) return true
         return HIGHWAY_SUFFIXES.any { n.contains(it) }
     }
 
@@ -149,7 +162,8 @@ object V53HighwayGuidancePolicy {
         if (t.isEmpty()) return ""
         val m = Regex("([가-힣A-Za-z0-9]+\\s?(?:하이패스)?\\s?(?:IC|JC|TG|나들목|분기점|요금소))").find(t)
         if (m != null) return m.groupValues[1].replace(" ", "")
-        return ""
+        // v6.8: `IC 공항입구`·`IC(하이패스) 북장성`·`I.C. 금산` 접두형도 이름을 뽑는다
+        return com.rokid.hud.shared.guide.HighwaySignboardPolicy.parseMention(t)?.second.orEmpty()
     }
 
     /**
@@ -177,8 +191,13 @@ object V53HighwayGuidancePolicy {
         }
 
         val enterText = text.contains("고속도로 입구") || text.contains("고속도로 진입") || text.contains("고속도로로 진입") ||
-            text.contains("도시고속도로 입구") || text.contains("고속도로에 진입")
-        val exitText = text.contains("고속도로 출구") || text.contains("도시고속도로 출구") || (text.contains("출구") && text.contains("고속도로"))
+            text.contains("도시고속도로 입구") || text.contains("고속도로에 진입") || text.contains("도시고속도로 진입") ||
+            text.contains("자동차전용도로 진입") || text.contains("자동차 전용 도로 진입")
+        // v6.8 (B-04·B-05·H-07): 네이버 공식 라벨의 `진출`, 카카오 `IC 출구`, OSRM `off ramp — …` 까지 출구로 인식
+        val exitText = text.contains("고속도로 출구") || text.contains("도시고속도로 출구") ||
+            text.contains("고속도로 진출") || text.contains("도시고속도로 진출") || text.contains("자동차전용도로 진출") ||
+            Regex("IC\\s*출구").containsMatchIn(text) || text.contains("IC출구") || text.contains("off ramp") ||
+            (text.contains("출구") && text.contains("고속도로"))
         val jcText = text.contains("분기점") || Regex("[가-힣A-Za-z0-9]+\\s?JC").containsMatchIn(text) ||
             nameCandidates.any { Regex("[가-힣A-Za-z0-9]+\\s?JC").containsMatchIn(it) }
         val icText = Regex("[가-힣A-Za-z0-9]+\\s?IC").containsMatchIn(text) || text.contains("나들목") || text.contains("하이패스IC")
@@ -269,7 +288,8 @@ object V53HighwayGuidancePolicy {
             }
             HighwayGuideKind.EXIT -> when {
                 ic.isNotBlank() -> "잠시 후 ${ic}${dir}${side} 도로입니다."
-                else -> "잠시 후 오른쪽 고속도로 출구입니다."
+                // v6.8 (B-06): 좌측 출구여도 "오른쪽"으로 말하던 기본 문구 제거 — 아는 방향이 있을 때만 말한다.
+                else -> "잠시 후${side} 고속도로 출구입니다."
             }
             HighwayGuideKind.JUNCTION, HighwayGuideKind.IC -> when {
                 ic.isNotBlank() -> "잠시 후 ${ic}${dir}${side} 도로입니다."

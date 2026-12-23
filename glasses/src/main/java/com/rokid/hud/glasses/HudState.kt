@@ -200,6 +200,8 @@ data class HudState(
     /** v3.2: 다다음 회전 예고 — 방향(`left`·`right`·`uturn`)과 현재 회전 지점부터의 거리(m). 없으면 빈 문자열·-1 */
     val nextTurnManeuver: String = "",
     val nextTurnDistM: Int = -1,
+    /** v6.8: 연속 회전 주의요망 — 가운데 칸 `주의요망` 배지 + 진한 방향 표시 */
+    val nextTurnCaution: Boolean = false,
     /**
      * v3.5: 하단 3분할 HUD 왼쪽 아이콘 모드 — `driving`(승용차) | `walking`(사람) | `bus` | `subway`.
      * 빈 문자열이면 [travelMode] 로 추정한다(구버전 폰 호환).
@@ -213,6 +215,8 @@ data class HudState(
     val highwayGuide: String = "",
     /** v5.3: 고속도로 안내 종류 — `enter`|`exit`|`jc`|`ic`|`toll`|`direction` */
     val highwayGuideKind: String = "",
+    /** v6.8: 고속도로 출구 좌/우(`left`|`right`) — 출구 그림 방향 */
+    val highwayGuideSide: String = "",
     /** v5.4: 순정 내비 알림 연동 모드 — true 면 안경이 연동 전용 HUD(상단 배터리·단속 칩, 가운데 60% 비움/보조 차선, 하단 3분할)를 그린다 */
     val mirrorMode: Boolean = false,
     /** v5.4: 연동 출처 — `naver` | `tmap` | `kakao` */

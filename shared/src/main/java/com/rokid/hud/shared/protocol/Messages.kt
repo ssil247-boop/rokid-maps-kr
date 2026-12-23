@@ -73,6 +73,8 @@ data class StateMessage(
      */
     val nextTurnManeuver: String = "",
     val nextTurnDistM: Int = -1,
+    /** v6.8: 연속 회전(헷갈리는 구간) 주의요망 — 가운데 칸에 `주의요망` 배지 + 진한 방향 표시 */
+    val nextTurnCaution: Boolean = false,
     /**
      * v3.5: 하단 3분할 HUD 왼쪽 아이콘 모드 — `driving`(승용차) | `walking`(사람) | `bus` | `subway`.
      * 빈 문자열이면 안경이 [travelMode] 로 추정한다(구버전 폰 호환).
@@ -219,6 +221,8 @@ data class StateMessage(
     val highwayGuide: String = "",
     /** v5.3: 고속도로 안내 종류 — `enter`|`exit`|`jc`|`ic`|`toll`|`direction`. 없으면 빈 문자열. */
     val highwayGuideKind: String = "",
+    /** v6.8: 고속도로 출구 좌/우(`left`|`right`) — 출구 그림 방향 */
+    val highwayGuideSide: String = "",
     /**
      * v5.4: 순정 내비(네이버지도·티맵·카카오내비·카카오맵) 알림 연동 모드 — true 면 안경이
      * 연동 전용 HUD(상단 우측 배터리·상단 중앙 단속/공사 칩, 가운데 60% 직진 시 완전 비움,
@@ -539,7 +543,7 @@ data class FuelPricesMessage(
  *         result_prev | result_next | result_pick | voice_cancel
  * value: 메뉴에서 고른 항목 번호(0부터) 또는 결과 순번
  */
-data class HudActionMessage(val action: String, val value: Int = 0)
+data class HudActionMessage(val action: String, val value: Int = 0, /** v6.8: 안경 로컬 STT 인식 텍스트(음성 제보) */ val text: String = "")
 
 /** v2.22: 안경 → 폰 — 안경 배터리 잔량(%). 폰 화면에 안경 상태로 보여 준다. */
 data class GlassesStatusMessage(val batteryPct: Int = -1)
