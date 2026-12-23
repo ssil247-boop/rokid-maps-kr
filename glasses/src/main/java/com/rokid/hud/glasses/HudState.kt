@@ -97,6 +97,12 @@ data class HudState(
     val arrivalEco: String = "",
     /** v6.3 지시 9: 내릴 역 직전 알림 문구 — `내리세요 · 시청역` (없으면 생략) */
     val alightAlert: String = "",
+    /** v6.7 (2): 방금 음성 제보한 이동식 카메라 HUD 표시 신호 */
+    val mobileCameraNotice: Boolean = false,
+    /** v6.7 (5): 통행료 출처 — `tmap`(경로 요금) | `estimate`(예상 요금 · 출처 미확인) | "" */
+    val tollFareSource: String = "",
+    /** v6.7 (7): 고속도로 이정표 직렬화 문자열 — `HighwaySignboardPolicy.decode` 로 읽는다 */
+    val highwayAheads: String = "",
     /** v6.3 지시 4: 안경 화면 밝기 자동 커브 설정 */
     val brightnessAuto: Boolean = true,
     val brightnessStrength: Float = 1.0f,

@@ -608,6 +608,8 @@ object HudRenderPolicy {
         val tollName: String = "",
         val tollFareWon: Int = -1,
         val tollDistM: Int = -1,
+        /** v6.7 (5): 통행료 출처 — `tmap`(경로 요금) | `estimate`(예상 요금 · 출처 미확인) | "" */
+        val tollFareSource: String = "",
         /** v3.9: 전방 도로표지판/위험구간 — 표시 문구·남은 거리(m) */
         val roadSignText: String = "",
         val roadSignDistM: Int = -1,
@@ -697,7 +699,7 @@ object HudRenderPolicy {
                 priority = WARNING_PRIORITY_SCHOOL_ZONE_AHEAD
             )
         }
-        if (input.cameraDistM in 1..500) {
+        if (input.cameraDistM in 1..com.rokid.hud.shared.guide.SpeedCameraRangePolicy.MAX_DISPLAY_M) {
             val limit = if (input.cameraLimitKmh > 0) " · 제한 ${input.cameraLimitKmh}km/h" else ""
             // v3.6: 사용자가 제보한 이동식 단속 카메라는 문구를 구분한다.
             val what = if (input.cameraIsMobile) "이동식 단속카메라" else "과속카메라"
@@ -709,8 +711,14 @@ object HudRenderPolicy {
         }
         // v3.9: 전방 500m 톨게이트 — 이름과 차종별 예상 통행료
         if (input.tollDistM in 1..500 && input.tollName.isNotBlank()) {
-            val fee = if (input.tollFareWon > 0)
-                " · 약 ${String.format(java.util.Locale.US, "%,d", input.tollFareWon)}원" else ""
+            val fee = if (input.tollFareWon > 0) {
+                val tag = when (input.tollFareSource.trim().lowercase()) {
+                    "tmap" -> " (경로 요금)"
+                    "estimate" -> " (예상 요금 · 출처 미확인)"
+                    else -> ""
+                }
+                " · 약 ${String.format(java.util.Locale.US, "%,d", input.tollFareWon)}원$tag"
+            } else ""
             return HudWarning(
                 "! ${input.tollName} ${warningDistance(input.tollDistM)}$fee",
                 blinking = false,
@@ -1253,6 +1261,114 @@ object HudRenderPolicy {
     /** v5.0: 터널 진입 아치 포털 그래픽을 그리는가 — 구조물 종류가 터널일 때. */
     fun tripleShowsTunnelPortal(structureKind: String?, underpass: String?): Boolean =
         structureKind == "tunnel"
+
+    /**
+     * v6.7 (4): 지하차도 진입 포털 그래픽을 그리는가 — 구조물이 터널이거나 지하차도 진입(`enter`)일 때.
+     * 지하차도는 지면 아래로 내려가는 입구(지하차도 그림)로 그린다.
+     */
+    fun triplePortalKind(structureKind: String?, underpass: String?): String = when {
+        structureKind == "tunnel" -> "tunnel"
+        underpass?.trim()?.lowercase() == "enter" -> "underpass"
+        else -> ""
+    }
+
+    fun tripleShowsUnderpassPortal(structureKind: String?, underpass: String?): Boolean =
+        triplePortalKind(structureKind, underpass).isNotEmpty()
+
+    /** v6.7 (6): 지금 갈림길 전용 그림을 그릴 종류 — 교차로는 차선 열, 나머지는 전용 도형. */
+    fun tripleForkKind(
+        maneuver: String?,
+        laneTurns: String?,
+        underpass: String?,
+        highwayEntry: String?,
+        structureKind: String?,
+        highwayGuideKind: String?
+    ): com.rokid.hud.shared.guide.LaneForkKind =
+        com.rokid.hud.shared.guide.LaneForkPolicy.kindFor(
+            maneuver = maneuver,
+            underpass = underpass,
+            highwayEntry = highwayEntry,
+            structureKind = structureKind,
+            highwayGuideKind = highwayGuideKind,
+            hasLaneTurns = !laneTurns.isNullOrBlank()
+        )
+
+    /** v6.7 (5): 톨게이트 통행료 한 줄 — 출처 꼬리표(`경로 요금` / `예상 요금 · 출처 미확인`) 포함. */
+    fun tripleTollLabel(tollName: String?, tollFareWon: Int, tollFareSource: String?, distM: Int = -1): String {
+        val name = tollName?.trim().orEmpty()
+        if (name.isEmpty()) return ""
+        val fee = if (tollFareWon > 0) {
+            val tag = when (tollFareSource?.trim()?.lowercase()) {
+                "tmap" -> " (경로 요금)"
+                "estimate" -> " (예상 요금 · 출처 미확인)"
+                else -> ""
+            }
+            " · 약 ${String.format(java.util.Locale.US, "%,d", tollFareWon)}원$tag"
+        } else ""
+        val dist = if (distM >= 0) " · ${warningDistance(distM)}" else ""
+        return "$name$fee$dist"
+    }
+
+    /** v6.7 (2): 음성 제보한 이동식 카메라를 안경 HUD 에 그릴 때의 문구. */
+    fun tripleMobileCameraNoticeText(notice: Boolean): String =
+        if (notice) "이동식 카메라 제보됨" else ""
+
+    /**
+     * v6.7 (5): 3분할 아래 한 줄 톨게이트 요금 안내 — `인천TG · 약 2,100원 · 예상 요금·출처 미확인`.
+     * 톨게이트가 500m 안이 아니거나 이름이 없으면 빈 문자열. 실제 경로 요금이면 `경로 요금`을 붙인다.
+     */
+    const val TRIPLE_TOLL_LINE_TEXT_SIZE = 11f
+    fun tripleTollLine(tollName: String?, tollFareWon: Int, tollFareSource: String?, distM: Int): String {
+        val name = tollName?.trim().orEmpty()
+        if (name.isEmpty() || distM !in 1..500) return ""
+        val parts = ArrayList<String>(3)
+        parts.add(name)
+        if (tollFareWon > 0) parts.add("약 ${String.format(java.util.Locale.US, "%,d", tollFareWon)}원")
+        when (tollFareSource?.trim()?.lowercase()) {
+            "tmap" -> parts.add("경로 요금")
+            "estimate" -> if (tollFareWon > 0) parts.add("예상 요금·출처 미확인")
+        }
+        return parts.joinToString(" · ")
+    }
+
+    /**
+     * v6.7 (7): 고속도로 이정표 — 전방 IC/JC 최대 3개 줄을 만든다.
+     * 데이터는 폰이 실제 경로 스텝에서만 보낸다(없으면 빈 목록 — 지명을 지어내지 않는다).
+     */
+    fun highwaySignboardLines(encoded: String?): List<String> =
+        com.rokid.hud.shared.guide.HighwaySignboardPolicy.formatLines(
+            com.rokid.hud.shared.guide.HighwaySignboardPolicy.decode(encoded)
+        )
+
+    /** v6.7 (7): 이정표 줄 높이·글자 크기·오른쪽 여백(px) */
+    const val HIGHWAY_SIGNBOARD_LINE_H = 20f
+    const val HIGHWAY_SIGNBOARD_TEXT_SIZE = 14f
+    const val HIGHWAY_SIGNBOARD_TOP = 52f
+    const val HIGHWAY_SIGNBOARD_WIDTH = 170f
+    const val HIGHWAY_SIGNBOARD_RIGHT_MARGIN = 8f
+
+    /** v6.7 (7): 이정표 전체 사각형 (left, top, right, bottom) — 상단 우측 배터리(8~46) 아래·상단 알림 칩(10~46) 아래. */
+    fun highwaySignboardRect(w: Float, h: Float, lineCount: Int): FloatArray {
+        val n = lineCount.coerceIn(0, com.rokid.hud.shared.guide.HighwaySignboardPolicy.MAX_ITEMS)
+        val width = minOf(HIGHWAY_SIGNBOARD_WIDTH, w - 16f)
+        val right = w - HIGHWAY_SIGNBOARD_RIGHT_MARGIN
+        return floatArrayOf(right - width, HIGHWAY_SIGNBOARD_TOP, right, HIGHWAY_SIGNBOARD_TOP + n * HIGHWAY_SIGNBOARD_LINE_H)
+    }
+
+    /** v6.7 (7): 이정표가 화면 안에 있고 배터리·알림 칩·3분할 띠와 겹치지 않는지(겹침 0 검사). */
+    fun highwaySignboardNoOverlap(w: Float, h: Float, lineCount: Int = 3): Boolean {
+        val r = highwaySignboardRect(w, h, lineCount)
+        if (r[0] < -0.01f || r[1] < -0.01f || r[2] > w + 0.01f || r[3] > h + 0.01f) return false
+        if (rectsIntersect(r, tripleBatteryRect(w, h))) return false
+        if (rectsIntersect(r, roadAlertChipRect(w, h))) return false
+        if (rectsIntersect(r, tripleBandRect(w, h))) return false
+        if (rectsIntersect(r, driveArRect(w, h))) return false
+        if (rectsIntersect(r, walkArRect(w, h))) return false
+        return true
+    }
+
+    private fun tripleBandRect(w: Float, h: Float): FloatArray =
+        floatArrayOf(0f, tripleBandTop(h), w, h)
 
     /**
      * v5.0: 터널 아치 포털 그래픽 자리 — 차선 라벨·차선 화살표 줄과 같은 높이(가운데 구역 맨 위).

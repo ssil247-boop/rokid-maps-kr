@@ -254,7 +254,13 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
                 stopSco()
                 val directPcm = stopDirectRecorder()
                 val texts = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
-                val best = texts.firstOrNull().orEmpty().trim()
+                // v6.7 (2): STT 후보가 여러 개면 해석 가능한(제한속도·이동식 카메라·차선·도로알림…) 후보를 먼저 고른다.
+                //   첫 후보가 오인식이어도 다른 후보가 명령으로 읽히면 그쪽을 쓴다.
+                val candidates = texts.map { it.trim() }.filter { it.isNotBlank() }
+                val parsedKnown = candidates.firstOrNull {
+                    VoiceFieldReportParser.parse(it) !is FieldReportCommand.Unknown
+                }
+                val best = parsedKnown ?: candidates.firstOrNull().orEmpty()
                 if (best.isBlank()) {
                     saveFeedback(
                         sttText = "", command = "Unknown", applied = false,
@@ -265,12 +271,14 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
                 } else {
                     Log.i(TAG, "음성 제보 인식: $best")
                     // v6.2: 즉시 반영 결과와 무관하게 모든 시도를 피드백으로 저장한다.
+                    // v6.7 (2): 알아듣지 못한 문장도 버리지 않고 원문 그대로 저장한다(applied=false · note=recorded_only).
                     val cmd = VoiceFieldReportParser.parse(best)
+                    val unknown = cmd is FieldReportCommand.Unknown
                     saveFeedback(
                         sttText = best,
-                        command = cmd.javaClass.simpleName,
-                        applied = cmd !is FieldReportCommand.Unknown,
-                        note = "",
+                        command = if (unknown) "Unknown" else cmd.javaClass.simpleName,
+                        applied = !unknown,
+                        note = if (unknown) "recorded_only" else "",
                         directPcm = directPcm
                     )
                     listener.onResult(best)

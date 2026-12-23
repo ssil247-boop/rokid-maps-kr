@@ -170,6 +170,12 @@ object ProtocolConstants {
     const val FIELD_ARRIVAL_ECO = "arrEco"
     /** v6.3: 내릴 역 직전 알림 문구(StateMessage) — 예: `내리세요 · 시청역` (없으면 생략) */
     const val FIELD_ALIGHT_ALERT = "alrt"
+    /** v6.7: 방금 음성 제보한 이동식 카메라를 안경 HUD에 바로 표시(잠시 동안 true) */
+    const val FIELD_MOBILE_CAMERA_NOTICE = "mobCam"
+    /** v6.7: 통행료 출처 — `tmap`(경로 요금) | `estimate`(예상 요금 · 출처 미확인). 없으면 생략 */
+    const val FIELD_TOLL_FARE_SOURCE = "tllSrc"
+    /** v6.7: 전방 주요 IC/JC 최대 3개 + 남은 거리(직렬화: `JC|공항신도시JC|9800` 줄바꿈). 없으면 생략 */
+    const val FIELD_HIGHWAY_AHEADS = "hwAhead"
     /** v6.3: 안경 화면 밝기 자동 커브 ON/OFF·강도(SettingsMessage, 기본 ON·1.0) */
     const val FIELD_BRIGHTNESS_AUTO = "bAuto"
     const val FIELD_BRIGHTNESS_STRENGTH = "bStr"

@@ -173,8 +173,9 @@ class HudWarningLayoutTest {
     @Test
     fun `경고가 없으면 배너를 그리지 않는다`() {
         assertNull(HudRenderPolicy.warningBanner(HudRenderPolicy.WarningInput()))
-        // 500m 밖 카메라는 알리지 않는다(폰과 같은 기준)
-        assertNull(HudRenderPolicy.warningBanner(HudRenderPolicy.WarningInput(cameraDistM = 501)))
+        // v6.7 (1): 카메라 표시 상한이 속도별 탄력 범위 최대 1,000m 로 확대 — 1,001m 밖은 알리지 않는다
+        assertNull(HudRenderPolicy.warningBanner(HudRenderPolicy.WarningInput(cameraDistM = 1001)))
+        assertTrue(HudRenderPolicy.warningBanner(HudRenderPolicy.WarningInput(cameraDistM = 900)) != null)
         // 거리 미확인(-1)은 경고가 아니다
         assertNull(HudRenderPolicy.warningBanner(HudRenderPolicy.WarningInput(schoolZoneDistM = -1)))
     }

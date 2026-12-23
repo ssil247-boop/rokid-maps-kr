@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.rokid.hud.shared.guide.HighwaySignboardPolicy
+import com.rokid.hud.shared.guide.HighwayAheadItem
 import com.rokid.hud.shared.guide.LaneGuidePolicy
 import com.rokid.hud.shared.guide.SubwayHudPolicy
 import com.rokid.hud.shared.protocol.Waypoint
@@ -462,6 +464,31 @@ class NavigationManager(
     }
 
     /**
+     * v6.7 (7): **전방 주요 IC/JC/TG 최대 3개 + 남은 거리** — 고속도로 이정표.
+     * 지금 안내 스텝부터 앞으로의 실제 경로 스텝(guideName·guideText·instruction·landmark·facilityName)에서만 뽑는다.
+     * 해당 언급이 없으면 빈 목록을 돌려주고, 지명을 지어내지 않는다.
+     */
+    fun highwayAheads(lat: Double, lng: Double): List<HighwayAheadItem> {
+        if (!isNavigating || travelMode != TravelMode.DRIVING || isWalkingGuidance || steps.isEmpty()) return emptyList()
+        val turn = currentGuidanceTurn(lat, lng)
+        val start = turn?.index ?: StepIndexGuard.indexOrNull(currentStepIndex, steps.size) ?: return emptyList()
+        val pos = matchedLatLng() ?: Pair(lat, lng)
+        val out = ArrayList<HighwayAheadItem>()
+        for (i in start until steps.size) {
+            val s = steps[i]
+            if (s.locationLat == 0.0 && s.locationLng == 0.0) continue
+            val mention = listOf(s.guideName, s.guideText, s.instruction, s.landmark, s.facilityName)
+                .asSequence().mapNotNull { HighwaySignboardPolicy.parseMention(it) }.firstOrNull() ?: continue
+            val straight = haversineM(pos.first, pos.second, s.locationLat, s.locationLng)
+            val d = alongRouteDistanceTo(s.locationLat, s.locationLng, straight)
+            if (d < 0.0 || d > HighwaySignboardPolicy.MAX_DIST_M) continue
+            out.add(HighwayAheadItem(mention.first, mention.second, d.roundToInt()))
+            if (out.size >= 12) break
+        }
+        return HighwaySignboardPolicy.sanitize(out)
+    }
+
+    /**
      * v5.3 (#1): 지금 위치에서 띄울 대중교통 승차 배너 한 줄 — 승차와 무관하면 빈 문자열.
      *  - 도보 스텝이고 다음 스텝이 승차: 승차 정류장/역까지 남은 거리로 배너
      *  - 승차 스텝에 들어와 첫 정류장을 지나기 전(대기): 정류장 도착 배너
@@ -609,6 +636,8 @@ class NavigationManager(
     private val structureVoice = StructureAdvanceTracker()
     /** v5.3: 고속도로 진입·진출·IC/JC·요금소 방면 안내(카카오내비식) — 스텝마다 사전 1회·잠시 후 1회 */
     private val highwayVoice = HighwayGuideVoiceTracker()
+    /** v6.7 (5): 고속도로 출구 탄력 안내(속도별 2km·1km·500m 등) — 스텝마다 단계별 1회 */
+    private val highwayExitVoice = HighwayExitVoiceTracker()
 
     /** v2.24: 지금 안내 중인 회전 지점(교차로) — 번호·스텝·남은 거리. */
     data class GuidanceTurn(val index: Int, val step: NavigationStep, val distanceM: Double)
@@ -683,6 +712,7 @@ class NavigationManager(
         structureVoice.reset()
         // v5.3: 고속도로 전용 안내(진입·진출·IC/JC·요금소) 발화 이력도 함께 초기화
         highwayVoice.reset()
+        highwayExitVoice.reset()
     }
 
     fun startNavigation(
@@ -2326,10 +2356,23 @@ class NavigationManager(
                 target, steps.getOrNull(index + 1), steps.getOrNull(index - 1)
             )
             if (guide != null && entry.highway != HighwayEntryState.CAUTION) {
-                val advanceRange = V53HighwayGuidancePolicy.advanceRangeM(guide, roadClass)
+                val speedKmhForExit = ((lastFix?.speedMps ?: lastSpeed).coerceAtLeast(0f)) * 3.6f
+                val advanceRange = if (guide.kind == HighwayGuideKind.EXIT) {
+                    // v6.7 (5): 출구는 속도에 맞춰 탄력 안내(고속 2km · 중속 1km · 저속 500m)
+                    com.rokid.hud.shared.guide.HighwayExitPolicy.advanceRangeM(speedKmhForExit).toDouble()
+                } else V53HighwayGuidancePolicy.advanceRangeM(guide, roadClass)
                 if (dist <= advanceRange) {
                     // 이 스텝은 고속도로 전용 안내가 맡으므로 일반 회전 안내(StepVoiceTracker)가 또 읽지 않게 표시한다.
                     stepVoice.markSpoken(index, StepVoiceRules.STAGE_ADVANCE, StepVoiceRules.STAGE_AT_TURN)
+                    // v6.7 (5): 출구는 단계별(2km·1km·500m …) 안내, 150m 안 직전 안내는 기존 highwayVoice 가 맡는다.
+                    //   단계 사이에서는 일반 highwayVoice 가 같은 거리 문구를 또 읽지 않게 바로 빠져나간다.
+                    if (guide.kind == HighwayGuideKind.EXIT && dist > V53HighwayGuidancePolicy.AT_TURN_M) {
+                        val exitLine = highwayExitVoice.announce(index, guide, dist, speedKmhForExit)
+                        if (exitLine != null) {
+                            mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(exitLine) }
+                        }
+                        return
+                    }
                     val line = highwayVoice.announce(index, guide, dist, roadClass)
                     if (line != null) {
                         mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(line.text) }

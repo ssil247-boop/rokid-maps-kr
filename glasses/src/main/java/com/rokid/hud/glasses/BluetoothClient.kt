@@ -430,6 +430,10 @@ class BluetoothClient(
                     arrivalSummary = parsed.msg.arrivalSummary,
                     arrivalEco = parsed.msg.arrivalEco,
                     alightAlert = parsed.msg.alightAlert,
+                    // v6.7: 이동식 카메라 즉시 표시 · 통행료 출처 · 고속도로 이정표
+                    mobileCameraNotice = parsed.msg.mobileCameraNotice,
+                    tollFareSource = parsed.msg.tollFareSource,
+                    highwayAheads = parsed.msg.highwayAheads,
                     lastStateAtMs = System.currentTimeMillis()
                 )
             }

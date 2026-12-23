@@ -123,7 +123,8 @@ class OverlayReportButtonsV39Test {
         assertTrue("진입 음성 연결", svc.contains("SectionSpeedGuide.entrySpeech("))
         assertTrue("띠링띠링 경고음", svc.contains("playOverspeedWarningChime()"))
         assertTrue("남은 거리 음성", svc.contains("sectionAnnouncer.onRemaining("))
-        assertTrue("톨게이트 음성", svc.contains("TollFarePolicy.speech("))
+        // v6.7 (5): 통행료 출처를 구분하는 speechWithSource 로 바뀜(기존 speech 도 유지)
+        assertTrue("톨게이트 음성", svc.contains("TollFarePolicy.speechWithSource("))
         assertTrue("주차장 가드 음성 차단", svc.contains("indoorParkingGuard.shouldBlockSpeech("))
         assertTrue("turn-by-turn 콜백 전달", svc.contains("uiCallback?.onStepVoiceAnnouncement(text)"))
     }

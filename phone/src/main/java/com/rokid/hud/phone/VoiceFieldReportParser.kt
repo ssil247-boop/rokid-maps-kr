@@ -130,6 +130,16 @@ object VoiceFieldReportParser {
             }
         }
 
+        // v6.7 (2): "제한속도"라는 말 없이 "팔십으로 변경"·"80으로 수정"처럼 숫자+변경 동사만 말해도 제한속도 제보로 본다
+        //   (차선·보호구역·카메라 문장은 위에서 이미 처리됨)
+        val changeVerb = listOf("으로변경", "로변경", "으로수정", "로수정", "으로바꿔", "로바꿔", "변경해", "수정해", "바꿔줘", "바꿔").any { text.contains(it) }
+        if (changeVerb) {
+            val kmh = extractSpeedKmh(text)
+            if (kmh != null && SpeedLimitOverrideStore.isValidKmh(kmh)) {
+                return FieldReportCommand.SetSpeedLimit(kmh)
+            }
+        }
+
         return FieldReportCommand.Unknown(raw.trim())
     }
 
@@ -173,10 +183,18 @@ object VoiceFieldReportParser {
     private fun isSchoolZoneMention(t: String): Boolean =
         listOf("어린이보호구역", "어린이보호", "보호구역", "스쿨존").any { t.contains(it) }
 
+    /**
+     * v6.7 (2): 이동식 카메라 제보 — "이동식 카메라"·"이동카메라"·"이동단속"·"이동식 단속카메라"·
+     * 오인식으로 "이동식"만 / "이동 카메라"처럼 들려도 이동식 카메라 제보로 본다(부분 일치 허용).
+     */
     private fun isMobileCameraReport(t: String): Boolean {
         val mobile = t.contains("이동식") || t.contains("이동카메라") || t.contains("이동단속")
-        val camera = t.contains("카메라") || t.contains("단속") || t.contains("단속기")
-        return mobile && camera
+        val camera = t.contains("카메라") || t.contains("단속") || t.contains("단속기") || t.contains("단속카")
+        if (mobile && camera) return true
+        // 부분 일치: "이동식" 하나만, 또는 "이동" + "카메라"
+        if (t.contains("이동식")) return true
+        if (t.contains("이동") && camera) return true
+        return false
     }
 
     private fun isSpeedMention(t: String): Boolean =
@@ -189,17 +207,18 @@ object VoiceFieldReportParser {
         return question && speedWord
     }
 
-    /** 문장에서 제한속도(km/h)를 뽑는다 — 숫자(`50`) 또는 한국어 수(`오십`). */
+    /** 문장에서 제한속도(km/h)를 뽑는다 — 숫자(`50`) 또는 한국어 수(`오십`, `팔십`, `백`). */
     fun extractSpeedKmh(normalized: String): Int? {
         // 아라비아 숫자 우선 — 10~160 범위의 2~3자리
         Regex("""(\d{2,3})""").findAll(normalized).forEach { m ->
             val v = m.groupValues[1].toIntOrNull()
             if (v != null && SpeedLimitOverrideStore.isValidKmh(v)) return v
         }
-        // 한국어 수 — "속도오십킬로", "제한속도육십으로", "삼십"
-        val koTokens = Regex("""(?:제한속도|속도제한|속도|킬로|키로|으로|로|야|입니다|이야)*([영공일이삼사오육륙칠팔구십백]{2,6})""")
+        // v6.7 (2): 한국어 수 — 한 글자 `백`(100)·`십`(10)도 허용, "팔십으로"·"백으로"의 조사가 붙어도 읽는다
+        val koTokens = Regex("""(?:제한속도|속도제한|속도|킬로|키로|으로|로|야|입니다|이야)*([영공일이삼사오육륙칠팔구십백]{1,6})""")
         for (m in koTokens.findAll(normalized)) {
             val token = m.groupValues[1]
+            if (token.isEmpty()) continue
             val v = parseKoreanNumber(token) ?: continue
             if (SpeedLimitOverrideStore.isValidKmh(v)) return v
         }

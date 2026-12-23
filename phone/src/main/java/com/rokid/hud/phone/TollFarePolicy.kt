@@ -16,6 +16,24 @@ import kotlin.math.roundToInt
  *  - 화물·승객(2~3종): 1종 대비 차종 계수 약 1.25배(2종 ~1.2배·3종 ~1.25배 평균)
  *  감면이 겹치면 가장 높은 감면율 하나만 적용한다(시행령 제8조제3항).
  */
+/**
+ * v6.7 (5): 통행료 값의 출처 — 실제 요금(TMAP 경로 `totalFare`)과 거리 추정치를 구분한다.
+ * 추정치를 실제 요금처럼 말하지 않고 `예상 요금 · 출처 미확인` 꼬리표를 붙인다.
+ */
+enum class TollFareSource(val key: String, val label: String) {
+    /** 경로 API 가 준 실제 통행료(1종 승용 기준) */
+    TMAP_ROUTE("tmap", "경로 요금"),
+    /** 고속도로 주행거리 × 43원/km 로 추정한 값 — 출처 미확인 */
+    DISTANCE_ESTIMATE("estimate", "예상 요금 · 출처 미확인"),
+    /** 요금 없음 */
+    NONE("none", "");
+
+    companion object {
+        fun fromKey(key: String?): TollFareSource =
+            entries.firstOrNull { it.key == key?.trim()?.lowercase() } ?: NONE
+    }
+}
+
 enum class VehicleClass(
     val key: String,
     /** 설정 화면 선택지 라벨 — 내연기관차 ↔ 친환경차 구분이 한눈에 보이게. */
@@ -121,6 +139,51 @@ object TollFarePolicy {
         val fee = if (fareWon > 0) "${vehicle.speechLabel} 약 ${formatWon(fareWon)}원" else "요금 확인 중"
         val dist = if (distM >= 0) " · ${if (distM >= 1000) "${distM / 1000}km" else "${distM}m"} 전" else ""
         return "$name · $fee$dist"
+    }
+
+    /** v6.7 (5): 출처 꼬리표 — 실제 요금이면 `경로 요금`, 추정이면 `예상 요금 · 출처 미확인`. */
+    fun sourceTag(source: TollFareSource): String = when (source) {
+        TollFareSource.TMAP_ROUTE -> "경로 요금"
+        TollFareSource.DISTANCE_ESTIMATE -> "예상 요금 · 출처 미확인"
+        TollFareSource.NONE -> ""
+    }
+
+    /**
+     * v6.7 (5): 출처를 구분한 TTS 문장.
+     *  - 실제 경로 요금: 기존 문장 그대로
+     *  - 거리 추정: `… 약 2,100원입니다. 예상 요금이며 출처는 확인되지 않았습니다.`
+     */
+    fun speechWithSource(gateName: String, vehicle: VehicleClass, fareWon: Int, source: TollFareSource): String {
+        val base = speech(gateName, vehicle, fareWon)
+        if (fareWon <= 0) return base
+        return when (source) {
+            TollFareSource.DISTANCE_ESTIMATE -> "$base 예상 요금이며 출처는 확인되지 않았습니다."
+            else -> base
+        }
+    }
+
+    /**
+     * v6.7 (5): 출처를 구분한 폰·안경 HUD 한 줄.
+     *  - 추정: `인천톨게이트 · 전기차 약 2,100원 (예상 요금 · 출처 미확인) · 420m 전`
+     *  - 실제: `인천톨게이트 · 전기차 약 2,100원 (경로 요금) · 420m 전`
+     * 기존 [displayText] 는 같은 형식(꼬리표 없음)을 유지한다.
+     */
+    fun displayTextWithSource(
+        gateName: String,
+        vehicle: VehicleClass,
+        fareWon: Int,
+        distM: Int = -1,
+        source: TollFareSource = TollFareSource.DISTANCE_ESTIMATE
+    ): String {
+        val base = displayText(gateName, vehicle, fareWon, distM)
+        if (fareWon <= 0) return base
+        val tag = sourceTag(source)
+        if (tag.isEmpty()) return base
+        return if (distM >= 0) {
+            val dist = if (distM >= 1000) "${distM / 1000}km" else "${distM}m"
+            val head = base.removeSuffix(" · ${dist} 전")
+            "$head ($tag) · ${dist} 전"
+        } else "$base ($tag)"
     }
 
     /** `인천요금소`·`인천 톨게이트` → `인천톨게이트` 처럼 통일한다. */

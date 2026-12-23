@@ -241,7 +241,8 @@ class VoiceFieldReportV39Test {
         assertTrue(svc.contains("🎤 음성 제보 대기 중..."))
         assertTrue(svc.contains("현재 위치 제한속도를 \${cmd.kmh}킬로로 반영했습니다."))
         assertTrue(svc.contains("현재 제한속도는 \${limit}킬로입니다."))
-        assertTrue(svc.contains("이동식 카메라를 등록했습니다."))
+        // v6.7 (2): 이동식 카메라 즉시 안내 + 안경 그림 표시 문구로 확장
+        assertTrue(svc.contains("이동식 단속 카메라를 등록했습니다. 안경에 이동식 카메라 그림을 표시합니다."))
         assertTrue(svc.contains("차선 표시 보정을 반영했습니다."))
         assertTrue(svc.contains("userSchoolZoneStore.effectiveNearby"))
     }

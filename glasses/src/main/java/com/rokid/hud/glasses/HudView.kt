@@ -34,8 +34,8 @@ class HudView @JvmOverloads constructor(
         private const val STATUS_BAR_SHIFT = STATUS_BAR_Y - 14f
         /** 상태줄 글자 아래쪽 끝(≈63)보다 내려 잡은 내용 시작 y — 상태줄과 지도·지시가 겹치지 않는다. */
         private const val CONTENT_TOP = STATUS_BAR_Y + 6f
-        /** 전방 과속 단속 카메라 알림 거리 범위(m) — 폰과 동일. */
-        private const val CAMERA_ALERT_RANGE_M = 500
+        /** v6.7 (1): 전방 과속 단속 카메라 알림 거리 범위(m) — 속도별 탄력 표시 상한(최대 1,000m)으로 확대. */
+        private const val CAMERA_ALERT_RANGE_M = com.rokid.hud.shared.guide.SpeedCameraRangePolicy.MAX_DISPLAY_M
         /** 교차로 차선 박스 높이 — 글자 한 줄만 담는 작은 상자(v2.13). */
         private const val LANE_BOX_HEIGHT = 20f
         private const val LANE_BOX_STROKE = 1.5f
@@ -2325,6 +2325,7 @@ class HudView @JvmOverloads constructor(
                 tollName = if (driving) state.tollName else "",
                 tollFareWon = if (driving) state.tollFareWon else -1,
                 tollDistM = if (driving) state.tollDistM else -1,
+                tollFareSource = if (driving) state.tollFareSource else "",
                 roadSignText = if (driving) state.roadSignText else "",
                 roadSignDistM = if (driving) state.roadSignDistM else -1,
                 indoorParking = driving && state.indoorParking
@@ -3254,6 +3255,8 @@ class HudView @JvmOverloads constructor(
 
     private fun drawTripleLayout(canvas: Canvas, w: Float, h: Float) {
         // 상단 2/3(y < h*2/3)는 아무것도 그리지 않는다 — 바탕 검정 그대로.
+        // v6.7 (7): 고속도로 주행 중에는 예외로 우측 상단에 전방 IC/JC 이정표(최대 3줄)를 그린다.
+        drawTripleHighwaySignboard(canvas, w, h)
         drawTripleLeftZone(canvas, w, h)
         drawTripleCenterZone(canvas, w, h)
         drawTripleMiniMap(canvas, w, h)
@@ -4339,20 +4342,39 @@ class HudView @JvmOverloads constructor(
         val z = HudRenderPolicy.tripleCenterZone(w, h)
         val cx = (z[0] + z[2]) / 2f
 
-        // 1) 차선 화살표 열 (↑ ↑ ↱) — 차량 주행에서만, v3.9: 주차장·건물 안에서는 숨긴다
-        //    v5.0: 터널 진입 중에는 차선 화살표 대신 아치형 터널 입구 포털 그래픽을 그린다
-        if (state.v5ExtrasEnabled && HudRenderPolicy.tripleShowsTunnelPortal(state.structureKind, state.underpass)) {
+        // 1) 차선·갈림길 그림 — v6.7 (4)(6): 터널은 아치 포털, 지하차도는 지하 입구, 고속도로 진입·출구·합류·고가·교차로는
+        //    각각 전용 도형으로 통일했다. 이동식 카메라 제보 직후에는 이동식 카메라 그림을 먼저 보여 준다.
+        val portalKind = HudRenderPolicy.triplePortalKind(state.structureKind, state.underpass)
+        val forkKind = HudRenderPolicy.tripleForkKind(
+            activeManeuver(), state.laneTurns, state.underpass, state.highwayEntry, state.structureKind, state.highwayGuideKind
+        )
+        if (isDriving() && state.mobileCameraNotice) {
+            drawTripleMobileCameraNotice(canvas, w, h)
+        } else if (state.v5ExtrasEnabled && HudRenderPolicy.tripleShowsTunnelPortal(state.structureKind, state.underpass)) {
             drawTripleTunnelPortal(canvas, w, h)
+        } else if (state.v5ExtrasEnabled && HudRenderPolicy.tripleShowsUnderpassPortal(state.structureKind, state.underpass)) {
+            drawTripleUnderpassPortal(canvas, w, h)
         } else if (isDriving() && !state.indoorParking) {
-            drawTripleLaneArrows(canvas, w, h)
+            when (forkKind) {
+                com.rokid.hud.shared.guide.LaneForkKind.HIGHWAY_ENTER -> drawTripleHighwayEntryGraphic(canvas, w, h, forkKind)
+                com.rokid.hud.shared.guide.LaneForkKind.HIGHWAY_EXIT -> drawTripleHighwayExitGraphic(canvas, w, h, forkKind)
+                com.rokid.hud.shared.guide.LaneForkKind.MERGE -> drawTripleMergeGraphic(canvas, w, h, forkKind)
+                com.rokid.hud.shared.guide.LaneForkKind.OVERPASS -> drawTripleOverpassGraphic(canvas, w, h, forkKind)
+                else -> drawTripleLaneArrows(canvas, w, h)
+            }
         }
 
         // v3.5: 대중교통 실시간 도착 한 줄(`72번 · 3분 후 도착`) — 가운데 구역 맨 아래
         // v5.0: 신호등 배지(`[▲ 진행 12s]` / `[■ 정지 25s]` / `[● 황색]`)가 있으면 같은 자리에 그린다
+        // v6.7 (5): 톨게이트 500m 안이면 같은 자리에 차종별 예상 통행료 한 줄을 그린다.
+        val tollLine = if (isDriving() && !HudRenderPolicy.tripleShowsSignalBadge(state.signalState) &&
+            HudRenderPolicy.tripleTransitBannerText(state.transitBoardText, state.transitArrivalText).isBlank()
+        ) HudRenderPolicy.tripleTollLine(state.tollName, state.tollFareWon, state.tollFareSource, state.tollDistM) else ""
         if (HudRenderPolicy.tripleShowsSignalBadge(state.signalState)) {
             drawTripleSignalBadge(canvas, w, h)
         } else {
-            drawTripleTransitArrival(canvas, w, h)
+            if (tollLine.isNotBlank()) drawTripleTollLine(canvas, w, h, tollLine)
+            else drawTripleTransitArrival(canvas, w, h)
         }
 
         val row = HudRenderPolicy.tripleManeuverRect(w, h)
@@ -4469,7 +4491,9 @@ class HudView @JvmOverloads constructor(
         val badges = ArrayList<String>(3)
         val warn = warningBanner()
         // v6.0 G5-03: 3분할 배지 줄에서는 핵심 토큰을 앞에 둔 축약 문구를 쓴다
-        if (warn != null) badges.add(HudRenderPolicy.tripleCompactWarning(warn.text))
+        if (warn != null && !(warn.priority == HudRenderPolicy.WARNING_PRIORITY_TOLLGATE && tollLine.isNotBlank())) {
+            badges.add(HudRenderPolicy.tripleCompactWarning(warn.text))
+        }
         // v5.0: 급커브·사고다발 주의 배지 — 더 급한 경고가 없을 때 배지 줄에 띄운다
         if (warn == null) {
             val caution = HudRenderPolicy.tripleCautionBadge(state.cautionText, state.cautionDistM)
@@ -4619,6 +4643,258 @@ class HudView @JvmOverloads constructor(
         canvas.drawPath(arrow, fill)
     }
 
+    // ── v6.7: 지하차도 그림 · 이동식 카메라 · 갈림길 전용 도형 · 고속도로 이정표 · 톨게이트 한 줄 ──
+
+    /**
+     * v6.7 (4): **지하차도 진입 그림** — 지면선 아래로 내려가는 지하 입구(세로 통로) + 아래 방향 화살표.
+     * 터널 아치(∩)와 달리 지면 위·아래를 나눠 지하차도임을 구분한다.
+     */
+    private fun drawTripleUnderpassPortal(canvas: Canvas, w: Float, h: Float) {
+        val r = HudRenderPolicy.tripleTunnelPortalRect(w, h)
+        val cx = (r[0] + r[2]) / 2f
+        val top = r[1] + 1f
+        val bottom = r[3] - 1f
+        val midY = top + (bottom - top) * 0.36f
+        val boxW = minOf((r[2] - r[0]) * 0.34f, (bottom - top) * 1.5f)
+        val bright = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudMapGreen; style = Paint.Style.STROKE; strokeWidth = 2.4f
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        val dim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudMapGreen; alpha = 150; style = Paint.Style.STROKE; strokeWidth = 1.5f
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hudMapGreen; style = Paint.Style.FILL }
+        // 1) 지면선 (양쪽 지상)
+        canvas.drawLine(cx - boxW * 1.55f, midY, cx - boxW, midY, dim)
+        canvas.drawLine(cx + boxW, midY, cx + boxW * 1.55f, midY, dim)
+        // 2) 지하 입구 — 지면에서 아래로 꺾여 내려가는 U자 통로
+        val portal = Path().apply {
+            moveTo(cx - boxW, midY)
+            lineTo(cx - boxW, bottom)
+            moveTo(cx + boxW, midY)
+            lineTo(cx + boxW, bottom)
+            moveTo(cx - boxW, bottom)
+            lineTo(cx + boxW, bottom)
+        }
+        canvas.drawPath(portal, bright)
+        // 3) 안쪽 벽 원근선
+        val innerW = boxW * 0.55f
+        val innerBottom = bottom - 4f
+        canvas.drawLine(cx - boxW, bottom, cx - innerW, innerBottom, dim)
+        canvas.drawLine(cx + boxW, bottom, cx + innerW, innerBottom, dim)
+        canvas.drawLine(cx - innerW, midY + 4f, cx - innerW, innerBottom, dim)
+        canvas.drawLine(cx + innerW, midY + 4f, cx + innerW, innerBottom, dim)
+        // 4) 아래로 내려가는 화살표 두 개 (채워서 또렷하게)
+        for (k in 0..1) {
+            val ay = midY + 2f + k * (bottom - midY) * 0.44f
+            val s = boxW * (0.52f - k * 0.12f)
+            val arrow = Path().apply {
+                moveTo(cx, ay + s * 0.62f)
+                lineTo(cx - s * 0.52f, ay - s * 0.16f)
+                lineTo(cx, ay + s * 0.10f)
+                lineTo(cx + s * 0.52f, ay - s * 0.16f)
+                close()
+            }
+            canvas.drawPath(arrow, fill)
+        }
+    }
+
+    /** v6.7 (2): 음성 제보한 **이동식 카메라 그림** + `이동식 카메라 제보됨` 한 줄 — 가운데 구역 맨 위. */
+    private fun drawTripleMobileCameraNotice(canvas: Canvas, w: Float, h: Float) {
+        val r = HudRenderPolicy.tripleTunnelPortalRect(w, h)
+        val cx = (r[0] + r[2]) / 2f
+        val cy = (r[1] + r[3]) / 2f
+        val label = HudRenderPolicy.tripleMobileCameraNoticeText(true)
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 14f
+            textAlign = Paint.Align.LEFT
+        }
+        val iw = 28f
+        val ih = 22f
+        val gap = 8f
+        val textW = tp.measureText(label)
+        val total = iw + gap + textW
+        val sx = cx - total / 2f
+        // 카메라 몸통 + 렌즈 + 상단 돌출부 + 삼각대
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 2f; strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND; color = hudBrightGreen
+        }
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = hudBrightGreen }
+        canvas.drawRoundRect(sx, cy - ih * 0.36f, sx + iw, cy + ih * 0.36f, 3.5f, 3.5f, stroke)
+        canvas.drawRoundRect(sx + iw * 0.30f, cy - ih * 0.55f, sx + iw * 0.64f, cy - ih * 0.30f, 2f, 2f, fill)
+        canvas.drawCircle(sx + iw * 0.50f, cy, ih * 0.20f, fill)
+        canvas.drawLine(sx + iw * 0.50f, cy + ih * 0.36f, sx + iw * 0.36f, cy + ih * 0.66f, stroke)
+        canvas.drawLine(sx + iw * 0.50f, cy + ih * 0.36f, sx + iw * 0.64f, cy + ih * 0.66f, stroke)
+        canvas.drawText(label, sx + iw + gap, cy - (tp.descent() + tp.ascent()) / 2f, tp)
+    }
+
+    /** v6.7 (6): 갈림길 공통 그리기 도구 — 밝은 선 + 채운 화살촉. */
+    private fun forkStroke(color: Int, width: Float): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color; style = Paint.Style.STROKE; strokeWidth = width
+        strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+    }
+    private fun forkFill(color: Int): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        this.color = color; style = Paint.Style.FILL
+    }
+    private fun forkArrowHead(canvas: Canvas, x: Float, y: Float, dx: Float, dy: Float, size: Float, paint: Paint) {
+        val len = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(0.001f)
+        val ux = dx / len * size; val uy = dy / len * size
+        val px = -uy * 0.62f; val py = ux * 0.62f
+        val head = Path().apply {
+            moveTo(x + ux, y + uy)
+            lineTo(x - ux * 0.25f + px, y - uy * 0.25f + py)
+            lineTo(x - ux * 0.25f - px, y - uy * 0.25f - py)
+            close()
+        }
+        canvas.drawPath(head, paint)
+    }
+
+    /**
+     * v6.7 (6): **고속도로 진입 그림** — 본선 두 줄 사이로 램프가 합류하는 도형.
+     * 강조할 램프는 채운 두꺼운 선으로 그린다.
+     */
+    private fun drawTripleHighwayEntryGraphic(canvas: Canvas, w: Float, h: Float, kind: com.rokid.hud.shared.guide.LaneForkKind) {
+        val r = HudRenderPolicy.tripleTunnelPortalRect(w, h)
+        val cx = (r[0] + r[2]) / 2f
+        val top = r[1] + 2f
+        val bottom = r[3] - 1f
+        val side = com.rokid.hud.shared.guide.LaneForkPolicy.sideFor(activeManeuver(), state.highwayEntry, state.underpass).let { if (it == 0) -1 else it }
+        val laneGap = 16f
+        val mainX1 = cx - laneGap / 2f
+        val mainX2 = cx + laneGap / 2f
+        val dim = forkStroke(hudMapGreen, 2f)
+        // 본선 좌우 차선 (위·아래로 길게)
+        canvas.drawLine(mainX1, bottom, mainX1, top, dim)
+        canvas.drawLine(mainX2, bottom, mainX2, top, dim)
+        // 중앙 점선
+        val dash = forkStroke(hudMapGreen, 1.3f).apply { alpha = 140; pathEffect = android.graphics.DashPathEffect(floatArrayOf(3f, 4f), 0f) }
+        canvas.drawLine(cx, bottom, cx, top, dash)
+        // 진입 램프: 아래쪽 옆에서 올라와 본선 가운데에 합류하는 막대 + 화살촉
+        val sx = cx + side * (laneGap * 1.7f)
+        val ex = cx + side * (laneGap * 0.15f)
+        val ramp = Path().apply {
+            moveTo(sx, bottom)
+            cubicTo(sx, bottom - (bottom - top) * 0.30f, ex, bottom - (bottom - top) * 0.42f, ex, top + 5f)
+        }
+        canvas.drawPath(ramp, forkStroke(hudBrightGreen, 4.2f))
+        forkArrowHead(canvas, ex, top + 3f, 0f, -1f, 8f, forkFill(hudBrightGreen))
+    }
+
+    /** v6.7 (6): **고속도로 출구 그림** — 본선 두 줄에서 램프가 옆으로 갈라져 나가는 도형. */
+    private fun drawTripleHighwayExitGraphic(canvas: Canvas, w: Float, h: Float, kind: com.rokid.hud.shared.guide.LaneForkKind) {
+        val r = HudRenderPolicy.tripleTunnelPortalRect(w, h)
+        val cx = (r[0] + r[2]) / 2f
+        val top = r[1] + 2f
+        val bottom = r[3] - 1f
+        val side = com.rokid.hud.shared.guide.LaneForkPolicy.sideFor(activeManeuver(), state.highwayEntry, state.underpass).let { if (it == 0) 1 else it }
+        val laneGap = 16f
+        val mainX1 = cx - laneGap / 2f
+        val mainX2 = cx + laneGap / 2f
+        val dim = forkStroke(hudMapGreen, 2f)
+        canvas.drawLine(mainX1, bottom, mainX1, top, dim)
+        canvas.drawLine(mainX2, bottom, mainX2, top, dim)
+        val dash = forkStroke(hudMapGreen, 1.3f).apply { alpha = 140; pathEffect = android.graphics.DashPathEffect(floatArrayOf(3f, 4f), 0f) }
+        canvas.drawLine(cx, bottom, cx, top, dash)
+        // 출구 램프: 위쪽에서 갈라져나와 아래쪽 옆으로 빠지는 길 + 화살촉
+        val edgeX = if (side < 0) mainX1 else mainX2
+        val startY = top + (bottom - top) * 0.18f
+        val ex = cx + side * (laneGap * 1.8f)
+        val ramp = Path().apply {
+            moveTo(edgeX, startY)
+            cubicTo(edgeX + side * laneGap * 0.5f, startY + (bottom - top) * 0.26f, ex, startY + (bottom - top) * 0.34f, ex, bottom)
+        }
+        canvas.drawPath(ramp, forkStroke(hudBrightGreen, 4.2f))
+        forkArrowHead(canvas, ex, bottom - 1f, side * 0.25f, 1f, 8f, forkFill(hudBrightGreen))
+    }
+
+    /** v6.7 (6): 합류(merge) 그림 — 두 차로가 위쪽에서 하나로 합쳐지는 Y자. */
+    private fun drawTripleMergeGraphic(canvas: Canvas, w: Float, h: Float, kind: com.rokid.hud.shared.guide.LaneForkKind) {
+        val r = HudRenderPolicy.tripleTunnelPortalRect(w, h)
+        val cx = (r[0] + r[2]) / 2f
+        val top = r[1] + 2f
+        val bottom = r[3] - 1f
+        val gap = 14f
+        val dim = forkStroke(hudMapGreen, 2f)
+        canvas.drawLine(cx - gap / 2f, bottom, cx - gap / 2f, top, hudMapGreen.let { forkStroke(it, 2.5f) })
+        val merge = Path().apply {
+            moveTo(cx + gap * 1.5f, bottom)
+            cubicTo(cx + gap * 1.5f, bottom - (bottom - top) * 0.35f, cx + gap * 0.5f, top + (bottom - top) * 0.36f, cx + gap * 0.15f, top + (bottom - top) * 0.2f)
+        }
+        canvas.drawPath(merge, forkStroke(hudBrightGreen, 3.6f))
+        forkArrowHead(canvas, cx + gap * 0.15f, top + (bottom - top) * 0.18f, -0.2f, -1f, 7f, forkFill(hudBrightGreen))
+        canvas.drawLine(cx + gap * 0.15f, bottom, cx + gap * 0.15f, top, forkStroke(hudBrightGreen, 3f))
+    }
+
+    /** v6.7 (6): 고가도로 진입 그림 — 지상 위로 올라가는 다리(교각 달린 덮개) + 위 방향 화살표. */
+    private fun drawTripleOverpassGraphic(canvas: Canvas, w: Float, h: Float, kind: com.rokid.hud.shared.guide.LaneForkKind) {
+        val r = HudRenderPolicy.tripleTunnelPortalRect(w, h)
+        val cx = (r[0] + r[2]) / 2f
+        val top = r[1] + 2f
+        val bottom = r[3] - 1f
+        val deckY = top + (bottom - top) * 0.32f
+        val dim = forkStroke(hudMapGreen, 1.8f)
+        val bright = forkStroke(hudBrightGreen, 3.2f)
+        // 지상 도로
+        canvas.drawLine(cx - 16f, bottom, cx - 16f, deckY + 4f, dim)
+        canvas.drawLine(cx + 16f, bottom, cx + 16f, deckY + 4f, dim)
+        // 고가 상판 + 교각
+        canvas.drawRoundRect(cx - 34f, deckY - 4f, cx + 34f, deckY + 3f, 2f, 2f, bright)
+        canvas.drawLine(cx - 26f, deckY + 3f, cx - 26f, bottom, dim)
+        canvas.drawLine(cx + 26f, deckY + 3f, cx + 26f, bottom, dim)
+        // 올라가는 화살표
+        canvas.drawLine(cx, bottom, cx, deckY - 8f, bright)
+        forkArrowHead(canvas, cx, deckY - 10f, 0f, -1f, 8f, forkFill(hudBrightGreen))
+    }
+
+    /**
+     * v6.7 (7): **고속도로 이정표** — 우측 상단(배터리·알림 칩 아래, 3분할 띠 위)에
+     * 전방 주요 IC/JC 최대 3줄 + 남은 거리를 오른쪽 정렬로 그린다(`JC 공항신도시JC 9.8km`).
+     * 폰이 실제 경로 스텝에서만 보내므로 데이터가 없으면 아무것도 그리지 않는다.
+     */
+    private fun drawTripleHighwaySignboard(canvas: Canvas, w: Float, h: Float) {
+        val lines = HudRenderPolicy.highwaySignboardLines(state.highwayAheads)
+        if (lines.isEmpty()) return
+        val r = HudRenderPolicy.highwaySignboardRect(w, h, lines.size)
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL; color = Color.BLACK; alpha = 200
+        }
+        canvas.drawRoundRect(r[0] - 4f, r[1] - 2f, r[2], r[3] + 2f, 4f, 4f, bg)
+        val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL; color = hudMapGreen; alpha = 170
+        }
+        canvas.drawRect(r[0] - 4f, r[1] - 2f, r[0] - 2f, r[3] + 2f, edge)
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = HudRenderPolicy.HIGHWAY_SIGNBOARD_TEXT_SIZE
+            textAlign = Paint.Align.RIGHT
+        }
+        for (i in lines.indices) {
+            val baseY = r[1] + i * HudRenderPolicy.HIGHWAY_SIGNBOARD_LINE_H + HudRenderPolicy.HIGHWAY_SIGNBOARD_TEXT_SIZE + 1f
+            val fitted = truncateText(lines[i], tp, (r[2] - r[0]) - 4f)
+            canvas.drawText(fitted, r[2] - 2f, baseY, tp)
+        }
+    }
+
+    /** v6.7 (5): 톨게이트 500m 안 — 가운데 구역 맨 아래 줄에 차종별 예상 통행료 + 출처 꼬리표를 그린다. */
+    private fun drawTripleTollLine(canvas: Canvas, w: Float, h: Float, text: String) {
+        val r = HudRenderPolicy.tripleTransitArrivalRect(w, h)
+        val scale = HudRenderPolicy.tripleCenterScale(h)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = HudRenderPolicy.TRIPLE_TOLL_LINE_TEXT_SIZE * scale
+            textAlign = Paint.Align.CENTER
+        }
+        val fitted = truncateText(text, p, r[2] - r[0])
+        val cy = (r[1] + r[3]) / 2f
+        canvas.drawText(fitted, (r[0] + r[2]) / 2f, cy - (p.descent() + p.ascent()) / 2f, p)
+    }
+
     /**
      * v3.2: 다다음 회전 예고 한 줄(`이어서 110m ↰`) — 가운데 구역 맨 아래(배지 줄 아래).
      * 현재 회전을 지나 400m 안에 바로 이어지는 회전이 있을 때만 폰이 값을 보내 준다.
@@ -4674,10 +4950,19 @@ class HudView @JvmOverloads constructor(
             val ccy = (cell[1] + cell[3]) / 2f
             val active = HudRenderPolicy.tripleLaneActiveFor(codes[i], maneuverForLanes)
             val shape = HudRenderPolicy.tripleLaneShapeFor(codes[i], maneuverForLanes)
-            val color = if (active) tripleLaneActiveColor else tripleLaneInactiveColor
-            val strokeW = if (active) HudRenderPolicy.TRIPLE_LANE_ACTIVE_STROKE
-                else HudRenderPolicy.TRIPLE_LANE_INACTIVE_STROKE
-            drawTripleLaneShape(canvas, ccx, ccy, shape, color, strokeW)
+            if (active) {
+                // v6.7 (3): 진행 방향 차선은 **채움**으로 명확히 강조 — 밝은 초록 상자 안에 어두운(배경색) 화살표를 그린다
+                //   (단색 #00FF66 에서 밝기·굵기·채움 세 가지로 비활성 차선과 구분된다)
+                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL; color = tripleLaneActiveColor
+                }
+                canvas.drawRoundRect(cell[0] + 1.5f, cell[1] + 1f, cell[2] - 1.5f, cell[3] - 4f, 4f, 4f, fillPaint)
+                drawTripleLaneShape(canvas, ccx, ccy - 1.5f, shape, Color.BLACK, HudRenderPolicy.TRIPLE_LANE_ACTIVE_STROKE + 0.4f)
+            } else {
+                val color = tripleLaneInactiveColor
+                val strokeW = HudRenderPolicy.TRIPLE_LANE_INACTIVE_STROKE
+                drawTripleLaneShape(canvas, ccx, ccy, shape, color, strokeW)
+            }
         }
         // v3.2: 권장(진입 가능) 차선 아래 굵은 밝은 초록 밑줄 바 — 이어진 차선은 하나로 이은 바
         val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

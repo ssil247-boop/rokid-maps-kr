@@ -129,8 +129,11 @@ class HudStreamingService : Service() {
         // ── 전방 과속 단속 카메라 ──
         /** v4.6: 2차 접근 알림(기존 TTS)을 보내는 거리(m) — 600m 예고 뒤 300m에서 한 번 더 짧게. */
         private const val CAMERA_ALERT_RANGE_M = 300.0
-        /** v4.6: 전방 카메라를 살펴보는 상한 거리(m) — TMAP 벤치마킹 600m 사전 예고(허용 640m). */
-        private const val CAMERA_LOOKAHEAD_M = 640.0
+        /**
+         * v6.7 (1): 전방 카메라를 살펴보는 상한 거리(m) — 속도별 탄력 표시 범위(최대 1,000m) + 100m 여유.
+         * 예전에는 640m 고정이어서 고속에서 1km 전 거리 표시·안내가 불가능했다.
+         */
+        private const val CAMERA_LOOKAHEAD_M = com.rokid.hud.shared.guide.SpeedCameraRangePolicy.LOOKAHEAD_M
         /** 차량 진행 방위 대미 이 각도(도) 안이면 "전방"으로 본다. v6.0 P0-3: 60°→30° (SpeedLimitResolver 와 동일). */
         private const val CAMERA_AHEAD_HALF_ANGLE_DEG = 30.0
         /** 전방 판정 좌우 여유(m) — 가까운 카메라의 옆 도로·반대 차선 오탐을 줄인다(v2.15). */
@@ -428,6 +431,10 @@ class HudStreamingService : Service() {
     @Volatile private var tollName: String = ""
     @Volatile private var tollFareWon: Int = -1
     @Volatile private var tollDistM: Int = -1
+    /** v6.7 (5): 통행료 출처 — `tmap`(경로 요금) | `estimate`(예상 요금 · 출처 미확인) | "" */
+    @Volatile private var tollFareSourceKey: String = ""
+    /** v6.7 (2): 방금 음성 제보한 이동식 카메라를 안경 HUD 에 표시할 시각(ms) */
+    @Volatile private var mobileCameraNoticeUntilMs: Long = 0L
     @Volatile private var roadSignKind: String = ""
     @Volatile private var roadSignText: String = ""
     @Volatile private var roadSignDistM: Int = -1
@@ -1346,6 +1353,8 @@ class HudStreamingService : Service() {
         tollName = ""
         tollFareWon = -1
         tollDistM = -1
+        tollFareSourceKey = ""
+        mobileCameraNoticeUntilMs = 0L
         roadSignKind = ""
         roadSignText = ""
         roadSignDistM = -1
@@ -3638,6 +3647,10 @@ class HudStreamingService : Service() {
         val highwayGuide = if (driving && hasFix) nav?.highwayGuideAt(lat, lng) else null
         lastHighwayGuideText = if (highwayGuide != null) V53HighwayGuidancePolicy.displayText(highwayGuide, turn?.distanceM ?: -1.0) else ""
         val laneTurns = if (driving && hasFix) nav?.laneTurnsAt(lat, lng).orEmpty() else ""
+        // v6.7 (7): 고속도로 이정표 — 전방 주요 IC/JC 최대 3개 + 남은 거리(실제 경로 스텝 기반)
+        val highwayAheads = if (driving && hasFix && (roadClass.isHighway || highwayGuide != null || entry?.highway?.key == "enter")) {
+            nav?.highwayAheads(lat, lng).orEmpty()
+        } else emptyList()
         // v6.0 P0-4: 탄력 거리 밖에서는 회전 화살표를 straight 로 — 원거리 조기 화살표 제거
         val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedManeuverForDisplay(
             turn?.step?.maneuver ?: nav?.currentManeuver.orEmpty(),
@@ -3749,7 +3762,11 @@ class HudStreamingService : Service() {
             guideActive = nav?.isNavigating == true || isDemoRunning(),
             arrivalSummary = arrivalSummaryText,
             arrivalEco = arrivalEcoText,
-            alightAlert = nav?.alightAlertText.orEmpty()
+            alightAlert = nav?.alightAlertText.orEmpty(),
+            // v6.7: 이동식 카메라 즉시 표시 · 통행료 출처 · 고속도로 이정표
+            mobileCameraNotice = driving && System.currentTimeMillis() < mobileCameraNoticeUntilMs,
+            tollFareSource = if (driving) tollFareSourceKey else "",
+            highwayAheads = com.rokid.hud.shared.guide.HighwaySignboardPolicy.encode(highwayAheads)
         ).let { WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay(it))) }
     }
 
@@ -4086,6 +4103,10 @@ class HudStreamingService : Service() {
         val highwayGuide = if (driving) navigationManager?.highwayGuideAt(outLat, outLng) else null
         lastHighwayGuideText = if (highwayGuide != null) V53HighwayGuidancePolicy.displayText(highwayGuide, turn?.distanceM ?: -1.0) else ""
         val laneTurns = if (driving) navigationManager?.laneTurnsAt(outLat, outLng).orEmpty() else ""
+        // v6.7 (7): 고속도로 이정표 — 전방 주요 IC/JC 최대 3개 + 남은 거리(실제 경로 스텝 기반)
+        val highwayAheads = if (driving && (roadClass.isHighway || highwayGuide != null || entry?.highway?.key == "enter")) {
+            navigationManager?.highwayAheads(outLat, outLng).orEmpty()
+        } else emptyList()
         // v5.2 (#14): 교차로 안내 방향 — 3분할 중앙·AR 화살표·차선폭 보정 통일 기준
         // v6.0 P0-4: 탄력 거리(turnRange) 밖에서는 회전 화살표를 straight 로 — 원거리 조기 화살표 제거
         val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedManeuverForDisplay(
@@ -4193,7 +4214,11 @@ class HudStreamingService : Service() {
                 roadAlertKind = roadAlert?.first?.kind.orEmpty(),
                 roadAlertText = roadAlert?.first?.text.orEmpty(),
                 roadAlertDistM = roadAlert?.second ?: -1,
-                phoneBatteryPct = phoneBatteryPct())
+                phoneBatteryPct = phoneBatteryPct(),
+                // v6.7: 이동식 카메라 즉시 표시 · 통행료 출처 · 고속도로 이정표
+                mobileCameraNotice = driving && System.currentTimeMillis() < mobileCameraNoticeUntilMs,
+                tollFareSource = if (driving) tollFareSourceKey else "",
+                highwayAheads = com.rokid.hud.shared.guide.HighwaySignboardPolicy.encode(highwayAheads))
         ))))).let { sent ->
             if (sent > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }
@@ -4382,6 +4407,7 @@ class HudStreamingService : Service() {
             tollName = ""
             tollFareWon = -1
             tollDistM = -1
+            tollFareSourceKey = ""
             tollgateTracker.reset()
             return
         }
@@ -4398,11 +4424,13 @@ class HudStreamingService : Service() {
             tollName = ""
             tollFareWon = -1
             tollDistM = -1
+            tollFareSourceKey = ""
             return
         }
         val (approach, first) = res
         val vehicle = try { VehicleClassStore.load(applicationContext) } catch (_: Exception) { VehicleClass.DEFAULT }
         val routeBase = TollgateRouteSupport.baseFareWon(currentRouteResultForToll)
+        val fareSource = TollgateRouteSupport.fareSource(currentRouteResultForToll)
         val base = if (routeGates.isNotEmpty()) {
             TollgateRouteSupport.perGateBaseFare(routeBase, routeGates.size)
         } else {
@@ -4412,8 +4440,9 @@ class HudStreamingService : Service() {
         tollName = approach.gate.name
         tollDistM = approach.distanceM
         tollFareWon = if (fare > 0) fare else -1
+        tollFareSourceKey = if (fare > 0) fareSource.key else ""
         if (first) {
-            announceGuidance(TollFarePolicy.speech(approach.gate.name, vehicle, fare))
+            announceGuidance(TollFarePolicy.speechWithSource(approach.gate.name, vehicle, fare, fareSource))
         }
     }
 
@@ -4473,7 +4502,8 @@ class HudStreamingService : Service() {
     fun tollBannerText(): String? {
         if (tollName.isBlank() || tollDistM < 0) return null
         val vehicle = try { VehicleClassStore.load(applicationContext) } catch (_: Exception) { VehicleClass.DEFAULT }
-        return TollFarePolicy.displayText(tollName, vehicle, tollFareWon, tollDistM)
+        val source = TollFareSource.fromKey(tollFareSourceKey)
+        return TollFarePolicy.displayTextWithSource(tollName, vehicle, tollFareWon, tollDistM, source)
     }
 
     /** v3.9: 폰 상단 배너 — 전방 도로표지판/위험구간(`보행자 주의구간 180m 전`). 없으면 null. */
@@ -4843,7 +4873,7 @@ class HudStreamingService : Service() {
                 if (limit > 0) "현재 제한속도는 ${limit}킬로입니다." else "현재 제한속도를 확인 중입니다."
             }
             is FieldReportCommand.ReportMobileCamera -> {
-                if (reportMobileCameraHere()) "이동식 카메라를 등록했습니다." else "현재 위치를 확인하지 못해 등록하지 못했습니다."
+                if (reportMobileCameraHere()) "이동식 단속 카메라를 등록했습니다. 안경에 이동식 카메라 그림을 표시합니다." else "현재 위치를 확인하지 못해 등록하지 못했습니다."
             }
             is FieldReportCommand.ReportFixedCamera -> {
                 val p = currentPos()
@@ -5005,7 +5035,10 @@ class HudStreamingService : Service() {
                     }
                 }
             }
-            is FieldReportCommand.Unknown -> "음성 제보 내용을 알아듣지 못했습니다. 다시 한 번 말씀해 주세요."
+            is FieldReportCommand.Unknown -> {
+                // v6.7 (2): "다시 한 번 말씀해 주세요" 재요청 루프 제거 — 원문은 VoiceFieldReporter 가 피드백 큐에 저장했다.
+                "음성 제보를 기록했습니다. 확인 후 반영하겠습니다."
+            }
         }
     }
 
@@ -5051,6 +5084,9 @@ class HudStreamingService : Service() {
             val limitPart = if (chosenLimit > 0) " · 제한 ${chosenLimit}km/h" else ""
             val text = "현재 위치를 이동식 단속 카메라로 제보했습니다$limitPart · 30일간 이 기기에서 경고합니다"
             uiCallback?.onMobileCameraReported(text, true)
+            // v6.7 (2): 제보 즉시 안경 HUD 에 이동식 카메라 그림을 띄운다(20초)
+            mobileCameraNoticeUntilMs = System.currentTimeMillis() + 20_000L
+            broadcastStateNow()
             sendNotification("이동식 카메라 제보", "현재 위치(${convertLatLngShort(lat, lng)})를 저장했습니다 (30일)", null)
             true
         } catch (e: Exception) {
@@ -5397,6 +5433,10 @@ class HudStreamingService : Service() {
         prevFixLat = lat
         prevFixLng = lng
         val speedMps = if (loc.hasSpeed()) loc.speed else 0f
+        // v6.7 (8): TMAP 도로명 해시는 **지금 위치에서 유효한 캐시**일 때만 쓴다 — 캐시가 만료·회전으로 버려진 뒤
+        //   옛 도로 해시가 남아 새 도로의 카메라를 교차도로로 오인해 버리던 오표시 수정
+        val activeRoadHash: Int = if (tmapLimitAtMs > 0 && now - tmapLimitAtMs <= ROAD_LIMIT_TTL_MS &&
+            haversineM(lat, lng, tmapLimitLat, tmapLimitLng) <= ROAD_LIMIT_VALID_M) tmapRoadHash else 0
 
         val cameras = if (cameraDb.count > 0) {
             cameraDb.getCamerasNear(lat, lng, CAMERA_LOOKAHEAD_M + 100.0)
@@ -5471,7 +5511,7 @@ class HudStreamingService : Service() {
                 angle <= CAMERA_AHEAD_HALF_ANGLE_DEG && forward > 0.0 &&
                     lateral <= CAMERA_LATERAL_BASE_M &&
                     // 현재 도로명과 카메라 도로명이 다르면(교차 도로) 가까울 때만 인정한다.
-                    !(cam.roadNameHash != 0 && tmapRoadHash != 0 && cam.roadNameHash != tmapRoadHash && d > 70.0) &&
+                    !(cam.roadNameHash != 0 && activeRoadHash != 0 && cam.roadNameHash != activeRoadHash && d > 70.0) &&
                     // v6.2 P1-A2: directionCode 로 반대방향 카메라를 걸러 낸다
                     SpeedLimitResolver.cameraDirectionMatches(cam, lat, lng, heading, allCameras)
             } else {
@@ -5502,15 +5542,22 @@ class HudStreamingService : Service() {
         )
         // v6.2 S-14: 신호전용(과속 비트 없는) 카메라의 maxspeed 는 제한속도 후보로 쓰지 않는다.
         cameraAheadLimitKmh = if (bestDist <= CAMERA_LIMIT_RANGE_M && best.maxspeedKmh > 0 && best.hasSpeedEnforcement) best.maxspeedKmh else cameraAhead
+        // v6.7 (8): 도로 등급 상식 범위 밖의 카메라 제한값(예: 고속국도 옆 50)은 도로 제한속도로 쓰지 않는다
+        if (cameraAheadLimitKmh > 0 && !RoadCategory.isPlausible(cameraAheadLimitKmh, tmapRoadCategory)) cameraAheadLimitKmh = -1
+        val camSpeedPlausible = best.maxspeedKmh > 0 && best.hasSpeedEnforcement && RoadCategory.isPlausible(best.maxspeedKmh, tmapRoadCategory)
         val limit = when {
-            best.maxspeedKmh > 0 && best.hasSpeedEnforcement -> best.maxspeedKmh
-            best.maxspeedKmh > 0 && best.isSignalOnly -> best.maxspeedKmh  // 표시용 도로 제한으로만
+            camSpeedPlausible -> best.maxspeedKmh
+            best.maxspeedKmh > 0 && best.isSignalOnly && RoadCategory.isPlausible(best.maxspeedKmh, tmapRoadCategory) -> best.maxspeedKmh  // 표시용 도로 제한으로만
             sectionTracker.isActive && sectionLimitKmh > 0 -> sectionLimitKmh
             else -> effectiveSpeedLimitKmh(lat, lng)
         }
         nearestCameraKey = best.key
         cameraIsMobileFlag = best.isMobile
-        cameraDistM = bestDist.roundToInt()
+        // v6.7 (1): 화면 남은 거리 표시는 주행 속도에 맞는 탄력 범위 안일 때만 보낸다(저속 400 · 중속 600 · 고속 1,000m)
+        val speedKmhForCamera = if (loc.hasSpeed()) speedMps * 3.6f else -1f
+        cameraDistM = if (com.rokid.hud.shared.guide.SpeedCameraRangePolicy.shouldDisplay(bestDist, speedKmhForCamera)) {
+            bestDist.roundToInt()
+        } else -1
         cameraLimitKmh = limit
 
         // TTS 1회: 카메라가 처음 ~600m 안으로 들어왔을 때 — v4.6 TMAP식 사전 예고
@@ -5520,7 +5567,8 @@ class HudStreamingService : Service() {
             if (advance.isNotBlank()) uiCallback?.onSpeedCameraAdvance(advance)
         }
         // TTS 1회: 카메라가 처음 300m 안으로 들어왔을 때 (2차 짧은 안내 — '경고음만' 설정이면 생략)
-        if (bestDist <= CAMERA_ALERT_RANGE_M && cameraSpoken.add(best.key)) {
+        // v6.7 (1): 알림은 속도와 무관하게 300m 전부터 울린다(SpeedCameraRangePolicy).
+        if (com.rokid.hud.shared.guide.SpeedCameraRangePolicy.shouldAlert(bestDist) && cameraSpoken.add(best.key)) {
             // v3.6: 사용자 제보 이동식 단속 카메라는 접근 즉시 `띠링띠링` 알림음을 함께 울린다.
             if (best.isMobile) playOverspeedNoticeChime()
             uiCallback?.onSpeedCameraAlert(bestDist.roundToInt(), limit, best.isMobile)
@@ -5528,7 +5576,7 @@ class HudStreamingService : Service() {
 
         // v4.6: 과속 중이면 지나갈 때까지(또는 감속할 때까지) TMAP식 `띵동~` 2음 차임을
         //       5초 간격으로 울린다 — 반복음은 아래 통합 게이트(onLocationUpdate)가 맡는다.
-        val speedKmh = speedMps * 3.6f
+        val speedKmh = speedKmhForCamera
         // v6.2 S-08: 카메라존 과속 임계도 사용자 허용 마진(overspeedToleranceKmh)을 따른다(3km/h 고정 제거)
         // v6.2 S-14: 과속 단속 비트가 없는 신호전용 카메라는 과속 경고음 대상이 아니다.
         val speeding = best.hasSpeedEnforcement && limit > 0 && speedKmh > limit + overspeedToleranceKmh()
@@ -5697,7 +5745,7 @@ class HudStreamingService : Service() {
             roadSignTracker.reset()
             roadSignKind = ""; roadSignText = ""; roadSignDistM = -1
             tollgateTracker.reset()
-            tollName = ""; tollFareWon = -1; tollDistM = -1
+            tollName = ""; tollFareWon = -1; tollDistM = -1; tollFareSourceKey = ""
             cautionTracker.reset()
             cautionKind = ""; cautionText = ""; cautionDistM = -1
             schoolZoneTracker.clear()

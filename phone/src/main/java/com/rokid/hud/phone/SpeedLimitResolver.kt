@@ -92,8 +92,15 @@ object RoadCategory {
      * 고속국도·도시고속화도로인데 60 이하, 주요도로인데 30 이하 같은 값은 이상치로 본다.
      * 등급을 모르면([category] < 0 또는 10) 값만 보고 5~160 범위로 판단한다.
      */
+    /**
+     * v6.7 (8): 도로 법정 제한속도로 쓸 수 있는 값인지 — 한국 법정 제한속도는 10km/h 단위다.
+     * TMAP `nearToRoad` 의 `speed` 는 소통 속도(예: 73km/h)인 링크가 있어, 10 단위가 아닌 값은
+     * 법정 제한속도가 아니라 교통 흐름 값으로 보고 버린다(제한속도 오표시 원인).
+     */
+    fun isLegalLimitKmh(speedKmh: Int): Boolean = speedKmh in 10..160 && speedKmh % 10 == 0
+
     fun isPlausible(speedKmh: Int, category: Int): Boolean {
-        if (speedKmh !in 5..160) return false
+        if (!isLegalLimitKmh(speedKmh)) return false
         val (min, max) = rangeKmh(category) ?: return true
         return speedKmh in min..max
     }
@@ -176,10 +183,13 @@ class SpeedLimitResolver {
      *   - 구간단속 구간 안: 구간 제한속도(정정이 덮지 못함).
      */
     fun resolve(input: SpeedLimitInputs): SpeedLimitChoice {
+        val category = input.tmapRoadCategory
         if (input.inSchoolZone) {
+            // v6.7 (8): 보호구역 안은 20·30(법정 상한)만 인정 — 10 같은 비법정 값·표준노드링크도 후보에 넣는다
             val candidates = listOf(
-                input.cameraAheadLimitKmh, input.osmLimitKmh, input.tmapLimitKmh, input.userOverrideKmh
-            ).filter { it in 10..SCHOOL_ZONE_LIMIT_KMH }
+                input.cameraAheadLimitKmh, input.osmLimitKmh, input.tmapLimitKmh,
+                input.userOverrideKmh, input.nodeLinkLimitKmh
+            ).filter { it in 20..SCHOOL_ZONE_LIMIT_KMH }
             val zoneLimit = (candidates.minOrNull() ?: SCHOOL_ZONE_LIMIT_KMH)
             return SpeedLimitChoice(zoneLimit, SpeedLimitSource.SCHOOL_ZONE)
         }
@@ -187,29 +197,33 @@ class SpeedLimitResolver {
             return SpeedLimitChoice(input.sectionLimitKmh, SpeedLimitSource.SECTION)
         }
         // v3.6: 사용자가 직접 제보한 제한속도 — 보호구역·구간단속 밖에서 최우선
-        if (input.userOverrideKmh in 5..180) {
+        // v6.7 (8): 저장소와 같은 10~160 범위만 인정한다(범위 밖 값 무시)
+        if (input.userOverrideKmh in 10..160) {
             return SpeedLimitChoice(input.userOverrideKmh, SpeedLimitSource.USER_OVERRIDE)
         }
-        if (input.cameraAheadLimitKmh > 0) {
+        // v6.7 (8): 전방 카메라 제한속도도 법정 10단위·도로등급 상식 범위를 통과해야 쓴다
+        //   (고속국도·주요도로 옆 30km/h 보호구역 카메라 값이 도로 제한을 덮던 오표시 차단)
+        if (input.cameraAheadLimitKmh > 0 && RoadCategory.isPlausible(input.cameraAheadLimitKmh, category)) {
             return SpeedLimitChoice(input.cameraAheadLimitKmh, SpeedLimitSource.CAMERA_AHEAD)
         }
 
-        val category = input.tmapRoadCategory
         val osmOk = input.osmLimitKmh > 0 && RoadCategory.isPlausible(input.osmLimitKmh, category)
         val tmapOk = input.tmapLimitKmh > 0 && RoadCategory.isPlausible(input.tmapLimitKmh, category)
 
         // 4) OSM — 진행 방위와 나란한 도로만 골라 왔으므로 TMAP 보다 정확하다.
         if (osmOk) return SpeedLimitChoice(input.osmLimitKmh, SpeedLimitSource.OSM)
         // 4-b) v6.3: 표준노드링크 공식 max_spd 보강 (OSM 누락·오류 시)
-        if (input.nodeLinkLimitKmh in 5..140) return SpeedLimitChoice(input.nodeLinkLimitKmh, SpeedLimitSource.NODE_LINK)
+        if (input.nodeLinkLimitKmh in 10..140 && input.nodeLinkLimitKmh % 10 == 0) {
+            return SpeedLimitChoice(input.nodeLinkLimitKmh, SpeedLimitSource.NODE_LINK)
+        }
         // 5) TMAP — 등급 상식 범위 안일 때만.
         if (tmapOk) return SpeedLimitChoice(input.tmapLimitKmh, SpeedLimitSource.TMAP)
         // 둘 다 이상치거나 없으면 도로 등급 표준 제한속도.
         val standard = RoadCategory.standardKmh(category)
         if (standard > 0) return SpeedLimitChoice(standard, SpeedLimitSource.ROAD_CATEGORY_STANDARD)
         // 등급도 모르면 값이라도 있는 쪽(이상치는 이미 걸러졌다).
-        if (input.osmLimitKmh > 0) return SpeedLimitChoice(input.osmLimitKmh, SpeedLimitSource.OSM)
-        if (input.tmapLimitKmh > 0) return SpeedLimitChoice(input.tmapLimitKmh, SpeedLimitSource.TMAP)
+        if (osmOk) return SpeedLimitChoice(input.osmLimitKmh, SpeedLimitSource.OSM)
+        if (tmapOk) return SpeedLimitChoice(input.tmapLimitKmh, SpeedLimitSource.TMAP)
         return SpeedLimitChoice(-1, SpeedLimitSource.NONE)
     }
 
@@ -228,6 +242,8 @@ class SpeedLimitResolver {
         var bestLimit = -1
         for (cam in cameras) {
             if (cam.maxspeedKmh !in 5..160) continue
+            // v6.7 (8): 법정 10단위가 아닌 값은 제한속도로 쓰지 않는다
+            if (!RoadCategory.isLegalLimitKmh(cam.maxspeedKmh)) continue
             // v6.2 S-14: 과속 단속 비트가 없는 신호전용 카메라의 maxspeed 는 도로 제한속도로 덮지 않는다
             if (!cam.hasSpeedEnforcement) continue
             val d = haversineM(lat, lng, cam.lat, cam.lng)

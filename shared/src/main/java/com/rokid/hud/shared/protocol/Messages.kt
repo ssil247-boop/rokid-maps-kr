@@ -285,7 +285,13 @@ data class StateMessage(
     /** v6.3: 도착 완료 화면 친환경 한 줄 — 도보·자전거·대중교통 전용(차량은 생략) */
     val arrivalEco: String = "",
     /** v6.3: 내릴 역 직전 알림 문구 — 예: `내리세요 · 시청역` (없으면 생략) */
-    val alightAlert: String = ""
+    val alightAlert: String = "",
+    /** v6.7 (2): 방금 음성 제보한 이동식 카메라를 안경 HUD 에 바로 표시하는 신호(잠시 동안 true) */
+    val mobileCameraNotice: Boolean = false,
+    /** v6.7 (5): 통행료 출처 — `tmap`(경로 요금) | `estimate`(예상 요금 · 출처 미확인). 없으면 빈 문자열 */
+    val tollFareSource: String = "",
+    /** v6.7 (7): 전방 주요 IC/JC 최대 3개 + 남은 거리 — `HighwaySignboardPolicy.encode` 직렬화 문자열 */
+    val highwayAheads: String = ""
 )
 
 data class Waypoint(

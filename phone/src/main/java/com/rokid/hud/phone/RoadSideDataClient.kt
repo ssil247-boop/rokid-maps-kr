@@ -426,6 +426,17 @@ object TollgateRouteSupport {
         return TollFarePolicy.estimateBaseFareWon(highwayMeters(result))
     }
 
+    /**
+     * v6.7 (5): 통행료 출처 — TMAP 경로 `totalFare` 가 있으면 실제 경로 요금,
+     * 없으면 고속도로 거리 추정치(`예상 요금 · 출처 미확인`)다.
+     */
+    fun fareSource(result: RouteResult?): TollFareSource {
+        if (result == null) return TollFareSource.NONE
+        if (result.fareWon > 0) return TollFareSource.TMAP_ROUTE
+        if (highwayMeters(result) > 0.0) return TollFareSource.DISTANCE_ESTIMATE
+        return TollFareSource.NONE
+    }
+
     /** 경로 스텝에서 톨게이트를 뽑는다 — 설명에 `요금소`·`톨게이트` 가 있는 안내점. */
     fun gatesFromRoute(result: RouteResult?): List<TollGate> {
         if (result == null) return emptyList()

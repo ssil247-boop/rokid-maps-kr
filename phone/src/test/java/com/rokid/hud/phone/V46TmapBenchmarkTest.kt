@@ -263,8 +263,8 @@ class V46TmapBenchmarkTest {
         assertTrue(svc.contains("private val speedAlertChime by lazy { SpeedAlertChime(applicationContext) }"))
         assertTrue(Regex("""try \{ speedAlertChime\.release\(\) \} catch \(_: Exception\) \{\}""").findAll(svc).count() >= 2)
         assertTrue(svc.contains("try { speedAlertChime.releaseTrack() } catch (_: Exception) {}"))
-        // 600m 사전 예고 + 300m 2차 알림 + 640m 탐색 범위
-        assertTrue(svc.contains("private const val CAMERA_LOOKAHEAD_M = 640.0"))
+        // v6.7 (1): 600m 사전 예고 + 300m 2차 알림 + 속도별 탄력 표시 상한(최대 1,000m+100m) 탐색 범위
+        assertTrue(svc.contains("private const val CAMERA_LOOKAHEAD_M = com.rokid.hud.shared.guide.SpeedCameraRangePolicy.LOOKAHEAD_M"))
         assertTrue(svc.contains("private const val CAMERA_ALERT_RANGE_M = 300.0"))
         assertTrue(svc.contains("cameraAdvanceTracker.shouldAnnounce(best.key, bestDist, now)"))
         assertTrue(svc.contains("SpeedCameraVoicePolicy.advanceText(limit, best.typeMask, best.isSection, best.isMobile)"))

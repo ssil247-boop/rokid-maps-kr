@@ -188,6 +188,10 @@ object ProtocolCodec {
         if (msg.arrivalSummary.isNotEmpty()) put(ProtocolConstants.FIELD_ARRIVAL_SUMMARY, msg.arrivalSummary)
         if (msg.arrivalEco.isNotEmpty()) put(ProtocolConstants.FIELD_ARRIVAL_ECO, msg.arrivalEco)
         if (msg.alightAlert.isNotEmpty()) put(ProtocolConstants.FIELD_ALIGHT_ALERT, msg.alightAlert)
+        // v6.7 (2)(5)(7): 이동식 카메라 즉시 표시 · 통행료 출처 · 고속도로 이정표
+        if (msg.mobileCameraNotice) put(ProtocolConstants.FIELD_MOBILE_CAMERA_NOTICE, true)
+        if (msg.tollFareSource.isNotEmpty()) put(ProtocolConstants.FIELD_TOLL_FARE_SOURCE, msg.tollFareSource)
+        if (msg.highwayAheads.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_AHEADS, msg.highwayAheads)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -629,7 +633,10 @@ object ProtocolCodec {
                         guideActive = json.optBoolean(ProtocolConstants.FIELD_GUIDE_ACTIVE, false),
                         arrivalSummary = json.optString(ProtocolConstants.FIELD_ARRIVAL_SUMMARY, ""),
                         arrivalEco = json.optString(ProtocolConstants.FIELD_ARRIVAL_ECO, ""),
-                        alightAlert = json.optString(ProtocolConstants.FIELD_ALIGHT_ALERT, "")
+                        alightAlert = json.optString(ProtocolConstants.FIELD_ALIGHT_ALERT, ""),
+                        mobileCameraNotice = json.optBoolean(ProtocolConstants.FIELD_MOBILE_CAMERA_NOTICE, false),
+                        tollFareSource = json.optString(ProtocolConstants.FIELD_TOLL_FARE_SOURCE, ""),
+                        highwayAheads = json.optString(ProtocolConstants.FIELD_HIGHWAY_AHEADS, "")
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {
