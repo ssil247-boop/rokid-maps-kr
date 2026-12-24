@@ -5195,6 +5195,9 @@ class HudStreamingService : Service() {
     /** v6.8: 안경 로컬 STT / 폰 STT 중 먼저 알아들은 문장 중복 방지 */
     @Volatile private var lastVoiceReportText: String = ""
     @Volatile private var lastVoiceReportAtMs: Long = 0L
+    /** v0.71.2 (VOICE-01): 안경 원터치 트리거 중복 전송 디바운스 — 이 간격 안의 중복 트리거는 듣기를 취소하지 않고 무시한다 */
+    private var lastVoiceTriggerAtMs: Long = 0L
+    private val voiceTriggerDebounceMs: Long = 800L
 
     /**
      * v6.8 (A-05): **안경 앱 로컬 STT 결과** — 안경 마이크로 알아들은 문장을 그대로 받아 즉시 반영/기록한다.
@@ -5226,6 +5229,14 @@ class HudStreamingService : Service() {
 
     /** 안경·폰 상단 `[🎤 음성 제보]` 버튼 → 음성 듣기 시작. 사용할 수 없으면 false. */
     fun startVoiceFieldReport(): Boolean {
+        // v0.71.2 (VOICE-01): 안경 원터치가 짧은 간격에 두 번 도착해도(키 반복·중복 전송) 방금 시작한 듣기를
+        //   취소하지 않도록 디바운스한다. 취소는 안경이 보내는 voice_cancel 로만 한다.
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (nowMs - lastVoiceTriggerAtMs < voiceTriggerDebounceMs) {
+            Log.i(TAG, "음성 제보 트리거 중복 무시 (${nowMs - lastVoiceTriggerAtMs}ms)")
+            return true
+        }
+        lastVoiceTriggerAtMs = nowMs
         // v5.2 (#8): 마이크 권한이 없으면 조용히 죽지 않고 안경·폰에 이유를 남긴다(권한은 앱 시작 시 요청).
         val micOk = try {
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==

@@ -353,9 +353,9 @@ class V66MirrorFixesTest {
 
     @Test
     fun `V66_10 버전은 6_6 versionCode 67 이다`() {
-        assertTrue(phoneGradle.contains("versionCode = 75"))
-        assertTrue(phoneGradle.contains("versionName = \"0.71.1\""))
-        assertTrue(glassesGradle.contains("versionCode = 75"))
-        assertTrue(glassesGradle.contains("versionName = \"0.71.1\""))
+        assertTrue(phoneGradle.contains("versionCode = 76"))
+        assertTrue(phoneGradle.contains("versionName = \"0.71.2\""))
+        assertTrue(glassesGradle.contains("versionCode = 76"))
+        assertTrue(glassesGradle.contains("versionName = \"0.71.2\""))
     }
 }

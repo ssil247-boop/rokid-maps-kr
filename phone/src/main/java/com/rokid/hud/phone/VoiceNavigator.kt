@@ -123,6 +123,8 @@ class VoiceNavigator(
     private var active = false
     /** 음성 대화 세션 번호 — 취소/새 시작 뒤에 늦게 도착한 검색 결과를 버리기 위한 것. */
     private var session = 0
+    /** v0.71.2 (VOICE-01): 인식 시도 토큰 — 취소(cancelSilent)·재시작 뒤 늦게 오는 onError/onResults 를 버린다. */
+    private var listeningToken = 0
 
     private var destination: SearchResult? = null
     private var selectedMode: TravelMode = TravelMode.DRIVING
@@ -867,6 +869,8 @@ class VoiceNavigator(
             return
         }
         listening = true
+        val token = ++listeningToken
+        sr.setRecognitionListener(recognitionListenerFor(token))
         startScoForRecognition()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -918,6 +922,7 @@ class VoiceNavigator(
         mainHandler.removeCallbacks(noSpeechRunnable)
         if (!listening) return
         listening = false
+        listeningToken++   // v0.71.2 (VOICE-01): 취소 뒤 늦게 도착하는 콜백 무효화
         try {
             recognizer?.cancel()
         } catch (_: Exception) {}
@@ -928,7 +933,7 @@ class VoiceNavigator(
         if (recognizer == null) {
             recognizer = try {
                 SpeechRecognizer.createSpeechRecognizer(context.applicationContext).also {
-                    it.setRecognitionListener(recognitionListener)
+                    it.setRecognitionListener(recognitionListenerFor(0))
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "SpeechRecognizer 생성 실패: ${e.message}")
@@ -938,7 +943,8 @@ class VoiceNavigator(
         return recognizer
     }
 
-    private val recognitionListener = object : RecognitionListener {
+    /** v0.71.2 (VOICE-01): 토큰이 붙은 리스너 — 취소·재시작 뒤 옛 세션의 늦은 오류로 TTS·재청취가 튀지 않는다. */
+    private fun recognitionListenerFor(token: Int): RecognitionListener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {}
         override fun onBeginningOfSpeech() {}
         override fun onRmsChanged(rmsdB: Float) {}
@@ -947,6 +953,8 @@ class VoiceNavigator(
 
         override fun onError(error: Int) {
             mainHandler.post {
+                // v0.71.2 (VOICE-01): 취소·다른 세션 뒤 늦게 온 오류는 무시한다(askAgain·재청취로 마이크를 다시 잡지 않는다)
+                if (token != listeningToken || !listening) return@post
                 listening = false
                 mainHandler.removeCallbacks(noSpeechRunnable)
                 stopSco()
@@ -971,6 +979,7 @@ class VoiceNavigator(
 
         override fun onResults(results: Bundle?) {
             mainHandler.post {
+                if (token != listeningToken || !listening) return@post
                 listening = false
                 mainHandler.removeCallbacks(noSpeechRunnable)
                 stopSco()

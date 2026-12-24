@@ -51,6 +51,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         private const val ACTION_RESULT_PREV = "result_prev"
         /** v3.9: 안경테 1회 터치 → 폰 음성 제보·보정(제한속도·이동식 카메라·어린이보호구역·차선 표시) */
         private const val ACTION_VOICE_REPORT = TouchMenuState.ACTION_VOICE_REPORT
+        /** v0.71.2 (VOICE-01): 원터치 음성 제보 중복 전송 디바운스(ms) */
+        private const val VOICE_REPORT_TAP_DEBOUNCE_MS = 800L
     }
 
     private lateinit var hudView: HudView
@@ -70,9 +72,14 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     // v6.8 (A-05): 안경 마이크 로컬 STT — 원터치 음성 제보 시 폰 마이크와 병렬로 듣는다
     private var localVoiceRecognizer: SpeechRecognizer? = null
     private var localVoiceActive = false
+    /** v0.71.2 (VOICE-01): 로컬 STT 시도 토큰 — 이전 세션의 늦은 onError/onResults 를 버린다 */
+    private var localVoiceToken = 0
+    /** v0.71.2 (VOICE-01): 원터치 중복 전송 디바운스(ms) */
+    private var lastVoiceReportTapMs = 0L
     private val localVoiceTimeout = Runnable {
         if (localVoiceActive) {
             localVoiceActive = false
+            localVoiceToken++
             try { localVoiceRecognizer?.cancel() } catch (_: Exception) {}
         }
     }
@@ -522,6 +529,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
         if (event != null && event.action == KeyEvent.ACTION_DOWN) {
+            // v0.71.2 (VOICE-01): 길게 누를 때 반복되는 KEY_DOWN(repeatCount>0)은 무시 — 원터치 음성 제보가 중복 전송되지 않게
+            if (event.repeatCount > 0) return true
             val s = hudView.state
             // v3.9: 주행·안내 중 안경테 1회 터치(DPAD_CENTER/ENTER) → 폰 음성 제보·보정 듣기
             // v6.8 (A-05): **안내가 끝난 뒤에도** 원터치 음성 오류 보고가 되도록 DPAD_CENTER 는 안내 중이 아니어도 받는다.
@@ -642,6 +651,13 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             //   (경로 취소·카메라 제보·음성 명령 메뉴는 길게 누르기로 연다)
             // v6.8 (A-05): 안내 중이든 아니든 원터치 = 음성 오류 보고(폰 STT + 안경 로컬 STT 병렬).
             //   목적지 검색은 폰이 인식 문장에서 판단해 VoiceNavigator 로 넘긴다(`"목적지 ○○ 검색"`).
+            // v0.71.2 (VOICE-01): 800ms 안의 중복 원터치는 무시한다 — 두 번째 트리거가 방금 시작한 듣기를 취소하지 않게
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (nowMs - lastVoiceReportTapMs < VOICE_REPORT_TAP_DEBOUNCE_MS) {
+                Log.i(TAG, "원터치 음성 제보 중복 무시 (${nowMs - lastVoiceReportTapMs}ms)")
+                return
+            }
+            lastVoiceReportTapMs = nowMs
             btClient.sendHudAction(ACTION_VOICE_REPORT)
             startLocalVoiceReport()
             return
@@ -663,50 +679,60 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             if (!SpeechRecognizer.isRecognitionAvailable(this)) return
             if (localVoiceActive) {
                 localVoiceActive = false
+                localVoiceToken++
                 try { localVoiceRecognizer?.cancel() } catch (_: Exception) {}
             }
             if (localVoiceRecognizer == null) {
-                localVoiceRecognizer = SpeechRecognizer.createSpeechRecognizer(this).also {
-                    it.setRecognitionListener(object : android.speech.RecognitionListener {
-                        override fun onReadyForSpeech(params: Bundle?) {}
-                        override fun onBeginningOfSpeech() {}
-                        override fun onRmsChanged(rmsdB: Float) {}
-                        override fun onBufferReceived(buffer: ByteArray?) {}
-                        override fun onEndOfSpeech() {}
-                        override fun onError(error: Int) {
-                            localVoiceActive = false
-                        }
-                        override fun onResults(results: Bundle?) {
-                            if (!localVoiceActive) return
-                            localVoiceActive = false
-                            val t = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                                ?.firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
-                            if (t.isNotBlank()) {
-                                Log.i(TAG, "안경 로컬 STT 인식 — 폰으로 전송(${t.length}자)")
-                                btClient.sendHudAction("voice_report_text", 0, t)
-                            }
-                        }
-                        override fun onPartialResults(partialResults: Bundle?) {}
-                        override fun onEvent(eventType: Int, params: Bundle?) {}
-                    })
-                }
+                localVoiceRecognizer = SpeechRecognizer.createSpeechRecognizer(this)
             }
+            // v0.71.2 (VOICE-01): 시도마다 새 토큰의 리스너 — 이전 세션의 늦은 오류가 지금 듣기를 끄지 않는다
+            val token = ++localVoiceToken
+            localVoiceRecognizer?.setRecognitionListener(localRecognitionListenerFor(token))
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ko-KR")
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+                // v0.71.2 (VOICE-01): 발화가 끝난 뒤 인식 종료까지 1.8초 여유
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1_800L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1_800L)
             }
             localVoiceRecognizer?.startListening(intent)
             localVoiceActive = true
             mainHandler.removeCallbacks(localVoiceTimeout)
-            mainHandler.postDelayed(localVoiceTimeout, 12_000L)
+            mainHandler.postDelayed(localVoiceTimeout, 14_000L)
         } catch (e: Exception) {
             localVoiceActive = false
             Log.w(TAG, "안경 로컬 STT 시작 실패: ${e.message}")
         }
     }
+
+    /** v0.71.2 (VOICE-01): 토큰이 붙은 안경 로컬 STT 리스너. */
+    private fun localRecognitionListenerFor(token: Int): android.speech.RecognitionListener =
+        object : android.speech.RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onError(error: Int) {
+                if (token != localVoiceToken) return
+                localVoiceActive = false
+            }
+            override fun onResults(results: Bundle?) {
+                if (!localVoiceActive || token != localVoiceToken) return
+                localVoiceActive = false
+                val t = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull { !it.isNullOrBlank() }?.trim().orEmpty()
+                if (t.isNotBlank()) {
+                    Log.i(TAG, "안경 로컬 STT 인식 — 폰으로 전송(${t.length}자)")
+                    btClient.sendHudAction("voice_report_text", 0, t)
+                }
+            }
+            override fun onPartialResults(partialResults: Bundle?) {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        }
 
     /** 안내 중인지 — 경로선이 있고 도착 안내가 아닐 때. */
     private fun isNavigating(s: HudState): Boolean =
