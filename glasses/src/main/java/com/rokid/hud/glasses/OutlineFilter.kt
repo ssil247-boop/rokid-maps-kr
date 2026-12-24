@@ -128,6 +128,26 @@ object OutlineFilter {
     private const val ROAD_LINE_VALUE_MAJOR = 132
     private const val ROAD_LINE_VALUE_MINOR = 62
 
+    // ── v0.73 (MINIMAP-01): 도로 위계 3단 ──────────────────────────────
+    //  본선(고속·간선) 굵은 실선 #00FF66 · 진입로·보조간선 실선 #00AA44 · 측도·골목 얋은 점선 #006629
+    /** 본선(고속도로·간선) — 밝은 #00FF66 (G=255, B=102) */
+    const val ROAD_LINE_COLOR_MAIN = 0xFF00FF66.toInt()
+    /** 진입로·분기·보조간선 — 중간 밝기 #00AA44 (G=170, B=68) */
+    const val ROAD_LINE_COLOR_MEDIUM = 0xFF00AA44.toInt()
+    /** 측도·골목(흰 도로) — 어두운 #006629 (G=102, B=41), 가로·세로로 점선 처리 */
+    const val ROAD_LINE_COLOR_MINOR = 0xFF006629.toInt()
+    /** 도로 위계 구분값 — 2 본선 · 1 보조·진입로 · 0 측도·골목 · -1 도로 아님 */
+    const val TIER_MAIN = 2
+    const val TIER_MEDIUM = 1
+    const val TIER_MINOR = 0
+    /** 본선 굵은 실선 판정 — 도로 채움 반폭(px)이 이 값 이상이면 본선(고속 본선)으로 본다 */
+    private const val MAIN_ROAD_MIN_HALF_WIDTH = 3
+    /** 점선 간격(px) — 측도 선에서 4px 마다 1px 을 비운다 */
+    private const val MINOR_DASH_PERIOD = 4
+    private const val MINOR_DASH_GAP_INDEX = 2
+    /** 점선으로 처리하는 최소 연속 길이(px) — 짧은 조각·대각선은 그대로 둔다 */
+    private const val MINOR_DASH_MIN_RUN = 8
+
     /**
      * [pixels] (ARGB, 길이 w*h) 를 윤곽선 픽셀로 바꾼다.
      * 결과는 입력과 같은 길이의 ARGB 배열이며, 윤곽선이 아닌 픽셀은 0(완전 투명 = 도파관 OFF)이다.
@@ -174,6 +194,10 @@ object OutlineFilter {
 
         // 2-b) v2.27: 좁은 골목·잔도로 제외 — 큰길만 남긴다.
         val thickness = maskThickness(mask, w, h)
+        // v0.73: 세선화 전 채움색·두께로 도로 위계(2 본선 · 1 보조·진입로 · 0 측도)를 적어 둔다.
+        val tierAt = IntArray(n) { i ->
+            if (mask[i]) roadTierOf(src[i], thickness[i]) else -1
+        }
         for (i in 0 until n) {
             if (mask[i] && thickness[i] < MIN_ROAD_HALF_WIDTH) mask[i] = false
         }
@@ -197,15 +221,114 @@ object OutlineFilter {
         // 7) 타일 가장자리에 남은 굵은 테두리(이웃 타일과 이어지는 자리)를 한 줄로 정리
         trimBorder(mask, w, h)
 
-        // 8) 초록 단선으로 그린다(안쪽 채움 없음, 알파 0 = 도파관 OFF).
-        //    v2.27: 간선급(2px 이내)은 140, 골목·주택가 흰 도로는 88 로 그려 경로선을 이기지 않게 한다.
+        // 8) v0.73: 초록 단선을 위계별로 그린다 — 본선 굵은 실선 #00FF66 · 진입로/보조 실선 #00AA44 · 측도 얋은 점선 #006629.
+        //    (안쪽 채움 없음, 알파 0 = 도파관 OFF)
         val fromMajor = distanceFrom(majorSeed, w, h)
+        val tier = IntArray(n) { i ->
+            if (!mask[i]) -1
+            else {
+                val t = tierAt[i]
+                if (t >= 0) t
+                else if (fromMajor[i] <= 2) {
+                    // 세선화·구멍 메우기 과정에서 더해진 픽셀은 주변 간선 시드로 위계를 보완한다
+                    var sawMain = false
+                    var sawMedium = false
+                    for (dy in -2..2) for (dx in -2..2) {
+                        val nx = i % w + dx; val ny = i / w + dy
+                        if (nx !in 0 until w || ny !in 0 until h) continue
+                        val tt = tierAt[ny * w + nx]
+                        if (tt == TIER_MAIN) sawMain = true else if (tt == TIER_MEDIUM) sawMedium = true
+                    }
+                    if (sawMain) TIER_MAIN else if (sawMedium) TIER_MEDIUM else TIER_MINOR
+                }
+                else TIER_MINOR
+            }
+        }
+        // 측도(0)는 얋은 점선 — 가로/세로로 이어진 1px 선에서 4px 잡다 금 1px 을 비운다.
+        val minorDashGap = BooleanArray(n)
+        dashMinorLines(minorDashGap, mask, w, h)
         for (i in 0 until n) {
-            if (!mask[i]) continue
-            val v = if (fromMajor[i] <= 2) ROAD_LINE_VALUE_MAJOR else ROAD_LINE_VALUE_MINOR
-            out[i] = (0xFF shl 24) or (v shl 8) or ((v * 102) / 255)
+            val t = tier[i]
+            if (t < 0) continue
+            when (t) {
+                TIER_MAIN -> out[i] = ROAD_LINE_COLOR_MAIN
+                TIER_MEDIUM -> out[i] = ROAD_LINE_COLOR_MEDIUM
+                else -> if (!minorDashGap[i]) out[i] = ROAD_LINE_COLOR_MINOR
+            }
+        }
+        // 본선은 굵은 실선 — 각 본선 픽셀에 진행 방향의 직각 이웃을 하나 더 칠해 2px 두께로 만든다.
+        for (i in 0 until n) {
+            if (tier[i] != TIER_MAIN) continue
+            val x = i % w; val y = i / w
+            val horizontal = (x > 0 && tier[i - 1] == TIER_MAIN) || (x < w - 1 && tier[i + 1] == TIER_MAIN)
+            val vertical = (y > 0 && tier[i - w] == TIER_MAIN) || (y < h - 1 && tier[i + w] == TIER_MAIN)
+            val extra = when {
+                horizontal && !vertical -> if (y + 1 < h) i + w else i - w
+                vertical && !horizontal -> if (x + 1 < w) i + 1 else i - 1
+                horizontal && vertical -> if (x + 1 < w) i + 1 else i - 1
+                else -> -1
+            }
+            if (extra in 0 until n && out[extra] == 0) out[extra] = ROAD_LINE_COLOR_MAIN
         }
         return out
+    }
+
+    /**
+     * v0.73: 도로 색·두께로 위계를 정한다.
+     *  - 고속도로 분홍(#E892A2)·간선 살구(#F9B29C)·주간선 주황(#FCD6A4) → 두껍면 본선(2), 얇으면 진입로·분기(1)
+     *  - 보조간선 연노랑(#F7FABF) → 보조간선(1)
+     *  - 흰 도로(주택가·측도·골목) → 측도(0)
+     */
+    internal fun roadTierOf(c: Int, halfWidthPx: Int = MAIN_ROAD_MIN_HALF_WIDTH): Int {
+        if (!isRoadColor(c)) return -1
+        val r = (c ushr 16) and 0xFF
+        val g = (c ushr 8) and 0xFF
+        val b = c and 0xFF
+        // 보조간선 #F7FABF — 보조(1)
+        if (r >= 243 && g >= 244 && b in 150..205) return TIER_MEDIUM
+        // 주간선 #FCD6A4 · 간선 #F9B29C · 고속도로 #E892A2 — 두께에 따라 본선/진입로
+        val mainColored = (r >= 244 && g in 190..235 && b in 140..195) ||
+            (r >= 244 && g in 150..199 && b in 130..180) ||
+            (r in 215..246 && g in 120..168 && b in 140..190)
+        if (mainColored) return if (halfWidthPx >= MAIN_ROAD_MIN_HALF_WIDTH) TIER_MAIN else TIER_MEDIUM
+        return TIER_MINOR
+    }
+
+    /**
+     * v0.73: 측도(골목) 1px 선을 얋은 점선으로 만들기 위해 비울 픽셀을 표시한다.
+     * 가로로 이어진 픽셀의 행/세로로 이어진 픽셀의 열을 따라 `MINOR_DASH_PERIOD` 마다 한 칸씩 비운다.
+     */
+    private fun dashMinorLines(drop: BooleanArray, mask: BooleanArray, w: Int, h: Int) {
+        // 가로 런
+        for (y in 0 until h) {
+            var x = 0
+            while (x < w) {
+                if (!mask[y * w + x]) { x++; continue }
+                val start = x
+                while (x < w && mask[y * w + x]) x++
+                val len = x - start
+                if (len >= MINOR_DASH_MIN_RUN) {
+                    for (k in 0 until len) {
+                        if (k % MINOR_DASH_PERIOD == MINOR_DASH_GAP_INDEX) drop[y * w + start + k] = true
+                    }
+                }
+            }
+        }
+        // 세로 런
+        for (x in 0 until w) {
+            var y = 0
+            while (y < h) {
+                if (!mask[y * w + x]) { y++; continue }
+                val start = y
+                while (y < h && mask[y * w + x]) y++
+                val len = y - start
+                if (len >= MINOR_DASH_MIN_RUN) {
+                    for (k in 0 until len) {
+                        if (k % MINOR_DASH_PERIOD == MINOR_DASH_GAP_INDEX) drop[(start + k) * w + x] = true
+                    }
+                }
+            }
+        }
     }
 
     /**

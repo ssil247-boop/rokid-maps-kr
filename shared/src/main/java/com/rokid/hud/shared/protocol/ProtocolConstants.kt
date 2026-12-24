@@ -86,6 +86,10 @@ object ProtocolConstants {
      * 안경은 칸 수만큼 하단 회전 화살표 옆에 차선 박스를 그린다.
      */
     const val FIELD_LANE_TURNS = "lnT"
+    /** v0.73 (LANE-01): 차선 자료가 공개 자료(OSM turn:lanes·경로 API lanes)에서 온 검증값인지 — true 일 때만 싣는다 */
+    const val FIELD_LANE_PUBLIC = "lnPub"
+    /** v0.73 (CENTER-01): 가운데 화면 보조 줄 — 중간 경유 지점 이름(최대 2곳, 실제 경로 스텝 기반). 없으면 생략 */
+    const val FIELD_VIA_POINTS = "viaP"
     /**
      * v2.28: 지하차도 안내 — `enter`(지하차도 진입) | `side`(우측 옆길) | `side_left`(좌측 옆길).
      * 없으면 생략한다.

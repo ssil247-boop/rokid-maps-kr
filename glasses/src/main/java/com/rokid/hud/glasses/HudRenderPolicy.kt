@@ -1029,8 +1029,13 @@ object HudRenderPolicy {
     const val TRIPLE_TOP_FRACTION = 2f / 3f
     /** 왼쪽 구역(속도·도착) 폭 비율 */
     const val TRIPLE_LEFT_FRACTION = 0.28f
-    /** 오른쪽 구역(초미니 지도) 폭 비율 — 가운데 구역은 나머지 0.44 */
-    const val TRIPLE_RIGHT_FRACTION = 0.28f
+    /**
+     * v0.73 (MINIMAP-01): 하단 3분할 비율을 `28 : 32 : 40` 으로 조정 — 오른쪽 미니맵을 192px(480 기준)로 키우고
+     * 왼쪽(속도)은 134px 그대로, 가운데(안내)는 154px 로 줄여 28+32+40 = 100% 를 유지한다.
+     */
+    const val TRIPLE_CENTER_FRACTION = 0.32f
+    /** 오른쪽 구역(초미니 지도) 폭 비율 — v0.73: 0.28 → 0.40 (+20% 가로 확대) */
+    const val TRIPLE_RIGHT_FRACTION = 0.40f
     /** 맨 아래 최소 상태줄(1줄) 높이 */
     const val TRIPLE_STATUS_LINE_H = 16f
 
@@ -1046,6 +1051,13 @@ object HudRenderPolicy {
     /** 가운데 구역 (left, top, right, bottom) — 차선 화살표·회전+거리·도로명/배지 */
     fun tripleCenterZone(w: Float, h: Float): FloatArray =
         floatArrayOf(w * TRIPLE_LEFT_FRACTION, tripleBandTop(h), w * (1f - TRIPLE_RIGHT_FRACTION), tripleBandBottom(h))
+
+    /** v0.73: 가운데 구역 폭(px) — 좁아진 가운데(32%)에서도 차선·거리 글자가 넘치지 않게 배율 계산에 쓴다. */
+    fun tripleCenterWidth(w: Float): Float = w * TRIPLE_CENTER_FRACTION
+
+    /** v0.73: 가운데 구역 가로 배율 — 480px(154px)에서 1.0, 320px(102px)에서는 약 0.67 로 줄인다. */
+    fun tripleCenterWidthScale(w: Float): Float =
+        (tripleCenterWidth(w) / (480f * TRIPLE_CENTER_FRACTION)).coerceIn(0.60f, 1f)
 
     /** 오른쪽 구역 (left, top, right, bottom) — 초미니 경로 지도 */
     fun tripleRightZone(w: Float, h: Float): FloatArray =
@@ -1107,21 +1119,27 @@ object HudRenderPolicy {
     const val TRIPLE_LIMIT_STROKE_BOLD = 4f
     const val TRIPLE_LIMIT_MARGIN = 6f
 
+    /** v0.73: 왼쪽 구역 가로 배율 — 480px(134px)에서 1.0, 320px(89.6px)에서는 약 0.67 로 줄여 게이지·표지 겹침을 막는다. */
+    fun tripleLeftScale(w: Float): Float =
+        ((w * TRIPLE_LEFT_FRACTION) / (480f * TRIPLE_LEFT_FRACTION)).coerceIn(0.60f, 1f)
+
     /** 속도 아크 게이지 원의 사각형 (left, top, right, bottom). */
     fun tripleGaugeRect(w: Float, h: Float): FloatArray {
         val z = tripleLeftZone(w, h)
-        val r = TRIPLE_GAUGE_DIAMETER / 2f
-        val cx = z[0] + TRIPLE_GAUGE_CX
-        val cy = z[1] + TRIPLE_GAUGE_CY
+        val ls = tripleLeftScale(w)
+        val r = TRIPLE_GAUGE_DIAMETER * ls / 2f
+        val cx = z[0] + TRIPLE_GAUGE_CX * ls
+        val cy = z[1] + TRIPLE_GAUGE_CY * ls
         return floatArrayOf(cx - r, cy - r, cx + r, cy + r)
     }
 
     /** 원형 제한속도 표지의 사각형 (left, top, right, bottom) — 왼쪽 구역 오른쪽 위. */
     fun tripleLimitRect(w: Float, h: Float): FloatArray {
         val z = tripleLeftZone(w, h)
-        val r = TRIPLE_LIMIT_DIAMETER / 2f
-        val right = z[2] - TRIPLE_LIMIT_MARGIN
-        val top = z[1] + TRIPLE_LIMIT_MARGIN
+        val ls = tripleLeftScale(w)
+        val r = TRIPLE_LIMIT_DIAMETER * ls / 2f
+        val right = z[2] - TRIPLE_LIMIT_MARGIN * ls
+        val top = z[1] + TRIPLE_LIMIT_MARGIN * ls
         return floatArrayOf(right - 2 * r, top, right, top + 2 * r)
     }
 
@@ -1147,9 +1165,10 @@ object HudRenderPolicy {
     /** 자동차 아이콘 + 도착 예정 시각 줄의 사각형 (left, top, right, bottom). */
     fun tripleEtaRect(w: Float, h: Float): FloatArray {
         val z = tripleLeftZone(w, h)
-        val left = z[0] + 6f
-        val top = z[1] + TRIPLE_ETA_TOP
-        return floatArrayOf(left, top, z[2] - 4f, top + TRIPLE_ETA_HEIGHT)
+        val ls = tripleLeftScale(w)
+        val left = z[0] + 6f * ls
+        val top = z[1] + TRIPLE_ETA_TOP * ls
+        return floatArrayOf(left, top, z[2] - 4f * ls, top + TRIPLE_ETA_HEIGHT * ls)
     }
 
     /**
@@ -1534,27 +1553,32 @@ object HudRenderPolicy {
         val bottom = row[3] - TRIPLE_LANE_UNDERLINE_GAP
         val top = bottom - TRIPLE_LANE_UNDERLINE_H
         return tripleLaneUnderlineRuns(codes).map { run ->
-            val firstCell = tripleLaneCellRect(row, run.first)
-            val lastCell = tripleLaneCellRect(row, run.last)
+            val firstCell = tripleLaneCellRect(row, run.first, codes.size)
+            val lastCell = tripleLaneCellRect(row, run.last, codes.size)
             floatArrayOf(firstCell[0] + TRIPLE_LANE_UNDERLINE_INSET, top, lastCell[2] - TRIPLE_LANE_UNDERLINE_INSET, bottom)
         }
     }
+
+    /** v0.73: 가운데 구역(32%) 폭 안에 차선 5칸이 들어가도록 칸 폭을 줄인다 — 480px에서는 26px 그대로. */
+    fun tripleLaneCellWidth(w: Float): Float =
+        minOf(TRIPLE_LANE_CELL_W, ((tripleCenterWidth(w) - 8f) / TRIPLE_LANE_MAX).coerceAtLeast(8f))
 
     /** 차선 화살표 줄의 사각형 (left, top, right, bottom) — 가운데 구역 안 가로 가운데 정렬. */
     fun tripleLaneRowRect(w: Float, h: Float, count: Int): FloatArray {
         val z = tripleCenterZone(w, h)
         val n = count.coerceIn(0, TRIPLE_LANE_MAX)
-        val rowW = n * TRIPLE_LANE_CELL_W
+        val rowW = n * tripleLaneCellWidth(w)
         val cx = (z[0] + z[2]) / 2f
         val s = tripleCenterScale(h)
         val top = z[1] + TRIPLE_LANE_TOP * s
         return floatArrayOf(cx - rowW / 2f, top, cx + rowW / 2f, top + TRIPLE_LANE_ROW_H * s)
     }
 
-    /** 차선 화살표 칸 하나의 사각형. */
-    fun tripleLaneCellRect(row: FloatArray, index: Int): FloatArray {
-        val left = row[0] + index * TRIPLE_LANE_CELL_W
-        return floatArrayOf(left, row[1], left + TRIPLE_LANE_CELL_W, row[3])
+    /** 차선 화살표 칸 하나의 사각형. [count] 를 주면 줄 폭을 칸 수로 나눠 좁은 화면에서도 칸이 겹치지 않는다. */
+    fun tripleLaneCellRect(row: FloatArray, index: Int, count: Int = 0): FloatArray {
+        val cellW = if (count > 0) (row[2] - row[0]) / count else TRIPLE_LANE_CELL_W
+        val left = row[0] + index * cellW
+        return floatArrayOf(left, row[1], left + cellW, row[3])
     }
 
     /**
@@ -2152,8 +2176,9 @@ object HudRenderPolicy {
     const val TRIPLE_WALK_MAP_SCALE = 0.6f
     /** 도보 미니맵 반경 목표 범위(m) — 단위 테스트·문서 기준 */
     // v0.71 (WALK-01): 도보 2배 확대로 반경 약 22~29m (줌 19·배율 0.6)
-    const val TRIPLE_WALK_RADIUS_MIN_M = 22.5
-    const val TRIPLE_WALK_RADIUS_MAX_M = 29.0
+    // v0.73 (MINIMAP-01): 우측 미니맵 40% 확대로 화면 반경이 넓어짐에 맞춰 도보 반경 기준을 갱신(약 37m)
+    const val TRIPLE_WALK_RADIUS_MIN_M = 33.0
+    const val TRIPLE_WALK_RADIUS_MAX_M = 41.0
     /** 초미니 지도 경로선 굵기(px) — 굵고 선명한 녹색 */
     const val TRIPLE_MAP_ROUTE_STROKE = 5.5f
     /** v3.8: 초미니 지도 도보 점선(•••) 굵기(px) */
@@ -2174,22 +2199,47 @@ object HudRenderPolicy {
      */
     const val TRIPLE_DYNAMIC_ZOOM_GAIN = 0.45f
 
-    /** v3.8: 초미니 지도 화면 배율 — v6.8 도보는 0.6, 차량·대중교통은 0.7. v5.0: dynamicZoom(0..1) 만큼 최대 1.45배 확대. */
-    fun tripleMapScale(walking: Boolean, dynamicZoom: Float = 0f): Float {
+    /**
+     * v0.73 (MINIMAP-01): 지상·램프·지하차도 접근 시 미니맵을 한 단계 더 당겨 보여 주는 배율(+20%).
+     * 우측 미니맵이 넓어진 40% 칸과 함께 쓰이며, 접근 구간이 아니면 기존 0.7 배율 그대로다.
+     */
+    const val TRIPLE_APPROACH_ZOOM = 1.20f
+
+    /** v0.73: 지상·램프·지하차도·고속 진출입 접근 중인가 — 그때만 미니맵을 +20% 당긴다. */
+    fun tripleApproachZoomActive(
+        dynamicZoom: Float = 0f,
+        underpass: String? = null,
+        structureKind: String? = null,
+        highwayEntry: String? = null,
+        highwayGuideKind: String? = null
+    ): Boolean {
+        if (dynamicZoom.isFinite() && dynamicZoom > 0.01f) return true
+        if (!underpass.isNullOrBlank()) return true
+        val sk = structureKind?.trim()?.lowercase().orEmpty()
+        if (sk == "overpass" || sk == "tunnel" || sk == "exit" || sk == "merge" || sk == "overpass_side" || sk == "underpass_side") return true
+        if (!highwayEntry.isNullOrBlank()) return true
+        val hk = highwayGuideKind?.trim()?.lowercase().orEmpty()
+        return hk == "enter" || hk == "exit" || hk == "ic" || hk == "jc" || hk == "direction"
+    }
+
+    /** v3.8: 초미니 지도 화면 배율 — v6.8 도보는 0.6, 차량·대중교통은 0.7. v5.0: dynamicZoom(0..1) 만큼 최대 1.45배 확대.
+     *  v0.73: 지상·램프·지하차도 접근 시 [TRIPLE_APPROACH_ZOOM] 만큼 추가 확대(차량 전용). */
+    fun tripleMapScale(walking: Boolean, dynamicZoom: Float = 0f, approach: Boolean = false): Float {
         val base = if (walking) TRIPLE_WALK_MAP_SCALE else TRIPLE_MAP_SCALE
         val dz = if (dynamicZoom.isFinite()) dynamicZoom.coerceIn(0f, 1f) else 0f
-        return base * (1f + TRIPLE_DYNAMIC_ZOOM_GAIN * dz)
+        val zoomed = base * (1f + TRIPLE_DYNAMIC_ZOOM_GAIN * dz)
+        return if (approach && !walking) zoomed * TRIPLE_APPROACH_ZOOM else zoomed
     }
 
     /**
      * v3.8: 초미니 지도가 덮는 실제 반경(m) — 지도 사각형 짧은 변의 절반이 나타내는 거리(위도 보정).
      * 480×640(서울 위도 37.5°)에서 차량 약 174m, 도보 약 122m.
      */
-    fun tripleMapRadiusM(w: Float, h: Float, latDeg: Double, walking: Boolean): Double {
+    fun tripleMapRadiusM(w: Float, h: Float, latDeg: Double, walking: Boolean, approach: Boolean = false): Double {
         val r = tripleMapRect(w, h)
         val halfPx = minOf(r[2] - r[0], r[3] - r[1]) / 2.0
         val zoom = tripleMapZoom(walking)
-        val scale = tripleMapScale(walking).toDouble()
+        val scale = tripleMapScale(walking, 0f, approach).toDouble()
         if (scale <= 0.0) return 0.0
         val mpp = metersPerPixel(zoom, latDeg)
         return halfPx * mpp / scale
@@ -2440,7 +2490,7 @@ object HudRenderPolicy {
         if (laneCount > 0) {
             val row = tripleLaneRowRect(w, h, laneCount)
             val n = laneCount.coerceIn(0, TRIPLE_LANE_MAX)
-            for (i in 0 until n) out.add("lane$i" to tripleLaneCellRect(row, i))
+            for (i in 0 until n) out.add("lane$i" to tripleLaneCellRect(row, i, n))
         }
         out.add("maneuver" to tripleManeuverRect(w, h))
         out.add("road" to tripleRoadRect(w, h))
@@ -2452,6 +2502,10 @@ object HudRenderPolicy {
         out.add("status" to tripleStatusRect(w, h))
         return out
     }
+
+    /** v0.73 (CENTER-01): 가운데 화면 보조 줄에 표시할 중간 경유 지점 문구 — 빈 문자열이면 표시하지 않는다.
+     *  폰이 실제 경로 스텝에서만 만든 값을 그대로 쓴다(안경은 지어내지 않는다). */
+    fun tripleViaLabel(via: String?): String = via?.trim().orEmpty()
 
     /** 하단 3분할 요소가 모두 상단 2/3 아래(하단 1/3)에 있는가 — 위 2/3 완전 비움 검증. */
     fun tripleKeepsTopTwoThirdsEmpty(w: Float, h: Float, laneCount: Int = 4): Boolean {

@@ -198,9 +198,14 @@ class HudV39Test {
         val h = 640f
         val rect = HudRenderPolicy.tripleBadgeRect(w, h)
         val rowW = rect[2] - rect[0]
-        // 3분할 배지 글자 11px 모노스페이스 — 한 글자 약 6.6px
-        val est = HudRenderPolicy.INDOOR_PARKING_TEXT.length * 6.6f
-        assertTrue("배지 폭 $rowW vs 문구 추정 $est", est <= rowW)
+        // v0.73: 가운데 32% 폭 — HUD 는 배지 글자를 줄 폭에 맞춰 잘라 그린다(truncateText).
+        // 잘린 문구가 배지 줄 안에 들어가고 첫 배지 상자가 줄을 넘지 않는지 확인한다.
+        val maxChars = ((rowW - 2 * HudRenderPolicy.TRIPLE_BADGE_PAD_X) / HudRenderPolicy.TRIPLE_BADGE_TEXT_SIZE).toInt()
+        assertTrue("배지 줄에 10자 이상은 들어가야 한다: $maxChars", maxChars >= 10)
+        val fitted = HudRenderPolicy.INDOOR_PARKING_TEXT.take(maxChars)
+        val rects = HudRenderPolicy.tripleBadgeRects(w, h, listOf(fitted))
+        assertEquals(1, rects.size)
+        assertTrue(rects[0][2] <= rect[2] + 0.01f)
         // 3분할 배치 겹침 검사는 경고 배지가 있어도 0건 그대로다
         assertTrue(HudRenderPolicy.tripleHasNoOverlap(w, h, 4))
     }

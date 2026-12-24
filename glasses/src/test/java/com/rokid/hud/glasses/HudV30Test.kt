@@ -315,7 +315,8 @@ class HudV30Test {
     @Test
     fun `배지 상자들은 배지 줄 안에 차례로 놓이고 겹치지 않는다`() {
         val row = HudRenderPolicy.tripleBadgeRect(w, h)
-        val badges = listOf("고속도로 경부", "진입 주의")
+        // v0.73: 가운데 32% 폭(145px)에 두 개의 짧은 배지가 나란히 들어간다
+        val badges = listOf("고속도로", "진입 주의")
         val rects = HudRenderPolicy.tripleBadgeRects(w, h, badges)
         assertEquals(2, rects.size)
         for (i in rects.indices) {

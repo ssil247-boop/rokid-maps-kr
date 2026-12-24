@@ -150,9 +150,9 @@ class V0712VoiceHotfixTest {
     fun `V0712 버전 0_71_2 versionCode 77`() {
         val phone = repoFile("phone/build.gradle.kts").readText()
         val glasses = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phone.contains("versionCode = 77"))
-        assertTrue(phone.contains("versionName = \"0.72\""))
-        assertTrue(glasses.contains("versionCode = 77"))
-        assertTrue(glasses.contains("versionName = \"0.72\""))
+        assertTrue(phone.contains("versionCode = 78"))
+        assertTrue(phone.contains("versionName = \"0.73\""))
+        assertTrue(glasses.contains("versionCode = 78"))
+        assertTrue(glasses.contains("versionName = \"0.73\""))
     }
 }

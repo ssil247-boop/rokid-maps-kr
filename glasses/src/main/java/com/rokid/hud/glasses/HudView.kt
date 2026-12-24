@@ -712,6 +712,8 @@ class HudView @JvmOverloads constructor(
      *  - 획수가 화면 오른쪽으로 넘치면 끝에서 줄인다(480px 폭에서 5칸까지 들어간다).
      */
     private fun drawLaneCells(canvas: Canvas, w: Float, h: Float) {
+        // v0.73 (LANE-01): 검증된 공개 차선 자료가 있을 때만 각 차선 화살표를 그린다(자료 없으면 기본 화살표 안내만)
+        if (!state.lanePublic) return
         val codes = state.laneTurns.split(',').map { it.trim().uppercase() }.filter { it.isNotEmpty() }
         if (codes.isEmpty()) return
         var count = codes.size
@@ -866,7 +868,12 @@ class HudView @JvmOverloads constructor(
         val bend = if (turnKnown) {
             com.rokid.hud.shared.guide.TurnBendPolicy.exitDeltaDeg(state.waypoints, state.turnLat, state.turnLng)
         } else null
-        return com.rokid.hud.shared.guide.CenterManeuverPolicy.alignWithMapGeometry(aligned, bend)
+        val geomAligned = com.rokid.hud.shared.guide.CenterManeuverPolicy.alignWithMapGeometry(aligned, bend)
+        // v0.73 (CENTER-01): 우측 미니맵 강조 꺾쇠·경로선이 쓰는 **진출 방위 − 화면 진행 방위**(SSOT)로 중앙 화살표를 맞춘다.
+        val mapExitDelta = exitHeading?.let { d ->
+            ((d - displayBearingDeg) % 360.0 + 540.0) % 360.0 - 180.0
+        }
+        return com.rokid.hud.shared.guide.CenterManeuverPolicy.alignWithMapDirection(geomAligned, mapExitDelta)
     }
 
     /** 도보 화면의 안내 문장 — 다음 회전 문장이 있으면 그것을 쓴다. */
@@ -4339,22 +4346,23 @@ class HudView @JvmOverloads constructor(
                 canvas.drawArc(arcRect, HudRenderPolicy.TRIPLE_GAUGE_START_DEG, sweep, false, arcPaint)
             }
             val numText = if (hasFix) "$speedVal" else "--"
+            val ls = HudRenderPolicy.tripleLeftScale(w)
             val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = accent
                 typeface = Typeface.create(
                     Typeface.MONOSPACE, if (!over || bright) Typeface.BOLD else Typeface.NORMAL
                 )
-                textSize = if (numText.length >= 3) 21f else 27f
+                textSize = (if (numText.length >= 3) 21f else 27f) * ls
                 textAlign = Paint.Align.CENTER
             }
-            canvas.drawText(numText, gcx, gcy - 5f - (numPaint.descent() + numPaint.ascent()) / 2f, numPaint)
+            canvas.drawText(numText, gcx, gcy - 5f * ls - (numPaint.descent() + numPaint.ascent()) / 2f, numPaint)
             val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = if (over && bright) hudGreen else hudDimGreen
                 typeface = Typeface.MONOSPACE
-                textSize = 9f
+                textSize = 9f * ls
                 textAlign = Paint.Align.CENTER
             }
-            canvas.drawText(if (state.useImperial) "mph" else "km/h", gcx, gcy + 17f, unitPaint)
+            canvas.drawText(if (state.useImperial) "mph" else "km/h", gcx, gcy + 17f * ls, unitPaint)
         }
 
         // 2) 원형 제한속도 표지 — 과속이면 굵은 밝은 테두리·굵은 숫자로 진함↔보통 점멸
@@ -4384,7 +4392,7 @@ class HudView @JvmOverloads constructor(
                 typeface = Typeface.create(
                     Typeface.MONOSPACE, if (over && bright) Typeface.BOLD else Typeface.NORMAL
                 )
-                textSize = if (limitText.length >= 3) 11f else 14f
+                textSize = (if (limitText.length >= 3) 11f else 14f) * HudRenderPolicy.tripleLeftScale(w)
                 textAlign = Paint.Align.CENTER
             }
             canvas.drawText(limitText, lcx, lcy - (limitPaint.descent() + limitPaint.ascent()) / 2f, limitPaint)
@@ -4392,22 +4400,24 @@ class HudView @JvmOverloads constructor(
         if (over) postInvalidateDelayed(HudRenderPolicy.SPEED_BLINK_PERIOD_MS)
 
         // 3) 이동 수단 아이콘(차량·도보·버스·지하철) + 도착 예정 시각 (🚗 20:56)
+        // v0.73: 320px 처럼 좁은 화면에서는 왼쪽 구역 배율을 줄여 글자가 구역을 넘지 않게 한다
+        val ls = HudRenderPolicy.tripleLeftScale(w)
         val row = HudRenderPolicy.tripleEtaRect(w, h)
         val rowCy = (row[1] + row[3]) / 2f
         val iconMode = HudRenderPolicy.tripleIconMode(state.iconMode, state.travelMode)
         drawTripleModeIcon(
-            canvas, row[0] + HudRenderPolicy.TRIPLE_ETA_CAR_W / 2f, rowCy,
-            HudRenderPolicy.TRIPLE_ETA_CAR_W, iconMode
+            canvas, row[0] + HudRenderPolicy.TRIPLE_ETA_CAR_W * ls / 2f, rowCy,
+            HudRenderPolicy.TRIPLE_ETA_CAR_W * ls, iconMode
         )
         val etaText = HudRenderPolicy.tripleArrivalClock(now, state.etaMinutes)
         val etaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textSize = HudRenderPolicy.TRIPLE_ETA_TEXT_SIZE
+            textSize = HudRenderPolicy.TRIPLE_ETA_TEXT_SIZE * ls
             textAlign = Paint.Align.LEFT
         }
         canvas.drawText(
-            etaText, row[0] + HudRenderPolicy.TRIPLE_ETA_CAR_W + 5f,
+            etaText, row[0] + (HudRenderPolicy.TRIPLE_ETA_CAR_W + 5f) * ls,
             rowCy - (etaPaint.descent() + etaPaint.ascent()) / 2f, etaPaint
         )
     }
@@ -4643,8 +4653,10 @@ class HudView @JvmOverloads constructor(
         if (HudRenderPolicy.tripleShowsSignalBadge(state.signalState)) {
             drawTripleSignalBadge(canvas, w, h)
         } else {
+            val transitBanner = HudRenderPolicy.tripleTransitBannerText(state.transitBoardText, state.transitArrivalText)
             if (tollLine.isNotBlank()) drawTripleTollLine(canvas, w, h, tollLine)
-            else drawTripleTransitArrival(canvas, w, h)
+            else if (transitBanner.isNotBlank()) drawTripleTransitArrival(canvas, w, h)
+            else if (!eyeMinimal) drawTripleViaPoints(canvas, w, h)
         }
 
         val row = HudRenderPolicy.tripleManeuverRect(w, h)
@@ -4714,9 +4726,19 @@ class HudView @JvmOverloads constructor(
                 textSize = HudRenderPolicy.TRIPLE_DIST_TEXT_SIZE
                 textAlign = Paint.Align.LEFT
             }
-            val iconSize = HudRenderPolicy.TRIPLE_MANEUVER_ICON
-            val gap = 8f
-            val distW = if (rowText.isBlank()) 0f else distPaint.measureText(rowText)
+            // v0.73 (MINIMAP-01): 가운데 칸이 32%(480px 154px)로 좁아져 320px 화면에서도 넘치지 않게 가로 배율을 적용
+            val cwScale = HudRenderPolicy.tripleCenterWidthScale(w)
+            distPaint.textSize = HudRenderPolicy.TRIPLE_DIST_TEXT_SIZE * cwScale
+            val iconSize = HudRenderPolicy.TRIPLE_MANEUVER_ICON * cwScale
+            val gap = 8f * cwScale
+            var distW = if (rowText.isBlank()) 0f else distPaint.measureText(rowText)
+            // v0.73: 좁아진 가운데(154px)에서도 `1.2km` 같은 긴 거리가 구역을 넘지 않게 글자 크기를 한 번 더 줄인다
+            val maxGroupW = z[2] - z[0] - 6f
+            if (distW > 0f && iconSize + gap + distW > maxGroupW) {
+                val fit = ((maxGroupW - iconSize - gap) / distW).coerceIn(0.5f, 1f)
+                distPaint.textSize *= fit
+                distW = distPaint.measureText(rowText)
+            }
             val groupW = iconSize + if (distW > 0f) gap + distW else 0f
             val startX = cx - groupW / 2f
             // v6.8 (A-07): 연속 회전 주의요망 구간에서는 안내 방향을 더 진하게(굵게) 그린다
@@ -4825,6 +4847,29 @@ class HudView @JvmOverloads constructor(
         if (!arrived && HudRenderPolicy.tripleShowsNextTurn(state.nextTurnManeuver, state.nextTurnDistM)) {
             drawTripleNextTurnPreview(canvas, w, h)
         }
+    }
+
+    /**
+     * v0.73 (CENTER-01): 가운데 구역 맨 아래 보조 줄 — **중간 경유 지점 이름**을 글자로 표시.
+     * 폰이 실제 경로 스텝에서만 만든 `state.viaPoints` 를 그대로 쓴다(지어낸 이름 없음).
+     * 빈 문자열이면 그리지 않고 false 를 돌려준다(호출부가 대중교통 배너로 폴백).
+     */
+    private fun drawTripleViaPoints(canvas: Canvas, w: Float, h: Float): Boolean {
+        val text = HudRenderPolicy.tripleViaLabel(state.viaPoints)
+        if (text.isBlank()) return false
+        val r = HudRenderPolicy.tripleTransitArrivalRect(w, h)
+        val scale = HudRenderPolicy.tripleCenterScale(h)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 12f * scale
+            textAlign = Paint.Align.CENTER
+        }
+        val fitted = truncateText(text, p, r[2] - r[0])
+        if (fitted.isBlank()) return false
+        val cy = (r[1] + r[3]) / 2f
+        canvas.drawText(fitted, (r[0] + r[2]) / 2f, cy - (p.descent() + p.ascent()) / 2f, p)
+        return true
     }
 
     /**
@@ -5313,6 +5358,8 @@ class HudView @JvmOverloads constructor(
 
     /** 가운데 맨 위 — v3.2: 차선 요약 라벨(`오른쪽 1개 차로`) + 차선 화살표 열 + 권장 차선 밑줄 바. */
     private fun drawTripleLaneArrows(canvas: Canvas, w: Float, h: Float) {
+        // v0.73 (LANE-01): 검증된 공개 차선 자료가 있을 때만 차선별 화살표를 그린다 — 자료가 없으면 회전 화살표 기본 안내만.
+        if (!state.lanePublic) return
         val codes = HudRenderPolicy.tripleLaneCodes(state.laneTurns)
         if (codes.isEmpty()) return
         // v5.9 (1): 차선 안내도 속도별 탄력 거리 안에서만 표시 — 몇 km 전부터 일찍 띄우지 않는다.
@@ -5338,7 +5385,7 @@ class HudView @JvmOverloads constructor(
         }
         val row = HudRenderPolicy.tripleLaneRowRect(w, h, codes.size)
         for (i in codes.indices) {
-            val cell = HudRenderPolicy.tripleLaneCellRect(row, i)
+            val cell = HudRenderPolicy.tripleLaneCellRect(row, i, codes.size)
             val ccx = (cell[0] + cell[2]) / 2f
             val ccy = (cell[1] + cell[3]) / 2f
             val active = HudRenderPolicy.tripleLaneActiveFor(codes[i], maneuverForLanes)
@@ -5485,7 +5532,11 @@ class HudView @JvmOverloads constructor(
         // v3.8: 도보 구간이면 초미니 지도도 보행자 근접 반경(17단계·배율 0.5, 약 122m)으로 자동 확대
         val walking = isWalkingHud()
         val zoom = HudRenderPolicy.tripleMapZoom(walking)
-        val scale = HudRenderPolicy.tripleMapScale(walking, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f)
+        // v0.73 (MINIMAP-01): 지상·램프·지하차도 접근 중에는 미니맵을 +20% 더 당긴다
+        val approach = if (state.v5ExtrasEnabled) HudRenderPolicy.tripleApproachZoomActive(
+            state.dynamicZoom, state.underpass, state.structureKind, state.highwayEntry, state.highwayGuideKind
+        ) else false
+        val scale = HudRenderPolicy.tripleMapScale(walking, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach)
         val n = (1 shl zoom).toDouble()
         val fracX = (state.longitude + 180.0) / 360.0 * n
         val latRad = Math.toRadians(state.latitude)

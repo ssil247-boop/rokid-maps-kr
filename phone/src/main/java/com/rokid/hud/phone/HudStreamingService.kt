@@ -1988,6 +1988,9 @@ class HudStreamingService : Service() {
             cautionDistM = frame.cautionDistM,
             v5ExtrasEnabled = v5On,
             laneTurns = frame.laneTurns,
+            // v0.73: 모의주행 차선 자료는 시나리오가 정한 값이므로 검증된 자료로 본다
+            lanePublic = frame.laneTurns.isNotBlank(),
+            viaPoints = "",
             roadName = frame.roadName,
             structureKind = frame.structureKind,
             structureName = frame.structureName,
@@ -4013,6 +4016,9 @@ class HudStreamingService : Service() {
         cachedHighwayGuide = highwayGuide
         lastHighwayGuideText = if (highwayGuide != null) V53HighwayGuidancePolicy.displayText(highwayGuide, turn?.distanceM ?: -1.0) else ""
         val laneTurns = if (driving && hasFix) nav?.laneTurnsAt(lat, lng).orEmpty() else ""
+        // v0.73 (LANE-01 / CENTER-01): 공개 차선 자료 검증 플래그 · 가운데 보조 줄 중간 경유 지점
+        val lanePublic = if (driving && hasFix) nav?.lanePublicAt(lat, lng) == true else false
+        val viaPoints = if (driving && hasFix) nav?.viaPointsLabel(lat, lng).orEmpty() else ""
         // v6.7 (7): 고속도로 이정표 — 전방 주요 IC/JC 최대 3개 + 남은 거리(실제 경로 스텝 기반)
         // v6.8 (A-04): tmapRoadCategory 0/1(고속국도·도시고속)도 이정표 표시 조건에 넣는다(경인고속 국도 오인식 보완)
         val highwayAheads = if (driving && hasFix && (roadClass.isHighway || highwayGuide != null || entry?.highway?.key == "enter" || tmapRoadCategory == 0 || tmapRoadCategory == 1)) {
@@ -4077,6 +4083,8 @@ class HudStreamingService : Service() {
             roadClass = if (driving) roadClass.key else "",
             roadName = roadName,
             laneTurns = laneTurns,
+            lanePublic = lanePublic,
+            viaPoints = viaPoints,
             underpass = entry?.underpass?.key.orEmpty(),
             underpassName = entry?.underpassName.orEmpty(),
             highwayEntry = entry?.highway?.key.orEmpty(),
@@ -4500,6 +4508,9 @@ class HudStreamingService : Service() {
         val highwayGuide = if (driving) navigationManager?.highwayGuideAt(outLat, outLng) else null
         lastHighwayGuideText = if (highwayGuide != null) V53HighwayGuidancePolicy.displayText(highwayGuide, turn?.distanceM ?: -1.0) else ""
         val laneTurns = if (driving) navigationManager?.laneTurnsAt(outLat, outLng).orEmpty() else ""
+        // v0.73 (LANE-01 / CENTER-01): 공개 차선 자료 검증 플래그 · 가운데 보조 줄 중간 경유 지점
+        val lanePublic = if (driving) navigationManager?.lanePublicAt(outLat, outLng) == true else false
+        val viaPoints = if (driving) navigationManager?.viaPointsLabel(outLat, outLng).orEmpty() else ""
         // v6.7 (7): 고속도로 이정표 — 전방 주요 IC/JC 최대 3개 + 남은 거리(실제 경로 스텝 기반)
         val highwayAheads = if (driving && (roadClass.isHighway || highwayGuide != null || entry?.highway?.key == "enter")) {
             navigationManager?.highwayAheads(outLat, outLng).orEmpty()
@@ -4569,6 +4580,8 @@ class HudStreamingService : Service() {
                 roadClass = if (driving) roadClass.key else "",
                 roadName = roadName,
                 laneTurns = laneTurns,
+                lanePublic = lanePublic,
+                viaPoints = viaPoints,
                 underpass = entry?.underpass?.key.orEmpty(),
                 underpassName = entry?.underpassName.orEmpty(),
                 highwayEntry = entry?.highway?.key.orEmpty(),

@@ -182,6 +182,10 @@ data class HudState(
      * L 좌회전 · R 우회전 · U 유턴 · S 직진 · `-` 이번 회전에 쓸 수 없는 칸.
      */
     val laneTurns: String = "",
+    /** v0.73 (LANE-01): 차선 자료가 검증된 공개 자료(OSM turn:lanes·경로 API)인지 — false 면 차선 화살표를 그리지 않는다 */
+    val lanePublic: Boolean = false,
+    /** v0.73 (CENTER-01): 가운데 보조 줄 — 중간 경유 지점 이름(예: `가정교차로 · 계산역`). 없으면 빈 문자열 */
+    val viaPoints: String = "",
     /**
      * v2.28: 지하차도 안내 — `enter`(지하차도 진입) | `side`(우측 옆길) | `side_left`(좌측 옆길).
      * 빈 문자열이면 지하차도와 무관한 구간이다.

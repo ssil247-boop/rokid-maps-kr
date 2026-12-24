@@ -338,6 +338,8 @@ class BluetoothClient(
                     roadName = parsed.msg.roadName,
                     // v2.28: 차선 박스·지하차도·고속도로 진입 — 구간을 벗어나면 빈 값으로 지운다.
                     laneTurns = parsed.msg.laneTurns,
+                    lanePublic = parsed.msg.lanePublic,
+                    viaPoints = parsed.msg.viaPoints,
                     underpass = parsed.msg.underpass,
                     underpassName = parsed.msg.underpassName,
                     highwayEntry = parsed.msg.highwayEntry,

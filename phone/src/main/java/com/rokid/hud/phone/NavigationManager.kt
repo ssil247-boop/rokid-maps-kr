@@ -583,6 +583,67 @@ class NavigationManager(
      */
     fun rawLaneTurnsAt(lat: Double, lng: Double): String = laneTurnsInternal(lat, lng, gated = false)
 
+    /**
+     * v0.73 (LANE-01): 지금 안내 중인 회전의 차선 자료가 **검증된 공개 자료**(OSM `turn:lanes`·경로 API `lanes`·
+     * 사용자 1회 터치 보정)인지. false 면 안경은 차선 화살표를 그리지 않는다(추측 차선 표시 금지).
+     */
+    fun lanePublicAt(lat: Double, lng: Double): Boolean {
+        if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return false
+        val stepList = steps
+        val turn = currentGuidanceTurn(lat, lng) ?: return false
+        val speedKmhForLane = if (lastSpeed > 0f) lastSpeed * 3.6 else Double.NaN
+        if (!com.rokid.hud.shared.guide.ElasticDisplayPolicy.withinLaneRange(speedKmhForLane, turn.distanceM)) return false
+        val idx = turn.index
+        val step = stepList.getOrNull(idx) ?: return false
+        val lanes = step.lanes.ifEmpty { turnPoints[idx]?.lanesForHeading(lastFix?.bearingDeg).orEmpty() }
+        if (lanes.any { it.directions.isNotEmpty() }) return true
+        val overrides = try {
+            UserLaneOverridePrefs.get(context).find(lat, lng)
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return overrides.isNotEmpty()
+    }
+
+    /**
+     * v0.73 (CENTER-01): 가운데 화면 보조 줄에 띄울 **중간 경유 지점** 한 줄(예: `가정교차로 · 계산역`).
+     * 실제 경로 스텝의 시설물·IC/JC·랜드마크·도로명에서만 이름을 뽑는다 — 지어낸 지명 없음. 없으면 빈 문자열.
+     */
+    fun viaPointsLabel(lat: Double, lng: Double): String {
+        if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING || steps.isEmpty()) return ""
+        val turn = currentGuidanceTurn(lat, lng)
+        val start = turn?.index ?: StepIndexGuard.indexOrNull(currentStepIndex, steps.size) ?: return ""
+        val pos = matchedLatLng() ?: Pair(lat, lng)
+        val out = ArrayList<com.rokid.hud.shared.guide.IntermediatePoint>()
+        for (i in start until steps.size) {
+            val s = steps[i]
+            if (s.locationLat == 0.0 && s.locationLng == 0.0) continue
+            val straight = haversineM(pos.first, pos.second, s.locationLat, s.locationLng)
+            val d = alongRouteDistanceTo(s.locationLat, s.locationLng, straight)
+            if (d < 0.0 || d > com.rokid.hud.shared.guide.IntermediatePointsPolicy.MAX_DIST_M) continue
+            val name = viaNameForStep(s)
+            if (name.isNotBlank()) out.add(com.rokid.hud.shared.guide.IntermediatePoint(name, d.roundToInt()))
+        }
+        return com.rokid.hud.shared.guide.IntermediatePointsPolicy.label(out)
+    }
+
+    /** 경유 지점 이름 후보 — 시설물 > IC/JC 안내명 > 안내문·랜드마크 속 IC/JC > 랜드마크 > 도로명. */
+    private fun viaNameForStep(s: NavigationStep): String {
+        val facility = s.facilityName.trim()
+        if (facility.length >= 2) return facility
+        val guide = s.guideName.trim()
+        if (guide.length >= 2) return guide
+        for (src in listOf(s.instruction, s.landmark)) {
+            val m = HighwaySignboardPolicy.parseMention(src)
+            if (m != null) return m.second
+        }
+        val landmark = s.landmark.trim()
+        if (landmark.length >= 2) return landmark
+        val road = s.roadName.trim()
+        if (road.length >= 2) return road
+        return ""
+    }
+
     private fun laneTurnsInternal(lat: Double, lng: Double, gated: Boolean): String {
         if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return ""
         // v5.1 (크래시 수정): 길안내 시작 직후 경로를 계산하는 동안은 isNavigating=true 인데 steps 가 아직 비어 있다.
@@ -673,6 +734,8 @@ class NavigationManager(
 
     /** v2.24: 차량 단계별 음성 안내 상태 기계 — 스텝마다 거리 구간(>800m·500·300·100·임박)별 1회. */
     private val stepVoice = StepVoiceTracker()
+    /** v0.73 (LANE-01): 교차로 진입 전 차선별 안내 음성 — 공개 차선 자료가 있는 교차로마다 1회(쿨다운 6초). */
+    private val laneVoice = com.rokid.hud.shared.guide.LaneVoiceTracker()
     /** v4.6: 고가·터널·진출·합류 구조물 사전 안내 — 스텝마다 1회(지하차도는 [StepVoiceTracker] 가 맡는다) */
     private val structureVoice = StructureAdvanceTracker()
     /** v5.3: 고속도로 진입·진출·IC/JC·요금소 방면 안내(카카오내비식) — 스텝마다 사전 1회·잠시 후 1회 */
@@ -791,6 +854,7 @@ class NavigationManager(
         resetTransitTracking()
         walkVoice.reset()
         stepVoice.reset()
+        laneVoice.reset()
         preArrivalAnnounced = false
         arrivalHandledForTrip = false
         arrivalGate.reset()
@@ -836,6 +900,7 @@ class NavigationManager(
         resetTransitTracking()
         walkVoice.reset()
         stepVoice.reset()
+        laneVoice.reset()
         preArrivalAnnounced = false
         arrivalHandledForTrip = false
         arrivalGate.reset()
@@ -896,6 +961,7 @@ class NavigationManager(
         turnPointRequested.clear()
         walkVoice.reset()
         stepVoice.reset()
+        laneVoice.reset()
         preArrivalAnnounced = false
         arrivalHandledForTrip = false
         arrivalGate.reset()
@@ -1527,6 +1593,7 @@ class NavigationManager(
         val carryManeuver = lastVoiceManeuver
         val carryKeys = stepVoice.spokenKeys()
         stepVoice.reset()
+        laneVoice.reset()
         if (StepVoiceCarry.canCarry(carryKeys) && carryInstruction.isNotBlank()) {
             val sameIdx = StepVoiceCarry.findSameStep(result.steps, carryInstruction, carryManeuver)
             if (sameIdx >= 0) stepVoice.markSpoken(sameIdx, *carryKeys.toTypedArray())
@@ -2477,6 +2544,19 @@ class NavigationManager(
         if (text != null) {
             mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(text) }
             return
+        }
+        // v0.73 (LANE-01): 교차로 진입 전 차선별 안내 — **공개 차선 자료가 있는 교차로에서만**, 스텝당 1회·쿨다운.
+        val lanesForVoice = target.lanes.ifEmpty { turnPoints[index]?.lanesForHeading(lastFix?.bearingDeg).orEmpty() }
+        if (lanesForVoice.isNotEmpty()) {
+            val speedKmhForLaneVoice = ((lastFix?.speedMps ?: lastSpeed).coerceAtLeast(0f)) * 3.6f
+            val laneText = laneVoice.announce(
+                index, target.maneuver, lanesForVoice, dist, speedKmhForLaneVoice.toDouble(),
+                android.os.SystemClock.elapsedRealtime()
+            )
+            if (laneText != null) {
+                mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(laneText) }
+                return
+            }
         }
         // v4.6: 터널·고가도로·진출·합류 사전 안내 — 그 스텝에서 [StepVoiceTracker] 가 아직 아무 말도
         //      하지 않았을 때만(방향전환 안내와 겹쳐 두 문장이 연달아 읽히지 않게) 300m 안에서 1회 읽는다.

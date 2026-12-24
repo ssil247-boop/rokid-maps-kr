@@ -72,6 +72,8 @@ object ProtocolCodec {
         if (msg.roadClass.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_CLASS, msg.roadClass)
         if (msg.roadName.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_NAME, msg.roadName)
         if (msg.laneTurns.isNotEmpty()) put(ProtocolConstants.FIELD_LANE_TURNS, msg.laneTurns)
+        if (msg.lanePublic) put(ProtocolConstants.FIELD_LANE_PUBLIC, true)
+        if (msg.viaPoints.isNotEmpty()) put(ProtocolConstants.FIELD_VIA_POINTS, msg.viaPoints)
         if (msg.underpass.isNotEmpty()) put(ProtocolConstants.FIELD_UNDERPASS, msg.underpass)
         if (msg.underpassName.isNotEmpty()) put(ProtocolConstants.FIELD_UNDERPASS_NAME, msg.underpassName)
         if (msg.highwayEntry.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_ENTRY, msg.highwayEntry)
@@ -559,6 +561,8 @@ object ProtocolCodec {
                         roadClass = json.optString(ProtocolConstants.FIELD_ROAD_CLASS, ""),
                         roadName = json.optString(ProtocolConstants.FIELD_ROAD_NAME, ""),
                         laneTurns = json.optString(ProtocolConstants.FIELD_LANE_TURNS, ""),
+                        lanePublic = json.optBoolean(ProtocolConstants.FIELD_LANE_PUBLIC, false),
+                        viaPoints = json.optString(ProtocolConstants.FIELD_VIA_POINTS, ""),
                         underpass = json.optString(ProtocolConstants.FIELD_UNDERPASS, ""),
                         underpassName = json.optString(ProtocolConstants.FIELD_UNDERPASS_NAME, ""),
                         highwayEntry = json.optString(ProtocolConstants.FIELD_HIGHWAY_ENTRY, ""),

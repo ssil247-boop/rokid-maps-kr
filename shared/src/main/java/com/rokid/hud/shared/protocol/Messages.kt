@@ -319,7 +319,18 @@ data class StateMessage(
      */
     val eyeMode: Int = 0,
     /** v0.71 (EYE-01): 20분 연속 사용 휴식 알림 짧은 배지 문구 (없으면 빈 문자열) */
-    val eyeBadge: String = ""
+    val eyeBadge: String = "",
+    /**
+     * v0.73 (LANE-01): [laneTurns] 가 **검증된 공개 차선 자료**(OSM `turn:lanes`·경로 API `intersections.lanes`·사용자 보정)에서
+     * 온 값인지. false 면 안경은 차선 화살표를 그리지 않고 기본 안내(회전 화살표)만 보여 준다 — 추측 차선 표시 금지.
+     * 기본 false 는 프로토콜에서 생략(구버전 완전 호환, 프로토콜 `lnPub`).
+     */
+    val lanePublic: Boolean = false,
+    /**
+     * v0.73 (CENTER-01): 가운데 화면 보조 줄에 표시할 **중간 경유 지점** 문구 — 예: `가정교차로 · 계산역`.
+     * 폰이 실제 경로 스텝(도로명·IC/JC·시설물·랜드마크)에서만 만들며, 없으면 빈 문자열(프로토콜 `viaP`).
+     */
+    val viaPoints: String = ""
 )
 
 data class Waypoint(

@@ -154,6 +154,36 @@ object CenterManeuverPolicy {
         return maneuver
     }
 
+    /**
+     * v0.73 (CENTER-01): **우측 미니맵 진출 방향을 단일 기준(SSOT)** 으로 중앙 화살표를 맞춘다.
+     *
+     * 우측 미니맵의 다음 회전 강조 꺾쇠(`>>`)·경로선은 `진출 방위 − 화면 진행 방위` 를 화면 각도로 쓴다.
+     * [screenExitDeltaDeg] 는 바로 그 화면 각도(도, +오른쪽 / −왼쪽)다.
+     *  - |각도| ≤ [thresholdDeg] → 경로선이 거의 직진이므로 중앙 화살표도 `straight`.
+     *  - 지도 각도가 45° 미만이면 대각선(`slight_left`/`slight_right`), 그 이상이면 `left`/`right`.
+     *  - 기존 안내가 지도와 **같은 쪽**이면 안내 표기(대각선 등)를 그대로 유지한다.
+     *  - 도착·출발·회전교차로·유턴·명시적 직진은 기하로 덮지 않는다.
+     *  - 지도 각도를 모르면(null·NaN) 기존 안내를 그대로 둔다.
+     */
+    fun alignWithMapDirection(maneuver: String?, screenExitDeltaDeg: Double?, thresholdDeg: Double = 20.0): String {
+        val base = maneuver?.trim().orEmpty()
+        if (base.isEmpty()) return base
+        val k = key(base)
+        if (k == "arrive" || k == "depart" || k == "roundabout" || k == "uturn" || k == "straight") return base
+        if (screenExitDeltaDeg == null || !screenExitDeltaDeg.isFinite()) return base
+        val d = ((screenExitDeltaDeg % 360.0) + 540.0) % 360.0 - 180.0
+        val absD = kotlin.math.abs(d)
+        if (absD <= thresholdDeg) return "straight"
+        val mapSide = if (d > 0) 1 else -1
+        if (sideSign(base) == mapSide) return base
+        // 지도 경로선이 가리키는 방향이 안내 표기와 다르면 우측 미니맵 방향을 따른다.
+        return when {
+            absD < 45.0 -> if (d > 0) "slight_right" else "slight_left"
+            d > 0 -> "right"
+            else -> "left"
+        }
+    }
+
     /** 기하 각도로 좌/우를 판정하는 최소 도(°) — 이보다 작으면 직진으로 둔다. */
     const val GEOMETRIC_MIN_DEG = 25.0
     /** 기하 각도로 좌/우를 판정하는 최대 도(°) — 이보다 크면(거의 U턴) 방향 표기를 따른다. */

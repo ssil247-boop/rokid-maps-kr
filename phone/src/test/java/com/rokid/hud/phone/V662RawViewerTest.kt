@@ -276,10 +276,10 @@ class V662RawViewerTest {
 
     @Test
     fun `V662_6 버전은 6_6_2 versionCode 69 이고 v6_4_2 BT SPP 회귀가 없다`() {
-        assertTrue(phoneGradle.contains("versionCode = 77"))
-        assertTrue(phoneGradle.contains("versionName = \"0.72\""))
-        assertTrue(glassesGradle.contains("versionCode = 77"))
-        assertTrue(glassesGradle.contains("versionName = \"0.72\""))
+        assertTrue(phoneGradle.contains("versionCode = 78"))
+        assertTrue(phoneGradle.contains("versionName = \"0.73\""))
+        assertTrue(glassesGradle.contains("versionCode = 78"))
+        assertTrue(glassesGradle.contains("versionName = \"0.73\""))
         assertFalse(phoneGradle.contains("versionCode = 68"))
         assertFalse(glassesGradle.contains("versionCode = 68"))
 

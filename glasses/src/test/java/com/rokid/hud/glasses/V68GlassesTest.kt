@@ -77,7 +77,7 @@ class V68GlassesTest {
         assertEquals(19, HudRenderPolicy.tripleMapZoom(true))
         assertEquals(0.6f, HudRenderPolicy.tripleMapScale(true), 0.0001f)
         val r = HudRenderPolicy.tripleMapRadiusM(480f, 640f, 37.5, walking = true)
-        assertTrue("도보 반경 $r", r in 22.0..29.0)
+        assertTrue("도보 반경 $r", r in 33.0..41.0)
         // 안경 탭: 안내 종료 후에도 원터치 음성 제보
         val activity = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudActivity.kt").readText()
         assertTrue(activity.contains("startLocalVoiceReport()"))

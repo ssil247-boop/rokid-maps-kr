@@ -307,9 +307,9 @@ class V65MirrorNavTest {
 
     @Test
     fun `V65_12 버전은 6_5 versionCode 66 이다`() {
-        assertTrue(phoneGradle.contains("versionCode = 77"))
-        assertTrue(phoneGradle.contains("versionName = \"0.72\""))
-        assertTrue(glassesGradle.contains("versionCode = 77"))
-        assertTrue(glassesGradle.contains("versionName = \"0.72\""))
+        assertTrue(phoneGradle.contains("versionCode = 78"))
+        assertTrue(phoneGradle.contains("versionName = \"0.73\""))
+        assertTrue(glassesGradle.contains("versionCode = 78"))
+        assertTrue(glassesGradle.contains("versionName = \"0.73\""))
     }
 }

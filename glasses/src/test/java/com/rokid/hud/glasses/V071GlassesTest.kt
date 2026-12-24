@@ -119,9 +119,9 @@ class V071GlassesTest {
         // 480x640 서울 위도 도보 반경은 약 22~29m (2배 확대 전 45~58m 의 절반)
         val r = HudRenderPolicy.tripleMapRadiusM(480f, 640f, 37.5, walking = true)
         assertTrue("도보 반경 $r", r >= HudRenderPolicy.TRIPLE_WALK_RADIUS_MIN_M && r <= HudRenderPolicy.TRIPLE_WALK_RADIUS_MAX_M)
-        assertTrue("반경 $r", r in 22.0..30.0)
+        assertTrue("반경 $r", r in 33.0..41.0)
         val driveR = HudRenderPolicy.tripleMapRadiusM(480f, 640f, 37.5, walking = false)
-        assertTrue("차량 반경 유지 $driveR", driveR in 160.0..190.0)
+        assertTrue("차량 반경 유지 $driveR", driveR in 230.0..275.0)
     }
 
     // ── APT-01 ─────────────────────────────────────────────────────────

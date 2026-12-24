@@ -34,11 +34,11 @@ class HudV38Test {
         val r = HudRenderPolicy.tripleMapRadiusM(w, h, seoulLat, walking = true)
         assertTrue("도보 반경 $r", r >= HudRenderPolicy.TRIPLE_WALK_RADIUS_MIN_M)
         assertTrue("도보 반경 $r", r <= HudRenderPolicy.TRIPLE_WALK_RADIUS_MAX_M)
-        assertTrue("도보 반경 $r 이 22~29m 범위(v0.71 2배 확대)", r in 22.0..29.0)
+        assertTrue("도보 반경 $r 이 33~41m 범위(v0.73 40% 미니맵)", r in 33.0..41.0)
         // 위도가 조금 달라도(한국 35~38도) 범위 안
         for (lat in listOf(35.0, 36.0, 37.5, 38.0)) {
             val rr = HudRenderPolicy.tripleMapRadiusM(w, h, lat, walking = true)
-            assertTrue("lat $lat 반경 $rr", rr in 22.0..30.0)
+            assertTrue("lat $lat 반경 $rr", rr in 32.0..42.0)
         }
     }
 
@@ -46,7 +46,7 @@ class HudV38Test {
     fun `도보 미니맵은 차량보다 1_4배 가까워 보인다`() {
         val driveR = HudRenderPolicy.tripleMapRadiusM(w, h, seoulLat, walking = false)
         val walkR = HudRenderPolicy.tripleMapRadiusM(w, h, seoulLat, walking = true)
-        assertTrue("차량 반경 $driveR", driveR in 160.0..190.0)
+        assertTrue("차량 반경 $driveR", driveR in 230.0..275.0)
         assertTrue("도보가 차량보다 좁다", walkR < driveR)
         val closerRatio = driveR / walkR
         assertTrue("확대 배율 $closerRatio", closerRatio >= 2.5)
