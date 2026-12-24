@@ -676,6 +676,9 @@ class HudStreamingService : Service() {
     @Volatile private var voiceGuidanceEnabled: Boolean = true
     /** v2.24: 목적지 도착 시 안내 자동 종료 정책(도착·종료 안내 뒤 HUD·폰 상태 정리) */
     private val arrivalPolicy = ArrivalGuidePolicy()
+    /** v0.72 (V072-ARRIVE-01): 도착 안내·화면은 여정(세션)당 정확히 1회 — 유예·요약 유지 중 반복 방지 */
+    private val arrivalSpeechLatch = ArrivalAnnounceLatch()
+    private val arrivalUiLatch = ArrivalAnnounceLatch()
     /** 안내 세션 번호 — 도착 정리가 새 안내를 지우지 않도록 구분한다. */
     private var navSession = 0
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -1019,12 +1022,15 @@ class HudStreamingService : Service() {
             override fun onNavigationError(message: String) {
                 uiCallback?.onNavigationError(message)
             }
-            /** v3.6: 도착 안내 문구(집·회사는 전용 문구) */
+            /** v3.6: 도착 안내 문구(집·회사는 전용 문구) — v0.72: 세션당 1회 래치 */
             override fun onArrivalSpeech(text: String) {
                 if (mirrorVoiceMuted()) return
+                if (!arrivalSpeechLatch.allow(navSession)) return
                 uiCallback?.onArrivalSpeech(text)
             }
             override fun onArrived() {
+                // v0.72 (V072-ARRIVE-01): 같은 여정의 도착 화면·요약·음성은 한 번만 — 중복 콜백은 통째로 무시
+                if (!arrivalUiLatch.allow(navSession)) return
                 sendStep(NavigationStep(ArrivalGuidePolicy.ARRIVAL_TEXT, "arrive", 0.0, 0.0, lastLat, lastLng))
                 // v6.3 지시 2: 도착 완료 화면 요약 — 모드별 요약 줄 + 친환경 한 줄(도보·자전거·대중교통)
                 fillArrivalSummary()
@@ -1522,6 +1528,8 @@ class HudStreamingService : Service() {
         // v2.23: 안내가 진행 중이었으면 "길안내를 마칩니다."를 한 번 읽는다(announce=false면 소리 없이).
         // v2.24: 도착으로 예약된 자동 정리도 함께 취소한다(중복 정리 방지).
         arrivalPolicy.onNavigationStopped()
+        arrivalSpeechLatch.reset()
+        arrivalUiLatch.reset()
         SessionStateStore.clear(applicationContext)
         highwayMatch.reset()
         resetEyeComfortSession()
@@ -5539,6 +5547,43 @@ class HudStreamingService : Service() {
      * v5.2 (#18): 도로 제보를 익명 큐에 넣고(집·회사 300m 자동 제외) 공유가 켜져 있으면 중계로 보낸다.
      * 실패·오프라인은 큐에 남아 다음에 재시도된다. 네트워크는 백그라운드 실행기에서 한다.
      */
+    /**
+     * v0.72 (V072-LIMITBTN-01): **폰 제보 버튼도 비공개 GitHub 피드백 큐에 적재** — 펌업 전 분석·반영용.
+     * 음성 제보와 같은 `fieldreports/feedback_{epoch}.json` 큐에 `source=phone_button` 으로 싊고 업로드를 예약한다.
+     */
+    private fun queuePhoneReportFeedback(
+        reportType: String,
+        summary: String,
+        applied: Boolean,
+        note: String,
+        lat: Double,
+        lng: Double,
+        limitKmh: Int
+    ) {
+        try {
+            val base = buildVoiceFeedbackMeta()
+            val h = lastHeadingDeg ?: lastValidHeadingDeg
+            val heading = if (h.isFinite() && h >= 0f) h else -1f
+            val direction = if (heading >= 0f) RoadReportPrivacyFilter.compassDirection(heading) else ""
+            val meta = base.copy(
+                source = PhoneReportFeedback.SOURCE,
+                reportType = reportType,
+                sttText = summary,
+                command = reportType,
+                applied = applied,
+                note = note,
+                lat = lat,
+                lng = lng,
+                speedLimitKmh = if (limitKmh > 0) limitKmh else base.speedLimitKmh,
+                headingDeg = if (heading >= 0f) heading.toDouble() else -1.0,
+                direction = direction
+            )
+            PhoneReportFeedback.queueAsync(applicationContext, meta, feedbackLogTail())
+        } catch (e: Exception) {
+            Log.w(TAG, "폰 제보 피드백 큐 적재 실패: ${e.message}")
+        }
+    }
+
     private fun submitRoadReport(category: String, value: String, lat: Double, lng: Double, direction: String = "") {
         try {
             val road = currentRoadNameForReport()
@@ -5581,6 +5626,14 @@ class HudStreamingService : Service() {
             mobileCameraNoticeUntilMs = System.currentTimeMillis() + 20_000L
             broadcastStateNow()
             sendNotification("이동식 카메라 제보", "현재 위치(${convertLatLngShort(lat, lng)})를 저장했습니다 (30일)", null)
+            // v0.72 (V072-LIMITBTN-01): 비공개 피드백 저장소에도 같은 제보를 적재(펌업 전 분석·반영)
+            queuePhoneReportFeedback(
+                reportType = "mobile_camera",
+                summary = "이동식 단속 카메라 제보 · 제한 ${if (chosenLimit > 0) "${chosenLimit}km/h" else "미상"}",
+                applied = true,
+                note = "phone_button mobile_camera heading=${heading}",
+                lat = lat, lng = lng, limitKmh = chosenLimit
+            )
             true
         } catch (e: Exception) {
             Log.w(TAG, "이동식 카메라 제보 실패: ${e.message}")
@@ -5766,6 +5819,14 @@ class HudStreamingService : Service() {
         Log.i(TAG, "제한속도 제보: ${limitKmh}km/h road=$road cam=$camKey dir=$direction") // v6.0 S4-04: 좌표 로그 제거
         val roadPart = if (road.isBlank()) "" else " · $road"
         submitRoadReport("speed_limit", limitKmh.toString(), lat, lng, direction)
+        // v0.72 (V072-LIMITBTN-01): 비공개 피드백 저장소에도 같은 제보를 적재(펌업 전 분석·반영)
+        queuePhoneReportFeedback(
+            reportType = "speed_limit",
+            summary = "제한속도 ${limitKmh}km/h 제보" + (if (road.isNotBlank()) " · $road" else ""),
+            applied = true,
+            note = "phone_button speed_limit heading=$headingDeg direction=$direction",
+            lat = lat, lng = lng, limitKmh = limitKmh
+        )
         // v5.8 (9): 릴레이 미배포·공유 OFF 여도 정직하게 상태를 표출한다.
         val relayState = RoadReportSettings.statusSummary(applicationContext)
         uiCallback?.onSpeedLimitReported("제한속도 ${limitKmh} km/h 로 제보됨$roadPart · 이 위치 150m 안에서 우선 적용 · $relayState", true)

@@ -57,7 +57,7 @@ class V0712VoiceHotfixTest {
         assertTrue(reporter.contains("private fun listenerFor(token: Int): RecognitionListener"))
         assertTrue(reporter.contains("private fun isActiveToken(token: Int): Boolean = listening && token == activeToken"))
         // recognizer 를 만들 때마다 토큰 리스너로 교체한다(공유 listener 하나를 재사용하지 않는다)
-        assertTrue(reporter.contains("it.setRecognitionListener(listenerFor(0))"))
+        assertTrue(reporter.contains("created.setRecognitionListener(listenerFor(0))"))
         assertTrue(reporter.contains("sr.setRecognitionListener(listenerFor(token))"))
         val listener = reporter.substringAfter("private fun listenerFor(token: Int): RecognitionListener").substringBefore("private fun handleError(")
         // onBufferReceived · onPartialResults · onError · onResults 최소 4곳에서 토큰 검사
@@ -75,20 +75,21 @@ class V0712VoiceHotfixTest {
     @Test
     fun `V0712_VOICE01 발화 전 조기 NO_MATCH 는 오류 없이 새 토큰 새 recognizer 로 조용히 재시도한다`() {
         val handle = reporter.substringAfter("private fun handleError(token: Int, error: Int)").substringBefore("private fun handleResults(")
-        val retryAt = handle.indexOf("if (noSpeechError && attemptCount < MAX_LISTEN_ATTEMPTS)")
+        // v0.72 (VOICE-02): 재시도 조건은 VoiceRetryPolicy.shouldRetry — error=11·NO_MATCH·SPEECH_TIMEOUT 포함
+        val retryAt = handle.indexOf("if (VoiceRetryPolicy.shouldRetry(error, attemptCount, now - sessionStartedAtMs))")
         val finalErrorAt = handle.indexOf("listener.onError(msg)")
-        val returnAt = handle.indexOf("startAttempt(sr, nextToken, attemptCount + 1)")
+        val returnAt = handle.indexOf("retryPending = true")
         assertTrue("재시도 분기가 존재", retryAt >= 0)
         assertTrue("재시도는 최종 오류 안내보다 먼저", retryAt < finalErrorAt)
         assertTrue("재시도는 최종 오류 안내 전에 return", returnAt in (retryAt + 1) until finalErrorAt)
         assertTrue("재시도는 새 토큰", handle.contains("val nextToken = ++sessionToken"))
-        assertTrue("재시도는 새 recognizer", handle.contains("val sr = recreateRecognizer()"))
-        assertTrue("재시도는 시도 횟수 증가", handle.contains("attemptCount + 1"))
-        // 첫 시도·재시도 최대 2회, 오류 안내는 그 뒤 한 번
-        assertTrue(reporter.contains("private const val MAX_LISTEN_ATTEMPTS = 2"))
+        assertTrue("재시도는 새 recognizer", handle.contains("recreateRecognizer("))
+        assertTrue("재시도는 시도 횟수 증가", handle.contains("val nextAttempt = attemptCount + 1"))
+        // 첫 시도·재시도 최대 3회(VoiceRetryPolicy.MAX_ATTEMPTS), 오류 안내는 그 뒤 한 번
+        assertTrue(reporter.contains("private const val MAX_LISTEN_ATTEMPTS = VoiceRetryPolicy.MAX_ATTEMPTS"))
         assertEquals(1, Regex("listener\\.onError\\(msg\\)").findAll(handle).count())
         // recreateRecognizer 는 새 인스턴스를 돌려준다
-        assertTrue(reporter.contains("private fun recreateRecognizer(): SpeechRecognizer?"))
+        assertTrue(reporter.contains("private fun recreateRecognizer(preferOnDevice: Boolean = false): SpeechRecognizer?"))
         // 말이 끝난 뒤 인식 종료 여유 1.4초 → 1.8초
         assertTrue(reporter.contains("EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, COMPLETE_SILENCE_MS"))
         assertTrue(reporter.contains("private const val COMPLETE_SILENCE_MS = 1_800L"))
@@ -146,12 +147,12 @@ class V0712VoiceHotfixTest {
 
     // ── 6. 버전 ────────────────────────────────────────────────────────────
     @Test
-    fun `V0712 버전 0_71_2 versionCode 76`() {
+    fun `V0712 버전 0_71_2 versionCode 77`() {
         val phone = repoFile("phone/build.gradle.kts").readText()
         val glasses = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phone.contains("versionCode = 76"))
-        assertTrue(phone.contains("versionName = \"0.71.2\""))
-        assertTrue(glasses.contains("versionCode = 76"))
-        assertTrue(glasses.contains("versionName = \"0.71.2\""))
+        assertTrue(phone.contains("versionCode = 77"))
+        assertTrue(phone.contains("versionName = \"0.72\""))
+        assertTrue(glasses.contains("versionCode = 77"))
+        assertTrue(glasses.contains("versionName = \"0.72\""))
     }
 }

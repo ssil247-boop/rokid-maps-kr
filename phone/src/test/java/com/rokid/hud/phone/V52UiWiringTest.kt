@@ -104,9 +104,14 @@ class V52UiWiringTest {
         assertTrue(mainXml.contains("android:clipChildren=\"false\""))
         assertTrue(mainXml.contains("android:clipToPadding=\"false\""))
         // 리스너 3개 연결 + 표시 시 맨 위로
-        assertTrue(main.contains("btnOverlayReportCamera.setOnClickListener { showReportMobileCameraDialog() }"))
-        assertTrue(main.contains("btnOverlayReportSpeedLimit.setOnClickListener { showReportSpeedLimitDialog() }"))
-        assertTrue(main.contains("btnOverlayVoiceReport.setOnClickListener { startVoiceFieldReportFromUi() }"))
+        // v0.72 (V072-REPORT-UI-01): 누름 확인(햅틱·버튼 색/문구) 후 같은 다이얼로그로 연결
+        assertTrue(main.contains("btnOverlayReportCamera.setOnClickListener { v ->"))
+        assertTrue(main.contains("pendingCameraReportButton = v as? Button"))
+        assertTrue(main.contains("showReportMobileCameraDialog()"))
+        assertTrue(main.contains("btnOverlayReportSpeedLimit.setOnClickListener { v ->"))
+        assertTrue(main.contains("pendingSpeedReportButton = v as? Button"))
+        assertTrue(main.contains("showReportSpeedLimitDialog()"))
+        assertTrue(main.contains("btnOverlayVoiceReport.setOnClickListener { v -> startVoiceFieldReportFromUi(v as? Button) }"))
         assertTrue(main.contains("findViewById<View>(R.id.navOverlayReportRow)?.bringToFront()"))
         // 서비스가 일시적으로 없어도 Activity 위치·저장소로 제보(예전엔 '먼저 스트리밍을 시작하세요' 로 막혔다)
         assertFalse(main.contains("fun showReportSpeedLimitDialog() {\n        val svc = service\n        if (svc == null)"))

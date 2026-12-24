@@ -88,9 +88,10 @@ class OverlayReportButtonsV39Test {
     @Test
     fun `MainActivity 는 새 버튼을 기존 제보 다이얼로그 로직에 연결한다`() {
         val src = repoFile("phone/src/main/java/com/rokid/hud/phone/MainActivity.kt").readText()
-        val m = Regex("""btnOverlayReportCamera\.setOnClickListener\s*\{\s*showReportMobileCameraDialog\(\)\s*\}""")
+        // v0.72 (V072-REPORT-UI-01): 리스너는 햅틱·pending 버튼 기록 뒤 같은 다이얼로그를 연다
+        val m = Regex("""btnOverlayReportCamera\.setOnClickListener\s*\{\s*v\s*->[^}]*showReportMobileCameraDialog\(\)""")
         assertTrue("카메라 제보 버튼 → showReportMobileCameraDialog 연결", m.containsMatchIn(src))
-        val s = Regex("""btnOverlayReportSpeedLimit\.setOnClickListener\s*\{\s*showReportSpeedLimitDialog\(\)\s*\}""")
+        val s = Regex("""btnOverlayReportSpeedLimit\.setOnClickListener\s*\{\s*v\s*->[^}]*showReportSpeedLimitDialog\(\)""")
         assertTrue("속도 제보 버튼 → showReportSpeedLimitDialog 연결", s.containsMatchIn(src))
         assertTrue("두 버튼 findViewById", src.contains("findViewById(R.id.btnOverlayReportCamera)"))
         assertTrue(src.contains("findViewById(R.id.btnOverlayReportSpeedLimit)"))

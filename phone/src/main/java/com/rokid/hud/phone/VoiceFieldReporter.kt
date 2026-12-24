@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.ToneGenerator
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -51,8 +52,8 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         private const val DIRECT_RECORD_MIN_PCM_BYTES = 3_200
         /** v0.71.2 (VOICE-01): 비프 뒤 듣기 시작까지의 지연(ms) */
         private const val START_DELAY_MS = 260L
-        /** v0.71.2 (VOICE-01): 발화 전 조기 NO_MATCH/SPEECH_TIMEOUT 유예 — 오류 없이 조용히 다시 듣는 최대 시도 횟수 */
-        private const val MAX_LISTEN_ATTEMPTS = 2
+        /** v0.71.2 (VOICE-01) → v0.72 (VOICE-02): 오류 없이 조용히 다시 듣는 최대 시도 횟수(첫 시도 포함 3회) */
+        private const val MAX_LISTEN_ATTEMPTS = VoiceRetryPolicy.MAX_ATTEMPTS
         /** v0.71.2 (VOICE-01): 발화가 끝난 뒤 인식 종료까지의 여유(ms) — 1.4초 → 1.8초 */
         private const val COMPLETE_SILENCE_MS = 1_800L
         private const val POSSIBLY_COMPLETE_SILENCE_MS = 1_800L
@@ -102,6 +103,16 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
     private var speechStarted: Boolean = false
     /** 이번 시도 시작 시각 (elapsedRealtime, 진단용) */
     private var attemptStartedAtMs: Long = 0L
+    /** v0.72 (VOICE-02): 이번 제보 세션 시작 시각(elapsedRealtime) — 전체 재시도 시간 상한 판정 */
+    private var sessionStartedAtMs: Long = 0L
+    /** v0.72 (VOICE-02): 시도마다 받은 오류 코드 이력 — 피드백 note `errs=7,11` 진단용 */
+    private val errorHistory = ArrayList<Int>()
+    /** v0.72 (VOICE-02): 오류 뒤 백오프 대기 중인 재시도 상태 */
+    private var retryPending: Boolean = false
+    private var retryToken: Int = 0
+    private var retryAttempt: Int = 0
+    /** v0.72 (VOICE-02): 지금 recognizer 가 온디바이스 인식기인지 */
+    private var recognizerOnDevice: Boolean = false
 
     private val directRecordRunnable = Runnable {
         if (!listening) return@Runnable
@@ -149,6 +160,17 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             listener.onError("음성 인식을 사용할 수 없습니다")
             return false
+        }
+        // v0.72 (VOICE-02): 새 제보 세션 — 오류 이력·시간 상한 초기화, 지난 세션이 온디바이스 인식기였다면 기본 인식기로 복귀
+        sessionStartedAtMs = SystemClock.elapsedRealtime()
+        errorHistory.clear()
+        retryPending = false
+        mainHandler.removeCallbacks(retryRunnable)
+        if (recognizerOnDevice) {
+            try { recognizer?.cancel() } catch (_: Exception) {}
+            try { recognizer?.destroy() } catch (_: Exception) {}
+            recognizer = null
+            recognizerOnDevice = false
         }
         ensureRecognizer() ?: run {
             listener.onError("음성 인식을 준비하지 못했습니다")
@@ -254,14 +276,66 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         return kept
     }
 
-    /** v0.71 (FB-04) → v0.71.2 (VOICE-01): SpeechRecognizer 를 새 인스턴스로 다시 만든다.
-     *  옛 인스턴스의 늦은 콜백은 옛 토큰 리스너로 오므로 새 세션에 닿지 못한다. */
-    private fun recreateRecognizer(): SpeechRecognizer? {
+    /** v0.71 (FB-04) → v0.72 (VOICE-02): SpeechRecognizer 를 새 인스턴스로 다시 만든다.
+     *  옛 인스턴스의 늦은 콜백은 옛 토큰 리스너로 오므로 새 세션에 닿지 못한다.
+     *  [preferOnDevice] 가 참이고 API 31+ · 온디바이스 인식이 가능한 기기면 온디바이스 인식기를 만든다
+     *  (연속 error=11 서버 연결 끊김의 마지막 시도 — 서버를 거치지 않는 안전한 폴백). */
+    private fun recreateRecognizer(preferOnDevice: Boolean = false): SpeechRecognizer? {
         val old = recognizer
         recognizer = null
         try { old?.cancel() } catch (_: Exception) {}
         try { old?.destroy() } catch (_: Exception) {}
-        return ensureRecognizer()
+        return createRecognizer(preferOnDevice)
+    }
+
+    /** 새 recognizer 생성 — 기본 인식기 또는(가능하면) 온디바이스 인식기. */
+    private fun createRecognizer(preferOnDevice: Boolean): SpeechRecognizer? {
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) return null
+        var created: SpeechRecognizer? = null
+        var onDevice = false
+        if (preferOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                if (SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+                    created = SpeechRecognizer.createOnDeviceSpeechRecognizer(context.applicationContext)
+                    onDevice = created != null
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "온디바이스 recognizer 생성 실패: ${e.message}")
+                created = null
+                onDevice = false
+            }
+        }
+        if (created == null) {
+            created = try {
+                SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
+            } catch (e: Exception) {
+                Log.w(TAG, "SpeechRecognizer 생성 실패: ${e.message}")
+                null
+            }
+            onDevice = false
+        }
+        if (created != null) {
+            recognizerOnDevice = onDevice
+            try { created.setRecognitionListener(listenerFor(0)) } catch (_: Exception) {}
+        }
+        return created
+    }
+
+    /** v0.72 (VOICE-02): 오류 코드 이력 → `7,11` (없으면 `-`) */
+    private fun errsText(): String =
+        if (errorHistory.isEmpty()) "-" else errorHistory.joinToString(",")
+
+    /** v0.72 (VOICE-02): 백오프 뒤 새 토큰으로 다음 시도 시작(재시도 예약). */
+    private val retryRunnable = Runnable {
+        if (!retryPending) return@Runnable
+        retryPending = false
+        if (!listening || retryToken != activeToken) return@Runnable
+        val sr = recognizer ?: ensureRecognizer()
+        if (sr == null) {
+            finishTerminalError(SpeechRecognizer.ERROR_SERVER_DISCONNECTED, 0L, noSpeechError = false)
+            return@Runnable
+        }
+        startAttempt(sr, retryToken, retryAttempt)
     }
 
     /** v0.71 (FB-04): 피드백 note 에 붙이는 오디오 입력 진단 한 줄(소스·샘플레이트·권한·RMS·무음). */
@@ -286,7 +360,7 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         if (best.isBlank()) {
             saveFeedback(
                 sttText = "", command = "Unknown", applied = false,
-                note = "blank result" + audioSuffix(directPcm),
+                note = "blank result attempts=$attemptCount errs=${errsText()}" + audioSuffix(directPcm),
                 directPcm = directPcm
             )
             listener.onError("음성을 듣지 못했습니다")
@@ -326,23 +400,27 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         }
         saveFeedback(
             sttText = "", command = "Unknown", applied = false,
-            note = "timeout attempts=$attempts" + audioSuffix(directPcm),
+            note = "timeout attempts=$attempts errs=${errsText()}" + audioSuffix(directPcm),
             directPcm = directPcm
         )
         listener.onError("음성을 듣지 못했습니다")
     }
 
-    /** 안경 재터치·중지 — 듣기를 취소한다(비프 뒤 시작 예약까지 함께 취소). */
+    /** 안경 재터치·중지 — 듣기를 취소한다(비프 뒤 시작 예약·재시도 백오프까지 함께 취소). */
     fun cancel() {
         mainHandler.removeCallbacks(pendingStartRunnable)
         mainHandler.removeCallbacks(timeoutRunnable)
         mainHandler.removeCallbacks(directRecordRunnable)
+        mainHandler.removeCallbacks(retryRunnable)
+        retryPending = false
         stopListening()   // 듣는 중이면 recognizer.cancel()·SCO 해제까지
         finishSession()   // 예약된 시작(비프 260ms 창)과 늦은 콜백을 무효화
     }
 
     private fun stopListening() {
         if (!listening) return
+        retryPending = false
+        mainHandler.removeCallbacks(retryRunnable)
         finishSession()
         try { recognizer?.cancel() } catch (_: Exception) {}
         stopDirectRecorder()
@@ -353,6 +431,8 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         mainHandler.removeCallbacks(pendingStartRunnable)
         mainHandler.removeCallbacks(timeoutRunnable)
         mainHandler.removeCallbacks(directRecordRunnable)
+        mainHandler.removeCallbacks(retryRunnable)
+        retryPending = false
         stopListening()
         try { recognizer?.destroy() } catch (_: Exception) {}
         recognizer = null
@@ -363,16 +443,7 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
 
     private fun ensureRecognizer(): SpeechRecognizer? {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) return null
-        if (recognizer == null) {
-            recognizer = try {
-                SpeechRecognizer.createSpeechRecognizer(context.applicationContext).also {
-                    it.setRecognitionListener(listenerFor(0))
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "SpeechRecognizer 생성 실패: ${e.message}")
-                null
-            }
-        }
+        if (recognizer == null) recognizer = createRecognizer(preferOnDevice = false)
         return recognizer
     }
 
@@ -423,16 +494,22 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         }
     }
 
-    /** v0.71.2 (VOICE-01): 인식 오류 — 발화 전 조기 NO_MATCH/SPEECH_TIMEOUT 이면 오류를 띄우지 않고 한 번 더 듣는다. */
+    /**
+     * v0.71.2 (VOICE-01) → v0.72 (VOICE-02): 인식 오류.
+     * 발화 전 조기 NO_MATCH/SPEECH_TIMEOUT 뿐 아니라 **`error=11`(서버 연결 끊김)·일시 네트워크 오류**도
+     * 오류를 띄우지 않고 새 토큰·새 recognizer 로 [VoiceRetryPolicy.RETRY_BACKOFF_MS] 뒤 조용히 재시도한다.
+     */
     private fun handleError(token: Int, error: Int) {
-        val elapsed = SystemClock.elapsedRealtime() - attemptStartedAtMs
+        val now = SystemClock.elapsedRealtime()
+        val elapsed = now - attemptStartedAtMs
+        errorHistory.add(error)
         val noSpeechError = error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-        // v0.71 (FB-04): NO_MATCH·SPEECH_TIMEOUT 이면 한 번 더 듣는다.
-        //   v0.71.2 (VOICE-01): 재시도는 새 토큰 + 새 recognizer + 마이크 STT 단독(직접 녹음 중지)으로 하고,
+        // v0.72 (VOICE-02): error=11(ERROR_SERVER_DISCONNECTED) 포함 일시 오류는 오류 안내 전에 조용히 재시도
+        //   — 새 토큰 + 새 recognizer(연속 error=11 마지막 시도는 온디바이스 인식) + 마이크 STT 단독.
         //   첫 시도의 늦은 콜백(옛 토큰)은 isActiveToken 에서 이미 걸러진다.
-        if (noSpeechError && attemptCount < MAX_LISTEN_ATTEMPTS) {
+        if (VoiceRetryPolicy.shouldRetry(error, attemptCount, now - sessionStartedAtMs)) {
             retryUsed = true
-            Log.i(TAG, "음성 제보 재시도 — error=$error elapsed=${elapsed}ms attempt=$attemptCount speechStarted=$speechStarted")
+            Log.i(TAG, "음성 제보 재시도 — error=$error elapsed=${elapsed}ms attempt=$attemptCount speechStarted=$speechStarted errs=${errsText()}")
             // 사용자가 아직 말하기 전에 끊긴 것이므로 오류 안내(onError) 없이 조용히 다시 듣는다
             retainedPcm = stopDirectRecorder() ?: retainedPcm
             directRecordDisabled = true
@@ -440,19 +517,31 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
             mainHandler.removeCallbacks(timeoutRunnable)
             val nextToken = ++sessionToken
             activeToken = nextToken
-            val sr = recreateRecognizer()
+            val nextAttempt = attemptCount + 1
+            val sr = recreateRecognizer(VoiceRetryPolicy.preferOnDevice(error, nextAttempt))
             if (sr != null) {
-                startAttempt(sr, nextToken, attemptCount + 1)
+                retryPending = true
+                retryToken = nextToken
+                retryAttempt = nextAttempt
+                mainHandler.removeCallbacks(retryRunnable)
+                mainHandler.postDelayed(retryRunnable, VoiceRetryPolicy.RETRY_BACKOFF_MS)
                 return
             }
             Log.w(TAG, "음성 제보 재시도 실패 — recognizer 재생성 불가")
         }
+        finishTerminalError(error, elapsed, noSpeechError)
+    }
+
+    /** v0.72 (VOICE-02): 재시도를 모두 쓰거나 재시도 불가한 오류일 때의 최종 실패 처리. */
+    private fun finishTerminalError(error: Int, elapsed: Long, noSpeechError: Boolean) {
         finishSession()
+        retryPending = false
         mainHandler.removeCallbacks(timeoutRunnable)
         mainHandler.removeCallbacks(directRecordRunnable)
+        mainHandler.removeCallbacks(retryRunnable)
         stopSco()
         val directPcm = finishDirectPcm()
-        Log.w(TAG, "음성 제보 인식 오류: $error elapsed=${elapsed}ms attempt=$attemptCount speechStarted=$speechStarted")
+        Log.w(TAG, "음성 제보 인식 오류: $error elapsed=${elapsed}ms attempts=$attemptCount speechStarted=$speechStarted errs=${errsText()}")
         if (noSpeechError && partialText.isNotBlank()) {
             completeWithCandidates(listOf(partialText), directPcm)
             return
@@ -464,7 +553,7 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         }
         saveFeedback(
             sttText = "", command = "Unknown", applied = false,
-            note = "error=$error $msg attempt=$attemptCount speechStarted=$speechStarted" + audioSuffix(directPcm),
+            note = "error=$error $msg attempts=$attemptCount errs=${errsText()} speechStarted=$speechStarted" + audioSuffix(directPcm),
             directPcm = directPcm
         )
         listener.onError(msg)

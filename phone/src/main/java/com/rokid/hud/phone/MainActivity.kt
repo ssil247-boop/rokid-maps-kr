@@ -1822,14 +1822,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        /** v2.22: 이동식 카메라 제보 결과 */
+        /** v2.22: 이동식 카메라 제보 결과 — v0.72: 누른 버튼에 "제보됨 ✓" 색·문구 확인 + 햅틱 */
         override fun onMobileCameraReported(text: String, ok: Boolean) {
-            runOnUiThread { Toast.makeText(this@MainActivity, text, Toast.LENGTH_SHORT).show() }
+            runOnUiThread {
+                flashReportButton(pendingCameraReportButton, ok, if (ok) "제보됨 ✓" else "제보 실패", 1800L)
+                Toast.makeText(this@MainActivity, text, Toast.LENGTH_SHORT).show()
+                refreshMobileCameraText()
+            }
         }
 
-        /** v3.6: 제한속도 제보 결과 */
+        /** v3.6: 제한속도 제보 결과 — v0.72: 누른 버튼에 "제보됨 ✓" 색·문구 확인 + 햅틱 */
         override fun onSpeedLimitReported(text: String, ok: Boolean) {
             runOnUiThread {
+                flashReportButton(pendingSpeedReportButton, ok, if (ok) "제보됨 ✓" else "제보 실패", 1800L)
                 Toast.makeText(this@MainActivity, text, Toast.LENGTH_SHORT).show()
                 navSpeedLimitText.text = service?.speedLimitStatusLabel() ?: ""
             }
@@ -1991,9 +1996,17 @@ class MainActivity : AppCompatActivity() {
         btnOverlayReportCamera = findViewById(R.id.btnOverlayReportCamera)
         btnOverlayReportSpeedLimit = findViewById(R.id.btnOverlayReportSpeedLimit)
         btnOverlayVoiceReport = findViewById(R.id.btnOverlayVoiceReport)
-        btnOverlayReportCamera.setOnClickListener { showReportMobileCameraDialog() }
-        btnOverlayReportSpeedLimit.setOnClickListener { showReportSpeedLimitDialog() }
-        btnOverlayVoiceReport.setOnClickListener { startVoiceFieldReportFromUi() }
+        btnOverlayReportCamera.setOnClickListener { v ->
+            haptic(v)
+            pendingCameraReportButton = v as? Button
+            showReportMobileCameraDialog()
+        }
+        btnOverlayReportSpeedLimit.setOnClickListener { v ->
+            haptic(v)
+            pendingSpeedReportButton = v as? Button
+            showReportSpeedLimitDialog()
+        }
+        btnOverlayVoiceReport.setOnClickListener { v -> startVoiceFieldReportFromUi(v as? Button) }
         // v5.2 (#1): 모의주행 중지 버튼 — 모의주행 중에만 보인다
         btnOverlayDemoStop = findViewById(R.id.btnOverlayDemoStop)
         btnOverlayDemoStop?.setOnClickListener {
@@ -2348,9 +2361,17 @@ class MainActivity : AppCompatActivity() {
         btnAddWaypoint.setOnClickListener { toggleAddWaypointMode() }
 
         // v3.6: 이동식 단속 카메라 제보 — 현재 GPS·진행 방위·제한속도(선택, 기본=현재 제한속도)로 저장
-        btnReportCamera.setOnClickListener { showReportMobileCameraDialog() }
+        btnReportCamera.setOnClickListener { v ->
+            haptic(v)
+            pendingCameraReportButton = v as? Button
+            showReportMobileCameraDialog()
+        }
         // v3.6: 제한속도 제보 — km/h 입력 후 즉시 반영·영구 저장
-        btnReportSpeedLimit.setOnClickListener { showReportSpeedLimitDialog() }
+        btnReportSpeedLimit.setOnClickListener { v ->
+            haptic(v)
+            pendingSpeedReportButton = v as? Button
+            showReportSpeedLimitDialog()
+        }
 
         btnFuelNearby.setOnClickListener { showNearbyFuelDialog() }
         // v3.6: 선택한 목적지를 집/회사로 바로 저장
@@ -2376,17 +2397,97 @@ class MainActivity : AppCompatActivity() {
         ).show()
     }
 
+    // ── v0.72 (V072-REPORT-UI-01): 폰 제보 버튼 누름 확인 — 햅틱 + 버튼 색·문구 변화 + 토스트 ──
+    private data class ReportButtonStyle(
+        val text: String,
+        val tint: android.content.res.ColorStateList?,
+        val textColor: Int
+    )
+    private val reportButtonStyles = HashMap<Button, ReportButtonStyle>()
+    private val reportButtonRestores = HashMap<Button, Runnable>()
+    private var pendingSpeedReportButton: Button? = null
+    private var pendingCameraReportButton: Button? = null
+
+    private fun haptic(view: View?) {
+        try { view?.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY) } catch (_: Exception) {}
+    }
+
+    /** 누른 제보 버튼을 잠시 `제보됨 ✓`(초록) / `제보 실패`(빨강) 로 바꿨다가 원래 색·문구로 돌린다. */
+    private fun flashReportButton(button: Button?, ok: Boolean, text: String, durationMs: Long = 1800L) {
+        if (button == null) return
+        try {
+            haptic(button)
+            if (!reportButtonStyles.containsKey(button)) {
+                reportButtonStyles[button] = ReportButtonStyle(
+                    button.text.toString(), button.backgroundTintList, button.currentTextColor
+                )
+            }
+            reportButtonRestores.remove(button)?.let { button.removeCallbacks(it) }
+            button.text = text
+            button.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                if (ok) 0xFF00E676.toInt() else 0xFFC62828.toInt()
+            )
+            button.setTextColor(if (ok) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
+            val restore = Runnable {
+                try {
+                    val st = reportButtonStyles.remove(button) ?: return@Runnable
+                    button.text = st.text
+                    button.backgroundTintList = st.tint
+                    button.setTextColor(st.textColor)
+                } catch (_: Exception) {}
+            }
+            reportButtonRestores[button] = restore
+            button.postDelayed(restore, durationMs)
+        } catch (_: Exception) {}
+    }
+
+    /** v0.72 (V072-LIMITBTN-01): 서비스 미바인드 폴백 제보도 피드백 큐에 적재한다. */
+    private fun queuePhoneReportFeedbackLocal(
+        reportType: String, summary: String, lat: Double, lng: Double, limitKmh: Int, road: String
+    ) {
+        try {
+            val meta = VoiceFeedbackMeta(
+                epochMs = System.currentTimeMillis(),
+                lat = lat, lng = lng,
+                speedKmh = -1.0,
+                speedLimitKmh = limitKmh,
+                roadName = road,
+                maneuver = "",
+                distToNextM = -1.0,
+                travelMode = "",
+                sttText = summary,
+                command = reportType,
+                applied = true,
+                note = "phone_button $reportType (service unbound)",
+                appVersion = BuildConfig.VERSION_NAME,
+                source = PhoneReportFeedback.SOURCE,
+                reportType = reportType
+            )
+            PhoneReportFeedback.queueAsync(applicationContext, meta)
+        } catch (_: Exception) {}
+    }
+
     /** v3.9: `[🎤 음성 제보]` 버튼 — 안경테 1회 터치와 같은 음성 제보·보정 듣기를 시작한다. */
-    private fun startVoiceFieldReportFromUi() {
+    private fun startVoiceFieldReportFromUi(button: Button? = null) {
+        val btn = button ?: (if (::btnOverlayVoiceReport.isInitialized) btnOverlayVoiceReport else null)
+        haptic(btn)
         val svc = service
         if (svc == null) {
+            flashReportButton(btn, false, "연결 필요", 1600L)
             Toast.makeText(this, "먼저 ROKID 연결을 켜세요", Toast.LENGTH_SHORT).show()
             return
         }
-        if (!svc.startVoiceFieldReport()) {
+        if (svc.startVoiceFieldReport()) {
+            flashReportButton(btn, true, "🎤 듣는 중…", 2200L)
+        } else {
             // 이미 듣는 중이었다면 위 호출이 취소로 동작한다
             val listening = try { svc.isVoiceFieldReportListening() } catch (_: Exception) { false }
-            if (!listening) Toast.makeText(this, "음성 제보를 시작할 수 없습니다", Toast.LENGTH_SHORT).show()
+            if (listening) {
+                flashReportButton(btn, true, "🎤 듣는 중…", 2200L)
+            } else {
+                flashReportButton(btn, false, "제보 실패", 1800L)
+                Toast.makeText(this, "음성 제보를 시작할 수 없습니다", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -2488,11 +2589,15 @@ class MainActivity : AppCompatActivity() {
                             RoadReportSettings.submit(applicationContext, "speed_limit", kmh.toString(), lat2, lng2,
                                 roadName = road, appVersion = BuildConfig.VERSION_NAME)
                             RoadReportSettings.flushAsync(applicationContext, reportFlushExecutor)
+                            queuePhoneReportFeedbackLocal("speed_limit", "제한속도 ${kmh}km/h 제보", lat2, lng2, kmh, road)
+                            flashReportButton(pendingSpeedReportButton, true, "제보됨 ✓", 1800L)
                             Toast.makeText(this, "제한속도 ${kmh} km/h 로 제보했습니다", Toast.LENGTH_SHORT).show()
                         } catch (_: Exception) {
+                            flashReportButton(pendingSpeedReportButton, false, "제보 실패", 1800L)
                             Toast.makeText(this, "제보를 저장하지 못했습니다", Toast.LENGTH_SHORT).show()
                         }
                     } else {
+                        flashReportButton(pendingSpeedReportButton, false, "위치 없음", 1800L)
                         Toast.makeText(this, "현재 위치를 아직 받지 못했습니다", Toast.LENGTH_SHORT).show()
                     }
                 }
@@ -2556,6 +2661,8 @@ class MainActivity : AppCompatActivity() {
                 val live = service
                 if (live != null) {
                     if (!live.reportMobileCameraHere(selectedLimit)) {
+                        // 서비스가 실패 사유를 콜백으로도 보내지만, 여기서도 버튼에 바로 표시한다
+                        flashReportButton(pendingCameraReportButton, false, "제보 실패", 1800L)
                         Toast.makeText(this, "현재 위치를 아직 받지 못했습니다", Toast.LENGTH_SHORT).show()
                     }
                 } else {
@@ -2570,8 +2677,11 @@ class MainActivity : AppCompatActivity() {
                             RoadReportSettings.submit(applicationContext, "mobile_camera", selectedLimit.toString(), lat2, lng2,
                                 roadName = road, appVersion = BuildConfig.VERSION_NAME)
                             RoadReportSettings.flushAsync(applicationContext, reportFlushExecutor)
+                            queuePhoneReportFeedbackLocal("mobile_camera", "이동식 단속 카메라 제보 · 제한 ${selectedLimit}km/h", lat2, lng2, selectedLimit, road)
+                            flashReportButton(pendingCameraReportButton, true, "제보됨 ✓", 1800L)
                             Toast.makeText(this, "이동식 카메라로 제보했습니다", Toast.LENGTH_SHORT).show()
                         } catch (_: Exception) {
+                            flashReportButton(pendingCameraReportButton, false, "제보 실패", 1800L)
                             Toast.makeText(this, "제보를 저장하지 못했습니다", Toast.LENGTH_SHORT).show()
                         }
                     }

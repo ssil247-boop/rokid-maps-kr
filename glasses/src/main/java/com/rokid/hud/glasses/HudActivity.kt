@@ -555,6 +555,7 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         exitWhenStoppedRunnable?.let { mainHandler.removeCallbacks(it) }
         mainHandler.removeCallbacks(laneTickRunnable)
         mainHandler.removeCallbacks(localVoiceTimeout)
+        mainHandler.removeCallbacks(localVoiceRetryRunnable)
         // v0.70 (opt P1-5): 15초 배터리 보고 루프 제거 — Activity 파괴 후에도 깨어나던 배터리 누수
         mainHandler.removeCallbacks(batteryReportRunnable)
         try { localVoiceRecognizer?.destroy() } catch (_: Exception) {}
@@ -673,8 +674,9 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
      * 두 경로를 **병렬로** 듣고 먼저 알아들은 문장을 폰이 채택한다.
      * 안경에 SpeechRecognizer 가 없거나 권한이 없으면 조용히 폰 경로만 쓴다.
      */
-    private fun startLocalVoiceReport() {
+    private fun startLocalVoiceReport(isRetry: Boolean = false) {
         try {
+            if (!isRetry) localVoiceRetries = 0
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
             if (!SpeechRecognizer.isRecognitionAvailable(this)) return
             if (localVoiceActive) {
@@ -719,6 +721,17 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             override fun onError(error: Int) {
                 if (token != localVoiceToken) return
                 localVoiceActive = false
+                // v0.72 (V072-VOICE-02): error=11(서버 연결 끊김)·일시 오류는 새 recognizer 로 1회 조용히 재시도
+                val retryable = error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED ||
+                    error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                    error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                if (retryable && localVoiceRetries < 1) {
+                    localVoiceRetries++
+                    localVoiceRetryToken = localVoiceToken
+                    mainHandler.removeCallbacks(localVoiceTimeout)
+                    mainHandler.removeCallbacks(localVoiceRetryRunnable)
+                    mainHandler.postDelayed(localVoiceRetryRunnable, 300L)
+                }
             }
             override fun onResults(results: Bundle?) {
                 if (!localVoiceActive || token != localVoiceToken) return
@@ -733,6 +746,21 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             override fun onPartialResults(partialResults: Bundle?) {}
             override fun onEvent(eventType: Int, params: Bundle?) {}
         }
+
+    /** v0.72 (V072-VOICE-02): 안경 로컬 STT 재시도 — 새 recognizer 로 다시 듣는다(1회). */
+    private var localVoiceRetries = 0
+    private var localVoiceRetryToken = 0
+    private val localVoiceRetryRunnable = Runnable {
+        if (localVoiceRetryToken != localVoiceToken) return@Runnable
+        try {
+            try { localVoiceRecognizer?.cancel() } catch (_: Exception) {}
+            try { localVoiceRecognizer?.destroy() } catch (_: Exception) {}
+            localVoiceRecognizer = null
+            startLocalVoiceReport(isRetry = true)
+        } catch (e: Exception) {
+            Log.w(TAG, "안경 로컬 STT 재시도 실패: ${e.message}")
+        }
+    }
 
     /** 안내 중인지 — 경로선이 있고 도착 안내가 아닐 때. */
     private fun isNavigating(s: HudState): Boolean =

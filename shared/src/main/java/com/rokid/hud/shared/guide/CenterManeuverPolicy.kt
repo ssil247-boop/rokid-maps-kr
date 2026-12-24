@@ -138,6 +138,22 @@ object CenterManeuverPolicy {
         return centerManeuver
     }
 
+    /**
+     * v0.72 (V072-MANEUVER): **우측 미니맵 경로선(기하)과 중앙 안내 화살표 일치** — 실주행 제보
+     * `"하단 화면 3분할씩 우측지도 방향에 따라서 정중앙 안내하도록 할 것"` 반영.
+     *
+     * 우측 미니맵이 그리는 경로선이 다음 회전 지점에서 거의 직진([TurnBendPolicy.NEAR_STRAIGHT_DEG] 이하)이면
+     * 중앙 화살표도 직진으로 내린다. **좌/우를 뒤집지는 않는다** — 기하가 반대 방향이어도 기존 안내를 유지한다
+     * (v6.8 에서 기하 우선이 좌/우 반전·대각선→직진 오판을 만들었던 회귀를 반복하지 않는다).
+     */
+    fun alignWithMapGeometry(maneuver: String, bendDeltaDeg: Double?, thresholdDeg: Double = 20.0): String {
+        if (bendDeltaDeg == null || !bendDeltaDeg.isFinite()) return maneuver
+        val k = key(maneuver)
+        if (k == "arrive" || k == "depart" || k == "straight" || k == "roundabout" || k == "uturn") return maneuver
+        if (kotlin.math.abs(bendDeltaDeg) <= thresholdDeg) return "straight"
+        return maneuver
+    }
+
     /** 기하 각도로 좌/우를 판정하는 최소 도(°) — 이보다 작으면 직진으로 둔다. */
     const val GEOMETRIC_MIN_DEG = 25.0
     /** 기하 각도로 좌/우를 판정하는 최대 도(°) — 이보다 크면(거의 U턴) 방향 표기를 따른다. */

@@ -272,7 +272,7 @@ class VoiceFieldReportV39Test {
 
         val main = repoFile("phone/src/main/java/com/rokid/hud/phone/MainActivity.kt").readText()
         assertTrue(main.contains("findViewById(R.id.btnOverlayVoiceReport)"))
-        assertTrue(main.contains("btnOverlayVoiceReport.setOnClickListener { startVoiceFieldReportFromUi() }"))
+        assertTrue(main.contains("btnOverlayVoiceReport.setOnClickListener { v -> startVoiceFieldReportFromUi(v as? Button) }"))
         assertTrue(main.contains("svc.startVoiceFieldReport()"))
     }
 

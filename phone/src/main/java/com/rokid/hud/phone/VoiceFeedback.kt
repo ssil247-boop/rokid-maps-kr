@@ -43,7 +43,15 @@ data class VoiceFeedbackMeta(
     /** v0.71 (FB-05): 직전 유효 fix 가 얼마나 오래됐는지(ms, -1 모름) */
     val fixAgeMs: Long = -1L,
     /** v0.71 (FB-02): crash_log 에 남은 가장 최근 크래시의 발생 버전 (구버전 스택 구분용) */
-    val crashAppVersion: String = ""
+    val crashAppVersion: String = "",
+    /** v0.72 (V072-LIMITBTN-01): 제보 경로 — `voice`(안경 원터치 음성) / `phone_button`(폰 제보 버튼) */
+    val source: String = "voice",
+    /** v0.72: 폰 제보 버튼 종류 — `speed_limit` · `mobile_camera` · `voice` … */
+    val reportType: String = "",
+    /** v0.72: 제보 시점 진행 방위(도, -1 모름) */
+    val headingDeg: Double = -1.0,
+    /** v0.72: 제보 시점 진행 방향(`북`·`북동` … 모르면 빈 문자열) */
+    val direction: String = ""
 )
 
 object VoiceFeedbackPolicy {
@@ -73,6 +81,11 @@ object VoiceFeedbackPolicy {
         if (meta.crashAppVersion.isNotBlank()) o.put("crashAppVersion", meta.crashAppVersion)
         o.put("latFallback", meta.latFallback)
         o.put("lastFixAgeMs", meta.fixAgeMs)
+        // v0.72 (V072-LIMITBTN-01): 제보 출처·종류·방위 — 폰 버튼 제보도 음성 제보와 같은 형식으로 올라간다
+        o.put("source", meta.source)
+        if (meta.reportType.isNotBlank()) o.put("reportType", meta.reportType)
+        o.put("headingDeg", meta.headingDeg)
+        if (meta.direction.isNotBlank()) o.put("direction", meta.direction)
         o.put("sttText", meta.sttText)
         o.put("command", meta.command)
         o.put("applied", meta.applied)
@@ -107,6 +120,54 @@ object VoiceFeedbackPolicy {
     /** 저장 + 업로드가 가능한 설정인지. */
     fun isConfigured(repo: String?, token: String?): Boolean =
         isValidRepoSlug(repo) && !token.isNullOrBlank()
+}
+
+/**
+ * v0.72 (V072-LIMITBTN-01): **폰 제보 버튼(제한속도·이동식 카메라 등) → 비공개 피드백 큐**.
+ *
+ * 사용자 지시(2026-12-24 21:15): `"앞으로 폰에서 제보해도 깃허브에 같이올려서 펌업전분석후 반영되도록해"`.
+ * - 음성 제보와 **같은 로컬 큐**(`filesDir/fieldreports/feedback_{epoch}.json`, `hasAudio=false`)에 적재한다.
+ * - 업로드는 기존 [FeedbackUploadScheduler] / [FeedbackUploadWorker] 가 비공개 저장소(`private==true` 확인)로 올린다.
+ * - 토큰은 기존 설정값만 쓰고 여기저장하지 않는다.
+ */
+object PhoneReportFeedback {
+    private const val TAG = "PhoneReportFeedback"
+    const val SOURCE = "phone_button"
+
+    private val executor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "phone-report-feedback").apply { isDaemon = true }
+    }
+
+    /** 백그라운드에서 JSON 을 적재하고 업로드 작업을 예약한다(실패는 로그만). */
+    fun queueAsync(context: Context, meta: VoiceFeedbackMeta, logTail: String = "") {
+        try {
+            executor.execute {
+                try {
+                    queueNow(context, meta, logTail)
+                } catch (e: Exception) {
+                    Log.w(TAG, "폰 제보 피드백 적재 실패: ${e.javaClass.simpleName}")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "폰 제보 피드백 예약 실패: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** JSON 적재 + 일괄 업로드 예약(동기). 적재된 파일을 돌려준다. */
+    fun queueNow(context: Context, meta: VoiceFeedbackMeta, logTail: String = ""): File {
+        val dir = File(context.filesDir, VoiceFeedbackPolicy.DIR_NAME).apply { mkdirs() }
+        val epoch = meta.epochMs.takeIf { it > 0 } ?: System.currentTimeMillis()
+        val json = VoiceFeedbackPolicy.buildJson(
+            meta.copy(epochMs = epoch, source = SOURCE),
+            hasAudio = false,
+            extraLogTail = logTail
+        )
+        val file = File(dir, VoiceFeedbackPolicy.fileNameOf(epoch, "json"))
+        file.writeText(json, Charsets.UTF_8)
+        VoiceFeedbackPolicy.pruneLocal(dir)
+        try { FeedbackUploadScheduler.enqueue(context) } catch (_: Exception) {}
+        return file
+    }
 }
 
 /** ⚙️ 설정에 저장하는 피드백 저장소(비공개 GitHub) — EncryptedSharedPreferences. */

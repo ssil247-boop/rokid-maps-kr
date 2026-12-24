@@ -211,6 +211,8 @@ class NavigationManager(
     private val guidanceVoice = GuidanceVoice()
     /** v5.9 (6): 목적지 약 100m 전 사전 도착 안내를 이번 세션에서 이미 읽었는지 */
     private var preArrivalAnnounced = false
+    /** v0.72 (V072-ARRIVE-01): 이번 여정에서 도착 안내를 이미 처리했는지 — 같은 여정에서 도착 콜백이 중복 발화하지 않게 */
+    private var arrivalHandledForTrip = false
 
     private var destLat = 0.0
     private var destLng = 0.0
@@ -790,6 +792,7 @@ class NavigationManager(
         walkVoice.reset()
         stepVoice.reset()
         preArrivalAnnounced = false
+        arrivalHandledForTrip = false
         arrivalGate.reset()
         lastRerouteTime = 0L
         offRouteConsecutive = 0
@@ -834,6 +837,7 @@ class NavigationManager(
         walkVoice.reset()
         stepVoice.reset()
         preArrivalAnnounced = false
+        arrivalHandledForTrip = false
         arrivalGate.reset()
         lastRerouteTime = 0L
         offRouteConsecutive = 0
@@ -893,6 +897,7 @@ class NavigationManager(
         walkVoice.reset()
         stepVoice.reset()
         preArrivalAnnounced = false
+        arrivalHandledForTrip = false
         arrivalGate.reset()
         lastRerouteTime = 0L
         offRouteConsecutive = 0
@@ -1038,6 +1043,10 @@ class NavigationManager(
             isNavigating = false
             walkingSubNav = false
             resetTransitTracking()
+            // v0.72 (V072-ARRIVE-01): 도착 안내는 여정당 정확히 한 번 — 위치 콜백 중복·정지 중 흔들림으로
+            //   같은 도착이 다시 확정돼도 음성/배너를 반복하지 않는다.
+            if (arrivalHandledForTrip) return
+            arrivalHandledForTrip = true
             // v2.24 → v3.6: 도착하면 폰이 `도착하였습니다.`(집·회사는 `집에/회사에 도착하였습니다.`)를 읽은 뒤
             //        `안내를 종료합니다.`를 이어 읽는다(사용자가 중지·취소한 경우에는 `길안내를 마칩니다.`).
             val endText = guidanceVoice.onGuidanceEnded(arrival = true)
@@ -1478,10 +1487,17 @@ class NavigationManager(
     /** 계산되었거나 사용자가 고른 경로를 내비게이션 상태에 반영하고 콜백으로 알린다 (백그라운드 스레드에서 호출). */
     private fun applyRouteCalculationResult(result0: RouteResult, gen: Int, fromLat: Double, fromLng: Double) {
         if (gen != routeGen) return
+        // v0.72 (V072-ARRIVE-01): 도착으로 안내가 끝난 뒤(재탐색 응답이 늦게 도착) 새 경로를 덮어쓰지 않는다
+        if (!isNavigating) return
         var result = result0
         // 대중교통 경로의 맨 앞에 도보 구간이 없어도 첫 승차 정류장/역이 30m 넘게 떨어져 있으면
         // 현재 위치 → 첫 승차 정류장 도보 구간을 끼워 넣어 출발부터 자동 도보 안내가 돌게 한다.
         prependInitialWalkStep(result, fromLat, fromLng)?.let { result = it }
+        // v0.72 (V072-MANEUVER): 우측 미니맵이 그리는 경로선상 거의 직진인 대각선(slight) 안내는 직진으로 정규화
+        try {
+            val normalized = TurnGeometryPolicy.normalizeSlightSteps(result.steps, result.waypoints)
+            if (normalized !== result.steps) result = result.copy(steps = normalized)
+        } catch (_: Exception) {}
         routeWaypoints = result.waypoints
         lastRouteResult = result
         // v6.2: 도로 중심선 끝(경로 마지막 점)에서 목적지 핀까지 오프도로 거리 — 도착 반경 계산용

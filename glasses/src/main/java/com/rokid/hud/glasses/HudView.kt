@@ -856,11 +856,17 @@ class HudView @JvmOverloads constructor(
             ((d - displayBearingDeg) % 360.0 + 540.0) % 360.0 - 180.0
         }
         // v0.71 (HUD-01): 원본 길안내(스텝 maneuver·instruction = 음성안내·하단 안내 SSOT)와 어긋나면 원본에 맞춘다
-        return com.rokid.hud.shared.guide.CenterManeuverPolicy.alignWithGuidance(
+        val aligned = com.rokid.hud.shared.guide.CenterManeuverPolicy.alignWithGuidance(
             com.rokid.hud.shared.guide.CenterManeuverPolicy.resolveCenter(gated, delta),
             state.maneuver,
             state.instruction
         )
+        // v0.72 (V072-MANEUVER): 우측 미니맵이 그리는 경로선이 이 회전 지점에서 거의 직진이면 중앙 화살표도 직진
+        //   — 실주행 제보 "하단 화면 3분할 우측지도 방향에 따라서 정중앙 안내". 좌/우 반전은 하지 않는다.
+        val bend = if (turnKnown) {
+            com.rokid.hud.shared.guide.TurnBendPolicy.exitDeltaDeg(state.waypoints, state.turnLat, state.turnLng)
+        } else null
+        return com.rokid.hud.shared.guide.CenterManeuverPolicy.alignWithMapGeometry(aligned, bend)
     }
 
     /** 도보 화면의 안내 문장 — 다음 회전 문장이 있으면 그것을 쓴다. */

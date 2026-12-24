@@ -928,6 +928,14 @@ class VoiceNavigator(
         } catch (_: Exception) {}
     }
 
+    /** v0.72 (V072-VOICE-02): 오류 뒤 새 인스턴스로 교체 — 옛 인스턴스의 늦은 콜백은 토큰으로 버린다. */
+    private fun recreateRecognizer() {
+        val old = recognizer
+        recognizer = null
+        try { old?.cancel() } catch (_: Exception) {}
+        try { old?.destroy() } catch (_: Exception) {}
+    }
+
     private fun ensureRecognizer(): SpeechRecognizer? {
         if (!SpeechRecognizer.isRecognitionAvailable(context)) return null
         if (recognizer == null) {
@@ -959,6 +967,13 @@ class VoiceNavigator(
                 mainHandler.removeCallbacks(noSpeechRunnable)
                 stopSco()
                 Log.w(TAG, "인식 오류 code=$error")
+                // v0.72 (V072-VOICE-02): 서버 연결 끊김(error=11)·일시 네트워크 오류는 recognizer 를 새로 만들어 재시도
+                if (error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED ||
+                    error == SpeechRecognizer.ERROR_NETWORK ||
+                    error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT
+                ) {
+                    recreateRecognizer()
+                }
                 if (errorRetries < MAX_ERROR_RETRIES && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                     errorRetries++
                     askAgain(if (error == SpeechRecognizer.ERROR_NO_MATCH) "다시 말씀해 주세요." else "잘 듣지 못했습니다. 다시 말씀해 주세요.")

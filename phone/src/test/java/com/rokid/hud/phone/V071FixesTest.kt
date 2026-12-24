@@ -174,7 +174,7 @@ class V071FixesTest {
         // 권한 사전 점검 · 재시도 시 직접 녹음 중지(STT 단독) · 새 recognizer · 입력 소스 폴백
         assertTrue(rep.contains("Manifest.permission.RECORD_AUDIO"))
         assertTrue(rep.contains("directRecordDisabled = true"))
-        assertTrue(rep.contains("recreateRecognizer()"))
+        assertTrue(rep.contains("recreateRecognizer("))
         assertTrue(rep.contains("MediaRecorder.AudioSource.MIC"))
         assertTrue(rep.contains("audioSuffix(directPcm)"))
     }
