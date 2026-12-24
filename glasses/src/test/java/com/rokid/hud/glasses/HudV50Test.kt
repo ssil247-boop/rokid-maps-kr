@@ -141,7 +141,7 @@ class HudV50Test {
             "HudRenderPolicy.tripleShowsSignalBadge(state.signalState)",
             "HudRenderPolicy.tripleShowsTunnelPortal(state.structureKind",
             "HudRenderPolicy.tripleCautionBadge(state.cautionText, state.cautionDistM)",
-            "HudRenderPolicy.tripleMapScale(walking, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach)",
+            "HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach)",
             "state.v5ExtrasEnabled && HudRenderPolicy.tripleShowsTunnelPortal",
             "hudMapGreen"
         )) {

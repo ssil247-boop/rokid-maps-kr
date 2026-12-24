@@ -3206,6 +3206,21 @@ class HudView @JvmOverloads constructor(
         return text.substring(0, end) + "..."
     }
 
+    /**
+     * v0.74 (CENTERFIT-01): **말줄임 대신 글자 크기 자동 축소** — [text] 가 [maxW] 안에 들어오도록
+     * [paint].textSize 를 [minScale] 배까지 줄이고, 그래도 넘칠 때만 마지막에 말줄임한다.
+     * 하단 3분할 가운데(32% · 154px@480, 102px@320)의 거리·회전 문구·경유 지점이 잘리지 않게 쓴다.
+     */
+    private fun fitTextToWidth(text: String, paint: Paint, maxW: Float, minScale: Float = 0.60f): String {
+        if (text.isEmpty() || maxW <= 0f) return text
+        val baseSize = paint.textSize
+        val need = paint.measureText(text)
+        if (need <= maxW) return text
+        paint.textSize = HudRenderPolicy.fitTextSize(baseSize, need, maxW, minScale)
+        if (paint.measureText(text) <= maxW + 0.25f) return text
+        return truncateText(text, paint, maxW)
+    }
+
     private fun formatDistance(meters: Double): String {
         // v6.2 A1: 비정상적으로 큰 거리(예: (0,0)→서울 14,000km)·NaN 은 `--`
         if (!meters.isFinite() || meters > 2_000_000) return "--"
@@ -3267,19 +3282,44 @@ class HudView @JvmOverloads constructor(
         arrowHeadPaint.color = color
         val effectiveWeight = if (bold) weight * 1.35f else weight
         arrowShaftPaint.strokeWidth = (size * 0.14f * effectiveWeight).coerceAtLeast(2f)
-        when (maneuverKey(maneuver)) {
-            "arrive" -> canvas.drawCircle(cx, cy, size * 0.26f, arrowHeadPaint)
-            "depart", "straight" -> drawStraightArrow(canvas, cx, cy, size, 0f)
-            "slight_left" -> drawStraightArrow(canvas, cx, cy, size, -42f)
-            "slight_right" -> drawStraightArrow(canvas, cx, cy, size, 42f)
-            "sharp_left" -> drawStraightArrow(canvas, cx, cy, size, -132f)
-            "sharp_right" -> drawStraightArrow(canvas, cx, cy, size, 132f)
-            "left" -> drawTurnArrow(canvas, cx, cy, size, left = true)
-            "right" -> drawTurnArrow(canvas, cx, cy, size, left = false)
-            "uturn" -> drawUturnArrow(canvas, cx, cy, size)
-            "roundabout" -> drawRoundaboutArrow(canvas, cx, cy, size)
-            else -> drawStraightArrow(canvas, cx, cy, size, 0f)
+        val key = maneuverKey(maneuver)
+        // v0.74 (ARROW-CURVE-01): 직진은 곧은 세로 화살표, 좌회전·우회전·대각선·급회전은 진행 줄기가
+        //   각각 왼쪽·오른쪽으로 뚜렷하게 휘어진 곡선형 화살표로 그린다(CurvedTurnArrowPolicy 기하).
+        val curvedKind = com.rokid.hud.shared.guide.CurvedTurnArrowPolicy.kindOf(key)
+        when {
+            key == "arrive" -> canvas.drawCircle(cx, cy, size * 0.26f, arrowHeadPaint)
+            key == "uturn" -> drawUturnArrow(canvas, cx, cy, size)
+            key == "roundabout" -> drawRoundaboutArrow(canvas, cx, cy, size)
+            curvedKind == com.rokid.hud.shared.guide.CurvedTurnArrowPolicy.Kind.STRAIGHT ->
+                drawStraightArrow(canvas, cx, cy, size, 0f)
+            else -> drawCurvedTurnArrow(canvas, cx, cy, size, curvedKind)
         }
+    }
+
+    /**
+     * v0.74 (ARROW-CURVE-01): 곡선형 회전 화살표 — [CurvedTurnArrowPolicy.shape] 의 3차 베지어 줄기와
+     * 화살촉 삼각형을 [cx],[cy] 중심·[size] 크기 상자에 맞춰 그린다.
+     * 좌회전은 왼쪽, 우회전은 오른쪽으로 휘어지고, 대각선(45°)·급회전(135°)은 휘어짐으로 구분한다.
+     */
+    private fun drawCurvedTurnArrow(
+        canvas: Canvas, cx: Float, cy: Float, size: Float,
+        kind: com.rokid.hud.shared.guide.CurvedTurnArrowPolicy.Kind
+    ) {
+        val s = com.rokid.hud.shared.guide.CurvedTurnArrowPolicy.shape(kind)
+        arrowPath.reset()
+        arrowPath.moveTo(cx + s.sx * size, cy + s.sy * size)
+        arrowPath.cubicTo(
+            cx + s.c1x * size, cy + s.c1y * size,
+            cx + s.c2x * size, cy + s.c2y * size,
+            cx + s.ex * size, cy + s.ey * size
+        )
+        canvas.drawPath(arrowPath, arrowShaftPaint)
+        arrowPath.reset()
+        arrowPath.moveTo(cx + s.tipX * size, cy + s.tipY * size)
+        arrowPath.lineTo(cx + s.leftX * size, cy + s.leftY * size)
+        arrowPath.lineTo(cx + s.rightX * size, cy + s.rightY * size)
+        arrowPath.close()
+        canvas.drawPath(arrowPath, arrowHeadPaint)
     }
 
     /** v6.0 2단계: GPS 품질이 poor/none 이면 경로선을 가늘게·반투명·점선으로 표시한다. */
@@ -4346,7 +4386,8 @@ class HudView @JvmOverloads constructor(
                 canvas.drawArc(arcRect, HudRenderPolicy.TRIPLE_GAUGE_START_DEG, sweep, false, arcPaint)
             }
             val numText = if (hasFix) "$speedVal" else "--"
-            val ls = HudRenderPolicy.tripleLeftScale(w)
+            // v0.74 (LEFT-ETA-01): 짧은 화면(640x480)에서도 도착 시각·소요시간 두 줄과 겹치지 않게 왼쪽 세로 배율(es)을 쓴다
+            val ls = HudRenderPolicy.tripleLeftVScale(w, h)
             val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = accent
                 typeface = Typeface.create(
@@ -4392,7 +4433,7 @@ class HudView @JvmOverloads constructor(
                 typeface = Typeface.create(
                     Typeface.MONOSPACE, if (over && bright) Typeface.BOLD else Typeface.NORMAL
                 )
-                textSize = (if (limitText.length >= 3) 11f else 14f) * HudRenderPolicy.tripleLeftScale(w)
+                textSize = (if (limitText.length >= 3) 11f else 14f) * HudRenderPolicy.tripleLeftVScale(w, h)
                 textAlign = Paint.Align.CENTER
             }
             canvas.drawText(limitText, lcx, lcy - (limitPaint.descent() + limitPaint.ascent()) / 2f, limitPaint)
@@ -4401,25 +4442,41 @@ class HudView @JvmOverloads constructor(
 
         // 3) 이동 수단 아이콘(차량·도보·버스·지하철) + 도착 예정 시각 (🚗 20:56)
         // v0.73: 320px 처럼 좁은 화면에서는 왼쪽 구역 배율을 줄여 글자가 구역을 넘지 않게 한다
-        val ls = HudRenderPolicy.tripleLeftScale(w)
+        // v0.74 (LEFT-ETA-01): 도착 시각(24시간 HH:mm) + 남은 소요시간 두 줄 — 좁은 폭·짧은 화면 배율(es)
+        val es = HudRenderPolicy.tripleLeftVScale(w, h)
         val row = HudRenderPolicy.tripleEtaRect(w, h)
         val rowCy = (row[1] + row[3]) / 2f
         val iconMode = HudRenderPolicy.tripleIconMode(state.iconMode, state.travelMode)
         drawTripleModeIcon(
-            canvas, row[0] + HudRenderPolicy.TRIPLE_ETA_CAR_W * ls / 2f, rowCy,
-            HudRenderPolicy.TRIPLE_ETA_CAR_W * ls, iconMode
+            canvas, row[0] + HudRenderPolicy.TRIPLE_ETA_CAR_W * es / 2f, rowCy,
+            HudRenderPolicy.TRIPLE_ETA_CAR_W * es, iconMode
         )
         val etaText = HudRenderPolicy.tripleArrivalClock(now, state.etaMinutes)
         val etaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textSize = HudRenderPolicy.TRIPLE_ETA_TEXT_SIZE * ls
+            textSize = HudRenderPolicy.TRIPLE_ETA_TEXT_SIZE * es
             textAlign = Paint.Align.LEFT
         }
+        // v0.74 (LEFT-ETA-01): 도착 시각 24시간(HH:mm) — 28% 폭 안에 들어오게 글자 크기 자동 축소
+        val etaLeft = row[0] + (HudRenderPolicy.TRIPLE_ETA_CAR_W + 5f) * es
+        val etaFit = fitTextToWidth(etaText, etaPaint, (row[2] - etaLeft).coerceAtLeast(1f), 0.62f)
         canvas.drawText(
-            etaText, row[0] + (HudRenderPolicy.TRIPLE_ETA_CAR_W + 5f) * ls,
+            etaFit, etaLeft,
             rowCy - (etaPaint.descent() + etaPaint.ascent()) / 2f, etaPaint
         )
+        // v0.74 (LEFT-ETA-01): 남은 소요시간(`19분` · `1시간 23분`) — 도착 시각 바로 아래 줄, 자동 축소
+        val durText = HudRenderPolicy.tripleDurationText(state.etaMinutes)
+        val dr = HudRenderPolicy.tripleEtaDurationRect(w, h)
+        val durPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = HudRenderPolicy.TRIPLE_ETA_DURATION_TEXT_SIZE * es
+            textAlign = Paint.Align.LEFT
+        }
+        val durFit = fitTextToWidth(durText, durPaint, (dr[2] - dr[0]).coerceAtLeast(1f), 0.62f)
+        val durCy = (dr[1] + dr[3]) / 2f
+        canvas.drawText(durFit, dr[0], durCy - (durPaint.descent() + durPaint.ascent()) / 2f, durPaint)
     }
 
     /** 작은 자동차 아이콘 — 글자(🚗)가 아니라 도형으로 그린다(단색 HUD·글꼴 없음 대비). */
@@ -4785,8 +4842,10 @@ class HudView @JvmOverloads constructor(
             textAlign = Paint.Align.CENTER
         }
         if (roadText.isNotBlank()) {
+            // v0.74 (CENTERFIT-01): 말줄임 대신 가운데 32% 폭에 들어오게 글자 크기를 자동 축소한다
+            val roadFit = fitTextToWidth(roadText, roadPaint, roadRect[2] - roadRect[0], 0.62f)
             canvas.drawText(
-                truncateText(roadText, roadPaint, roadRect[2] - roadRect[0]),
+                roadFit,
                 cx, roadRect[3] - 5f, roadPaint
             )
         }
@@ -4865,7 +4924,7 @@ class HudView @JvmOverloads constructor(
             textSize = 12f * scale
             textAlign = Paint.Align.CENTER
         }
-        val fitted = truncateText(text, p, r[2] - r[0])
+        val fitted = fitTextToWidth(text, p, r[2] - r[0], 0.62f)
         if (fitted.isBlank()) return false
         val cy = (r[1] + r[3]) / 2f
         canvas.drawText(fitted, (r[0] + r[2]) / 2f, cy - (p.descent() + p.ascent()) / 2f, p)
@@ -4889,7 +4948,7 @@ class HudView @JvmOverloads constructor(
             textSize = HudRenderPolicy.tripleTransitBannerTextSize(text) * scale
             textAlign = Paint.Align.CENTER
         }
-        val fitted = truncateText(text, p, r[2] - r[0])
+        val fitted = fitTextToWidth(text, p, r[2] - r[0], 0.62f)
         val cy = (r[1] + r[3]) / 2f
         canvas.drawText(fitted, (r[0] + r[2]) / 2f, cy - (p.descent() + p.ascent()) / 2f, p)
     }
@@ -4912,7 +4971,7 @@ class HudView @JvmOverloads constructor(
             textAlign = Paint.Align.CENTER
         }
         // 어두운 바탕 상자 + 밝은 글자 — 지도·다른 줄과 걸치지 않게 이 줄 안에서만 그린다
-        val fitted = truncateText(text, p, r[2] - r[0] - 8f)
+        val fitted = fitTextToWidth(text, p, r[2] - r[0] - 8f, 0.62f)
         val tw = p.measureText(fitted) + 10f
         val boxH = (r[3] - r[1]) - 2f
         canvas.drawRoundRect(cx - tw / 2f, cy - boxH / 2f, cx + tw / 2f, cy + boxH / 2f, 3f, 3f, roadBadgePaint)
@@ -5342,7 +5401,7 @@ class HudView @JvmOverloads constructor(
         }
         val arrow = if (caution) HudRenderPolicy.TRIPLE_NEXT_TURN_ARROW + 3f else HudRenderPolicy.TRIPLE_NEXT_TURN_ARROW
         val gap = 4f
-        val text = truncateText(base, tp, nr[2] - nr[0] - arrow - gap)
+        val text = fitTextToWidth(base, tp, nr[2] - nr[0] - arrow - gap, 0.62f)
         val textW = tp.measureText(text)
         val groupW = textW + gap + arrow
         val startX = (nr[0] + nr[2]) / 2f - groupW / 2f
@@ -5379,7 +5438,7 @@ class HudView @JvmOverloads constructor(
                 textAlign = Paint.Align.CENTER
             }
             canvas.drawText(
-                truncateText(label, lp, lr[2] - lr[0]),
+                fitTextToWidth(label, lp, lr[2] - lr[0], 0.62f),
                 (lr[0] + lr[2]) / 2f, lr[3] - 3f, lp
             )
         }
@@ -5529,14 +5588,17 @@ class HudView @JvmOverloads constructor(
         }
         val cx = left + mw / 2f
         val cy = top + mh / 2f
-        // v3.8: 도보 구간이면 초미니 지도도 보행자 근접 반경(17단계·배율 0.5, 약 122m)으로 자동 확대
+        // v3.8: 도보 구간이면 초미니 지도도 보행자 근접 반경으로 자동 확대
+        // v0.74 (WALKMAP-01): 자전거도 도보와 같은 고배율 미니맵(줌 19 · 건물 윤곽 포함)을 쓴다 —
+        //   차량(줌 16, 반경 약 254m)보다 훨씬 가까워 보행로·자전거도로·골목이 한눈에 보인다.
         val walking = isWalkingHud()
-        val zoom = HudRenderPolicy.tripleMapZoom(walking)
+        val pedestrian = walking || HudRenderPolicy.tripleMapBicycle(state.travelMode, state.iconMode)
+        val zoom = HudRenderPolicy.tripleMapZoom(pedestrian)
         // v0.73 (MINIMAP-01): 지상·램프·지하차도 접근 중에는 미니맵을 +20% 더 당긴다
         val approach = if (state.v5ExtrasEnabled) HudRenderPolicy.tripleApproachZoomActive(
             state.dynamicZoom, state.underpass, state.structureKind, state.highwayEntry, state.highwayGuideKind
         ) else false
-        val scale = HudRenderPolicy.tripleMapScale(walking, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach)
+        val scale = HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach)
         val n = (1 shl zoom).toDouble()
         val fracX = (state.longitude + 180.0) / 360.0 * n
         val latRad = Math.toRadians(state.latitude)
@@ -5547,7 +5609,7 @@ class HudView @JvmOverloads constructor(
         canvas.save()
         canvas.rotate(-displayBearingDeg, cx, cy)
         // v3.8: 도보는 건물 윤곽까지(majorOnly=false), 차량·대중교통은 도로 단선만(majorOnly=true)
-        drawTiles(canvas, cx, cy, gpxX, gpxY, mw, mh, n, zoom, majorOnly = !walking, scale = scale)
+        drawTiles(canvas, cx, cy, gpxX, gpxY, mw, mh, n, zoom, majorOnly = !pedestrian, scale = scale)
         if (state.waypoints.size >= 2) {
             val wps = state.waypoints
             // v3.8: 도보 구간은 점선(•••), 승차·차량 구간은 굵은 실선으로 그린다
@@ -5639,7 +5701,7 @@ class HudView @JvmOverloads constructor(
             //       다음 회전 마커 바로 앞(30m 안)은 비워 강조 원·꺾쇠와 겹치지 않게 한다.
             val turnKnown = state.turnLat != 0.0 || state.turnLng != 0.0
             for (arrow in HudRenderPolicy.tripleRouteArrows(
-                state.waypoints, state.latitude, state.longitude, walking = walking
+                state.waypoints, state.latitude, state.longitude, walking = pedestrian
             )) {
                 if (turnKnown && HudRenderPolicy.distanceM(arrow.lat, arrow.lng, state.turnLat, state.turnLng) < 30.0) continue
                 val ax = (((arrow.lng + 180.0) / 360.0 * n) * TILE_SIZE - gpxX).toFloat() * scale + cx

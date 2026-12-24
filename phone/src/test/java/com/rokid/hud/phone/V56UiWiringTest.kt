@@ -201,10 +201,10 @@ class V56UiWiringTest {
 
     @Test
     fun `버전이 6_0_1 versionCode 59 이고 v5_7 보존 항목이 남아 있다`() {
-        assertTrue(phoneGradle.contains("versionCode = 78"))
-        assertTrue(phoneGradle.contains("versionName = \"0.73\""))
-        assertTrue(glassesGradle.contains("versionCode = 78"))
-        assertTrue(glassesGradle.contains("versionName = \"0.73\""))
+        assertTrue(phoneGradle.contains("versionCode = 79"))
+        assertTrue(phoneGradle.contains("versionName = \"0.74\""))
+        assertTrue(glassesGradle.contains("versionCode = 79"))
+        assertTrue(glassesGradle.contains("versionName = \"0.74\""))
         // v5.7 안경 상시 대기·v5.5 자동 연결·Wake-on-Connect 그대로
         assertTrue(svc.contains("shouldReleaseAudioForMirror"))
         assertTrue(main.contains("maybeAutoConnectGlassesOnStart("))

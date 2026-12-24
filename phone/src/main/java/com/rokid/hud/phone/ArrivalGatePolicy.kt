@@ -71,6 +71,18 @@ object ArrivalGatePolicy {
     /** v6.3 지시 3③: 역 출입구 기준 도착 — 출입구(또는 역 중심 폴백)에서 30m 안이면 역 도착 */
     const val STATION_EXIT_RADIUS_M = 30.0
 
+    // ── v0.74 (v0.74-ARRIVE-PREC-01): 정밀 GPS 도착 판정 — 정확도 ≤3m 이면 목적지 1m 도달 시 도착 ──
+    /** v0.74: 이 정확도(≤)면 1m 정밀 도착 기준을 쓴다. 이보다 나쁘면(>3m) 종전 최근접 통과+정지 폴백. */
+    const val PRECISION_ACCURACY_M = 3.0
+    /** v0.74: 정밀 도착 반경(m) — 목적지에서 정확히 1m 안에 닿았을 때 */
+    const val PRECISION_RADIUS_M = 1.0
+    /** v0.74: 폴백(정확도 >3m) '최근접 통과 + 정지' — 지금 위치가 최근접 지점에서 이만큼 안이면 그 정지로 인정 */
+    const val CLOSEST_APPROACH_TOLERANCE_M = 5.0
+
+    /** v0.74: 정밀 도착 모드인가 — GPS 정확도가 3m 이하이고 등록된 집·회사가 아닌 일반 목적지. */
+    fun isPrecisionArrival(accuracyM: Double, isHomeWork: Boolean = false): Boolean =
+        !isHomeWork && accuracyM.isFinite() && accuracyM >= 0.0 && accuracyM <= PRECISION_ACCURACY_M
+
     fun radiusM(isHomeWork: Boolean): Double =
         if (isHomeWork) HOME_WORK_RADIUS_M else DEFAULT_RADIUS_M
 
@@ -89,6 +101,8 @@ object ArrivalGatePolicy {
         pinOffRoadM: Double = 0.0,
         accuracyM: Double = Double.NaN
     ): Double {
+        // v0.74 (ARRIVE-PREC-01): 정확도 3m 이하 → 목적지 1m 도달 시 도착(발니님 확정: "정확하게 1m 도착시 도착표시")
+        if (isPrecisionArrival(accuracyM, isHomeWork)) return PRECISION_RADIUS_M
         val base = if (isHomeWork) HOME_WORK_RADIUS_M else DEFAULT_RADIUS_M
         val bad = !isHomeWork && accuracyM.isFinite() && accuracyM > TRUST_ACCURACY_M
         val adjustedBase = if (bad) base * 0.5 else base
@@ -166,6 +180,11 @@ object ArrivalGatePolicy {
         /** v6.2: 후보 진입 시각(ms) — 최소 정지 유지 시간 판정용 */
         private var candidateSinceMs = 0L
 
+        // v0.74 (ARRIVE-PREC-01): 폴백(정확도 >3m)에서 쓰는 최근접 통과 거리(m) — 다가오다 멈춘 자리로 판정
+        private var closestDistM = Double.MAX_VALUE
+        /** v0.74: 지금까지 목적지에 가장 가까웠던 거리(m) — 모르면 NaN */
+        val closestApproachM: Double get() = if (closestDistM == Double.MAX_VALUE) Double.NaN else closestDistM
+
         // v6.1 N-02: 직전 유효 fix 앵커 — 점프가 의심되는 틱은 앵커를 갱신하지 않는다.
         private var anchorLat = Double.NaN
         private var anchorLng = Double.NaN
@@ -177,6 +196,7 @@ object ArrivalGatePolicy {
             anchorLat = Double.NaN
             anchorLng = Double.NaN
             anchorTimeMs = 0L
+            closestDistM = Double.MAX_VALUE
         }
 
         /**
@@ -210,6 +230,7 @@ object ArrivalGatePolicy {
         ): Boolean {
             if (!distToPinM.isFinite() || distToPinM < 0.0) { slowTicks = 0; return false }
             if (!isPlausibleSpeed(speedMps)) { slowTicks = 0; return false }
+            if (distToPinM < closestDistM) closestDistM = distToPinM
 
             // v6.1 N-01/N-02: 위치 기반 판정. 직전 유효 fix 대비 이동량을 먼저 구한다.
             val hasPos = posLat.isFinite() && posLng.isFinite()
@@ -262,7 +283,16 @@ object ArrivalGatePolicy {
                 return slowTicks >= WALK_CONFIRM_TICKS
             }
 
-            val withinPin = distToPinM <= pinRadiusM(isHomeWork, pinOffRoadM, accuracyM)
+            // v0.74 (ARRIVE-PREC-01): 정확도 ≤3m → 1m 정밀 반경, >3m → 종전 최근접 통과·정지 폴백
+            val precision = isPrecisionArrival(accuracyM, isHomeWork)
+            val fbRadius = pinRadiusM(isHomeWork, pinOffRoadM, accuracyM)
+            val withinPin = if (precision) {
+                distToPinM <= PRECISION_RADIUS_M
+            } else {
+                // 폴백: 반경 안이거나, 다가오다 가장 가까웠던 지점(최근접 통과)이 반경 안이고 그 자리에 멈춰 있을 때
+                distToPinM <= fbRadius ||
+                    (closestDistM <= fbRadius && distToPinM <= closestDistM + CLOSEST_APPROACH_TOLERANCE_M)
+            }
             val withinRouteEnd = remainingRouteM.isFinite() && remainingRouteM >= 0.0 &&
                 remainingRouteM <= routeEndRadiusM(isHomeWork)
             if (!withinPin || !withinRouteEnd || !stepNearEnd) {

@@ -4041,7 +4041,8 @@ class HudStreamingService : Service() {
         // v5.2 (#13): 음성으로 등록한 도로 알림(공사중 그림 아이콘 등) — 가까운 것 하나
         val roadAlert = if (driving && hasFix) roadAlertStore.ahead(lat, lng) else null
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
-        val etaMinutes = if (driving) nav?.remainingEtaMinutes() ?: -1 else -1
+        // v0.74 (LEFT-ETA-01): 도착 시각은 도보·대중교통·자전거에도 보낸다(왼쪽 칸 24시간 HH:mm + 소요시간)
+        val etaMinutes = nav?.remainingEtaMinutes() ?: -1
         // v3.2: 가까운 다다음 회전 예고 — 현재 회전을 지나 400m 안에 이어지는 회전
         val nextTurn = if (driving && hasFix) nav?.nextTurnPreview(lat, lng) else null
         // v3.9: 도보 중앙 AR 화살표 상태(도보 안내 중 · 설정 ON · 주차장/건물 내 아님)
@@ -4532,7 +4533,8 @@ class HudStreamingService : Service() {
         // v5.2 (#13): 음성으로 등록한 도로 알림(공사중 그림 아이콘 등)
         val roadAlert = if (driving) roadAlertStore.ahead(outLat, outLng) else null
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
-        val etaMinutes = if (driving) navigationManager?.remainingEtaMinutes() ?: -1 else -1
+        // v0.74 (LEFT-ETA-01): 도착 시각은 도보·대중교통·자전거에도 보낸다(왼쪽 칸 24시간 HH:mm + 소요시간)
+        val etaMinutes = navigationManager?.remainingEtaMinutes() ?: -1
         // v3.2: 가까운 다다음 회전 예고 — 현재 회전을 지나 400m 안에 이어지는 회전
         val nextTurn = if (driving) navigationManager?.nextTurnPreview(outLat, outLng) else null
         // v3.9: 도보 중앙 AR 화살표 — 표시 중 walking 이면 지금 방위(회전벡터 반영)로 상대 각도를 계산한다.

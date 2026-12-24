@@ -1,5 +1,6 @@
 package com.rokid.hud.phone
 
+import com.rokid.hud.shared.guide.DemoSpeedPolicy
 import com.rokid.hud.shared.protocol.SummaryPoint
 import com.rokid.hud.shared.protocol.Waypoint
 import kotlin.math.cos
@@ -542,7 +543,10 @@ class NavigationDemoPlayer(
                     endM = cum[k + 1].coerceAtLeast(cum[k]),
                     next = steps[k + 1],
                     riding = isRidingStep(steps[k]),
-                    ride = if (isRidingStep(steps[k])) steps[k] else null
+                    ride = if (isRidingStep(steps[k])) steps[k] else null,
+                    // v0.74 (DEMO-01): 이 구간을 달리는 도로 종류·이름 — 모의주행 적정 속도 계산에 쓴다
+                    roadClass = steps[k].roadClass,
+                    roadName = steps[k].roadName
                 )
             )
         }
@@ -563,7 +567,8 @@ class NavigationDemoPlayer(
             }
             val a = legs[bestI]
             val b = legs[bestI + 1]
-            legs[bestI] = RouteLeg(a.startM, b.endM, b.next, a.riding && b.riding, ride = a.ride ?: b.ride)
+            legs[bestI] = RouteLeg(a.startM, b.endM, b.next, a.riding && b.riding, ride = a.ride ?: b.ride,
+                roadClass = a.roadClass, roadName = a.roadName)
             legs.removeAt(bestI + 1)
         }
 
@@ -697,11 +702,20 @@ class NavigationDemoPlayer(
         // v3.5: 승차 구간 첫 구간에만 실시간 도착 HUD 글을 띄우기 위한 기록
         var lastArrivalRideKey = ""
         var chimeUsed = false
+        // v0.74 (DEMO-01): 구간별 적정 속도 — 도로 제한속도(보호구역 30·고속 100·간선 60·일반 50)와
+        //   교차로 회전 접근 감속(좌/우 0.55 · 대각 0.82 · 급 0.40 · 유턴 0.32)을 반영한 시작/끝 속도.
+        val legHazards = legs.map { leg ->
+            val len = (leg.endM - leg.startM).coerceAtLeast(0.0)
+            hazardFor(leg, len)
+        }
+        val cruises = FloatArray(legs.size) { legHazards[it].speedKmh }
+        val maneuvers = legs.map { it.next.maneuver }
+        val legSpeeds = DemoSpeedPolicy.legSpeeds(cruises, maneuvers)
         for (i in legs.indices) {
             val leg = legs[i]
             val lenM = (leg.endM - leg.startM).coerceAtLeast(0.0)
             val instr = displayInstruction(leg.next)
-            val hazard = hazardFor(leg.startM, leg.endM, lenM, leg.riding)
+            val hazard = legHazards[i]
             val riding = leg.riding
             val transitInfo = if (leg.transitInfo.isNotBlank()) {
                 leg.transitInfo
@@ -776,8 +790,8 @@ class NavigationDemoPlayer(
                     maneuver = leg.next.maneuver,
                     distStartM = if (riding) 0.0 else lenM,
                     distEndM = 0.0,
-                    speedStartKmh = hazard.speedKmh,
-                    speedEndKmh = hazard.speedKmh,
+                    speedStartKmh = legSpeeds[i][0],
+                    speedEndKmh = legSpeeds[i][1],
                     speedLimitKmh = hazard.speedLimitKmh,
                     cameraDistStartM = hazard.cameraStartM,
                     cameraDistEndM = hazard.cameraEndM,
@@ -818,6 +832,7 @@ class NavigationDemoPlayer(
 
     /** 구간 하나의 속도·제한속도·카메라·보호구역 — 실제 DB에서 뽑힌 위험 요소만 쓴다. */
     private data class LegHazard(
+        /** v0.74 (DEMO-01): 이 구간의 순항 속도(도로·수단·제한속도 기준) — 구간 시작/끝 속도는 DemoSpeedPolicy 가 계산 */
         val speedKmh: Float,
         val speedLimitKmh: Int = -1,
         val cameraStartM: Int = -1,
@@ -830,7 +845,9 @@ class NavigationDemoPlayer(
         val overSpeed: Boolean = false
     )
 
-    private fun hazardFor(startM: Double, endM: Double, lenM: Double, riding: Boolean): LegHazard {
+    private fun hazardFor(leg: RouteLeg, lenM: Double): LegHazard {
+        val startM = leg.startM
+        val endM = leg.endM
         val mid = (startM + endM) / 2.0
         val zone = hazards.filter { it.kind == RouteHazard.KIND_SCHOOL_ZONE }
             .minByOrNull { kotlin.math.abs(it.distAlongM - mid) }
@@ -852,24 +869,29 @@ class NavigationDemoPlayer(
             cameraLimit > 0 -> cameraLimit
             else -> -1
         }
-        var speed = when {
-            mode == TravelMode.WALKING -> 4.5f
-            mode == TravelMode.BICYCLE -> 20f
-            mode == TravelMode.TRANSIT -> if (riding) 24f else 4.5f
-            else -> 45f
-        }
-        // 카메라·보호구역이 있는 구간 근처에서만 잠깐 제한속도+8km/h 과속 체험 — 경고음도 한 번만.
+        // v0.74 (DEMO-01): 실제 주행처럼 도로 제한속도·도로 종류로 순항 속도를 정하고, 카메라·보호구역이
+        //   있는 구간 근처에서만 잠깐 제한속도+8km/h 과속 체험 — 경고음도 한 번만.
+        val demoLeg = DemoSpeedPolicy.Leg(
+            maneuver = leg.next.maneuver,
+            roadClass = leg.roadClass,
+            roadName = leg.roadName,
+            limitKmh = limit,
+            transitType = (leg.ride ?: leg.next).transitType,
+            riding = leg.riding
+        )
+        val estimatedLimit = DemoSpeedPolicy.estimateLimitKmh(demoLeg, mode.key)
+        var cruise = DemoSpeedPolicy.cruiseKmh(demoLeg, mode.key)
         var chime = false
         if (limit > 0 && mode == TravelMode.DRIVING && camera != null) {
             val gap = camera - endM
             if (gap in -lenM..500.0) {
-                speed = (limit + 8).toFloat()
+                cruise = limit + DemoSpeedPolicy.OVERSPEED_DEMO_MARGIN_KMH
                 chime = true
             }
         }
         return LegHazard(
-            speedKmh = speed,
-            speedLimitKmh = limit,
+            speedKmh = cruise,
+            speedLimitKmh = if (estimatedLimit > 0) estimatedLimit else limit,
             cameraStartM = if (camera != null) (camera - startM).toInt() else -1,
             cameraEndM = if (camera != null) (camera - endM).toInt() else -1,
             cameraLimitKmh = cameraLimit,
@@ -1019,7 +1041,8 @@ class NavigationDemoPlayer(
                 key = "start", startMs = 0, endMs = 3_000,
                 instruction = "직진 — 만수사거리 방면", maneuver = "straight",
                 distStartM = 470.0, distEndM = TURN_DISTANCE_M,
-                speedStartKmh = 38f, speedEndKmh = 45f, speedLimitKmh = 50,
+                // v0.74 (DEMO-01): 일반도로 50km/h 순항 → 우회전 진입 감속(50→45→38→28→25)
+                speedStartKmh = 50f, speedEndKmh = 50f, speedLimitKmh = 50,
                 signalState = "green", signalRemainStartSec = 14, signalRemainEndSec = 11, signalLabel = "직진",
                 roadName = "만수로",
                 voice = GuidanceVoice.START_TEXT
@@ -1028,7 +1051,7 @@ class NavigationDemoPlayer(
                 key = "turn_500", startMs = 3_000, endMs = 6_000,
                 instruction = turnInstruction, maneuver = "right",
                 distStartM = 450.0, distEndM = 300.0,
-                speedStartKmh = 45f, speedEndKmh = 45f, speedLimitKmh = 50,
+                speedStartKmh = 50f, speedEndKmh = 45f, speedLimitKmh = 50,
                 cameraDistStartM = 480, cameraDistEndM = 470, cameraLimitKmh = 50,
                 signalState = "green", signalRemainStartSec = 9, signalRemainEndSec = 6, signalLabel = "직진",
                 laneTurns = lanes, roadName = "만수로",
@@ -1041,7 +1064,7 @@ class NavigationDemoPlayer(
                 key = "turn_300", startMs = 6_000, endMs = 8_500,
                 instruction = turnInstruction, maneuver = "right",
                 distStartM = 300.0, distEndM = 120.0,
-                speedStartKmh = 45f, speedEndKmh = 35f, speedLimitKmh = 50,
+                speedStartKmh = 45f, speedEndKmh = 38f, speedLimitKmh = 50,
                 cameraDistStartM = 300, cameraDistEndM = 260, cameraLimitKmh = 50,
                 signalState = "red", signalRemainStartSec = 25, signalRemainEndSec = 22, signalLabel = "직진",
                 laneTurns = lanes, roadName = "만수로",
@@ -1051,7 +1074,7 @@ class NavigationDemoPlayer(
                 key = "turn_100", startMs = 8_500, endMs = 11_000,
                 instruction = turnInstruction, maneuver = "right",
                 distStartM = 120.0, distEndM = 40.0,
-                speedStartKmh = 35f, speedEndKmh = 25f, speedLimitKmh = 50,
+                speedStartKmh = 38f, speedEndKmh = 28f, speedLimitKmh = 50,
                 cameraDistStartM = 200, cameraDistEndM = 160, cameraLimitKmh = 50,
                 signalState = "red", signalRemainStartSec = 20, signalRemainEndSec = 17, signalLabel = "직진",
                 laneTurns = lanes, roadName = "만수로",
@@ -1061,7 +1084,7 @@ class NavigationDemoPlayer(
                 key = "turn_now", startMs = 11_000, endMs = 13_000,
                 instruction = turnInstruction, maneuver = "right",
                 distStartM = 40.0, distEndM = 0.0,
-                speedStartKmh = 25f, speedEndKmh = 25f, speedLimitKmh = 50,
+                speedStartKmh = 28f, speedEndKmh = 25f, speedLimitKmh = 50,
                 cameraDistStartM = 150, cameraDistEndM = 140, cameraLimitKmh = 50,
                 signalState = "red", signalRemainStartSec = 15, signalRemainEndSec = 12, signalLabel = "직진",
                 laneTurns = lanes, roadName = "만수로",
@@ -1570,6 +1593,9 @@ private data class RouteLeg(
     /** v3.1: 정류장 전·후 안내로 나눈 구간의 표시줄 */
     val transitInfo: String = "",
     val startMs: Int = 0,
-    val endMs: Int = 0
+    val endMs: Int = 0,
+    /** v0.74 (DEMO-01): 이 구간을 달리는 도로 구분(`highway`|`general`)과 이름 — 적정 속도 계산용 */
+    val roadClass: String = "",
+    val roadName: String = ""
 )
 

@@ -889,14 +889,17 @@ class MainActivity : AppCompatActivity() {
             chip.setOnClickListener {
                 if (transitFilter != f) {
                     transitFilter = f
-                    // 필터가 바뀌면 그 필터의 첫 후보를 선택한다.
+                    // v0.74 (TRANSIT-FILTER-01): 필터가 바꾸면 그 필터의 첫 후보를 선택하고 목록·상단 버튼 시간까지 맞춘다.
                     val first = V53TransitOptionPolicy.apply(transitOptions, f).firstOrNull()
                     if (first != null) {
                         val idx = transitOptions.indexOfFirst { it === first }
                         if (idx >= 0) selectedTransitIndex = idx
                     }
-                    renderTransitOptions()
-                    applySelectedTransitOption()
+                    // 칩 뷰를 재생성하는 도중이라 현재 클릭의 터치 처리가 끝난 뒤 다시 그린다
+                    transitFilterRow.post {
+                        renderTransitOptions()
+                        applySelectedTransitOption()
+                    }
                 }
             }
             transitFilterRow.addView(chip)
@@ -943,6 +946,10 @@ class MainActivity : AppCompatActivity() {
                     transitOptions = options
                     selectedTransitIndex = 0 // ⚡ 최단시간 후보를 기본 선택
                     transitArrivalTexts = MutableList(options.size) { "" }
+                    // v0.74 (TRANSIT-FILTER-01): 상단 대중교통 버튼 시간을 지금 보여 주는 목록의 최단 후보와 맞춘다
+                    //   (별도 추정 호출의 다른 응답으로 25분↔발표 카드 27분이 어긋나던 문제)
+                    options.firstOrNull()?.let { modeEstimateSec[TravelMode.TRANSIT] = it.durationSec }
+                    applyModeChipLabels()
                     renderTransitOptions()
                     applySelectedTransitOption()
                     fetchTransitArrivals(reqId, options)
@@ -969,6 +976,9 @@ class MainActivity : AppCompatActivity() {
         renderTransitFilterChips(density)
         val cards = V53TransitOptionPolicy.cards(transitOptions, transitFilter)
         transitOptionsTitle.text = if (cards.isEmpty()) "대중교통 경로" else "대중교통 경로 ${cards.size}개 · 총 소요시간 순"
+        // v0.74 (PHONE-UI-01): 경로 카드 제목 — 지난 모의주행 문구(`🧪 모의주행 · 도보`)가 남지 않게
+        //   지금 모드에 맞는 제목으로 맞춘다(대중교통 목록 표시 중에는 목적지 이름).
+        updateRouteCardTitle()
         if (cards.isEmpty()) {
             val empty = TextView(this).apply {
                 text = V53TransitOptionPolicy.emptyMessage(transitFilter)
@@ -1063,6 +1073,9 @@ class MainActivity : AppCompatActivity() {
         routeInfoText.text = "선택한 경로: ${card.badgeLine} · ${card.headline}" +
             (if (card.scheduleLine.isNotBlank()) " · ${card.scheduleLine}" else "")
         updateTransitChain(opt.result)
+        // v0.74 (TRANSIT-FILTER-01): 상단 이동수단 버튼의 소요시간을 선택한 경로 카드와 같은 값으로 맞춘다
+        modeEstimateSec[TravelMode.TRANSIT] = opt.durationSec
+        applyModeChipLabels()
     }
 
     // ── v5.3 (#9·#11): 차량 경로 옵션 비교 카드 — 실시간 추천 · 무료우선 · 큰길 ───────
@@ -1128,6 +1141,7 @@ class MainActivity : AppCompatActivity() {
             routeOptionScroll.visibility = View.GONE
             return
         }
+        updateRouteCardTitle()
         routeOptionScroll.visibility = View.VISIBLE
         val density = resources.displayMetrics.density
         val base = drivingOptionCards.firstOrNull()
@@ -1591,7 +1605,8 @@ class MainActivity : AppCompatActivity() {
                 btnNavOverlayStop?.visibility = View.GONE
                 val mode = TravelMode.fromKey(modeKey)
                 travelMode = mode
-                routeDestText.text = "🧪 모의주행 · ${mode.labelKo}"
+                // v0.74 (PHONE-UI-01): 카드 제목을 지금 모드(`🧪 모의주행 · 대중교통` 등)에 맞춘다
+                updateRouteCardTitle()
                 routeInfoText.text = "실제 GPS 이동 없이 안내를 체험합니다"
                 navInstructionText.text = "${mode.labelKo} 모의주행을 준비합니다..."
                 navDistanceText.text = ""
@@ -1748,6 +1763,7 @@ class MainActivity : AppCompatActivity() {
                     updateDemoButton()
                 }
                 resetNavUi()
+                updateRouteCardTitle()
                 // v2.24: 목적지 도착으로 끝난 안내면 대중교통 목록을 다시 띄우지 않는다(도착 화면 유지).
                 val arrived = arrivedCleanupPending
                 arrivedCleanupPending = false
@@ -2996,6 +3012,7 @@ class MainActivity : AppCompatActivity() {
                 else -> TravelMode.DRIVING
             }
             getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit().putString(PREF_TRAVEL_MODE, travelMode.key).apply()
+            updateRouteCardTitle()
             if (selectedDest != null && navStatus.visibility != View.VISIBLE) {
                 // v5.3: 이동수단을 바꾸면 그 수단의 경로 옵션을 다시 보여 준다.
                 refreshModeContent()
@@ -3610,7 +3627,10 @@ class MainActivity : AppCompatActivity() {
     private fun performSearch() {
         val query = searchInput.text.toString().trim()
         if (query.isBlank()) {
-            // v2.19: 검색어가 비어 있으면 최근 검색 10개를 바로 보여 준다.
+            // v2.19 → v0.74 (SEARCH-RECENT-01): 빈 검색어로 돋보기(🔍) 버튼만 탭하면
+            //   에러/무반응 대신 최근 검색 기록(최대 10개·최신순)을 바로 펼쳐 탭 한 번으로 재선택하게 한다.
+            btnSearch.isEnabled = true
+            hideKeyboard()
             showRecentSearches()
             return
         }
@@ -3869,7 +3889,10 @@ class MainActivity : AppCompatActivity() {
      * 항목을 탭하면 그 목적지를 바로 선택(이동 수단 고르고 내비 시작), 길게 누르면 그 기록·전체 삭제.
      */
     private fun showRecentSearches() {
+        // v0.74 (SEARCH-RECENT-01): 최신순 최대 10개만 — 돋보기 한 번으로 바로 재선택할 수 있게
         recentSearchesList = recentSearchesManager.getAll()
+            .sortedByDescending { it.searchedAt }
+            .take(RecentSearchStore.MAX_ITEMS)
         showingSaved = false
         btnShowSaved.text = "저장된 장소"
         if (recentSearchesList.isEmpty()) {
@@ -4754,6 +4777,7 @@ class MainActivity : AppCompatActivity() {
     private fun refreshModeContent() {
         val dest = selectedDest ?: return
         if (navStatus.visibility == View.VISIBLE) return
+        updateRouteCardTitle()
         when (travelMode) {
             TravelMode.TRANSIT -> {
                 clearDrivingOptions()
@@ -4787,6 +4811,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
+     * v0.74 (PHONE-UI-01): 경로 카드 제목 — 모의주행 중에는 `🧪 모의주행 · {그 모드}`,
+     * 그 밖에는 목적지 이름으로 맞춘다. 지난 모의주행 문구(`🧪 모의주행 · 도보`)가 대중교통 목록에
+     * 남아 있지 않게 목록을 그릴 때마다 호출한다.
+     */
+    private fun updateRouteCardTitle() {
+        if (!::routeDestText.isInitialized) return
+        val destName = selectedDest?.displayName
+        routeDestText.text = when {
+            demoRunning -> "🧪 모의주행 · ${travelMode.labelKo}"
+            !destName.isNullOrBlank() -> destName
+            else -> travelMode.labelKo
+        }
+    }
+
+    /**
      * v5.3 (#7): 4개 이동수단 칩의 예상 소요시간을 백그라운드로 계산해 채운다.
      * 실패한 수단은 시간 없이 이름만 남는다(지어내지 않는다).
      */
@@ -4817,6 +4856,10 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (reqId != modeEstimateRequestId || selectedDest != dest) return@runOnUiThread
                 modeEstimateSec.clear()
+                // v0.74 (TRANSIT-FILTER-01): 대중교통 후보 목록이 이미 있으면 그 목록의 선택 경로 시간을 우선한다
+                if (transitOptionsForDest == dest) {
+                    transitOptions.getOrNull(selectedTransitIndex)?.let { out[TravelMode.TRANSIT] = it.durationSec }
+                }
                 modeEstimateSec.putAll(out)
                 applyModeChipLabels()
                 // 지금 보고 있는 수단(도보·자전거) 안내 문구에도 시간을 반영한다.

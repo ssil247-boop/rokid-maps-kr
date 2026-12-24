@@ -56,13 +56,14 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
             "https://basemaps.cartocdn.com/dark_all/%d/%d/%d.png"
         )
         private const val USER_AGENT = "RokidHudMaps/1.0 (Android; Rokid Glasses)"
-        /** 메모리 캐시 상한(Byte) — 도보 타일은 1.6배 해상도라 장당 4배 가까이 커져 바이트 기준으로 센다. */
-        private const val CACHE_BYTES = 40L * 1024 * 1024
+        /** 메모리 캐시 상한(Byte) — 도보 타일은 512px 윤곽선(1MB/장)으로 묶어 처리한다. */
+        private const val CACHE_BYTES = 64L * 1024 * 1024
         /** v6.0 O6-02: 폰 응답이 유실된 pending 타일은 이 시간이 지나면 만료하고 다시 요청한다. */
         private const val PENDING_TTL_MS = 12_000L
         /** v6.0 S6-17: 타일 응답 크기 상한(초과 시 폐기). */
         private const val MAX_TILE_BYTES = 256 * 1024
-        /** 도보 타일 윤곽선을 뽑을 때 원본을 늘리는 배율(화면 확대 배율과 같게 둔다). */
+        /** 도보 타일 윤곽선을 뽑을 때의 최대 작업 배율을 정하는 기준 — v0.74 (WALKMAP-01): 3.2배 고정을 없애고
+         *  512px 이상 안 올린다(512px @2x 원본을 1638px·10.7MB로 늘리면서 40MB 캐시가 비어 미니맵이 비었다). */
         private val WALK_OUTLINE_SCALE = HudRenderPolicy.WALK_MAP_SCALE
 
         /** 메모리 캐시·폰 타일 요청 id 키 — 주행(drive)과 도보(walk)를 분리한다. */
@@ -181,8 +182,9 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
     private fun storeTile(key: String, src: Bitmap, majorOnly: Boolean) {
         val outline = try {
             toOutline(src, majorOnly)
-        } catch (e: Exception) {
-            Log.w(TAG, "Outline filter failed for $key: ${e.message}")
+        } catch (t: Throwable) {
+            // v0.74 (WALKMAP-01): OOM 같은 Error 도 삼켜 타일 하나 때문에 지도 전체가 멈추지 않게 한다
+            Log.w(TAG, "Outline filter failed for $key: ${t.javaClass.simpleName}: ${t.message}")
             null
         }
         if (outline != null) cache.put(key, outline)
@@ -194,16 +196,18 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
      * 주행([majorOnly] = true)은 도로 단선만, 도보는 모든 건물 윤곽선을 남긴다.
      */
     private fun toOutline(src: Bitmap, majorOnly: Boolean): Bitmap {
-        // 도보(v2.21): 원본 타일을 화면 확대 배율만큼 먼저 늘린 뒤 윤곽선을 뽑는다 —
-        // 늘린 화면에서 선이 계단처럼 굵어지지 않고 매끈한 1~2px 로 유지된다.
-        val source = if (majorOnly) src else upscale(src, WALK_OUTLINE_SCALE)
+        // v0.74 (WALKMAP-01): 도보 윤곽선 작업 해상도를 512px 로 묶는다 — OSM 256px 원본은 2배(512px),
+        //   Naver @2x 512px 원본은 그대로(1배). 화면에는 ~154px 로 그리므로 충분히 선명하고, 타일 당 메모리·연산이
+        //   옛 3.2배(1638px, 10.7MB/장)보다 10배 가벼워져 3분할 우측 미니맵이 바로 채워진다.
+        val workScale = if (majorOnly) 1f else HudRenderPolicy.walkOutlineWorkingScale(src.width)
+        val source = if (majorOnly) src else upscale(src, workScale)
         val w = source.width
         val h = source.height
         if (w < 3 || h < 3) return source
 
         val pixels = IntArray(w * h)
         source.getPixels(pixels, 0, w, 0, 0, w, h)
-        val out = OutlineFilter.toOutlinePixels(pixels, w, h, majorOnly, if (majorOnly) 1f else WALK_OUTLINE_SCALE)
+        val out = OutlineFilter.toOutlinePixels(pixels, w, h, majorOnly, workScale)
 
         val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         result.setPixels(out, 0, w, 0, 0, w, h)

@@ -118,11 +118,11 @@ class V073GlassesTest {
     fun `V073_g4 HudView 는 접근 확대·경유 지점·차선 검증 게이트를 배선했다`() {
         val map = hudView.substringAfter("private fun drawTripleMiniMap(").substringBefore("private fun drawTriplePlaceOutline")
         assertTrue(map.contains("HudRenderPolicy.tripleApproachZoomActive("))
-        assertTrue(map.contains("HudRenderPolicy.tripleMapScale(walking, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach)"))
+        assertTrue(map.contains("HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach)"))
         val via = hudView.substringAfter("private fun drawTripleViaPoints(").substringBefore("private fun drawTripleTransitArrival(")
         assertTrue(via.contains("HudRenderPolicy.tripleViaLabel(state.viaPoints)"))
         assertTrue(via.contains("HudRenderPolicy.tripleTransitArrivalRect(w, h)"))
-        assertTrue(via.contains("truncateText(text, p, r[2] - r[0])"))
+        assertTrue(via.contains("fitTextToWidth(text, p, r[2] - r[0]"))
         assertTrue(hudView.contains("else if (!eyeMinimal) drawTripleViaPoints(canvas, w, h)"))
         // 차선 화살표는 검증된 공개 자료(lanePublic)일 때만 그린다
         val lanes = hudView.substringAfter("private fun drawTripleLaneArrows(").substringBefore("private fun drawTripleLaneShape(")

@@ -65,15 +65,41 @@ data class TransitCard(
 
 object V53TransitOptionPolicy {
 
-    /** 필터 적용 — 필터에 맞게 거르고 정렬한다. 결과가 비면 빈 목록(UI 가 안내). */
-    fun apply(options: List<TransitRouteOption>, filter: TransitFilter): List<TransitRouteOption> = when (filter) {
-        TransitFilter.ALL -> options.sortedBy { it.durationSec }
-        TransitFilter.FASTEST -> options.sortedBy { it.durationSec }
-        TransitFilter.FEWEST_TRANSFERS -> options.sortedWith(
-            compareBy<TransitRouteOption> { it.transferCount }.thenBy { it.durationSec }
-        )
-        TransitFilter.BUS_ONLY -> options.filter { it.modeCategory == "BUS" }.sortedBy { it.durationSec }
-        TransitFilter.SUBWAY_ONLY -> options.filter { it.modeCategory == "SUBWAY" }.sortedBy { it.durationSec }
+    /** v0.74 (TRANSIT-FILTER-01): 최단시간 후보 묶음의 허용 폭(s) — 가장 빠른 후보와 1분 이내로 묶음(사실상 최속 1개) */
+    const val FASTEST_TIE_SEC = 60.0
+
+    /** v0.74: 버스만 다니는 후보인가 — 승차 구간에 지하철·기차가 없는 경로. */
+    fun isBusOnly(option: TransitRouteOption): Boolean =
+        option.modeCategory == "BUS" || option.modeCategory == "EXPRESSBUS" || option.modeCategory == "OTHER"
+
+    /** v0.74: 지하철만 다니는 후보인가. */
+    fun isSubwayOnly(option: TransitRouteOption): Boolean = option.modeCategory == "SUBWAY"
+
+    /**
+     * 필터 적용 — 필터마다 **서로 다른 실제 부분집합**을 돌려 준다(칩 개수·카드 목록이 필터별로 달라진다).
+     *  - 전체: 모든 후보(소요시간 순)
+     *  - 최단시간: 가장 빠른 후보와 1분 이내인 후보만
+     *  - 최소환승: 환승 횟수가 가장 적은 후보만(환승 같으면 소요시간 순)
+     *  - 버스만 / 지하철만: 승차 수단이 그 종류뿐인 후보만(소요시간 순)
+     * 결과가 비면 빈 목록(UI 가 안내).
+     */
+    fun apply(options: List<TransitRouteOption>, filter: TransitFilter): List<TransitRouteOption> {
+        val byDuration = options.sortedBy { it.durationSec }
+        if (byDuration.isEmpty()) return emptyList()
+        return when (filter) {
+            TransitFilter.ALL -> byDuration
+            TransitFilter.FASTEST -> {
+                val cutoff = byDuration.first().durationSec + FASTEST_TIE_SEC
+                byDuration.filter { it.durationSec <= cutoff + 1e-6 }
+            }
+            TransitFilter.FEWEST_TRANSFERS -> {
+                val minTransfer = byDuration.minOf { it.transferCount }
+                byDuration.filter { it.transferCount == minTransfer }
+                    .sortedWith(compareBy<TransitRouteOption> { it.transferCount }.thenBy { it.durationSec })
+            }
+            TransitFilter.BUS_ONLY -> byDuration.filter { isBusOnly(it) }
+            TransitFilter.SUBWAY_ONLY -> byDuration.filter { isSubwayOnly(it) }
+        }
     }
 
     /** 필터 칩에 붙일 개수 — `전체 5` · `버스만 2` … */

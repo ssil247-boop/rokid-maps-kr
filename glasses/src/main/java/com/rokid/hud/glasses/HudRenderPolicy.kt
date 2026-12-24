@@ -1126,7 +1126,7 @@ object HudRenderPolicy {
     /** 속도 아크 게이지 원의 사각형 (left, top, right, bottom). */
     fun tripleGaugeRect(w: Float, h: Float): FloatArray {
         val z = tripleLeftZone(w, h)
-        val ls = tripleLeftScale(w)
+        val ls = tripleLeftVScale(w, h)
         val r = TRIPLE_GAUGE_DIAMETER * ls / 2f
         val cx = z[0] + TRIPLE_GAUGE_CX * ls
         val cy = z[1] + TRIPLE_GAUGE_CY * ls
@@ -1136,7 +1136,7 @@ object HudRenderPolicy {
     /** 원형 제한속도 표지의 사각형 (left, top, right, bottom) — 왼쪽 구역 오른쪽 위. */
     fun tripleLimitRect(w: Float, h: Float): FloatArray {
         val z = tripleLeftZone(w, h)
-        val ls = tripleLeftScale(w)
+        val ls = tripleLeftVScale(w, h)
         val r = TRIPLE_LIMIT_DIAMETER * ls / 2f
         val right = z[2] - TRIPLE_LIMIT_MARGIN * ls
         val top = z[1] + TRIPLE_LIMIT_MARGIN * ls
@@ -1162,13 +1162,18 @@ object HudRenderPolicy {
     /** 도착 예정 시각 글자 크기(px) */
     const val TRIPLE_ETA_TEXT_SIZE = 20f
 
+    /** v0.74 (LEFT-ETA-01): 왼쪽 구역 세로 배율 — 좁은 폭(tripleLeftScale)과 짧은 화면(tripleCenterScale) 중 작은 쪽.
+     *  도착 시각·소요시간 두 줄이 게이지·상태줄과 겹치지 않게 왼쪽 열 전체에 쓴다(480x640 에서는 1.0 그대로). */
+    fun tripleLeftVScale(w: Float, h: Float): Float = minOf(tripleLeftScale(w), tripleCenterScale(h))
+
     /** 자동차 아이콘 + 도착 예정 시각 줄의 사각형 (left, top, right, bottom). */
     fun tripleEtaRect(w: Float, h: Float): FloatArray {
         val z = tripleLeftZone(w, h)
         val ls = tripleLeftScale(w)
+        val es = tripleLeftVScale(w, h)
         val left = z[0] + 6f * ls
-        val top = z[1] + TRIPLE_ETA_TOP * ls
-        return floatArrayOf(left, top, z[2] - 4f * ls, top + TRIPLE_ETA_HEIGHT * ls)
+        val top = z[1] + TRIPLE_ETA_TOP * es
+        return floatArrayOf(left, top, z[2] - 4f * ls, top + TRIPLE_ETA_HEIGHT * es)
     }
 
     /**
@@ -1187,6 +1192,44 @@ object HudRenderPolicy {
             java.util.Locale.US, "%02d:%02d",
             cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE)
         )
+    }
+
+    // ── v0.74 (LEFT-ETA-01): 왼쪽 칸 = 도착 시각(24시간 HH:mm) + 남은 소요시간 ──────────
+
+    /** v0.74: 남은 소요시간 문구 — `19분` · `1시간 23분` · `2시간` (모르면 `--`). */
+    fun tripleDurationText(etaMinutes: Int): String {
+        if (etaMinutes < 0) return "--"
+        val h = etaMinutes / 60
+        val m = etaMinutes % 60
+        return when {
+            h <= 0 -> "${m}분"
+            m == 0 -> "${h}시간"
+            else -> "${h}시간 ${m}분"
+        }
+    }
+
+    /** v0.74: 도착 시각 줄 아래 소요시간 줄 — 왼쪽 구역(28% 폭) 안, 도착 시각 줄 바로 아래. */
+    const val TRIPLE_ETA_DURATION_TOP = 131f
+    const val TRIPLE_ETA_DURATION_H = 22f
+    const val TRIPLE_ETA_DURATION_TEXT_SIZE = 16f
+    fun tripleEtaDurationRect(w: Float, h: Float): FloatArray {
+        val z = tripleLeftZone(w, h)
+        val ls = tripleLeftScale(w)
+        val es = tripleLeftVScale(w, h)
+        val left = z[0] + 6f * ls
+        val top = z[1] + TRIPLE_ETA_DURATION_TOP * es
+        return floatArrayOf(left, top, z[2] - 4f * ls, top + TRIPLE_ETA_DURATION_H * es)
+    }
+
+    /**
+     * v0.74 (CENTERFIT-01 · LEFT-ETA-01): **글자 크기 자동 축소** — [measuredWidth] 가 [maxWidth] 를 넘으면
+     * 들어오도록 [baseSize] 를 최대 [minScale] 배까지 줄인다. 말줄임(잘림) 대신 글자를 줄이는 데 쓴다.
+     */
+    fun fitTextSize(baseSize: Float, measuredWidth: Float, maxWidth: Float, minScale: Float = 0.60f): Float {
+        if (baseSize <= 0f || measuredWidth <= 0f || maxWidth <= 0f) return baseSize
+        if (measuredWidth <= maxWidth) return baseSize
+        val k = (maxWidth / measuredWidth).coerceIn(minScale.coerceAtMost(1f), 1f)
+        return baseSize * k
     }
 
     // ── v3.5: 왼쪽 아이콘 모드(차량·도보·버스·지하철) · 대중교통 실시간 도착 줄 ──
@@ -2190,7 +2233,26 @@ object HudRenderPolicy {
     fun tripleMapWalking(travelMode: String?, iconMode: String?): Boolean =
         tripleIconMode(iconMode, travelMode) == TripleIconMode.WALK
 
-    /** v3.8: 초미니 지도 타일 단계 — 도보는 17, 차량·대중교통은 16. */
+    /** v0.74 (WALKMAP-01): 자전거 이동 중인가 — 미니맵은 도보와 같은 고배율 지도를 쓴다. */
+    fun tripleMapBicycle(travelMode: String?, iconMode: String?): Boolean =
+        tripleIconMode(iconMode, travelMode) == TripleIconMode.BICYCLE
+
+    /** v0.74 (WALKMAP-01): 미니맵 고배율(보행자·자전거) 모드 — 차량 미니맵(반경 약 254m)보다 훨씬 가까운 지도. */
+    fun tripleMapPedestrian(travelMode: String?, iconMode: String?): Boolean =
+        tripleMapWalking(travelMode, iconMode) || tripleMapBicycle(travelMode, iconMode)
+
+    /** v0.74 (WALKMAP-01): 도보/자전거 미니맵 타일 윤곽선 가공 최대 한 변(px).
+     *  512px @2x 원본을 3.2배(1638px, 10.7MB/장)로 늘리면 40MB 캐시가 3~4장만에 비워져 우측 미니맵이 비었다.
+     *  화면에는 154px로 그리므로 작업 해상도를 512px로 묶어도 충분히 선명하다. */
+    const val WALK_OUTLINE_MAX_PX = 512
+
+    /** v0.74: 원본 타일 크기(px)에 따른 윤곽선 작업 배율 — 256px(OSM)은 2.0배(512px), 512px(@2x)은 1.0배(그대로). */
+    fun walkOutlineWorkingScale(srcPx: Int): Float {
+        if (srcPx <= 0) return 1f
+        return (WALK_OUTLINE_MAX_PX.toFloat() / srcPx).coerceIn(1f, 2.0f)
+    }
+
+    /** v3.8: 초미니 지도 타일 단계 — 도보는 19, 차량·대중교통은 16. */
     fun tripleMapZoom(walking: Boolean): Int = if (walking) TRIPLE_WALK_MAP_ZOOM else TRIPLE_MAP_ZOOM
 
     /**
@@ -2486,6 +2548,8 @@ object HudRenderPolicy {
         out.add("gauge" to tripleGaugeRect(w, h))
         out.add("limit" to tripleLimitRect(w, h))
         out.add("eta" to tripleEtaRect(w, h))
+        // v0.74 (LEFT-ETA-01): 도착 시각 아래 남은 소요시간 줄
+        out.add("etaDuration" to tripleEtaDurationRect(w, h))
         out.add("laneLabel" to tripleLaneLabelRect(w, h))
         if (laneCount > 0) {
             val row = tripleLaneRowRect(w, h, laneCount)

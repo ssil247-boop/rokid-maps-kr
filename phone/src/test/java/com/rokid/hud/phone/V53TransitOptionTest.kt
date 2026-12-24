@@ -87,12 +87,14 @@ class V53TransitOptionTest {
         assertEquals(5, TransitFilter.entries.size)
         assertEquals(listOf("all", "fastest", "fewest", "bus", "subway"), TransitFilter.entries.map { it.key })
         assertEquals(listOf("전체", "최단시간", "최소환승", "버스만", "지하철만"), TransitFilter.entries.map { it.labelKo })
-        // 전체·최단시간: 시간 오름차순
-        assertEquals(listOf(10320.0, 11880.0, 12600.0), V53TransitOptionPolicy.apply(all, TransitFilter.FASTEST).map { it.durationSec })
-        // 최소환승: 환승 수 오름차순 → 버스만(0), 지하철만(1), 버스+지하철(1)
+        // 전체: 시간 오름차순
+        assertEquals(listOf(10320.0, 11880.0, 12600.0), V53TransitOptionPolicy.apply(all, TransitFilter.ALL).map { it.durationSec })
+        // v0.74 (TRANSIT-FILTER-01): 최단시간은 가장 빠른 후보(1분 이내)만 — 전체와 다른 부분집합
+        assertEquals(listOf(10320.0), V53TransitOptionPolicy.apply(all, TransitFilter.FASTEST).map { it.durationSec })
+        // 최소환승: 환승 수가 가장 적은 후보만(버스만 0회)
         val fewest = V53TransitOptionPolicy.apply(all, TransitFilter.FEWEST_TRANSFERS)
         assertEquals(0, fewest.first().transferCount)
-        assertEquals(busOnly, fewest.first())
+        assertEquals(listOf(busOnly), fewest)
         // 버스만: BUS 만
         assertEquals(listOf(busOnly), V53TransitOptionPolicy.apply(all, TransitFilter.BUS_ONLY))
         // 지하철만: SUBWAY 만 (MIXED 제외)
@@ -101,6 +103,8 @@ class V53TransitOptionTest {
         assertEquals(3, V53TransitOptionPolicy.countFor(all, TransitFilter.ALL))
         assertEquals(1, V53TransitOptionPolicy.countFor(all, TransitFilter.BUS_ONLY))
         assertEquals(1, V53TransitOptionPolicy.countFor(all, TransitFilter.SUBWAY_ONLY))
+        assertEquals(1, V53TransitOptionPolicy.countFor(all, TransitFilter.FASTEST))
+        assertEquals(1, V53TransitOptionPolicy.countFor(all, TransitFilter.FEWEST_TRANSFERS))
         assertEquals("버스만 1", V53TransitOptionPolicy.chipLabel(all, TransitFilter.BUS_ONLY))
         // 필터 결과가 없으면 빈 목록 + 안내 문구
         assertTrue(V53TransitOptionPolicy.apply(listOf(busOnly), TransitFilter.SUBWAY_ONLY).isEmpty())
