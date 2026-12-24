@@ -56,6 +56,11 @@ sealed class FieldReportCommand {
     data class CorrectArDirection(val direction: String) : FieldReportCommand()
     /** 안내 취소 — 기존 1터치 음성 `"안내취소"` 호환 */
     data object CancelNavigation : FieldReportCommand()
+    /**
+     * v0.71 (FB-03): 내비가 지원하지 않는 전환 요청 — 예: `"일어로 바꿔"`, `"영어로 바꿔"`.
+     * 오안내(목적지 검색 등) 없이 구분 기록만 하도록 [Unknown] 과 나눈다.
+     */
+    data class UnsupportedSwitch(val kind: String) : FieldReportCommand()
     data class Unknown(val text: String) : FieldReportCommand()
 }
 
@@ -110,6 +115,13 @@ object VoiceFieldReportParser {
             if (!isAffirmative(text)) return FieldReportCommand.SetRoadAlert("mobile_camera", false)
             return FieldReportCommand.ReportMobileCamera
         }
+
+        // 2.5) v0.71 (FB-03): 지원하지 않는 언어 전환 발화 — "일어로 바꿔" · "영어로 바꿔" 등.
+        //   숫자·속도 언급이 없으면 제한속도 제보보다 먼저 구분해 오안내(목적지 검색 등)를 막는다.
+        unsupportedSwitchKind(text)?.let { return FieldReportCommand.UnsupportedSwitch(it) }
+
+        // 2.7) v0.71 (FB-03): "50km" · "60킬로" 단축 제한속도 제보
+        parseBareSpeedKmh(text)?.let { return FieldReportCommand.SetSpeedLimit(it) }
 
         // 3) 제한속도 질의 (수정보다 먼저 — "제한속도 얼마야"가 숫자 없이도 질의로)
         if (isSpeedQuery(text)) return FieldReportCommand.QuerySpeedLimit
@@ -199,7 +211,29 @@ object VoiceFieldReportParser {
 
     private fun isSpeedMention(t: String): Boolean =
         listOf("제한속도", "속도제한", "제한속", "속도를", "속도는", "속도").any { t.contains(it) } ||
-            t.contains("킬로") || t.contains("키로")
+            t.contains("킬로") || t.contains("키로") || t.contains("km")
+
+    /**
+     * v0.71 (FB-03): 지원하지 않는 전환 발화 — `"일어로 바꿔"`(`sttText="일어로 바꿔"`, applied=false).
+     * 언어 전환·번역 요청은 내비 기능이 아니므로 구분 기록한다. 속도·숫자가 섞이면 제한속도 제보가 우선이다.
+     */
+    private fun unsupportedSwitchKind(t: String): String? {
+        val switchVerb = listOf("바꿔", "바꾸", "변경", "수정", "켜", "해줘", "해").any { t.contains(it) }
+        val lang = listOf("일어", "일본어", "영어", "중국어", "중국말", "중국", "베트남어", "태국어", "독일어", "프랑스어", "스페인어", "러시아어")
+        if (lang.any { t.contains(it) } && (switchVerb || t.contains("로"))) return "language"
+        if (t.contains("번역") || t.contains("통역")) return "translate"
+        return null
+    }
+
+    /**
+     * v0.71 (FB-03): 단축 제한속도 발화 — `"50km"` · `"60km"` · `"70킬로"` 처럼 숫자(2~3자리)+단위만.
+     * `"50km"` 는 사용자 확인(2026-12-24 14:31)대로 **제한속도 50km** 뜻이다.
+     */
+    fun parseBareSpeedKmh(normalized: String): Int? {
+        val m = Regex("""^(\d{2,3})(km|킬로|키로)$""").find(normalized) ?: return null
+        val v = m.groupValues[1].toIntOrNull() ?: return null
+        return if (SpeedLimitOverrideStore.isValidKmh(v)) v else null
+    }
 
     private fun isSpeedQuery(t: String): Boolean {
         val question = listOf("얼마", "몇", "뭐", "뭔", "알려", "어때", "어떻", "확인").any { t.contains(it) }

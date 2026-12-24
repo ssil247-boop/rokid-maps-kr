@@ -361,6 +361,10 @@ class BluetoothClient(
                     restAreaName = parsed.msg.restAreaName,
                     restAreaDistM = parsed.msg.restAreaDistM,
                     restAreaText = parsed.msg.restAreaText,
+                    // v0.71 (SIGN-01 / EYE-01): 방면 이정표지판 · 배터리 절약/눈 피로 방지 모드
+                    signBoard = parsed.msg.signBoard,
+                    eyeMode = parsed.msg.eyeMode,
+                    eyeBadge = parsed.msg.eyeBadge,
                     // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
                     iconMode = parsed.msg.iconMode,
                     transitArrivalText = parsed.msg.transitArrivalText,

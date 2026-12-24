@@ -73,10 +73,11 @@ class V68GlassesTest {
 
     @Test
     fun `V68_5 도보·자전거 안내는 지도를 더 크게 그리고 밝기 설정은 일출 후 평소 일몰 후 최소 4다`() {
-        assertEquals(18, HudRenderPolicy.tripleMapZoom(true))
+        // v0.71 (WALK-01): 도보 확대 2배 — 줌 19·배율 0.6, 반경 22~29m
+        assertEquals(19, HudRenderPolicy.tripleMapZoom(true))
         assertEquals(0.6f, HudRenderPolicy.tripleMapScale(true), 0.0001f)
         val r = HudRenderPolicy.tripleMapRadiusM(480f, 640f, 37.5, walking = true)
-        assertTrue("도보 반경 $r", r in 45.0..58.0)
+        assertTrue("도보 반경 $r", r in 22.0..29.0)
         // 안경 탭: 안내 종료 후에도 원터치 음성 제보
         val activity = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudActivity.kt").readText()
         assertTrue(activity.contains("startLocalVoiceReport()"))

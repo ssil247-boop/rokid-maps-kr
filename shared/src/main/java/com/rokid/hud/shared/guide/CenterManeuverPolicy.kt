@@ -109,6 +109,35 @@ object CenterManeuverPolicy {
         }
     }
 
+    /**
+     * v0.71 (HUD-01): **원본 길안내(스텝 maneuver·instruction = 음성안내·하단 안내와 같은 SSOT)에 맞춘 중앙 화살표 보정**.
+     *
+     * 사용자 제보: *"음성안내는 직진인데 화면 하단 3분할 중앙 화면에 우회전 화살표가 뜨는 등 안 맞는 오류 —
+     * 화면 하단 오른쪽 안내 길안내에 맞게 수정"*. 상태 메시지의 [stateManeuver] 가 직전 회전을 물고 있는 등으로
+     * 원본 안내와 어긋나도, **원본이 직진이면 중앙 화살표도 직진**으로 두고, 원본이 좌/우인데 중앙이 반대 좌/우면
+     * 원본 방향으로 돌린다. 원본이 회전교차로·유턴·분기(기하 보완 대상)면 중앙 계산값을 그대로 쓴다.
+     */
+    fun alignWithGuidance(centerManeuver: String, stepManeuver: String?, stepInstruction: String?): String {
+        val orig = inferFromInstruction(stepManeuver, stepInstruction)
+        val origKey = key(orig)
+        if (origKey == "straight") return "straight"
+        val origSide = sideSign(origKey)
+        if (origSide == 0) return centerManeuver
+        val centerSide = sideSign(centerManeuver)
+        if (centerSide != origSide) {
+            // 반대 좌/우 또는 직진/기타로 어긋남 → 원본 방향(대각선이면 대각선)으로
+            return when {
+                origKey == "slight_left" -> "slight_left"
+                origKey == "slight_right" -> "slight_right"
+                origKey == "sharp_left" -> "left"
+                origKey == "sharp_right" -> "right"
+                origSide < 0 -> "left"
+                else -> "right"
+            }
+        }
+        return centerManeuver
+    }
+
     /** 기하 각도로 좌/우를 판정하는 최소 도(°) — 이보다 작으면 직진으로 둔다. */
     const val GEOMETRIC_MIN_DEG = 25.0
     /** 기하 각도로 좌/우를 판정하는 최대 도(°) — 이보다 크면(거의 U턴) 방향 표기를 따른다. */

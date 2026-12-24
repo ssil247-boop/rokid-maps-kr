@@ -307,7 +307,19 @@ data class StateMessage(
     /** v0.70 (휴게소-01): 전방 고속도로 휴게소 이름·남은 거리(m)·표시 한 줄 (없으면 빈 문자열·-1) */
     val restAreaName: String = "",
     val restAreaDistM: Int = -1,
-    val restAreaText: String = ""
+    val restAreaText: String = "",
+    /**
+     * v0.71 (SIGN-01): 교차로 임박 시 상단 간판형 도로 방면 이정표지판 — `SignBoardPolicy.encode` 문자열
+     * (`active;distM;L~청라~…;S~…;R~…`). 미등록 구간은 내 방향 단독 1칸. 없으면 빈 문자열(생략).
+     */
+    val signBoard: String = "",
+    /**
+     * v0.71 (EYE-01): 배터리 절약 + 눈 피로 방지 모드 비트 — 0 OFF, 1 직선 최소 표시, 2 테두리+디밍, 3 둘 다.
+     * 0 이면 생략(구버전 완전 호환).
+     */
+    val eyeMode: Int = 0,
+    /** v0.71 (EYE-01): 20분 연속 사용 휴식 알림 짧은 배지 문구 (없으면 빈 문자열) */
+    val eyeBadge: String = ""
 )
 
 data class Waypoint(

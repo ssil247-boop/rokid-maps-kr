@@ -233,9 +233,12 @@ class V070FixesTest {
 
     @Test
     fun `V070_속도04 유효 캐시일 때만 TMAP 등급 사용 소스 계약`() {
+        // v0.71 (DG-01): 등급 유효성을 속도값(80m)과 분리(300m·30초) — TmapRoadLimitGate 로 위임
         assertTrue(svc.contains("private fun tmapCacheValid(lat: Double, lng: Double): Boolean"))
-        assertTrue(svc.contains("val effectiveCategory = if (tmapCacheValid(lat, lng)) tmapRoadCategory else -1"))
-        assertTrue(svc.contains("val effCategory = if (tmapCacheValid(lat, lng)) tmapRoadCategory else -1"))
+        assertTrue(svc.contains("private fun effectiveTmapCategory(lat: Double, lng: Double): Int"))
+        assertTrue(svc.contains("val effectiveCategory = effectiveTmapCategory(lat, lng)"))
+        assertTrue(svc.contains("val effCategory = effectiveTmapCategory(lat, lng)"))
+        assertTrue(svc.contains("TmapRoadLimitGate.categoryValid(age, dist, tmapRoadCategory)"))
         assertTrue(svc.contains("tmapRoadCategory = -1"))
         assertTrue(svc.contains("tmapLimitAtMs = 0L"))
     }

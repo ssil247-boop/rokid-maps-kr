@@ -41,8 +41,17 @@ object PhoneNavMapPolicy {
     const val ARROW_INTERVAL_M = 55.0
     const val ARROW_MAX_COUNT = 90
 
+    /**
+     * v0.71 (WALK-01): **도보 모드 지도 2배 확대** — 타일 최대 줌(19)에 걸려 줌 레벨을 더 올릴 수 없어
+     * 지도 뷰 자체를 2배 확대한다. 차량·자전거(주행) 모드는 1.0 유지.
+     */
+    const val WALK_SCALE_FACTOR = 2.0f
+
     /** 이동 구간에 맞는 목표 줌 레벨. */
     fun targetZoom(walking: Boolean): Double = if (walking) WALK_ZOOM else DRIVE_ZOOM
+
+    /** v0.71 (WALK-01): 지도 뷰 화면 배율 — 도보 2.0, 그 밖 1.0. */
+    fun mapScale(walking: Boolean): Float = if (walking) WALK_SCALE_FACTOR else 1f
 
     /** 현재 줌을 목표 쪽으로 최대 [maxStep] 만큼만 옮긴다(부드러운 전환). */
     fun stepZoom(current: Double, target: Double, maxStep: Double = ZOOM_STEP_PER_TICK): Double {

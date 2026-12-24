@@ -71,9 +71,13 @@ class HudView @JvmOverloads constructor(
     private val baseDimGreen = Color.argb(0x99, 0x00, 0xFF, 0x66)
     private fun alphaScale(c: Int, f: Float): Int =
         if (f >= 0.999f) c else Color.argb((Color.alpha(c) * f).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
-    private val hudBrightGreen: Int get() = alphaScale(baseBrightGreen, textAlpha)
-    private val hudGreen: Int get() = alphaScale(baseGreen, textAlpha)
-    private val hudDimGreen: Int get() = alphaScale(baseDimGreen, textAlpha)
+    /** v0.71 (EYE-01): 야간/저조도·장시간(눈 피로 방지 모드 비트 2)이면 전역 밝기를 한 단계 낮춘다 */
+    private val eyeDimFactor: Float
+        get() = if (com.rokid.hud.shared.guide.EyeComfortPolicy.isDim(state.eyeMode))
+            com.rokid.hud.shared.guide.EyeComfortPolicy.DIM_ALPHA_SCALE else 1f
+    private val hudBrightGreen: Int get() = alphaScale(baseBrightGreen, textAlpha * eyeDimFactor)
+    private val hudGreen: Int get() = alphaScale(baseGreen, textAlpha * eyeDimFactor)
+    private val hudDimGreen: Int get() = alphaScale(baseDimGreen, textAlpha * eyeDimFactor)
 
     /** v2.24: 교차로 집중 모드 상태 — 프레임 사이 유지(해제 히스테리시스) */
     private var focusActive = false
@@ -340,6 +344,8 @@ class HudView @JvmOverloads constructor(
     }
     @Volatile private var outlineCacheKey: String = ""
     private var outlineCachePts: List<FloatArray> = emptyList()
+    /** v0.71 (APT-01): 밝기 레이어(1=100% · 2=40% · 3=22%)별 도형 캐시 */
+    private var outlineCacheLayers: List<Pair<Int, List<FloatArray>>> = emptyList()
     private val outlineFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; alpha = 36 }
     private val outlineStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 1.8f; strokeJoin = Paint.Join.ROUND
@@ -519,6 +525,8 @@ class HudView @JvmOverloads constructor(
             if (mode != MapLayoutMode.BOTTOM_TRIPLE && isDriving() && state.mobileCameraNotice) {
                 drawMobileCameraNoticeBanner(canvas, w, h)
             }
+            // v0.71 (EYE-01): 3분할 외 레이아웃에서도 20분 휴식 배지 표시
+            if (mode != MapLayoutMode.BOTTOM_TRIPLE) drawEyeBreakBadge(canvas, w, h)
         }
         // v2.24: 도착·중지로 안내가 끝났을 때 잠깐 "경로 안내를 종료했습니다"
         drawGuidanceEndedNotice(canvas, w, h)
@@ -837,7 +845,12 @@ class HudView @JvmOverloads constructor(
         val delta = exitHeading?.let { d ->
             ((d - displayBearingDeg) % 360.0 + 540.0) % 360.0 - 180.0
         }
-        return com.rokid.hud.shared.guide.CenterManeuverPolicy.resolveCenter(gated, delta)
+        // v0.71 (HUD-01): 원본 길안내(스텝 maneuver·instruction = 음성안내·하단 안내 SSOT)와 어긋나면 원본에 맞춘다
+        return com.rokid.hud.shared.guide.CenterManeuverPolicy.alignWithGuidance(
+            com.rokid.hud.shared.guide.CenterManeuverPolicy.resolveCenter(gated, delta),
+            state.maneuver,
+            state.instruction
+        )
     }
 
     /** 도보 화면의 안내 문장 — 다음 회전 문장이 있으면 그것을 쓴다. */
@@ -3355,8 +3368,10 @@ class HudView @JvmOverloads constructor(
     //  가운데: 차선 화살표 열(활성=밝고 굵은 초록 · 비활성=연한 초록) + 회전 아이콘·남은 거리 + 도로/진입 안내명 + 배지
     //  오른쪽: 건물 없이 도로선·경로선·내 차 화살표·단속카메라/신호 점만 띄우는 초미니 지도
 
-    private val tripleLaneActiveColor = Color.parseColor("#00FF66")
-    private val tripleLaneInactiveColor = Color.parseColor("#2A7A45")
+    private val tripleLaneActiveColor: Int
+        get() = alphaScale(Color.parseColor("#00FF66"), eyeDimFactor)
+    private val tripleLaneInactiveColor: Int
+        get() = alphaScale(Color.parseColor("#2A7A45"), eyeDimFactor)
 
     /** 지금 표시 모드가 v3.0 하단 3분할 AR HUD 인가. */
     private fun usesTripleLayout(): Boolean =
@@ -3366,9 +3381,130 @@ class HudView @JvmOverloads constructor(
         // 상단 2/3(y < h*2/3)는 아무것도 그리지 않는다 — 바탕 검정 그대로.
         // v6.7 (7): 고속도로 주행 중에는 예외로 우측 상단에 전방 IC/JC 이정표(최대 3줄)를 그린다.
         drawTripleHighwaySignboard(canvas, w, h)
+        // v0.71 (SIGN-01): 교차로 임박 시 상단 간판형 도로 방면 이정표지판 박스
+        drawTripleSignBoard(canvas, w, h)
         drawTripleLeftZone(canvas, w, h)
         drawTripleCenterZone(canvas, w, h)
         drawTripleMiniMap(canvas, w, h)
+        // v0.71 (EYE-01): 20분 연속 사용 휴식 알림 짧은 배지
+        drawEyeBreakBadge(canvas, w, h)
+    }
+
+    /**
+     * v0.71 (SIGN-01): **도로 방면 이정표지판 박스** — 교차로 임박 시 상단 2~3칸 간판형 표지판.
+     * `← / ↑ / →` 방향 + 방면 지명, **내 갈 방향만 100% 밝기 + 굵은 테두리 + `내방향` 테두리 배지**,
+     * 나머지 방면은 흐리게. 데이터가 없으면(빈 문자열) 아무것도 그리지 않는다.
+     */
+    private fun drawTripleSignBoard(canvas: Canvas, w: Float, h: Float) {
+        val board = com.rokid.hud.shared.guide.SignBoardPolicy.decode(state.signBoard) ?: return
+        if (board.slots.isEmpty()) return
+        if (state.instruction.isBlank() || isWalkingHud()) return
+        val r = HudRenderPolicy.tripleSignBoardRect(w, h, board.slots.size)
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 236 }
+        canvas.drawRoundRect(r[0] - 3f, r[1] - 3f, r[2] + 3f, r[3] + 3f, 6f, 6f, bg)
+        val scale = (w / 480f).coerceIn(0.8f, 1.25f)
+        for (i in board.slots.indices) {
+            val slot = board.slots[i]
+            val mine = i == board.activeIndex
+            val sr = HudRenderPolicy.tripleSignBoardSlotRect(r, i, board.slots.size)
+            val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = if (mine) 2.4f else 1.0f
+                color = if (mine) hudBrightGreen else hudDimGreen
+            }
+            canvas.drawRoundRect(sr[0], sr[1], sr[2], sr[3], 5f, 5f, border)
+            val cx = (sr[0] + sr[2]) / 2f
+            val slotW = sr[2] - sr[0]
+            // 내 방향 테두리형 배지 (`내방향`)
+            var arrowCy = sr[1] + (sr[3] - sr[1]) * 0.30f
+            if (mine) {
+                val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = hudBrightGreen
+                    typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                    textSize = HudRenderPolicy.SIGNBOARD_BADGE_TEXT_SIZE * scale
+                    textAlign = Paint.Align.CENTER
+                }
+                val badge = com.rokid.hud.shared.guide.SignBoardPolicy.BADGE_TEXT
+                val bw = bp.measureText(badge) + 10f
+                val bh = 13f * scale
+                val bl = sr[0] + 5f
+                val bt = sr[1] + 4f
+                canvas.drawRoundRect(bl, bt, bl + bw, bt + bh, 4f, 4f, border)
+                canvas.drawText(badge, bl + bw / 2f, bt + bh - 3f * scale, bp)
+            }
+            // 화살표(벡터)
+            val arrow = when (slot.dir) {
+                "L" -> "left"; "R" -> "right"; "U" -> "uturn"; else -> "straight"
+            }
+            drawManeuverArrow(
+                canvas, cx, arrowCy, HudRenderPolicy.SIGNBOARD_ARROW_SIZE * scale * (if (mine) 1.15f else 1f), arrow,
+                color = if (mine) hudBrightGreen else hudDimGreen, weight = if (mine) 1.25f else 1f, bold = mine
+            )
+            // 방면 지명 — 내 방향만 밝게, 나머지 흐리게
+            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (mine) hudBrightGreen else withAlpha(hudGreen, 0.62f)
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = HudRenderPolicy.SIGNBOARD_TITLE_TEXT_SIZE * scale * (if (mine) 1f else 0.82f)
+                textAlign = Paint.Align.CENTER
+            }
+            val titleY = sr[1] + (sr[3] - sr[1]) * 0.62f
+            if (slot.title.isNotBlank()) {
+                canvas.drawText(truncateText(slot.title, tp, slotW - 8f), cx, titleY, tp)
+            }
+            val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (mine) hudGreen else withAlpha(hudDimGreen, 0.9f)
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+                textSize = HudRenderPolicy.SIGNBOARD_SUB_TEXT_SIZE * scale
+                textAlign = Paint.Align.CENTER
+            }
+            val sub1 = slot.sub1.trim()
+            if (sub1.isNotBlank()) {
+                canvas.drawText(truncateText(sub1, sp, slotW - 8f), cx, titleY + 14f * scale, sp)
+            }
+        }
+    }
+
+    private fun withAlpha(color: Int, k: Float): Int =
+        Color.argb((Color.alpha(color) * k).toInt().coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+
+    /** v0.71 (EYE-01): 20분 연속 사용 휴식 알림 — 3분할 띠 위쪽 짧은 테두리 배지. */
+    private fun drawEyeBreakBadge(canvas: Canvas, w: Float, h: Float) {
+        val text = state.eyeBadge.trim()
+        if (text.isEmpty()) return
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 11f
+            textAlign = Paint.Align.CENTER
+        }
+        val tw = p.measureText(text)
+        val bw = tw + 16f
+        val bh = 18f
+        val cx = w / 2f
+        val top = HudRenderPolicy.tripleBandTop(h) - bh - 6f
+        val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.2f; color = hudBrightGreen
+        }
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 230 }
+        canvas.drawRoundRect(cx - bw / 2f, top, cx + bw / 2f, top + bh, 5f, 5f, bg)
+        canvas.drawRoundRect(cx - bw / 2f, top, cx + bw / 2f, top + bh, 5f, 5f, edge)
+        canvas.drawText(text, cx, top + bh - 4.5f, p)
+    }
+
+    /** v0.71 (EYE-01): 직선 최소 표시를 풀어야 하는 임박 이벤트(카메라·보호구역·이정표·휴게소·구조물·경고)가 있나. */
+    private fun eyeHasUpcomingEvent(): Boolean {
+        if (state.cameraDistM in 1..500) return true
+        if (state.schoolZoneDistM in 1..300) return true
+        if (state.tollDistM in 1..500) return true
+        if (state.roadSignDistM in 1..250) return true
+        if (state.restAreaDistM in 1..2000) return true
+        if (state.nextTurnCaution) return true
+        if (state.structureKind.isNotBlank() || state.highwayGuide.isNotBlank()) return true
+        if (state.signBoard.isNotBlank()) return true
+        if (warningBanner() != null) return true
+        if (state.cautionDistM in 1..400) return true
+        if (state.roadAlertDistM in 1..400) return true
+        return false
     }
 
     // ── v5.4: 순정 내비 알림 연동(mirror) HUD ─────────────────────────────────
@@ -4454,6 +4590,11 @@ class HudView @JvmOverloads constructor(
         // 1) 차선·갈림길 그림 — v6.7 (4)(6): 터널은 아치 포털, 지하차도는 지하 입구, 고속도로 진입·출구·합류·고가·교차로는
         //    각각 전용 도형으로 통일했다. 이동식 카메라 제보 직후에는 이동식 카메라 그림을 먼저 보여 준다.
         val centerManeuver = tripleCenterManeuver()
+        // v0.71 (EYE-01): 배터리 절약 — 변화 없는 직선 구간 최소 표시(임박 이벤트·교차로·이정표가 없을 때만)
+        val eyeMinimal = com.rokid.hud.shared.guide.EyeComfortPolicy.minimalStraight(
+            state.eyeMode, centerManeuver, state.distToNextStep, (state.speed * 3.6f).toDouble(),
+            eyeHasUpcomingEvent()
+        )
         val portalKind = HudRenderPolicy.triplePortalKind(state.structureKind, state.underpass)
         val forkKind = HudRenderPolicy.tripleForkKind(
             centerManeuver, state.laneTurns, state.underpass, state.highwayEntry, state.structureKind, state.highwayGuideKind
@@ -4464,7 +4605,7 @@ class HudView @JvmOverloads constructor(
             drawTripleTunnelPortal(canvas, w, h)
         } else if (state.v5ExtrasEnabled && HudRenderPolicy.tripleShowsUnderpassPortal(state.structureKind, state.underpass)) {
             drawTripleUnderpassPortal(canvas, w, h)
-        } else if (isDriving() && !state.indoorParking) {
+        } else if (isDriving() && !state.indoorParking && !eyeMinimal) {
             when (forkKind) {
                 com.rokid.hud.shared.guide.LaneForkKind.HIGHWAY_ENTER -> drawTripleHighwayEntryGraphic(canvas, w, h, forkKind)
                 com.rokid.hud.shared.guide.LaneForkKind.HIGHWAY_EXIT -> drawTripleHighwayExitGraphic(canvas, w, h, forkKind)
@@ -4581,7 +4722,7 @@ class HudView @JvmOverloads constructor(
         // v0.69 (8): 도착 화면에서는 도착지 상세 명칭(건물명·관공서명·주차장명 + 행정동)을 보여 준다
         val arrivedDetail = if (arrived && state.destDetail.isNotBlank()) state.destDetail else ""
         val structureLabel = HudRenderPolicy.tripleStructureLabel(state.structureKind, state.structureName)
-        val roadText = when {
+        val roadText = if (eyeMinimal) "" else when {
             arrivedDetail.isNotBlank() -> arrivedDetail
             walkingDest.isNotBlank() -> walkingDest
             // v5.3 (#1): 탑승 중 현재 정류장 + 남은 정거장 수(`남동구청 · 3정거장 남음`)
@@ -4631,6 +4772,8 @@ class HudView @JvmOverloads constructor(
         // v0.69 (8): 출발 단계에서는 출발지 상세 명칭을 배지로 표시한다
         if (state.currentStepIndex == 0 && state.originDetail.isNotBlank()) badges.add("출발 ${state.originDetail}")
         if (warn == null && HudRenderPolicy.isHighwayCaution(state.highwayEntry)) badges.add("진입 주의")
+        // v0.71 (EYE-01): 직선 최소 표시 구간에서는 배지 줄도 숨긴다
+        if (eyeMinimal) badges.clear()
         if (badges.isNotEmpty()) {
             val badgeRow = HudRenderPolicy.tripleBadgeRect(w, h)
             val measure = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -5184,7 +5327,15 @@ class HudView @JvmOverloads constructor(
             val ccy = (cell[1] + cell[3]) / 2f
             val active = HudRenderPolicy.tripleLaneActiveFor(codes[i], maneuverForLanes)
             val shape = HudRenderPolicy.tripleLaneShapeFor(codes[i], maneuverForLanes)
-            if (active) {
+            val eyeDim = com.rokid.hud.shared.guide.EyeComfortPolicy.isDim(state.eyeMode)
+            if (active && eyeDim) {
+                // v0.71 (EYE-01): 절전·야간·장시간에는 채움 박스 대신 얇은 테두리 + 밝은 화살표(픽셀 켜짐 면적↓)
+                val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE; strokeWidth = 1.4f; color = tripleLaneActiveColor
+                }
+                canvas.drawRoundRect(cell[0] + 1.5f, cell[1] + 1f, cell[2] - 1.5f, cell[3] - 4f, 4f, 4f, edgePaint)
+                drawTripleLaneShape(canvas, ccx, ccy - 1.5f, shape, tripleLaneActiveColor, HudRenderPolicy.TRIPLE_LANE_ACTIVE_STROKE + 0.4f)
+            } else if (active) {
                 // v6.7 (3): 진행 방향 차선은 **채움**으로 명확히 강조 — 밝은 초록 상자 안에 어두운(배경색) 화살표를 그린다
                 //   (단색 #00FF66 에서 밝기·굵기·채움 세 가지로 비활성 차선과 구분된다)
                 val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -5489,31 +5640,39 @@ class HudView @JvmOverloads constructor(
         cx: Float, cy: Float, color: Int
     ) {
         // v0.70 (opt P1-5): 외곽선 문자열별 디코드 결과를 캐시하고, Path 대신 arrowPath 를 재사용한다
+        // v0.71 (APT-01): 아파트 단지 레이어(대상 동 100% · 경계/가까운 동 40% · 그 밖 22%)를 밝기별로 그린다
         if (encoded != outlineCacheKey) {
-            val pts = com.rokid.hud.shared.guide.PlaceOutlineCodec.decode(encoded)
-            outlineCachePts = pts.map { p ->
-                val latRad = Math.toRadians(p[0])
-                floatArrayOf(
-                    ((p[1] + 180.0) / 360.0).toFloat(),
-                    ((1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0).toFloat()
-                )
+            val layers = com.rokid.hud.shared.guide.PlaceOutlineCodec.decodeLayered(encoded)
+            outlineCacheLayers = layers.map { (lv, pts) ->
+                lv to pts.map { p ->
+                    val latRad = Math.toRadians(p[0])
+                    floatArrayOf(
+                        ((p[1] + 180.0) / 360.0).toFloat(),
+                        ((1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0).toFloat()
+                    )
+                }
             }
             outlineCacheKey = encoded
         }
-        val pts = outlineCachePts
-        if (pts.size < 4) return
+        if (outlineCacheLayers.isEmpty()) return
         val path = arrowPath
-        path.reset()
-        for ((i, p) in pts.withIndex()) {
-            val x = (((p[0].toDouble() * n) * TILE_SIZE - gpxX) * scale + cx).toFloat()
-            val y = (((p[1].toDouble() * n) * TILE_SIZE - gpxY) * scale + cy).toFloat()
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        for ((lv, pts) in outlineCacheLayers) {
+            if (pts.size < 4) continue
+            path.reset()
+            for ((i, p) in pts.withIndex()) {
+                val x = (((p[0].toDouble() * n) * TILE_SIZE - gpxX) * scale + cx).toFloat()
+                val y = (((p[1].toDouble() * n) * TILE_SIZE - gpxY) * scale + cy).toFloat()
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+            val k = when (lv) { 1 -> 1f; 2 -> 0.40f; else -> 0.22f }
+            outlineFillPaint.color = alphaScale(color, k)
+            outlineFillPaint.alpha = (36 * k).toInt().coerceAtLeast(6)
+            outlineStrokePaint.color = alphaScale(color, k)
+            outlineStrokePaint.strokeWidth = when (lv) { 1 -> 2.0f; 2 -> 1.5f; else -> 1.2f }
+            canvas.drawPath(path, outlineFillPaint)
+            canvas.drawPath(path, outlineStrokePaint)
         }
-        path.close()
-        outlineFillPaint.color = color
-        outlineStrokePaint.color = color
-        canvas.drawPath(path, outlineFillPaint)
-        canvas.drawPath(path, outlineStrokePaint)
     }
 
     /** v4.6: 경로 위 방향 화살표(▲) — 회전된 지도 좌표계 안에서 [bearingDeg] 방향으로 그린다. */

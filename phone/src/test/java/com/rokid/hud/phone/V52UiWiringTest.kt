@@ -172,8 +172,10 @@ class V52UiWiringTest {
         assertEquals(2, Regex("""roadAlertKind = roadAlert\?\.first\?\.kind\.orEmpty\(\),""").findAll(svc).count())
         // v6.0 P0-4: stateManeuver 는 탄력 거리 게이트를 거쳐 straight/회전으로 결정된다
         assertTrue(svc.contains("val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay("))
-        assertTrue(svc.contains("turn?.step?.maneuver ?: nav?.currentManeuver.orEmpty()"))
-        assertTrue(svc.contains("turn?.step?.maneuver ?: navigationManager?.currentManeuver.orEmpty()"))
+        // v0.71 (HUD-01): 원본 길안내(현재 스텝 = 음성·하단 안내 SSOT)를 기준으로 rawManeuver 를 계산한다
+        assertTrue(svc.contains("nav?.currentManeuver.orEmpty(),"))
+        assertTrue(svc.contains("navigationManager?.currentManeuver.orEmpty(),"))
+        assertTrue(svc.contains("val rawManeuver = if (driving) com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction("))
         assertTrue(svc.contains("stateManeuver = if (demoDriving) frame.maneuver else \"\""))
         val view = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudView.kt").readText()
         assertTrue(view.contains("stateManeuver"))

@@ -20,8 +20,8 @@ class HudV38Test {
 
     @Test
     fun `도보 미니맵은 17단계와 배율 0_5로 확대된다`() {
-        // v6.8: 도보 미니맵 확대 강화 — 줌 18 · 배율 0.6
-        assertEquals(18, HudRenderPolicy.tripleMapZoom(true))
+        // v0.71 (WALK-01): 도보 미니맵 2배 확대 — 줌 19 · 배율 0.6 (v0.70 줌 18 의 2배)
+        assertEquals(19, HudRenderPolicy.tripleMapZoom(true))
         assertEquals(0.6f, HudRenderPolicy.tripleMapScale(true), 0.0001f)
         assertEquals(16, HudRenderPolicy.tripleMapZoom(false))
         assertEquals(0.7f, HudRenderPolicy.tripleMapScale(false), 0.0001f)
@@ -34,11 +34,11 @@ class HudV38Test {
         val r = HudRenderPolicy.tripleMapRadiusM(w, h, seoulLat, walking = true)
         assertTrue("도보 반경 $r", r >= HudRenderPolicy.TRIPLE_WALK_RADIUS_MIN_M)
         assertTrue("도보 반경 $r", r <= HudRenderPolicy.TRIPLE_WALK_RADIUS_MAX_M)
-        assertTrue("도보 반경 $r 이 45~58m 범위", r in 45.0..58.0)
+        assertTrue("도보 반경 $r 이 22~29m 범위(v0.71 2배 확대)", r in 22.0..29.0)
         // 위도가 조금 달라도(한국 35~38도) 범위 안
         for (lat in listOf(35.0, 36.0, 37.5, 38.0)) {
             val rr = HudRenderPolicy.tripleMapRadiusM(w, h, lat, walking = true)
-            assertTrue("lat $lat 반경 $rr", rr in 44.0..60.0)
+            assertTrue("lat $lat 반경 $rr", rr in 22.0..30.0)
         }
     }
 

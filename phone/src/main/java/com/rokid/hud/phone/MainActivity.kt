@@ -269,6 +269,8 @@ class MainActivity : AppCompatActivity() {
     private var placePinMarker: Marker? = null
     /** v0.69 (8): 선택 장소(출발·도착)의 OSM building 건물 윤곽 오버레이 */
     private var placeOutlineOverlay: Polygon? = null
+    /** v0.71 (APT-01): 아파트 단지 레이어(외곽 경계·주변 동) 폴리곤 목록 */
+    private val placeOutlineOverlays = ArrayList<Polygon>()
     /** v5.3: 메인 지도 위에 띄우는 선택 경로선(안내 전 미리보기) */
     private var idleRouteOverlays: List<Overlay> = emptyList()
     /** v5.3 (#6): 이 세션에서 카카오 로컬 검색이 꺼져 있음(`OPEN_MAP_AND_LOCAL` 미설정 403)을 확인한 경우 */
@@ -430,6 +432,8 @@ class MainActivity : AppCompatActivity() {
     // ── v5.8 (7): 순정 내비 연동 삭제 — UI·변수 제거(복구: backup/v5.7-mirror-nav) ──
     /** v5.6: 도착 시 자동 종료 ON/OFF 스위치(기본 ON) */
     private lateinit var switchAutoExitOnArrival: Switch
+    /** v0.71 (EYE-01): 배터리 절약 + 눈 피로 방지 모드 ON/OFF 스위치(기본 ON) */
+    private lateinit var switchEyeComfort: Switch
     /** v5.7: 안경 상시 대기 ON/OFF (기본 ON) */
     private lateinit var switchGlassesStandby: Switch
     /** v5.6: 도착 후 자동 종료 5초 카운트다운 배너(다이얼로그) */
@@ -509,6 +513,8 @@ class MainActivity : AppCompatActivity() {
                 val zoomTarget = DynamicZoomPolicy.phoneTargetZoom(walking, service?.dynamicZoomBoost() ?: 0f)
                 navMapZoom = PhoneNavMapPolicy.stepZoom(navMapZoom, zoomTarget)
                 navMapView.controller.setZoom(navMapZoom)
+                // v0.71 (WALK-01): 도보 안내 중 폰 지도 2배 확대(차량·자전거는 1.0 유지)
+                applyPhoneWalkMapScale(walking)
                 navMapView.controller.setCenter(GeoPoint(lat, lng))
                 // v5.9 (3): 폰 지도 Heading-Up 탄력 회전 — 지금 진행 방향이 늘 위(12시)로 오게
                 //   지수 감쇠 + 최대 회전각 제한으로 부드럽게 따라간다. (v5.2 북쪽 고정 → 폐기)
@@ -664,6 +670,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** v0.71 (WALK-01): 폰 지도 화면 배율 — 도보만 2배, 차량·자전거는 1.0(기존 축척). */
+    private var lastPhoneMapScale = 1f
+
+    private fun applyPhoneWalkMapScale(walking: Boolean) {
+        if (!::navMapView.isInitialized) return
+        val s = PhoneNavMapPolicy.mapScale(walking)
+        if (s == lastPhoneMapScale) return
+        lastPhoneMapScale = s
+        try {
+            navMapView.pivotX = navMapView.width / 2f
+            navMapView.pivotY = navMapView.height / 2f
+            navMapView.scaleX = s
+            navMapView.scaleY = s
+        } catch (_: Exception) {}
+    }
+
     /** v4.4: 메인 화면의 전면 지도 — 현재 위치로 확대·중심을 맞추고 내 위치 마커를 옮긴다. */
     private fun centerIdleMap() {
         val (lat, lng) = service?.getLastLocation() ?: return
@@ -674,6 +696,7 @@ class MainActivity : AppCompatActivity() {
         if (!idleMapCenteredOnce) {
             navMapZoom = PhoneNavMapPolicy.targetZoom(false)
             navMapView.controller.setZoom(navMapZoom)
+            applyPhoneWalkMapScale(false)
             try { navMapView.setMapCenterOffset(0, 0) } catch (_: Exception) {}
             try { navMapView.setMapOrientation(0f) } catch (_: Exception) {}
             idleMapCenteredOnce = true
@@ -2138,6 +2161,12 @@ class MainActivity : AppCompatActivity() {
         switchAutoExitOnArrival.isChecked = try { AutoExitOnArrivalSetting.load(this) } catch (_: Exception) { AutoExitOnArrivalSetting.DEFAULT_ON }
         switchAutoExitOnArrival.setOnCheckedChangeListener { _, checked ->
             try { AutoExitOnArrivalSetting.save(this, checked) } catch (_: Exception) {}
+        }
+        // v0.71 (EYE-01): 배터리 절약 + 눈 피로 방지 모드 ON/OFF(기본 ON) — 다음 State 부터 안경에 반영
+        switchEyeComfort = findViewById(R.id.switchEyeComfort)
+        switchEyeComfort.isChecked = try { EyeComfortSetting.load(this) } catch (_: Exception) { EyeComfortSetting.DEFAULT_ON }
+        switchEyeComfort.setOnCheckedChangeListener { _, checked ->
+            try { EyeComfortSetting.save(this, checked) } catch (_: Exception) {}
         }
         // v5.7: 안경 상시 대기 ON/OFF(기본 ON) — 안경 부팅 시 BtStandbyService 시작 여부 + 폰의 대기 깨우기 연결
         switchGlassesStandby = findViewById(R.id.switchGlassesStandby)
@@ -4235,21 +4264,35 @@ class MainActivity : AppCompatActivity() {
         Thread {
             val encoded = try { PlaceDetailClient.buildingOutline(lat, lng) } catch (_: Exception) { "" }
             if (encoded.isBlank()) return@Thread
-            val pts = com.rokid.hud.shared.guide.PlaceOutlineCodec.decode(encoded)
-            if (pts.size < 4) return@Thread
+            // v0.71 (APT-01): 레이어(1=대상 동 100% · 2=단지 경계/가까운 동 40% · 3=그 밖 22%)별로 그린다
+            val layers = com.rokid.hud.shared.guide.PlaceOutlineCodec.decodeLayered(encoded)
+                .filter { it.second.size >= 4 }
+            if (layers.isEmpty()) return@Thread
             runOnUiThread {
                 try {
                     if (!::navMapView.isInitialized) return@runOnUiThread
                     placeOutlineOverlay?.let { navMapView.overlays.remove(it) }
-                    val poly = Polygon().apply {
-                        setPoints(pts.map { GeoPoint(it[0], it[1]) })
-                        outlinePaint.color = Color.parseColor("#00E676")
-                        outlinePaint.strokeWidth = 6f
-                        fillPaint.color = Color.parseColor("#3300E676")
-                        title = "건물 윤곽 (OSM)"
+                    for (o in placeOutlineOverlays) navMapView.overlays.remove(o)
+                    placeOutlineOverlays.clear()
+                    var first: Polygon? = null
+                    for ((level, pts) in layers) {
+                        val (color, fill, width) = when (level) {
+                            1 -> Triple("#00E676", "#3300E676", 7f)
+                            2 -> Triple("#6600E676", "#1F00E676", 5f)
+                            else -> Triple("#3D00E676", "#1200E676", 4f)
+                        }
+                        val poly = Polygon().apply {
+                            setPoints(pts.map { GeoPoint(it[0], it[1]) })
+                            outlinePaint.color = Color.parseColor(color)
+                            outlinePaint.strokeWidth = width
+                            fillPaint.color = Color.parseColor(fill)
+                            title = "건물 윤곽 (OSM)"
+                        }
+                        navMapView.overlays.add(poly)
+                        if (first == null) first = poly
+                        if (level != 1) placeOutlineOverlays.add(poly)
                     }
-                    navMapView.overlays.add(poly)
-                    placeOutlineOverlay = poly
+                    placeOutlineOverlay = first
                     navMapView.invalidate()
                 } catch (_: Exception) {
                 }
@@ -4992,6 +5035,8 @@ class MainActivity : AppCompatActivity() {
             try { navMapView.setMapOrientation(navMapOrientationDeg.toFloat()) } catch (_: Exception) {}
             navMapZoom = PhoneNavMapPolicy.targetZoom(isWalkingGuidanceNow())
             navMapView.controller.setZoom(navMapZoom)
+            // v0.71 (WALK-01): 도보 시작이면 지도 2배 확대 즉시 적용
+            applyPhoneWalkMapScale(isWalkingGuidanceNow())
             val h = if (navMapView.height > 0) navMapView.height else 1200
             try { navMapView.setMapCenterOffset(0, PhoneNavMapPolicy.userOffsetPx(h)) } catch (_: Exception) {}
             // v5.2 (#6): 제보 버튼 줄을 맨 위로 올려 항상 탭되게 한다

@@ -166,7 +166,8 @@ class NavigationManager(
         /** 대중교통 승차 구간은 하차역을 지나치기 전에 넘어가도록 반경을 좁힌다. */
         private const val TRANSIT_STEP_ADVANCE_RADIUS_M = 60.0
         private const val OFF_ROUTE_RADIUS_M = 80.0
-        private const val REROUTE_COOLDOWN_MS = 15000L
+        /** v0.71 (REROUTE-01): 최소 쿨다운으로 축소(15초 → 3초) — 판정 즉시 재탐색 */
+        private const val REROUTE_COOLDOWN_MS = com.rokid.hud.shared.guide.ReroutePolicy.MIN_COOLDOWN_MS
         private const val ARRIVAL_RADIUS_M = 30.0
         /** 정류장/역 "도착"으로 볼 반경 */
         private const val TRANSIT_STOP_RADIUS_M = 150.0
@@ -235,6 +236,8 @@ class NavigationManager(
     @Volatile var currentStepIndex = 0
         private set
     @Volatile private var lastRerouteTime = 0L
+    /** v0.71 (REROUTE-01): 연속 경로 이탈 틱 수 — GPS 튀김 가드(ReroutePolicy) */
+    @Volatile private var offRouteConsecutive = 0
     /** v6.0 P0-1: 도착 2중 게이트(핀+경로끝+감속/정차 확인) */
     private val arrivalGate = ArrivalGatePolicy.Tracker()
     /** v6.3: 목적지 이름(역 출입구 30m 도착 판정 등) — HudStreamingService 가 설정 */
@@ -789,6 +792,7 @@ class NavigationManager(
         preArrivalAnnounced = false
         arrivalGate.reset()
         lastRerouteTime = 0L
+        offRouteConsecutive = 0
         resetGuidanceTurn()
         movementGate.reset()
         walkMovementGate.reset()
@@ -832,6 +836,7 @@ class NavigationManager(
         preArrivalAnnounced = false
         arrivalGate.reset()
         lastRerouteTime = 0L
+        offRouteConsecutive = 0
         resetGuidanceTurn()
         movementGate.reset()
         walkMovementGate.reset()
@@ -890,6 +895,7 @@ class NavigationManager(
         preArrivalAnnounced = false
         arrivalGate.reset()
         lastRerouteTime = 0L
+        offRouteConsecutive = 0
         resetGuidanceTurn()
         movementGate.reset()
         walkMovementGate.reset()
@@ -1125,11 +1131,23 @@ class NavigationManager(
         val fixNow = lastFix
         // v6.2 P1-02: 페리(도선) 항로에서는 이탈 시 재탐색하지 않는다(15초마다 480회 시도 방지).
         val offRoute = if (fixNow != null) fixNow.offRoute else nearestRouteDistance(posLat, posLng) > OFF_ROUTE_RADIUS_M
-        if (offRoute && !isFerryLeg()) {
+        // v0.71 (REROUTE-01): 이탈 판정 즉시 재탐색 — 최소 쿨다운(3초)만 두고, 정확도 나쁜 fix·비현실 속도는
+        //   GPS 튀김으로 보고 건너뛴다(정확도 좋은 fix 는 첫 틱에 바로 재탐색).
+        val speedMpsNow = (lastFix?.speedMps ?: lastSpeed)
+        if (isFerryLeg()) {
+            offRouteConsecutive = 0
+        } else {
+            offRouteConsecutive = com.rokid.hud.shared.guide.ReroutePolicy.nextConsecutive(
+                offRoute, offRouteConsecutive, lastAccuracy, speedMpsNow
+            )
             val now = System.currentTimeMillis()
-            if (now - lastRerouteTime > REROUTE_COOLDOWN_MS) {
+            if (com.rokid.hud.shared.guide.ReroutePolicy.shouldReroute(
+                    offRoute, offRouteConsecutive, lastAccuracy, speedMpsNow, now - lastRerouteTime
+                )
+            ) {
                 lastRerouteTime = now
-                Log.i(TAG, "Off route (${(fixNow?.crossTrackM ?: nearestRouteDistance(posLat, posLng)).toInt()}m), rerouting...")
+                offRouteConsecutive = 0
+                Log.i(TAG, "Off route (${(fixNow?.crossTrackM ?: nearestRouteDistance(posLat, posLng)).toInt()}m, acc=${lastAccuracy.toInt()}m), rerouting immediately...")
                 mainHandler.post { callback.onRerouting() }
                 calculateRoute(posLat, posLng, destLat, destLng)
             }

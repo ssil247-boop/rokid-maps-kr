@@ -88,7 +88,9 @@ class V67FixesTest {
     fun `V67_2c STT 후보 여러 개면 명령으로 읽히는 후보를 고르고 미인식 문장도 기록한다`() {
         assertTrue(reporter.contains("VoiceFieldReportParser.parse(it) !is FieldReportCommand.Unknown"))
         assertTrue(reporter.contains("val best = parsedKnown ?: candidates.firstOrNull().orEmpty()"))
-        assertTrue(reporter.contains("note = if (unknown) \"recorded_only\" else \"\""))
+        // v0.71 (FB-03): Unknown 은 recorded_only, 미지원 전환은 unsupported_switch 로 구분 기록
+        assertTrue(reporter.contains("unknown -> \"recorded_only\""))
+        assertTrue(reporter.contains("unsupported_switch:"))
         // 재요청 루프 제거 — Unknown 확인 문구가 \"다시 한 번 말씀해 주세요\"가 아니다
         assertFalse(svc.contains("음성 제보 내용을 알아듣지 못했습니다. 다시 한 번 말씀해 주세요."))
         assertTrue(svc.contains("음성 제보를 기록했습니다. 확인 후 반영하겠습니다."))
@@ -240,10 +242,10 @@ class V67FixesTest {
     fun `V67_9 버전 70 과 6_7 그리고 기존 보존 사항`() {
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phoneGradle.contains("versionCode = 73"))
-        assertTrue(phoneGradle.contains("versionName = \"0.70\""))
-        assertTrue(glassesGradle.contains("versionCode = 73"))
-        assertTrue(glassesGradle.contains("versionName = \"0.70\""))
+        assertTrue(phoneGradle.contains("versionCode = 74"))
+        assertTrue(phoneGradle.contains("versionName = \"0.71\""))
+        assertTrue(glassesGradle.contains("versionCode = 74"))
+        assertTrue(glassesGradle.contains("versionName = \"0.71\""))
         // 보존: v6.4.2 전용 BT SPP UUID · v6.5~6.6.2 순정 연동·원문 박스 · 비공개 저장소 기본값
         assertTrue(repoFile("shared/src/main/java/com/rokid/hud/shared/protocol/ProtocolConstants.kt").readText().contains("e7a1c4f0-4b2e-4f8a-9c1d-b0a1714a7101"))
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/MirrorNotificationDiagnostic.kt").readText().contains("formatRawPreview"))

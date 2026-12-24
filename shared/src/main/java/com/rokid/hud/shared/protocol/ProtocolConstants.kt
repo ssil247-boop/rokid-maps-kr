@@ -189,6 +189,10 @@ object ProtocolConstants {
     const val FIELD_REST_AREA_NAME = "raN"
     const val FIELD_REST_AREA_DIST = "raD"
     const val FIELD_REST_AREA_TEXT = "raT"
+    // v0.71 (SIGN-01 / EYE-01): 방면 이정표지판 · 배터리 절약/눈 피로 방지 모드
+    const val FIELD_SIGN_BOARD = "sgnB"
+    const val FIELD_EYE_MODE = "eyeM"
+    const val FIELD_EYE_BADGE = "eyeB"
     /** v6.3: 안경 화면 밝기 자동 커브 ON/OFF·강도(SettingsMessage, 기본 ON·1.0) */
     const val FIELD_BRIGHTNESS_AUTO = "bAuto"
     const val FIELD_BRIGHTNESS_STRENGTH = "bStr"

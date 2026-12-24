@@ -3,6 +3,7 @@ package com.rokid.hud.phone
 import android.content.Context
 import android.location.Geocoder
 import android.os.Build
+import com.rokid.hud.shared.guide.ApartmentOutlinePolicy
 import com.rokid.hud.shared.guide.LocationLabelPolicy
 import com.rokid.hud.shared.guide.PlaceDetailPolicy
 import com.rokid.hud.shared.guide.PlaceOutlineCodec
@@ -182,7 +183,11 @@ object PlaceDetailClient {
     }
 
     /**
-     * OSM Overpass 에서 [lat],[lng] 주변 건물(building) 외곽선을 받아 [PlaceOutlineCodec] 문자열로 돌려준다.
+     * OSM Overpass 에서 [lat],[lng] 주변 외곽선을 받는다.
+     * v0.71 (APT-01): 아파트 단지(`landuse=residential`, `building=apartments`, 동 번호/명칭)면
+     * 단지 외곽 경계 + 개별 동 윤곽을 4단 밝기 레이어(`PlaceOutlineCodec.encodeLayered`)로 돌려준다 —
+     * 대상 동 100%(level 1), 단지 경계·가까운 주변 동 40%(level 2), 먼 주변 동·일반 건물 22%(level 3).
+     * 아파트가 아니면 기존처럼 가장 가까운 건물 하나(level 1)만.
      * 실패·데이터 없음이면 빈 문자열(캐시하지 않음 · 20초 백오프).
      */
     fun buildingOutline(lat: Double, lng: Double): String {
@@ -190,9 +195,12 @@ object PlaceDetailClient {
         val k = key(lat, lng)
         synchronized(outlineCache) { outlineCache[k] }?.let { return it }
         if (System.currentTimeMillis() < overpassFailUntil) return ""
-        val query = "[out:json][timeout:6];(" +
-            "way(around:${OUTLINE_RADIUS_M.toInt()},$lat,$lng)[\"building\"];" +
-            ");out geom 20;"
+        val r = ApartmentOutlinePolicy.RADIUS_M.toInt()
+        val query = "[out:json][timeout:8];(" +
+            "way(around:$r,$lat,$lng)[\"building\"];" +
+            "way(around:$r,$lat,$lng)[\"landuse\"~\"residential|apartments\"];" +
+            "relation(around:$r,$lat,$lng)[\"landuse\"~\"residential|apartments\"];" +
+            ");out geom 120;"
         for (endpoint in OVERPASS_URLS) {
             try {
                 val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -209,8 +217,13 @@ object PlaceDetailClient {
                     ?.bufferedReader()?.use { it.readText() }.orEmpty()
                 conn.disconnect()
                 if (code !in 200..299) continue
-                val pts = parseOverpassOutline(body, lat, lng)
-                val encoded = PlaceOutlineCodec.encode(pts)
+                // v0.71 (APT-01): 아파트 단지·개별 동 레이어 우선, 없으면 기존 단일 건물 외곽선
+                val site = try { ApartmentOutlinePolicy.parseOverpass(body, lat, lng) } catch (_: Exception) { null }
+                var encoded = if (site != null && site.polygons.isNotEmpty()) ApartmentOutlinePolicy.encode(site.polygons) else ""
+                if (encoded.isBlank()) {
+                    val pts = parseOverpassOutline(body, lat, lng)
+                    encoded = PlaceOutlineCodec.encode(pts)
+                }
                 if (encoded.isNotBlank()) synchronized(outlineCache) { outlineCache[k] = encoded }
                 return encoded
             } catch (e: Exception) {

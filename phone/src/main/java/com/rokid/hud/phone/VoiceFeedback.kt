@@ -37,7 +37,13 @@ data class VoiceFeedbackMeta(
     val command: String = "",
     val applied: Boolean = false,
     val note: String = "",
-    val appVersion: String = ""
+    val appVersion: String = "",
+    /** v0.71 (FB-05): 위치가 0,0 이라 직전 유효 좌표로 폴백했는지 */
+    val latFallback: Boolean = false,
+    /** v0.71 (FB-05): 직전 유효 fix 가 얼마나 오래됐는지(ms, -1 모름) */
+    val fixAgeMs: Long = -1L,
+    /** v0.71 (FB-02): crash_log 에 남은 가장 최근 크래시의 발생 버전 (구버전 스택 구분용) */
+    val crashAppVersion: String = ""
 )
 
 object VoiceFeedbackPolicy {
@@ -63,6 +69,10 @@ object VoiceFeedbackPolicy {
         val o = JSONObject()
         o.put("ts", meta.epochMs)
         o.put("appVersion", meta.appVersion)
+        // v0.71 (FB-02/05): 크래시 발생 버전 · 마지막 유효 fix 나이 · 좌표 폴백 여부
+        if (meta.crashAppVersion.isNotBlank()) o.put("crashAppVersion", meta.crashAppVersion)
+        o.put("latFallback", meta.latFallback)
+        o.put("lastFixAgeMs", meta.fixAgeMs)
         o.put("sttText", meta.sttText)
         o.put("command", meta.command)
         o.put("applied", meta.applied)

@@ -82,26 +82,27 @@ class HudRenderPolicyTest {
 
     @Test
     fun walkingMapIsMuchBiggerThanV220() {
-        // 도보는 타일 줌 19 + 캔버스 1.6배 → v2.20(zoom 18)보다 건물이 3.2배 크게 보인다.
-        assertEquals(1.6f, HudRenderPolicy.mapScale(walking = true, autoZoomed = false))
+        // v0.71 (WALK-01): 도보는 타일 줌 19 + 캔버스 3.2배(2배 확대) → v2.20(zoom 18)보다 건물이 6.4배 크게 보인다.
+        assertEquals(3.2f, HudRenderPolicy.mapScale(walking = true, autoZoomed = false))
         assertTrue(HudRenderPolicy.mapScale(walking = true, autoZoomed = false) >= HudRenderPolicy.MIN_WALK_MAP_SCALE)
         // 교차로에서는 1.25배 더(19 + 2.0배 화면 확대 → v2.20 대비 4배)
         assertEquals(
             HudRenderPolicy.WALK_MAP_SCALE * HudRenderPolicy.AUTO_ZOOM_SCALE,
             HudRenderPolicy.mapScale(walking = true, autoZoomed = true), 0.001f
         )
-        assertEquals(2.0f, HudRenderPolicy.mapScale(walking = true, autoZoomed = true), 0.001f)
+        assertEquals(4.0f, HudRenderPolicy.mapScale(walking = true, autoZoomed = true), 0.001f)
         // 차량·대중교통은 v2.20 그대로(줌 16·배율 1.0)
         assertEquals(1f, HudRenderPolicy.mapScale(walking = false, autoZoomed = false))
         assertEquals(1f, HudRenderPolicy.mapScale(walking = false, autoZoomed = true))
         assertEquals(16, HudRenderPolicy.effectiveZoom(walking = false, autoZoomed = false))
         assertEquals(17, HudRenderPolicy.effectiveZoom(walking = false, autoZoomed = true))
-        // 배율 종합: 도보 12.8배(차량 대비) / v2.20 도보 4배 → 약 3.2배 커졌다
-        assertEquals(12.8, HudRenderPolicy.magnificationVsDrive(walking = true, autoZoomed = false), 0.01)
+        // 배율 종합: 도보 25.6배(차량 대비) — v0.70 12.8배의 2배(v0.71 도보 2배 확대)
+        assertEquals(25.6, HudRenderPolicy.magnificationVsDrive(walking = true, autoZoomed = false), 0.01)
         // 차량은 v2.20 그대로(1.0배 기준)
         assertEquals(1.0, HudRenderPolicy.magnificationVsDrive(walking = false, autoZoomed = false), 0.01)
-        assertEquals(3.2, HudRenderPolicy.magnificationVsV220Walking(), 0.01)
-        assertEquals(16.0, HudRenderPolicy.magnificationVsDrive(walking = true, autoZoomed = true), 0.01)
+        // v0.71 (WALK-01): v2.20(줌 18·1.0배) 대비 도보 6.4배(직전 3.2배의 2배), 자동 줌 시 차량 대비 32배
+        assertEquals(6.4, HudRenderPolicy.magnificationVsV220Walking(), 0.01)
+        assertEquals(32.0, HudRenderPolicy.magnificationVsDrive(walking = true, autoZoomed = true), 0.01)
     }
 
     @Test

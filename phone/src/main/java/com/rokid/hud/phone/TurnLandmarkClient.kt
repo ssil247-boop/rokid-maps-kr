@@ -16,9 +16,14 @@ data class TurnPointInfo(
     val landmark: String = "",
     val lanes: List<LaneInfo> = emptyList(),
     /** v5.7: 차선을 way 그려진 방향 기준으로 읽었을 때의 도로 진행 방위(도). 이미 진행 방위에 맞춰 정렬했으면 NaN. */
-    val wayBearingDeg: Double = Double.NaN
+    val wayBearingDeg: Double = Double.NaN,
+    /** v0.71 (SIGN-01): OSM `turn:lanes`(진행 방향 정렬) · `destination:lanes`(정렬) · `destination` 태그 */
+    val turnLanesRaw: String = "",
+    val destinationLanesRaw: String = "",
+    val destinationTag: String = ""
 ) {
-    val isEmpty: Boolean get() = landmark.isBlank() && lanes.isEmpty()
+    val isEmpty: Boolean get() = landmark.isBlank() && lanes.isEmpty() &&
+        turnLanesRaw.isBlank() && destinationLanesRaw.isBlank() && destinationTag.isBlank()
 
     /**
      * v5.7: 차량 진행 방위에 맞춰 차선 순서를 돌려준다.
@@ -156,7 +161,7 @@ object TurnLandmarkClient {
             naverBuilding != null -> naverBuilding
             else -> ""
         }
-        val info = TurnPointInfo(landmark, osm.lanes, osm.wayBearingDeg)
+        val info = TurnPointInfo(landmark, osm.lanes, osm.wayBearingDeg, osm.turnLanesRaw, osm.destinationLanesRaw, osm.destinationTag)
         cache[k] = info
         if (!info.isEmpty) Log.i(TAG, "회전 지점 $k → ${info.landmark} / ${info.lanes.size}차선")
         return info
@@ -220,6 +225,9 @@ object TurnLandmarkClient {
             append("way(around:$lr,$lat,$lng)[\"turn:lanes\"];")
             append("way(around:$lr,$lat,$lng)[\"turn:lanes:forward\"];")
             append("way(around:$lr,$lat,$lng)[\"turn:lanes:backward\"];")
+            // v0.71 (SIGN-01): 방면 이정표지판용 OSM 도로 방면 태그
+            append("way(around:$lr,$lat,$lng)[\"destination:lanes\"];")
+            append("way(around:$lr,$lat,$lng)[\"destination\"];")
             // v5.7: 중심(center) 대신 도로 geometry 를 받아 차량 위치 주변 선분 거리·방위로 고른다.
             append(");out geom 80;")
         }
@@ -231,7 +239,10 @@ object TurnLandmarkClient {
                 TurnPointInfo(
                     landmark = pickBestName(json, lat, lng) ?: "",
                     lanes = pick.lanes,
-                    wayBearingDeg = pick.wayBearingDeg
+                    wayBearingDeg = pick.wayBearingDeg,
+                    turnLanesRaw = pick.turnLanesRaw,
+                    destinationLanesRaw = pick.destinationLanesRaw,
+                    destinationTag = pick.destinationTag
                 )
             } catch (e: Exception) {
                 Log.d(TAG, "Overpass 응답 해석 실패: ${e.message}")
@@ -304,7 +315,13 @@ object TurnLandmarkClient {
         return candidates.sortedWith(compareBy({ it.priority }, { it.distance })).first().name
     }
 
-    private data class LanePick(val lanes: List<LaneInfo> = emptyList(), val wayBearingDeg: Double = Double.NaN)
+    private data class LanePick(
+        val lanes: List<LaneInfo> = emptyList(),
+        val wayBearingDeg: Double = Double.NaN,
+        val turnLanesRaw: String = "",
+        val destinationLanesRaw: String = "",
+        val destinationTag: String = ""
+    )
 
     /**
      * 회전 지점에 붙은 도로의 `turn:lanes` 를 차선 목록으로 바꾼다.
@@ -323,7 +340,14 @@ object TurnLandmarkClient {
     ): LanePick {
         val elements = json.optJSONArray("elements") ?: return LanePick()
         val wanted = expectedDirections(maneuver)
-        data class Candidate(val lanes: List<LaneInfo>, val score: Double, val wayBearingDeg: Double)
+        data class Candidate(
+            val lanes: List<LaneInfo>,
+            val score: Double,
+            val wayBearingDeg: Double,
+            val turnLanesRaw: String = "",
+            val destinationLanesRaw: String = "",
+            val destinationTag: String = ""
+        )
 
         val candidates = ArrayList<Candidate>()
         for (i in 0 until elements.length()) {
@@ -363,11 +387,21 @@ object TurnLandmarkClient {
                     lane.directions.any { it in wanted }
                 }) 0.0 else 35.0
             val score = segDist + headingPenalty(segBearing, if (headingDeg.isFinite()) headingDeg else null) + directionPenalty
-            candidates.add(Candidate(lanes, score, orientedDeg))
+            // v0.71 (SIGN-01): 방면 태그도 진행 방향에 맞춰 정렬해 함께 싣는다
+            val destFwd = tags.optString("destination:lanes", "").ifBlank { tags.optString("destination:lanes:forward", "") }.trim()
+            val destBwd = tags.optString("destination:lanes:backward", "").trim()
+            val destTag = tags.optString("destination", "").ifBlank { tags.optString("destination:forward", "") }.trim()
+            val destLanes = if (reverse) {
+                if (destBwd.isNotBlank()) destBwd else destFwd.split('|').reversed().joinToString("|")
+            } else destFwd
+            val turnRawAligned = if (reverse) {
+                if (backwardRaw.isNotBlank()) backwardRaw else forwardRaw.split('|').reversed().joinToString("|")
+            } else forwardRaw
+            candidates.add(Candidate(lanes, score, orientedDeg, turnRawAligned, destLanes, destTag))
         }
         if (candidates.isEmpty()) return LanePick()
         val best = candidates.minByOrNull { it.score } ?: return LanePick()
-        return LanePick(best.lanes, best.wayBearingDeg)
+        return LanePick(best.lanes, best.wayBearingDeg, best.turnLanesRaw, best.destinationLanesRaw, best.destinationTag)
     }
 
     /** "left|through|through;right" → 차선 3개(LaneInfo). ';' 와 ':' 모두 값 구분자로 본다. */

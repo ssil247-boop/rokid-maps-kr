@@ -38,6 +38,49 @@ object PlaceOutlineCodec {
         return text
     }
 
+    /**
+     * v0.71 (APT-01): **밝기 레이어가 있는 여러 도형** 직렬화 — `"1:lat,lng;…|2:lat,lng;…|3:…"`.
+     * level 1=100%, 2=40%, 3=22%. 전체 길이가 [maxChars] 를 넘으면 뒤(흐린 레이어)부터 덜어낸다.
+     * 도형이 없으면 빈 문자열.
+     */
+    fun encodeLayered(layers: List<Pair<Int, List<DoubleArray>>>, maxChars: Int = 1500): String {
+        val parts = ArrayList<String>()
+        for ((level, pts) in layers) {
+            val enc = encode(pts)
+            if (enc.isEmpty()) continue
+            val lv = level.coerceIn(1, 3)
+            parts.add("$lv:$enc")
+        }
+        while (parts.isNotEmpty() && parts.joinToString("|").length > maxChars) {
+            parts.removeAt(parts.size - 1)
+        }
+        return parts.joinToString("|")
+    }
+
+    /**
+     * v0.71 (APT-01): 레이어 문자열을 `(level, 점 목록)` 으로 되돌린다.
+     * 레벨 접두가 없는 v0.69 형식(`lat,lng;…`)은 level 1 도형 하나로 읽는다.
+     */
+    fun decodeLayered(encoded: String?): List<Pair<Int, List<DoubleArray>>> {
+        val text = encoded?.trim().orEmpty()
+        if (text.isEmpty()) return emptyList()
+        val out = ArrayList<Pair<Int, List<DoubleArray>>>()
+        for (part in text.split('|')) {
+            val p = part.trim()
+            if (p.isEmpty()) continue
+            val colon = p.indexOf(':')
+            if (colon in 1..2 && p.substring(0, colon).toIntOrNull() != null) {
+                val lv = p.substring(0, colon).toInt().coerceIn(1, 3)
+                val pts = decode(p.substring(colon + 1))
+                if (pts.isNotEmpty()) out.add(lv to pts)
+            } else {
+                val pts = decode(p)
+                if (pts.isNotEmpty()) out.add(1 to pts)
+            }
+        }
+        return out
+    }
+
     /** 닫힌 고리(첫 점 = 마지막 점)로 펼쳐 돌려준다. 잘못된 값이면 빈 목록. */
     fun decode(encoded: String?): List<DoubleArray> {
         val text = encoded?.trim().orEmpty()

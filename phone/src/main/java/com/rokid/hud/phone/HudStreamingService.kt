@@ -247,6 +247,18 @@ class HudStreamingService : Service() {
     private var lastAccuracy = 0f
     /** 마지막 fix 를 받은 벽시계 시각 — 오래된 fix 면 GPS 수신불량으로 표시한다. */
     @Volatile private var lastFixWallMs = 0L
+    // ── v0.71 (FB-05): 제보 좌표 0,0 폴백용 직전 유효 fix (메모리 + SharedPreferences) ──
+    @Volatile private var lastValidLat = 0.0
+    @Volatile private var lastValidLng = 0.0
+    @Volatile private var lastValidFixWallMs = 0L
+    private var lastValidFixSavedAtMs = 0L
+    private var lastValidFixSavedLat = 0.0
+    private var lastValidFixSavedLng = 0.0
+    // ── v0.71 (EYE-01): 배터리 절약 + 눈 피로 방지 모드 ──
+    @Volatile private var eyeSessionStartMs = 0L
+    @Volatile private var eyeLastBreakMinute = 0
+    @Volatile private var eyeBreakBadgeUntilMs = 0L
+    @Volatile private var lastAmbientLux = -1f
     /** v6.4.1: 출발 전(GPS fix 없음) 1회 한정 지기국·Wi-Fi 초기 위치를 쓰는 중인지 */
     @Volatile private var networkDepartureActive = false
     /** v6.4.1: 지금까지 실제 GPS fix 를 받은 적이 있는지(1회라도 받으면 기지국 폴백 금지) */
@@ -1163,26 +1175,156 @@ class HudStreamingService : Service() {
     }
 
     /** v6.2: 음성 피드백에 함께 저장할 당시 주행 상황(비식별 메타). */
+    // ── v0.71 (EYE-01): 배터리 절약 + 눈 피로 방지 모드 ──────────────────────────
+
+    private fun startEyeComfortSession() {
+        eyeSessionStartMs = System.currentTimeMillis()
+        eyeLastBreakMinute = 0
+        eyeBreakBadgeUntilMs = 0L
+    }
+
+    private fun resetEyeComfortSession() {
+        eyeSessionStartMs = 0L
+        eyeLastBreakMinute = 0
+        eyeBreakBadgeUntilMs = 0L
+    }
+
+    /** 길안내(또는 모의주행)가 이어진 연속 사용 시간(분). 안내 중이 아니면 0. */
+    private fun eyeContinuousMinutes(nowMs: Long): Int {
+        if (eyeSessionStartMs <= 0L) return 0
+        val active = navigationManager?.isNavigating == true || isDemoRunning()
+        if (!active) return 0
+        return ((nowMs - eyeSessionStartMs) / 60_000L).toInt().coerceAtLeast(0)
+    }
+
+    /** 지금 안경에 보낼 눈 피로 방지 모드 비트(0 OFF · 1 최소 표시 · 2 테두리+디밍 · 3 둘 다). */
+    private fun eyeModeNow(nowMs: Long = System.currentTimeMillis()): Int {
+        val enabled = try { EyeComfortSetting.loadCached(applicationContext, nowMs) } catch (_: Exception) { false }
+        if (!enabled) return com.rokid.hud.shared.guide.EyeComfortPolicy.MODE_OFF
+        val cal = java.util.Calendar.getInstance()
+        val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+        return com.rokid.hud.shared.guide.EyeComfortPolicy.modeBits(true, hour, lastAmbientLux, eyeContinuousMinutes(nowMs))
+    }
+
+    /** v0.71 (EYE-01): 20분 연속 사용 휴식 알림 — 20분마다 짧은 배지 20초 + 음성 1회. */
+    private fun eyeBadgeNow(nowMs: Long = System.currentTimeMillis()): String {
+        val enabled = try { EyeComfortSetting.loadCached(applicationContext, nowMs) } catch (_: Exception) { false }
+        if (!enabled) return ""
+        val min = eyeContinuousMinutes(nowMs)
+        if (min > 0 && com.rokid.hud.shared.guide.EyeComfortPolicy.breakDue(min, eyeLastBreakMinute)) {
+            eyeLastBreakMinute = min
+            eyeBreakBadgeUntilMs = nowMs + com.rokid.hud.shared.guide.EyeComfortPolicy.BREAK_BADGE_MS
+            try {
+                if (!mirrorVoiceMuted()) announceGuidance(com.rokid.hud.shared.guide.EyeComfortPolicy.BREAK_VOICE_TEXT)
+            } catch (_: Exception) {}
+        }
+        return if (nowMs < eyeBreakBadgeUntilMs) com.rokid.hud.shared.guide.EyeComfortPolicy.BREAK_BADGE_TEXT else ""
+    }
+
+    // ── v0.71 (SIGN-01): 도로 방면 이정표지판 ────────────────────────────────────
+
+    /** 방면 이정표지판 직렬화 문자열 — 교차로 임박이 아니거나 방향을 모르면 빈 문자열. */
+    private fun signBoardEncoded(
+        turn: NavigationManager.GuidanceTurn?,
+        maneuver: String,
+        instruction: String,
+        distM: Double,
+        speedKmh: Double
+    ): String {
+        return try {
+            if (!com.rokid.hud.shared.guide.SignBoardPolicy.approaching(maneuver, distM, speedKmh)) return ""
+            val step = navigationManager?.currentStep
+            val info = turn?.let {
+                com.rokid.hud.phone.TurnLandmarkClient.cached(it.step.locationLat, it.step.locationLng)
+            }
+            val board = com.rokid.hud.shared.guide.SignBoardPolicy.build(
+                maneuver = maneuver,
+                instruction = instruction,
+                landmark = step?.landmark.orEmpty(),
+                roadName = navigationManager?.currentRoadName.orEmpty(),
+                turnLanesRaw = info?.turnLanesRaw.orEmpty(),
+                destinationLanesRaw = info?.destinationLanesRaw.orEmpty(),
+                destinationTag = info?.destinationTag.orEmpty(),
+                distM = distM,
+                speedKmh = speedKmh
+            ) ?: return ""
+            com.rokid.hud.shared.guide.SignBoardPolicy.encode(board)
+        } catch (_: Exception) { "" }
+    }
+
     private fun buildVoiceFeedbackMeta(): VoiceFeedbackMeta {
         val nav = navigationManager
         val pos = nav?.displayState()
         val speedKmh = (if (lastSpeed >= 0f) lastSpeed else 0f) * 3.6
+        val now = System.currentTimeMillis()
+        val crash = try { CrashRecorder.latestEntryMeta(CrashRecorder.read(applicationContext)) } catch (_: Exception) { "" to "" }
         return try {
+            // v0.71 (FB-05): 위치가 0,0 이면 직전 유효 좌표로 폴백하고 fix 나이를 함께 남긴다
+            var lat = pos?.lat ?: 0.0
+            var lng = pos?.lng ?: 0.0
+            var fallback = false
+            if (lat == 0.0 && lng == 0.0 && (lastLat != 0.0 || lastLng != 0.0)) {
+                lat = lastLat; lng = lastLng; fallback = true
+            }
+            if (lat == 0.0 && lng == 0.0) {
+                val saved = lastSavedValidFix()
+                if (saved != null) { lat = saved.first; lng = saved.second; fallback = true }
+            }
+            val fixAge = when {
+                fallback && lastValidFixWallMs > 0L -> now - lastValidFixWallMs
+                lastFixWallMs > 0L -> now - lastFixWallMs
+                else -> -1L
+            }
             VoiceFeedbackMeta(
-                epochMs = System.currentTimeMillis(),
-                lat = pos?.lat ?: lastLat,
-                lng = pos?.lng ?: lastLng,
+                epochMs = now,
+                lat = lat,
+                lng = lng,
                 speedKmh = speedKmh.toDouble(),
                 speedLimitKmh = currentLimitKmh,
                 roadName = nav?.currentRoadName?.ifBlank { tmapRoadName }.orEmpty(),
                 maneuver = nav?.currentManeuver.orEmpty(),
                 distToNextM = nav?.let { it.getDisplayDistanceToNextStep(pos?.lat ?: lastLat, pos?.lng ?: lastLng) } ?: -1.0,
                 travelMode = nav?.activeModeKey.orEmpty(),
-                appVersion = BuildConfig.VERSION_NAME
+                appVersion = BuildConfig.VERSION_NAME,
+                latFallback = fallback,
+                fixAgeMs = fixAge,
+                crashAppVersion = crash.first
             )
         } catch (_: Exception) {
-            VoiceFeedbackMeta(epochMs = System.currentTimeMillis(), appVersion = BuildConfig.VERSION_NAME)
+            VoiceFeedbackMeta(epochMs = now, appVersion = BuildConfig.VERSION_NAME)
         }
+    }
+
+    /** v0.71 (FB-05): 직전 유효 fix 기억 — 30초 또는 100m 이동 때만 기기에 저장한다. */
+    private fun rememberValidFix(lat: Double, lng: Double, wallMs: Long) {
+        if (!(lat != 0.0 || lng != 0.0) || lat !in 33.0..39.5 || lng !in 124.0..132.5) return
+        lastValidLat = lat; lastValidLng = lng; lastValidFixWallMs = wallMs
+        val now = System.currentTimeMillis()
+        if (now - lastValidFixSavedAtMs < 30_000L &&
+            haversineM(lat, lng, lastValidFixSavedLat, lastValidFixSavedLng) < 100.0) return
+        lastValidFixSavedAtMs = now; lastValidFixSavedLat = lat; lastValidFixSavedLng = lng
+        try {
+            getSharedPreferences(PREFS_HUD, MODE_PRIVATE).edit()
+                .putLong("v071_last_fix_lat_bits", java.lang.Double.doubleToRawLongBits(lat))
+                .putLong("v071_last_fix_lng_bits", java.lang.Double.doubleToRawLongBits(lng))
+                .putLong("v071_last_fix_at", wallMs)
+                .apply()
+        } catch (_: Exception) {}
+    }
+
+    /** v0.71 (FB-05): 기기에 저장해 둔 직전 유효 fix — 없으면 null. */
+    private fun lastSavedValidFix(): Pair<Double, Double>? {
+        return try {
+            val p = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+            val lat = java.lang.Double.longBitsToDouble(p.getLong("v071_last_fix_lat_bits", 0L))
+            val lng = java.lang.Double.longBitsToDouble(p.getLong("v071_last_fix_lng_bits", 0L))
+            if ((lat != 0.0 || lng != 0.0) && lat in 33.0..39.5 && lng in 124.0..132.5) {
+                val at = p.getLong("v071_last_fix_at", 0L)
+                if (lastValidFixWallMs <= 0L && at > 0L) lastValidFixWallMs = at
+                if (lastValidLat == 0.0 && lastValidLng == 0.0) { lastValidLat = lat; lastValidLng = lng }
+                Pair(lat, lng)
+            } else null
+        } catch (_: Exception) { null }
     }
 
     /** v6.2: 피드백 JSON 에 붙일 최근 로그 꼬리(CrashRecorder 파일 + 최근 주행 이벤트). */
@@ -1192,7 +1334,11 @@ class HudStreamingService : Service() {
             val f = java.io.File(filesDir, "crash_log.txt")
             if (f.exists() && f.length() > 0) {
                 val text = f.readText()
-                sb.append("[crash_log tail]\n").append(text.takeLast(1500)).append("\n")
+                // v0.71 (FB-02): 크래시 발생 버전·시각을 분리 기록 — 구버전 스택과 현버전 크래시를 구분
+                val meta = CrashRecorder.latestEntryMeta(text)
+                sb.append("[crash_log tail] crashAppVersion=").append(meta.first.ifBlank { "none" })
+                    .append(" crashAt=").append(meta.second.ifBlank { "none" }).append("\n")
+                    .append(text.takeLast(1500)).append("\n")
             }
         } catch (_: Exception) {}
         sb.append("[state] limit=$currentLimitKmh cameraDist=$cameraDistM cameraLimit=$cameraLimitKmh ")
@@ -1334,6 +1480,8 @@ class HudStreamingService : Service() {
         navigationManager?.destinationName = destinationName
         navigationManager?.startNavigation(destLat, destLng, lastLat, lastLng, mode, via, frequentMode)
         modeArbiter.markRealStarted()
+        // v0.71 (EYE-01): 연속 사용 시간 측정 시작
+        startEyeComfortSession()
         // v3.4: 도보 안내이면 600ms·FINE·WaitForAccurateLocation 위치 요청으로 바꿔 등록한다.
         refreshLocationTuningIfNeeded()
     }
@@ -1365,6 +1513,8 @@ class HudStreamingService : Service() {
         navigationManager?.destinationName = destinationName
         navigationManager?.startNavigationWithResult(destLat, destLng, mode, chosen, frequentMode)
         modeArbiter.markRealStarted()
+        // v0.71 (EYE-01): 연속 사용 시간 측정 시작 — 20분 휴식 알림·장시간 디밍 기준
+        startEyeComfortSession()
         refreshLocationTuningIfNeeded()
     }
 
@@ -1374,6 +1524,7 @@ class HudStreamingService : Service() {
         arrivalPolicy.onNavigationStopped()
         SessionStateStore.clear(applicationContext)
         highwayMatch.reset()
+        resetEyeComfortSession()
         navigationManager?.stopNavigation(announce)
         modeArbiter.onRealStopped()
         // v4.1: 교차로 통과 후 차선 보정 창 초기화
@@ -1566,6 +1717,7 @@ class HudStreamingService : Service() {
         demoPlayer = player
         demoStartedAtMs = System.currentTimeMillis()
         modeArbiter.markDemoStarted()
+        startEyeComfortSession()
         demoLastSegmentIndex = -1
         val mode = player.mode
         // 폰 음성 대화("목적지를 말씀하세요")가 떠 있으면 조용히 정리한다.
@@ -1651,6 +1803,7 @@ class HudStreamingService : Service() {
         demoStartedAtMs = 0L
         demoHandler.removeCallbacks(demoTicker)
         modeArbiter.onDemoStopped()
+        resetEyeComfortSession()
         cornerPassedAtMs = 0L
         cornerPassedManeuver = ""
         lastSentStepManeuver = ""
@@ -3858,13 +4011,15 @@ class HudStreamingService : Service() {
             nav?.highwayAheads(lat, lng).orEmpty()
         } else emptyList()
         // v0.69 (1·3): 안내 문장의 `대각선` 을 방향 표기로 보완한 뒤, 속도별 탄력 거리(300~1000m) 밖은 직진으로 둔다
+        // v0.71 (HUD-01): 원본 길안내(현재 스텝 = 음성안내·하단 안내와 같은 SSOT)를 기준으로 — 직전 회전을
+        //   물고 있는 GuidanceTurnTracker 와 어긋나 중앙 화살표만 우회전으로 뜨던 불일치 교정
         val rawManeuver = if (driving) com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
-            turn?.step?.maneuver ?: nav?.currentManeuver.orEmpty(),
-            turn?.step?.instruction ?: nav?.currentInstruction.orEmpty()
+            nav?.currentManeuver.orEmpty(),
+            nav?.currentInstruction.orEmpty()
         ) else ""
         val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay(
             rawManeuver,
-            turn?.distanceM ?: distToNext,
+            distToNext,
             speedKmh.toDouble()
         ) else ""
         // v0.69 (6): 현재 주행 위치/도로명 — 고속도로명 또는 시·도 군·구·동
@@ -3989,7 +4144,11 @@ class HudStreamingService : Service() {
             // v0.70 (휴게소-01): 고속도로 휴게소 사전 안내
             restAreaName = restAreaName,
             restAreaDistM = restAreaDistM,
-            restAreaText = restAreaText
+            restAreaText = restAreaText,
+            // v0.71 (SIGN-01 / EYE-01): 방면 이정표지판 · 배터리 절약+눈 피로 방지 모드
+            signBoard = if (driving) signBoardEncoded(turn, rawManeuver, nav?.currentInstruction.orEmpty(), distToNext, speedKmh.toDouble()) else "",
+            eyeMode = eyeModeNow(),
+            eyeBadge = eyeBadgeNow()
         ).let { WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay(it))) }
     }
 
@@ -4229,6 +4388,8 @@ class HudStreamingService : Service() {
         lastAccuracy = loc.accuracy
         if (loc.time > 0) lastFixTimeMs = loc.time
         lastFixWallMs = System.currentTimeMillis()
+        // v0.71 (FB-05): 제보 좌표 0,0 폴백용 직전 유효 fix 기억(기기 저장은 30초/100m 마다)
+        rememberValidFix(fixLat, fixLng, lastFixWallMs)
         // v6.2: 저장된 안내 세션이 있으면 첫 유효 fix 뒤 이어서 시작
         if (!sessionRestoreTried && navigationManager?.isNavigating != true) maybeRestoreSession()
         // 대중교통 정류장 추적을 먼저 갱신해 같은 주기의 상태 메시지에 최신 정보를 담는다.
@@ -4337,13 +4498,14 @@ class HudStreamingService : Service() {
         } else emptyList()
         // v5.2 (#14): 교차로 안내 방향 — 3분할 중앙·AR 화살표·차선폭 보정 통일 기준
         // v0.69 (1·3): 안내 문장 `대각선` 보완 후 속도별 탄력 거리(300~1000m) 밖은 직진으로 둔다
+        // v0.71 (HUD-01): 원본 길안내(현재 스텝 = 음성안내·하단 안내와 같은 SSOT) 기준 — tracker 지연과 무관하게 일치
         val rawManeuver = if (driving) com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
-            turn?.step?.maneuver ?: navigationManager?.currentManeuver.orEmpty(),
-            turn?.step?.instruction ?: navigationManager?.currentInstruction.orEmpty()
+            navigationManager?.currentManeuver.orEmpty(),
+            navigationManager?.currentInstruction.orEmpty()
         ) else ""
         val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay(
             rawManeuver,
-            turn?.distanceM ?: distToNext,
+            distToNext,
             speedKmh.toDouble()
         ) else ""
         // v0.69 (6): 현재 주행 위치/도로명 — 고속도로명 또는 시·도 군·구·동
@@ -4471,7 +4633,11 @@ class HudStreamingService : Service() {
                 // v0.70 (휴게소-01): 고속도로 휴게소 사전 안내
                 restAreaName = restAreaName,
                 restAreaDistM = restAreaDistM,
-                restAreaText = restAreaText)
+                restAreaText = restAreaText,
+                // v0.71 (SIGN-01 / EYE-01): 방면 이정표지판 · 배터리 절약+눈 피로 방지 모드
+                signBoard = if (driving) signBoardEncoded(turn, rawManeuver, navigationManager?.currentInstruction.orEmpty(), distToNext, speedKmh.toDouble()) else "",
+                eyeMode = eyeModeNow(),
+                eyeBadge = eyeBadgeNow())
         ))))
         // v0.70 (opt P1-4): 같은 State 는 다시 보내지 않는다
         if (stateJson != lastEncodedState) {
@@ -4546,8 +4712,9 @@ class HudStreamingService : Service() {
         // v6.8 (A-08 / E-01): 내장 보호구역은 전부 반경 150m 원이라 대로·고속 본선에서 30이 덮였다.
         //   도로 등급(tmapRoadCategory)과 중심 거리로 실제 보호구역 도로 구간 안일 때만 30을 적용한다.
         val zoneEvidence = cameraAheadLimitKmh in 20..30 || cameraLimitKmh in 20..30
+        // v0.71 (DG-06): 게이트되지 않은 raw tmapRoadCategory 대신 유효 창으로 걸러진 등급을 넘긴다
         val guardedInZone = com.rokid.hud.shared.guide.SchoolZoneGuardPolicy.effective(
-            st.inZone, st.distanceM, tmapRoadCategory, zoneEvidence
+            st.inZone, st.distanceM, effectiveTmapCategory(loc.latitude, loc.longitude), zoneEvidence
         )
         inSchoolZone = guardedInZone
         // v6.1 N-06: 제한속도 하향 예고 코치 — distanceM 은 구역 **중심**까지 거리라 경계까지 남은 거리로 판정
@@ -5346,6 +5513,10 @@ class HudStreamingService : Service() {
                     }
                 }
             }
+            is FieldReportCommand.UnsupportedSwitch -> {
+                // v0.71 (FB-03): "일어로 바꿔" 등 미지원 전환 발화 — 오안내 없이 구분 기록만 한다
+                "음성 제보를 기록했습니다. 확인 후 반영하겠습니다."
+            }
             is FieldReportCommand.Unknown -> {
                 // v6.7 (2): "다시 한 번 말씀해 주세요" 재요청 루프 제거 — 원문은 VoiceFieldReporter 가 피드백 큐에 저장했다.
                 "음성 제보를 기록했습니다. 확인 후 반영하겠습니다."
@@ -5507,7 +5678,8 @@ class HudStreamingService : Service() {
         val roadClassNow = navigationManager?.displayState()?.roadClass ?: RoadClass.GENERAL
         val highwayByRoad = V53HighwayGuidancePolicy.isHighwayName(roadName) ||
             roadClassNow.key == RoadClass.HIGHWAY.key
-        val effectiveCategory = if (tmapCacheValid(lat, lng)) tmapRoadCategory else -1
+        // v0.71 (DG-01): 도로등급은 300m·30초 독립 유효 창으로 유지(80m·15초마다 -1 로 떨어지던 깜빡임 수정)
+        val effectiveCategory = effectiveTmapCategory(lat, lng)
         val choice = speedLimitResolver.resolve(
             SpeedLimitInputs(
                 inSchoolZone = inSchoolZone,
@@ -5590,7 +5762,19 @@ class HudStreamingService : Service() {
         return true
     }
 
-    /** v0.70 (속도-04): TMAP 캐시(제한속도·도로등급)가 지금 위치·방위에서 유효한가. */
+    /**
+     * v0.71 (DG-01): **도로등급 유효성** — 속도값(80m·45°회전)과 분리해 300m·30초까지 유지한다.
+     * TMAP 만 있는 도로에서 50km/h 주행 시 15초마다 등급이 -1 로 떨어져 `50 ↔ 미상` 이 깜빡이던 문제 수정.
+     * 동시에 등급이 유지되므로 무효 창에서 OSM 30/40 이 등급 검증 없이 통과하던 과매칭도 막는다.
+     */
+    private fun effectiveTmapCategory(lat: Double, lng: Double): Int {
+        if (tmapLimitAtMs <= 0L) return -1
+        val age = System.currentTimeMillis() - tmapLimitAtMs
+        val dist = haversineM(lat, lng, tmapLimitLat, tmapLimitLng)
+        return if (TmapRoadLimitGate.categoryValid(age, dist, tmapRoadCategory)) tmapRoadCategory else -1
+    }
+
+    /** v0.70 (속도-04): TMAP 캐시(제한속도)가 지금 위치·방위에서 유효한가. */
     private fun tmapCacheValid(lat: Double, lng: Double): Boolean {
         val now = System.currentTimeMillis()
         if (tmapLimitAtMs <= 0 || now - tmapLimitAtMs > ROAD_LIMIT_TTL_MS) return false
@@ -5611,10 +5795,10 @@ class HudStreamingService : Service() {
         val heading = lastHeadingDeg
         val turned = heading != null && tmapLimitHeading != null &&
             angleDelta(heading, tmapLimitHeading!!) >= ROAD_LIMIT_TURN_DEG
-        val valid = tmapLimitAtMs > 0 && now - tmapLimitAtMs <= ROAD_LIMIT_TTL_MS &&
-            dist <= ROAD_LIMIT_VALID_M && !turned
-        val moved = tmapLimitAtMs == 0L || dist > ROAD_LIMIT_MOVE_M || turned
-        if (!tmapLimitQuerying && now - lastTmapLimitQueryMs >= ROAD_LIMIT_MIN_INTERVAL_MS && (!valid || moved)) {
+        // v0.71 (DG-01): 속도값 유효성(80m·45°회전)은 그대로, 무효면 15초를 기다리지 않고 바로 재조회한다
+        val valid = TmapRoadLimitGate.speedValid(now - tmapLimitAtMs, dist, turned)
+        val moved = tmapLimitAtMs == 0L || dist > TmapRoadLimitGate.MOVE_M || turned
+        if (TmapRoadLimitGate.shouldQuery(tmapLimitQuerying, now - lastTmapLimitQueryMs, valid, moved)) {
             val keys = try { RouteApiSettings.load(applicationContext) } catch (_: Exception) { null }
             if (keys != null && keys.hasTmap) {
                 tmapLimitQuerying = true
@@ -5974,7 +6158,8 @@ class HudStreamingService : Service() {
         // v6.2 S-14: 신호전용(과속 비트 없는) 카메라의 maxspeed 는 제한속도 후보로 쓰지 않는다.
         cameraAheadLimitKmh = if (bestDist <= CAMERA_LIMIT_RANGE_M && best.maxspeedKmh > 0 && best.hasSpeedEnforcement) best.maxspeedKmh else cameraAhead
         // v0.70 (속도-04): TMAP 등급은 캐시가 유효할 때만 쓴다
-        val effCategory = if (tmapCacheValid(lat, lng)) tmapRoadCategory else -1
+        // v0.71 (DG-01): 카메라 정합성 판정도 300m·30초 유지 등급으로 — 무효 창에서 30·40 카메라가 기각되지 않게
+        val effCategory = effectiveTmapCategory(lat, lng)
         // v6.7 (8): 도로 등급 상식 범위 밖의 카메라 제한값(예: 고속국도 옆 50)은 도로 제한속도로 쓰지 않는다
         if (cameraAheadLimitKmh > 0 && !RoadCategory.cameraPlausible(cameraAheadLimitKmh, effCategory)) cameraAheadLimitKmh = -1
         // v0.70 (RD-02): 보호구역(protectedZone) 카메라의 30 은 보호구역 근처(150m 안)에서만 도로 제한으로 채택한다

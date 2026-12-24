@@ -204,6 +204,10 @@ object ProtocolCodec {
         if (msg.restAreaName.isNotEmpty()) put(ProtocolConstants.FIELD_REST_AREA_NAME, msg.restAreaName)
         if (msg.restAreaDistM >= 0) put(ProtocolConstants.FIELD_REST_AREA_DIST, msg.restAreaDistM)
         if (msg.restAreaText.isNotEmpty()) put(ProtocolConstants.FIELD_REST_AREA_TEXT, msg.restAreaText)
+        // v0.71 (SIGN-01 / EYE-01): 방면 이정표지판 · 배터리 절약/눈 피로 방지 모드
+        if (msg.signBoard.isNotEmpty()) put(ProtocolConstants.FIELD_SIGN_BOARD, msg.signBoard)
+        if (msg.eyeMode != 0) put(ProtocolConstants.FIELD_EYE_MODE, msg.eyeMode)
+        if (msg.eyeBadge.isNotEmpty()) put(ProtocolConstants.FIELD_EYE_BADGE, msg.eyeBadge)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -661,7 +665,11 @@ object ProtocolCodec {
                         // v0.70 (휴게소-01)
                         restAreaName = json.optString(ProtocolConstants.FIELD_REST_AREA_NAME, ""),
                         restAreaDistM = json.optInt(ProtocolConstants.FIELD_REST_AREA_DIST, -1),
-                        restAreaText = json.optString(ProtocolConstants.FIELD_REST_AREA_TEXT, "")
+                        restAreaText = json.optString(ProtocolConstants.FIELD_REST_AREA_TEXT, ""),
+                        // v0.71 (SIGN-01 / EYE-01)
+                        signBoard = json.optString(ProtocolConstants.FIELD_SIGN_BOARD, ""),
+                        eyeMode = json.optInt(ProtocolConstants.FIELD_EYE_MODE, 0),
+                        eyeBadge = json.optString(ProtocolConstants.FIELD_EYE_BADGE, "")
                     )
                 )
                 ProtocolConstants.MessageType.ROUTE -> {

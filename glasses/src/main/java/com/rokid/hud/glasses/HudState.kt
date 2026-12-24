@@ -214,6 +214,12 @@ data class HudState(
     val restAreaName: String = "",
     val restAreaDistM: Int = -1,
     val restAreaText: String = "",
+    /** v0.71 (SIGN-01): 교차로 임박 시 상단 간판형 도로 방면 이정표지판(`SignBoardPolicy.encode`) */
+    val signBoard: String = "",
+    /** v0.71 (EYE-01): 배터리 절약 + 눈 피로 방지 모드 비트 — 0 OFF, 1 직선 최소 표시, 2 테두리+디밍, 3 둘 다 */
+    val eyeMode: Int = 0,
+    /** v0.71 (EYE-01): 20분 연속 사용 휴식 알림 짧은 배지 문구 */
+    val eyeBadge: String = "",
     /**
      * v3.5: 하단 3분할 HUD 왼쪽 아이콘 모드 — `driving`(승용차) | `walking`(사람) | `bus` | `subway`.
      * 빈 문자열이면 [travelMode] 로 추정한다(구버전 폰 호환).

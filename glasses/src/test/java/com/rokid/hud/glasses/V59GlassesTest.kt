@@ -26,9 +26,9 @@ class V59GlassesTest {
         val rightCenter = (right[0] + right[2]) / 2f
         val mapCenter = (map[0] + map[2]) / 2f
         assertEquals("미니맵 중심 = 오른쪽 구역 중심", rightCenter, mapCenter, 1e-4f)
-        // v6.8 도보 미니맵 확대(줌 18·배율 0.6) — 반경 45~58m
+        // v0.71 (WALK-01) 도보 미니맵 2배 확대(줌 19·배율 0.6) — 반경 22~29m
         val r = HudRenderPolicy.tripleMapRadiusM(w, h, 37.5, walking = true)
-        assertTrue("도보 반경 $r", r in 45.0..58.0)
+        assertTrue("도보 반경 $r", r in 22.0..29.0)
         // 화면 안에 완전히 들어온다
         assertTrue(map[0] >= 0f && map[1] >= 0f && map[2] <= w && map[3] <= h)
     }

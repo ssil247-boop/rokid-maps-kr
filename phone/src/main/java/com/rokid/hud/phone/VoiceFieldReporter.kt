@@ -1,7 +1,9 @@
 package com.rokid.hud.phone
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioRecord
@@ -70,9 +72,17 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
     private var partialText: String = ""
     /** v6.8: NO_MATCH 시 한 번 더 듣는다 */
     private var retryUsed: Boolean = false
+    /** v0.71 (FB-04): 재시도 중에는 직접 녹음을 멈춘다 — AudioRecord 와 SpeechRecognizer 동시 캡처가
+     *  STT 를 무음(NO_MATCH, error=7)으로 만들 수 있어 재시도는 마이크를 STT 단독으로 쓴다. */
+    private var directRecordDisabled: Boolean = false
+    /** v0.71 (FB-04): 재시도 때 멈춘 직접 녹음 PCM 보관 — 재시도도 실패하면 이 오디오를 저장한다 */
+    private var retainedPcm: ByteArray? = null
+    /** v0.71 (FB-04): 마이크 권한 상태(진단용) */
+    private var permissionGranted: Boolean = true
 
     private val directRecordRunnable = Runnable {
         if (!listening) return@Runnable
+        if (directRecordDisabled) return@Runnable
         if ((pcmBuffer?.size() ?: 0) >= DIRECT_RECORD_MIN_PCM_BYTES) return@Runnable
         try {
             val rec = DirectPcmRecorder()
@@ -104,6 +114,14 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
             return true
         }
         if (listening) return true
+        // v0.71 (FB-04): 마이크 권한 사전 점검 — 권한이 없으면 error=7(무음) 대신 원인을 바로 알린다
+        permissionGranted = try {
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        } catch (_: Exception) { true }
+        if (!permissionGranted) {
+            listener.onError("마이크 권한이 필요합니다")
+            return false
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             listener.onError("음성 인식을 사용할 수 없습니다")
             return false
@@ -139,6 +157,8 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         pcmBuffer = ByteArrayOutputStream()
         partialText = ""
         retryUsed = false
+        directRecordDisabled = false
+        retainedPcm = null
         // v6.8 (A-05): SCO(블루투스 통화 오디오)를 잡으면 폰 마이크 입력이 안경/블루투스로 넘어가
         //   SpeechRecognizer 가 무음(NO_MATCH, error=7)을 받는 실기기 피드백이 있었다.
         //   음성 제보 STT 는 **폰 마이크를 직접** 쓴다(startSco 호출 제거). 안경 마이크는 안경 앱 로컬 STT 가 맡는다.
@@ -152,9 +172,35 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         }
         mainHandler.postDelayed(timeoutRunnable, MAX_LISTEN_MS)
         // v6.4: onBufferReceived 가 오지 않는 엔진이면 직접 녹음으로 .m4a 를 확보한다
+        // v0.71 (FB-04): 재시도(directRecordDisabled) 때는 직접 녹음하지 않는다 — STT 마이크 단독 확보
         mainHandler.removeCallbacks(directRecordRunnable)
-        mainHandler.postDelayed(directRecordRunnable, DIRECT_RECORD_START_DELAY_MS)
+        if (!directRecordDisabled) mainHandler.postDelayed(directRecordRunnable, DIRECT_RECORD_START_DELAY_MS)
     }
+
+    /** v0.71 (FB-04): 직접 녹음을 멈추고 PCM 을 돌려준다 — 없으면 재시도 전에 보관해 둔 PCM. */
+    private fun finishDirectPcm(): ByteArray? {
+        val fresh = stopDirectRecorder()
+        if (fresh != null) return fresh
+        val kept = retainedPcm
+        retainedPcm = null
+        return kept
+    }
+
+    /** v0.71 (FB-04): SpeechRecognizer 를 새 인스턴스로 다시 만든다(엔진 상태 꼬임·NO_MATCH 반복 대비). */
+    private fun recreateRecognizer() {
+        try { recognizer?.cancel() } catch (_: Exception) {}
+        try { recognizer?.destroy() } catch (_: Exception) {}
+        recognizer = null
+        ensureRecognizer()
+    }
+
+    /** v0.71 (FB-04): 피드백 note 에 붙이는 오디오 입력 진단 한 줄(소스·샘플레이트·권한·RMS·무음). */
+    private fun audioNote(pcm: ByteArray?): String =
+        VoiceAudioCheck.describe(pcm, source = "VOICE_RECOGNITION+MIC", permissionGranted = permissionGranted)
+
+    /** `direct_audio=…B audio_src=…` 꼬리 한 벌. */
+    private fun audioSuffix(pcm: ByteArray?): String =
+        (if (pcm != null) " direct_audio=${pcm.size}B" else "") + " " + audioNote(pcm)
 
     /** v6.8: 인식 후보 목록을 최종 처리 — 명령으로 읽히는 후보 우선, 없으면 첫 후보를 기록·전달. */
     private fun completeWithCandidates(texts: List<String>, directPcm: ByteArray?) {
@@ -166,19 +212,25 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         if (best.isBlank()) {
             saveFeedback(
                 sttText = "", command = "Unknown", applied = false,
-                note = "blank result" + if (directPcm != null) " direct_audio=${directPcm.size}B" else "",
+                note = "blank result" + audioSuffix(directPcm),
                 directPcm = directPcm
             )
             listener.onError("음성을 듣지 못했습니다")
         } else {
             Log.i(TAG, "음성 제보 인식: $best")
             val cmd = VoiceFieldReportParser.parse(best)
+            // v0.71 (FB-03): 미지원 전환 발화("일어로 바꿔")는 Unknown 과 구분해 기록만 한다(applied=false)
+            val unsupportedSwitch = cmd as? FieldReportCommand.UnsupportedSwitch
             val unknown = cmd is FieldReportCommand.Unknown
             saveFeedback(
                 sttText = best,
                 command = if (unknown) "Unknown" else cmd.javaClass.simpleName,
-                applied = !unknown,
-                note = if (unknown) "recorded_only" else "",
+                applied = !unknown && unsupportedSwitch == null,
+                note = when {
+                    unsupportedSwitch != null -> "unsupported_switch:${unsupportedSwitch.kind}"
+                    unknown -> "recorded_only"
+                    else -> ""
+                },
                 directPcm = directPcm
             )
             listener.onResult(best)
@@ -191,7 +243,7 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         mainHandler.removeCallbacks(directRecordRunnable)
         try { recognizer?.cancel() } catch (_: Exception) {}
         stopSco()
-        val directPcm = stopDirectRecorder()
+        val directPcm = finishDirectPcm()
         if (partialText.isNotBlank()) {
             // v6.8: 최종 결과가 오기 전 타임아웃이어도 부분 인식 문장이 있으면 그걸 처리한다
             completeWithCandidates(listOf(partialText), directPcm)
@@ -199,7 +251,7 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         }
         saveFeedback(
             sttText = "", command = "Unknown", applied = false,
-            note = "timeout" + if (directPcm != null) " direct_audio=${directPcm.size}B" else "",
+            note = "timeout" + audioSuffix(directPcm),
             directPcm = directPcm
         )
         listener.onError("음성을 듣지 못했습니다")
@@ -273,11 +325,16 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         override fun onError(error: Int) {
             mainHandler.post {
                 if (!listening) return@post
-                // v6.8: NO_MATCH·SPEECH_TIMEOUT 이면 한 번 더 듣는다(직접 녹음은 계속 유지)
+                // v0.71 (FB-04): NO_MATCH·SPEECH_TIMEOUT 이면 한 번 더 듣는다.
+                //   재시도는 직접 녹음을 멈추고(보관) SpeechRecognizer 를 새로 만들어 마이크를 STT 단독으로 쓴다.
                 if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) && !retryUsed) {
                     retryUsed = true
-                    Log.i(TAG, "음성 제보 재시도 — error=$error")
-                    try { recognizer?.cancel(); recognizer?.startListening(buildRecognizerIntent()) } catch (_: Exception) {}
+                    Log.i(TAG, "음성 제보 재시도 — error=$error (직접 녹음 중지·STT 단독)")
+                    retainedPcm = stopDirectRecorder() ?: retainedPcm
+                    directRecordDisabled = true
+                    mainHandler.removeCallbacks(directRecordRunnable)
+                    recreateRecognizer()
+                    try { recognizer?.startListening(buildRecognizerIntent()) } catch (_: Exception) {}
                     mainHandler.removeCallbacks(timeoutRunnable)
                     mainHandler.postDelayed(timeoutRunnable, MAX_LISTEN_MS)
                     return@post
@@ -286,7 +343,7 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
                 mainHandler.removeCallbacks(timeoutRunnable)
                 mainHandler.removeCallbacks(directRecordRunnable)
                 stopSco()
-                val directPcm = stopDirectRecorder()
+                val directPcm = finishDirectPcm()
                 Log.w(TAG, "음성 제보 인식 오류: $error")
                 if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) && partialText.isNotBlank()) {
                     completeWithCandidates(listOf(partialText), directPcm)
@@ -299,7 +356,7 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
                 }
                 saveFeedback(
                     sttText = "", command = "Unknown", applied = false,
-                    note = "error=$error $msg" + if (directPcm != null) " direct_audio=${directPcm.size}B" else "",
+                    note = "error=$error $msg" + audioSuffix(directPcm),
                     directPcm = directPcm
                 )
                 listener.onError(msg)
@@ -313,7 +370,7 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
                 mainHandler.removeCallbacks(timeoutRunnable)
                 mainHandler.removeCallbacks(directRecordRunnable)
                 stopSco()
-                val directPcm = stopDirectRecorder()
+                val directPcm = finishDirectPcm()
                 val texts = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) ?: arrayListOf()
                 // v6.7 (2): STT 후보가 여러 개면 해석 가능한(제한속도·이동식 카메라·차선·도로알림…) 후보를 먼저 고른다.
                 // v6.8: 최종 결과가 비면 부분 인식 문장으로 폴백한다.
@@ -393,17 +450,20 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         fun start(): Boolean {
             val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             if (minBuf <= 0) return false
-            val rec = try {
-                AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                    SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                    maxOf(minBuf * 2, 6400)
-                )
-            } catch (_: Exception) { null } ?: return false
-            if (rec.state != AudioRecord.STATE_INITIALIZED) {
-                try { rec.release() } catch (_: Exception) {}
-                return false
+            // v0.71 (FB-04): 입력 소스 폴백 — VOICE_RECOGNITION(16kHz 권장) → MIC → DEFAULT
+            var rec: AudioRecord? = null
+            for (src in intArrayOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.DEFAULT)) {
+                val r = try {
+                    AudioRecord(
+                        src,
+                        SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                        maxOf(minBuf * 2, 6400)
+                    )
+                } catch (_: Exception) { null } ?: continue
+                if (r.state == AudioRecord.STATE_INITIALIZED) { rec = r; break }
+                try { r.release() } catch (_: Exception) {}
             }
+            if (rec == null) return false
             try {
                 rec.startRecording()
             } catch (_: Exception) {

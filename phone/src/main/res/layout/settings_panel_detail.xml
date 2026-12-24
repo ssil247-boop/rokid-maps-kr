@@ -406,6 +406,46 @@
         android:background="#2A2A2A"
         android:layout_marginVertical="4dp" />
 
+    <!-- v0.71 (EYE-01): 배터리 절약 + 눈 피로 방지 모드 -->
+    <LinearLayout style="@style/ToggleRow">
+
+    <LinearLayout
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical">
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="배터리 절약 + 눈 피로 방지 모드"
+    android:textColor="#E0E0E0"
+    android:textSize="15sp" />
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="야간·저조도·장시간에는 채움 박스를 얇은 테두리로 바꾸고 밝기를 낮춥니다 · 직선 구간은 최소 표시 · 20분마다 눈 휴식 알림 (기본 ON)"
+    android:textColor="#757575"
+    android:textSize="12sp"
+    android:layout_marginTop="2dp" />
+    </LinearLayout>
+
+    <Switch
+    android:id="@+id/switchEyeComfort"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:checked="true"
+    android:thumbTint="@color/switch_thumb_tint"
+    android:trackTint="@color/switch_track_tint" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A"
+        android:layout_marginVertical="4dp" />
+
     <LinearLayout style="@style/ToggleRow">
 
     <LinearLayout

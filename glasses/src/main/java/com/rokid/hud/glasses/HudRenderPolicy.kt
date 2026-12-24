@@ -34,11 +34,12 @@ object HudRenderPolicy {
      * 도보 지도 캔버스 추가 확대 배율 — 타일 줌 위에 한 번 더 키워 건물을 크게 보여 준다.
      * v2.20(zoom 18) 대비 건물 크기는 `2 × WALK_MAP_SCALE` = 약 3.2배.
      */
-    const val WALK_MAP_SCALE = 1.6f
+    // v0.71 (WALK-01): 도보 안내 모드 지도 2배 확대(1.6 → 3.2) — 차량/자전거는 기존 축척 유지
+    const val WALK_MAP_SCALE = 3.2f
     /** 교차로 자동 줌인 때 도보 추가 배율(타일 줌은 19에서 더 올릴 수 없어 화면 배율로 확대한다). */
     const val AUTO_ZOOM_SCALE = 1.25f
-    /** 도보 확대 배율 하한 — 문서·단위 테스트에서 "v2.20보다 확실히 크다"를 검증하는 기준. */
-    const val MIN_WALK_MAP_SCALE = 1.5f
+    /** 도보 확대 배율 하한 — v0.71 도보 2배 확대 기준(3.0 이상). */
+    const val MIN_WALK_MAP_SCALE = 3.0f
     /** 교차로 자동 줌인이 켜지는 거리(m) */
     const val AUTO_ZOOM_RANGE_M = 250.0
     /** 자동 줌인이 풀리는 거리(m) — 250m 경계 깜빡임 방지용 히스테리시스 */
@@ -1390,6 +1391,45 @@ object HudRenderPolicy {
     const val HIGHWAY_SIGNBOARD_BOTTOM_PAD = 4f
 
     /** v6.7 (7): 이정표 전체 사각형 (left, top, right, bottom) — 상단 우측 배터리(8~46) 아래·상단 알림 칩(10~46) 아래. */
+    // ── v0.71 (SIGN-01): 도로 방면 이정표지판 박스 ─────────────────────────────
+    /** 이정표지판 박스 위쪽 y — 상단 알림 칩(10~46)과 배터리(6~30) 아래 */
+    const val SIGNBOARD_TOP = 50f
+    const val SIGNBOARD_SIDE_MARGIN = 10f
+    const val SIGNBOARD_HEIGHT_3 = 96f
+    const val SIGNBOARD_HEIGHT_2 = 90f
+    const val SIGNBOARD_HEIGHT_1 = 78f
+    const val SIGNBOARD_TITLE_TEXT_SIZE = 20f
+    const val SIGNBOARD_SUB_TEXT_SIZE = 11f
+    const val SIGNBOARD_BADGE_TEXT_SIZE = 8.5f
+    const val SIGNBOARD_ARROW_SIZE = 22f
+
+    /** 이정표지판 전체 박스 (left, top, right, bottom) — 칸 수 1~3 */
+    fun tripleSignBoardRect(w: Float, h: Float, slotCount: Int): FloatArray {
+        val n = slotCount.coerceIn(1, 3)
+        val hgt = when (n) { 1 -> SIGNBOARD_HEIGHT_1; 2 -> SIGNBOARD_HEIGHT_2; else -> SIGNBOARD_HEIGHT_3 }
+        return floatArrayOf(SIGNBOARD_SIDE_MARGIN, SIGNBOARD_TOP, w - SIGNBOARD_SIDE_MARGIN, SIGNBOARD_TOP + hgt)
+    }
+
+    /** 이정표지판 [index] 번째 칸 (left, top, right, bottom) */
+    fun tripleSignBoardSlotRect(board: FloatArray, index: Int, count: Int): FloatArray {
+        val n = count.coerceAtLeast(1)
+        val gap = 6f
+        val cw = (board[2] - board[0] - gap * (n - 1)) / n
+        val l = board[0] + index * (cw + gap)
+        return floatArrayOf(l, board[1], l + cw, board[3])
+    }
+
+    /** 이정표지판이 화면 안에 있고 상단 배터리·알림 칩·중앙 AR·3분할 띠와 겹치지 않는가. */
+    fun tripleSignBoardNoOverlap(w: Float, h: Float): Boolean {
+        val r = tripleSignBoardRect(w, h, 3)
+        if (r[0] < 0f || r[1] < 0f || r[2] > w || r[3] > tripleBandTop(h)) return false
+        if (rectsIntersect(r, tripleBatteryRect(w, h))) return false
+        if (rectsIntersect(r, roadAlertChipRect(w, h))) return false
+        if (rectsIntersect(r, driveArRect(w, h))) return false
+        if (rectsIntersect(r, walkArRect(w, h))) return false
+        return true
+    }
+
     fun highwaySignboardRect(w: Float, h: Float, lineCount: Int): FloatArray {
         val n = lineCount.coerceIn(0, com.rokid.hud.shared.guide.HighwaySignboardPolicy.MAX_ITEMS)
         val width = minOf(HIGHWAY_SIGNBOARD_WIDTH, w - 16f)
@@ -2107,12 +2147,13 @@ object HudRenderPolicy {
      * 자동 확대되어 골목 코너·진입 경로가 훨씬 크게 보인다. 타일 단계를 한 단계 올려 선명함도 챙긴다.
      */
     // v6.8 (C-4): 도보는 느리게 걷는 만큼 미니맵을 더 크게·정밀하게 — 줌 18·배율 0.6 (반경 약 50m)
-    const val TRIPLE_WALK_MAP_ZOOM = 18
+    // v0.71 (WALK-01): 도보 안내 모드 지도 축척 2배 확대 — 타일 줌 18 → 19(같은 배율 0.6에서 2배) · 더 선명
+    const val TRIPLE_WALK_MAP_ZOOM = 19
     const val TRIPLE_WALK_MAP_SCALE = 0.6f
     /** 도보 미니맵 반경 목표 범위(m) — 단위 테스트·문서 기준 */
-    // v6.8 (C-4): 도보 미니맵 반경 약 45~58m (줌 18·배율 0.6)
-    const val TRIPLE_WALK_RADIUS_MIN_M = 45.0
-    const val TRIPLE_WALK_RADIUS_MAX_M = 58.0
+    // v0.71 (WALK-01): 도보 2배 확대로 반경 약 22~29m (줌 19·배율 0.6)
+    const val TRIPLE_WALK_RADIUS_MIN_M = 22.5
+    const val TRIPLE_WALK_RADIUS_MAX_M = 29.0
     /** 초미니 지도 경로선 굵기(px) — 굵고 선명한 녹색 */
     const val TRIPLE_MAP_ROUTE_STROKE = 5.5f
     /** v3.8: 초미니 지도 도보 점선(•••) 굵기(px) */

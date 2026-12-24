@@ -83,7 +83,8 @@ class V069GlassesTest {
         assertTrue(hudView.contains("private fun drawTriplePlaceOutline("))
         assertTrue(hudView.contains("drawTriplePlaceOutline(canvas, state.destOutline, gpxX, gpxY, n, scale, cx, cy, hudBrightGreen)"))
         assertTrue(hudView.contains("drawTriplePlaceOutline(canvas, state.originOutline, gpxX, gpxY, n, scale, cx, cy, hudGreen)"))
-        assertTrue(hudView.contains("PlaceOutlineCodec.decode(encoded)"))
+        // v0.71 (APT-01): 밝기 레이어(아파트 단지 경계·개별 동) 디코드
+        assertTrue(hudView.contains("PlaceOutlineCodec.decodeLayered(encoded)"))
         // 도로명 줄이 비면 현재 위치 라벨을 쓴다
         assertEquals("인천 서구 가정동", HudRenderPolicy.tripleRoadLabel("", "가정로", "", "", "", null, null, "인천 서구 가정동"))
         assertEquals("가정로", HudRenderPolicy.tripleRoadLabel("", "가정로", "", "", "", null, null, ""))
