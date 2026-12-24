@@ -11,8 +11,8 @@ android {
         applicationId = "com.rokid.hud.glasses"
         minSdk = 28
         targetSdk = 36
-        versionCode = 74
-        versionName = "0.71"
+        versionCode = 75
+        versionName = "0.71.1"
     }
 
     buildFeatures {
@@ -26,6 +26,11 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+    }
+
+    // v0.71.1: HudView 생성 크래시(NPE) 회귀 테스트가 Android View/Paint 스텁을 호출할 수 있도록 기본값 반환
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 }
 

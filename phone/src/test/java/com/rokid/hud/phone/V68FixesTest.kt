@@ -219,10 +219,10 @@ class V68FixesTest {
     fun `V68_9 버전 71 과 6_8 그리고 보존 항목이 남아 있다`() {
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phoneGradle.contains("versionCode = 74"))
-        assertTrue(phoneGradle.contains("versionName = \"0.71\""))
-        assertTrue(glassesGradle.contains("versionCode = 74"))
-        assertTrue(glassesGradle.contains("versionName = \"0.71\""))
+        assertTrue(phoneGradle.contains("versionCode = 75"))
+        assertTrue(phoneGradle.contains("versionName = \"0.71.1\""))
+        assertTrue(glassesGradle.contains("versionCode = 75"))
+        assertTrue(glassesGradle.contains("versionName = \"0.71.1\""))
         // 절대 보존: BT SPP UUID · 원문 박스 · 비공개 저장소 · 서명 해시 0
         assertTrue(repoFile("shared/src/main/java/com/rokid/hud/shared/protocol/ProtocolConstants.kt").readText().contains("e7a1c4f0-4b2e-4f8a-9c1d-b0a1714a7101"))
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/MirrorNotificationDiagnostic.kt").readText().contains("formatRawPreview"))

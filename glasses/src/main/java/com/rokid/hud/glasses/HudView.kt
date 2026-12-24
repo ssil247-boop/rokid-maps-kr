@@ -71,10 +71,18 @@ class HudView @JvmOverloads constructor(
     private val baseDimGreen = Color.argb(0x99, 0x00, 0xFF, 0x66)
     private fun alphaScale(c: Int, f: Float): Int =
         if (f >= 0.999f) c else Color.argb((Color.alpha(c) * f).toInt().coerceIn(0, 255), Color.red(c), Color.green(c), Color.blue(c))
-    /** v0.71 (EYE-01): 야간/저조도·장시간(눈 피로 방지 모드 비트 2)이면 전역 밝기를 한 단계 낮춘다 */
+    /**
+     * v0.71 (EYE-01): 야간/저조도·장시간(눈 피로 방지 모드 비트 2)이면 전역 밝기를 한 단계 낮춘다.
+     * v0.71.1 (긴급 핫픽스): 이 게터는 `var state` 필드가 초기화되기 **전에** 아래 Paint 필드 초기화가
+     * 호출한다 — 그 시점의 `state` 백킹 필드는 null 이므로 반드시 null 을 방어한다(방어 없으면
+     * HudView 생성 즉시 NullPointerException 크래시). state 가 아직 없으면 디밍 없음(1f).
+     */
     private val eyeDimFactor: Float
-        get() = if (com.rokid.hud.shared.guide.EyeComfortPolicy.isDim(state.eyeMode))
-            com.rokid.hud.shared.guide.EyeComfortPolicy.DIM_ALPHA_SCALE else 1f
+        get() {
+            val s: HudState? = state
+            return if (s != null && com.rokid.hud.shared.guide.EyeComfortPolicy.isDim(s.eyeMode))
+                com.rokid.hud.shared.guide.EyeComfortPolicy.DIM_ALPHA_SCALE else 1f
+        }
     private val hudBrightGreen: Int get() = alphaScale(baseBrightGreen, textAlpha * eyeDimFactor)
     private val hudGreen: Int get() = alphaScale(baseGreen, textAlpha * eyeDimFactor)
     private val hudDimGreen: Int get() = alphaScale(baseDimGreen, textAlpha * eyeDimFactor)
@@ -346,6 +354,8 @@ class HudView @JvmOverloads constructor(
     private var outlineCachePts: List<FloatArray> = emptyList()
     /** v0.71 (APT-01): 밝기 레이어(1=100% · 2=40% · 3=22%)별 도형 캐시 */
     private var outlineCacheLayers: List<Pair<Int, List<FloatArray>>> = emptyList()
+    /** v0.71.1: 출발지·도착지 두 도형을 번갈아 그릴 때 매 프레임 두 번 디코드하던 것 — 문자열별 캐시(최대 4개) */
+    private val outlineCacheByKey = HashMap<String, List<Pair<Int, List<FloatArray>>>>()
     private val outlineFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; alpha = 36 }
     private val outlineStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE; strokeWidth = 1.8f; strokeJoin = Paint.Join.ROUND
@@ -5642,15 +5652,21 @@ class HudView @JvmOverloads constructor(
         // v0.70 (opt P1-5): 외곽선 문자열별 디코드 결과를 캐시하고, Path 대신 arrowPath 를 재사용한다
         // v0.71 (APT-01): 아파트 단지 레이어(대상 동 100% · 경계/가까운 동 40% · 그 밖 22%)를 밝기별로 그린다
         if (encoded != outlineCacheKey) {
-            val layers = com.rokid.hud.shared.guide.PlaceOutlineCodec.decodeLayered(encoded)
-            outlineCacheLayers = layers.map { (lv, pts) ->
-                lv to pts.map { p ->
-                    val latRad = Math.toRadians(p[0])
-                    floatArrayOf(
-                        ((p[1] + 180.0) / 360.0).toFloat(),
-                        ((1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0).toFloat()
-                    )
+            val cachedLayers = outlineCacheByKey[encoded]
+            outlineCacheLayers = if (cachedLayers != null) cachedLayers else {
+                val layers = com.rokid.hud.shared.guide.PlaceOutlineCodec.decodeLayered(encoded)
+                val mapped = layers.map { (lv, pts) ->
+                    lv to pts.map { p ->
+                        val latRad = Math.toRadians(p[0])
+                        floatArrayOf(
+                            ((p[1] + 180.0) / 360.0).toFloat(),
+                            ((1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0).toFloat()
+                        )
+                    }
                 }
+                if (outlineCacheByKey.size >= 4) outlineCacheByKey.clear()
+                outlineCacheByKey[encoded] = mapped
+                mapped
             }
             outlineCacheKey = encoded
         }

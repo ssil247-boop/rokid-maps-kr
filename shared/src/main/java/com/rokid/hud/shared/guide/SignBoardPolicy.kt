@@ -146,9 +146,10 @@ object SignBoardPolicy {
         val others = parseOsmSlots(turnLanesRaw, destinationLanesRaw)
             .filter { it.dir != ourDir && it.title.isNotBlank() }
             .map { it.copy(title = clean(it.title).take(10), sub1 = clean(it.sub1).take(16)) }
-        // L → S → R/U 순으로 정렬, 최대 MAX_SLOTS 칸
+        // L → S → R/U 순으로 정렬, 최대 MAX_SLOTS 칸 — v0.71.1: 내 방향(U턴 등)이 4번째로 밀려 통째로 사라지지 않도록 내 방향 자리를 남겨 둔다
         val order = mapOf("L" to 0, "S" to 1, "R" to 2, "U" to 3)
-        val combined = (others + mine).sortedWith(compareBy({ order[it.dir] ?: 9 })).take(MAX_SLOTS)
+        val othersKept = others.sortedWith(compareBy({ order[it.dir] ?: 9 })).take(MAX_SLOTS - 1)
+        val combined = (othersKept + mine).sortedWith(compareBy({ order[it.dir] ?: 9 }))
         val active = combined.indexOfFirst { it.dir == ourDir && it.title == mine.title && it.sub1 == mine.sub1 }
             .let { if (it >= 0) it else combined.indexOfFirst { it.dir == ourDir } }
         if (active < 0) return null
