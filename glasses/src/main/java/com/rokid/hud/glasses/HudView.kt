@@ -777,20 +777,20 @@ class HudView @JvmOverloads constructor(
         //   3분할 중앙 아이콘·AR 화살표·카메라 차선폭 보정이 같은 방향을 본다.
         // v6.0 P0-4: 차량은 탄력 거리 밖에서 회전 화살표를 'straight' 로 숨긴다(원거리 4.6km 화살표 방지).
         // v0.69 (3): 안내 문장이 `대각선` 이면 방향 표기가 비거나 straight 여도 대각선 화살표로 그린다.
+        // v0.76 (CENTER-CLEAR-TURN-01): 회전을 마친 뒤에는 다가오는 다음 회전 방향만 보여 준다(없으면 직진).
+        // v0.77 (TURN-SPEED-LOOKAHEAD-01): 회전 통과·출발 완료 뒤에는 속도별 탄력 거리 안에서만 다가오는 회전 화살표를 보여 준다.
         if (isWalking()) com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
             HudRenderPolicy.walkingManeuver(state.maneuver, state.nextManeuver), activeInstruction()
         )
-        // v0.76 (CENTER-CLEAR-TURN-01): 회전을 마친 뒤에는 다가오는 다음 회전 방향만 보여 준다(없으면 직진).
-        else if (state.turnCleared) com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
-            com.rokid.hud.shared.guide.CenterTurnClearPolicy.effectiveNextManeuver(
-                true, state.nextTurnManeuver, state.nextTurnDistM
-            ), ""
-        )
-        else com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay(
-            com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
-                state.effectiveManeuver(), state.instruction
-            ),
-            state.distToNextStep, (state.speed * 3.6f).toDouble()
+        else com.rokid.hud.shared.guide.TurnLookaheadPolicy.decideManeuver(
+            state.instruction, state.maneuver, state.turnCleared,
+            state.turnAheadManeuver, state.turnAheadDistM, (state.speed * 3.6f).toDouble(),
+            gatedCurrentManeuver = com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay(
+                com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
+                    state.effectiveManeuver(), state.instruction
+                ),
+                state.distToNextStep, (state.speed * 3.6f).toDouble()
+            )
         )
 
     /**
@@ -807,7 +807,13 @@ class HudView @JvmOverloads constructor(
         if (isWalking()) return activeManeuver()
         // v0.76 (CENTER-CLEAR-TURN-01): 회전을 마치고 직진 구간에 들어서면 지난 회전 화살표를 지우고
         //   다가오는 다음 회전(nextTurn) 또는 직진으로 통일한다.
+        // v0.77 (TURN-SPEED-LOOKAHEAD-01): "회전 통과·출발 완료" 상태는 activeManeuver 가 속도별 탄력 거리까지 반영해 결정한다.
         if (state.turnCleared) return activeManeuver()
+        // v0.77: 직진·출발 스텝에서도 탄력 거리 안이면 다가오는 회전 화살표로 전환(글씨와 동시)
+        if (com.rokid.hud.shared.guide.TurnLookaheadPolicy.aheadVisible(
+                (state.speed * 3.6f).toDouble(), state.turnAheadDistM, state.turnAheadManeuver
+            )
+        ) return state.turnAheadManeuver.trim()
         // v0.70 (화살표-01): 폰이 게이트를 덮어 보낸 stateManeuver 대신 **게이트 전 rawManeuver** 를 기준으로 본다 —
         //   예전에는 raw=infer(stateManeuver="straight")="straight" 라 가드가 꺼져 2km 전부터 ↰ 가 다시 떴다.
         val preGate = com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
@@ -852,7 +858,12 @@ class HudView @JvmOverloads constructor(
     /** 도보 화면의 안내 문장 — 다음 회전 문장이 있으면 그것을 쓴다. v0.76: 회전을 마치면 지난 회전 문구를 지운다. */
     private fun activeInstruction(): String =
         if (isWalking()) HudRenderPolicy.walkingInstruction(state.instruction, state.nextInstruction)
-        else com.rokid.hud.shared.guide.CenterTurnClearPolicy.clearPassedInstruction(state.instruction, state.turnCleared)
+        // v0.77 (TURN-SPEED-LOOKAHEAD-01): 회전 통과·출발 후 지난 글자를 지우고, 탄력 거리 안의 다가오는 회전 문장으로 전환
+        else com.rokid.hud.shared.guide.TurnLookaheadPolicy.decideInstruction(
+            state.instruction, state.maneuver, state.turnCleared,
+            state.turnAheadManeuver, state.turnAheadInstruction, state.turnAheadDistM,
+            (state.speed * 3.6f).toDouble()
+        )
 
     /** 도착 화면인가(도착 안내 + 남은 거리 0). */
     private fun isArrivedScreen(): Boolean =
@@ -2609,6 +2620,17 @@ class HudView @JvmOverloads constructor(
         canvas.drawText(batLabel, x, y, p)
         x += p.measureText(batLabel) + 10f
 
+        // v0.77 (BATTERY-VISIBILITY-01): 폰 배터리도 3분할 외 모든 레이아웃 상태줄에 밝게 표시(미수신이면 `폰 --%`)
+        val phoneStaleNow = HudRenderPolicy.phoneBatteryStale(
+            state.phoneBatteryPct, state.phoneBatteryUpdatedAtMs, System.currentTimeMillis()
+        )
+        p.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        p.color = if (phoneStaleNow) hudGreen else hudBrightGreen
+        val phoneLabel = HudRenderPolicy.phoneBatteryLabel(state.phoneBatteryPct, phoneStaleNow)
+        canvas.drawText(phoneLabel, x, y, p)
+        x += p.measureText(phoneLabel) + 10f
+        p.typeface = Typeface.MONOSPACE
+
         // GPS 수신 상태: 실내에서 위치를 못 잡으면 상태줄에 "GPS:수신불량"을 켜서 보여 준다.
         // (좌표가 남아 있으면 지도는 마지막/네트워크 위치를 그대로 보여 준다)
         val gpsLabel = gpsStatusLabel()
@@ -3073,16 +3095,19 @@ class HudView @JvmOverloads constructor(
         val glyphRight = rect[2] - labelW - 4f
         val scale = HudRenderPolicy.TOP_BATTERY_TEXT_SIZE / 16f
         drawBatteryGlyph(canvas, glyphRight - 13f * scale, baseline, p.color, if (stale) 0 else state.batteryLevel, scale)
-        // v6.2 G11: 폰 배터리 잔량 — 작은 보조 글자로 배터리 아래에 표시
-        if (state.phoneBatteryPct in 0..100) {
-            val pp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                typeface = Typeface.MONOSPACE
-                textSize = 11f
-                textAlign = Paint.Align.RIGHT
-                color = if (state.phoneBatteryPct <= 20) hudBrightGreen else hudDimGreen
-            }
-            canvas.drawText("폰 ${state.phoneBatteryPct}%", rect[2], baseline + 14f, pp)
+        // v6.2 G11 → v0.77 (BATTERY-VISIBILITY-01): 폰 배터리 — 13px 밝은 녹색(#00FF66)으로 또렷하게,
+        //   미수신·오래됨이면 숨기지 않고 `폰 --%` 로 보여 준다.
+        val phoneStale = HudRenderPolicy.phoneBatteryStale(state.phoneBatteryPct, state.phoneBatteryUpdatedAtMs, now)
+        val pp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = HudRenderPolicy.TOP_PHONE_BATTERY_TEXT_SIZE
+            textAlign = Paint.Align.RIGHT
+            color = if (phoneStale) hudGreen else hudBrightGreen
         }
+        canvas.drawText(
+            HudRenderPolicy.phoneBatteryLabel(state.phoneBatteryPct, phoneStale),
+            rect[2], baseline + HudRenderPolicy.TOP_PHONE_BATTERY_TEXT_SIZE + 3f, pp
+        )
     }
 
     /** 왼쪽 구역 — 속도 아크 게이지·원형 제한속도 표지·자동차+도착 예정 시각. */
@@ -3543,9 +3568,15 @@ class HudView @JvmOverloads constructor(
             }
             val groupW = iconSize + if (distW > 0f) gap + distW else 0f
             val startX = cx - groupW / 2f
-            // v6.8 (A-07): 연속 회전 주의요망 구간에서는 안내 방향을 더 진하게(굵게) 그린다
-            drawManeuverArrow(canvas, startX + iconSize / 2f, rowCy, iconSize, centerManeuver,
-                weight = if (state.nextTurnCaution) 1.35f else 1f, bold = structureBold)
+            // v0.77 (WALK-TRANSIT-DEMO-ICON-01 ③): 대중교통 탑승 중에는 내비 안내 모양(화살표) 자체를 버스·지하철·기차 그림으로 그린다
+            val rideKind = HudRenderPolicy.tripleTransitVehicleKind(state.transitVehicle)
+            if (rideKind.isNotEmpty()) {
+                drawTransitVehicleGlyph(canvas, startX + iconSize / 2f, rowCy, iconSize * 1.2f, rideKind)
+            } else {
+                // v6.8 (A-07): 연속 회전 주의요망 구간에서는 안내 방향을 더 진하게(굵게) 그린다
+                drawManeuverArrow(canvas, startX + iconSize / 2f, rowCy, iconSize, centerManeuver,
+                    weight = if (state.nextTurnCaution) 1.35f else 1f, bold = structureBold)
+            }
             if (distW > 0f) {
                 canvas.drawText(
                     rowText, startX + iconSize + gap,
@@ -3612,7 +3643,8 @@ class HudView @JvmOverloads constructor(
         // v0.70 (휴게소-01): 전방 고속도로 휴게소 이름·남은 거리 배지 (예: ☕ 횡성휴게소 1.2km)
         if (state.restAreaText.isNotBlank()) badges.add(state.restAreaText)
         // v0.69 (8): 출발 단계에서는 출발지 상세 명칭을 배지로 표시한다
-        if (state.currentStepIndex == 0 && state.originDetail.isNotBlank()) badges.add("출발 ${state.originDetail}")
+        // v0.77 (CLEAR-DEPART-TEXT-01): 출발을 마치면(turnCleared) 이 배지도 지운다
+        if (state.currentStepIndex == 0 && state.originDetail.isNotBlank() && !state.turnCleared) badges.add("출발 ${state.originDetail}")
         if (warn == null && HudRenderPolicy.isHighwayCaution(state.highwayEntry)) badges.add("진입 주의")
         // v0.71 (EYE-01): 직선 최소 표시 구간에서는 배지 줄도 숨긴다
         if (eyeMinimal) badges.clear()
@@ -3654,6 +3686,15 @@ class HudView @JvmOverloads constructor(
             )
         ) {
             drawTripleNextTurnPreview(canvas, w, h)
+        }
+    }
+
+    /** v0.77 (WALK-TRANSIT-DEMO-ICON-01 ③): 승차 수단 그림 — 가운데 안내 화살표 자리·미니맵 내 차 자리 공용. */
+    private fun drawTransitVehicleGlyph(canvas: Canvas, cx: Float, cy: Float, size: Float, kind: String) {
+        when (kind) {
+            "subway" -> drawTripleSubwayIcon(canvas, cx, cy, size)
+            "train" -> drawTripleTrainIcon(canvas, cx, cy, size)
+            else -> drawTripleBusIcon(canvas, cx, cy, size)
         }
     }
 
@@ -4543,7 +4584,13 @@ class HudView @JvmOverloads constructor(
         )
         carLaneShiftPx += (targetShift - carLaneShiftPx) * 0.25f
         if (kotlin.math.abs(carLaneShiftPx) < 0.15f) carLaneShiftPx = 0f
-        drawTripleCarArrow(canvas, cx + carLaneShiftPx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE, arrowAngle.toFloat())
+        // v0.77 (WALK-TRANSIT-DEMO-ICON-01 ③): 대중교통 탑승 중이면 내 차 화살표 자리에 버스·지하철·기차 그림을 그린다
+        val rideGlyph = HudRenderPolicy.tripleTransitVehicleKind(state.transitVehicle)
+        if (rideGlyph.isNotEmpty()) {
+            drawTransitVehicleGlyph(canvas, cx + carLaneShiftPx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE * 1.35f, rideGlyph)
+        } else {
+            drawTripleCarArrow(canvas, cx + carLaneShiftPx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE, arrowAngle.toFloat())
+        }
         canvas.restore()
         // v6.3 N-P2-08: 지도 타일 출처 표기(OSM/CARTO ODbL·CC BY-SA) — 미니맵 우하단 6px 한 줄
         try {
@@ -4565,16 +4612,37 @@ class HudView @JvmOverloads constructor(
             state.latitude, state.longitude, com.rokid.hud.shared.guide.TransitMapIconPolicy.MAP_RADIUS_M
         )
         if (pois.isEmpty()) return
-        val occupied = ArrayList<RectF>(pois.size + 1)
+        val occupied = ArrayList<RectF>(pois.size * 2 + 1)
         occupied.add(RectF(cx - 13f, cy - 13f, cx + 13f, cy + 13f))
         val half = 8.5f
+        // v0.77 (WALK-TRANSIT-DEMO-ICON-01 ②): 그림과 함께 정류장·역 **이름**을 작은 글씨로 표시(겹치면 건너뜀)
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 8.5f * HudRenderPolicy.tripleCenterScale(height.toFloat()).coerceIn(0.8f, 1f)
+        }
         for (p in pois) {
             val s = projectToScreen(p.lat, p.lng, gpxX, gpxY, n, scale, cx, cy)
             if (s[0] < left + half + 1f || s[0] > left + mw - half - 1f || s[1] < top + half + 1f || s[1] > top + mh - half - 1f) continue
             val box = RectF(s[0] - half, s[1] - half, s[0] + half, s[1] + half)
-            if (occupied.any { RectF.intersects(it, box) }) continue
+            val label = com.rokid.hud.shared.guide.TransitMapIconPolicy.labelOf(p.name)
+            val tw = if (label.isNotBlank()) tp.measureText(label) else 0f
+            val onLeft = label.isNotBlank() && s[0] + half + 2f + tw > left + mw - 2f
+            val tx = if (onLeft) s[0] - half - 2f else s[0] + half + 2f
+            val labelRect = if (label.isBlank()) null else when {
+                onLeft -> RectF(tx - tw, s[1] - tp.textSize * 0.6f, s[0] - half - 2f, s[1] + tp.textSize * 0.6f)
+                else -> RectF(s[0] + half + 2f, s[1] - tp.textSize * 0.6f, tx + tw, s[1] + tp.textSize * 0.6f)
+            }
+            if (labelRect != null && (labelRect.left < left + 1f || labelRect.right > left + mw - 1f ||
+                    labelRect.top < top + 1f || labelRect.bottom > top + mh - 1f)) continue
+            if (occupied.any { RectF.intersects(it, box) || (labelRect != null && RectF.intersects(it, labelRect)) }) continue
             occupied.add(box)
+            labelRect?.let { occupied.add(it) }
             drawTransitPoiGlyph(canvas, s[0], s[1], p.kind)
+            if (labelRect != null) {
+                tp.textAlign = if (onLeft) Paint.Align.RIGHT else Paint.Align.LEFT
+                canvas.drawText(label, tx, s[1] + tp.textSize * 0.36f, tp)
+            }
         }
     }
 

@@ -355,6 +355,10 @@ class BluetoothClient(
                     // v3.2: 다다음 회전 예고 — 가까운 연속 회전(≤400m)이 없으면 빈 문자열·-1
                     nextTurnManeuver = parsed.msg.nextTurnManeuver,
                     nextTurnDistM = parsed.msg.nextTurnDistM,
+                    // v0.77 (TURN-SPEED-LOOKAHEAD-01): 다가오는 회전(탄력 거리)
+                    turnAheadManeuver = parsed.msg.turnAheadManeuver,
+                    turnAheadDistM = parsed.msg.turnAheadDistM,
+                    turnAheadInstruction = parsed.msg.turnAheadInstruction,
                     nextTurnCaution = parsed.msg.nextTurnCaution,
                     // v0.69 (6)(8): 현재 위치/도로명 표시 · 출발/도착 상세와 건물 외곽선
                     locationLabel = parsed.msg.locationLabel,
@@ -411,6 +415,8 @@ class BluetoothClient(
                     autoExitText = parsed.msg.autoExitText,
                     autoExitNow = parsed.msg.autoExitNow,
                     phoneBatteryPct = parsed.msg.phoneBatteryPct,
+                    // v0.77 (BATTERY-VISIBILITY-01): 폰 배터리 수신 시각 — 오래되면 `폰 --%` 로 표시
+                    phoneBatteryUpdatedAtMs = if (parsed.msg.phoneBatteryPct in 0..100) System.currentTimeMillis() else 0L,
                     // v6.3: 경로·안내 세대 번호 · 도착 완료 요약 · 내릴 역 알림
                     guideSeq = parsed.msg.guideSeq,
                     guideActive = parsed.msg.guideActive,

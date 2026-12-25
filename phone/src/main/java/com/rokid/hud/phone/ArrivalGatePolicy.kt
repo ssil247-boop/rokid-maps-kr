@@ -284,8 +284,9 @@ object ArrivalGatePolicy {
             }
 
             // v0.74 (ARRIVE-PREC-01): 정확도 ≤3m → 1m 정밀 반경, >3m → 종전 최근접 통과·정지 폴백
+            // v0.77 (ARRIVAL-EXIT-01): 오차가 큰(>3m) 도심 GPS 는 정확도 비례 반경·경로끝 음수 여유·서행 3m/s 적용
             val precision = isPrecisionArrival(accuracyM, isHomeWork)
-            val fbRadius = pinRadiusM(isHomeWork, pinOffRoadM, accuracyM)
+            val fbRadius = ArrivalStopPolicy.effectiveRadiusM(isHomeWork, pinOffRoadM, accuracyM)
             val withinPin = if (precision) {
                 distToPinM <= PRECISION_RADIUS_M
             } else {
@@ -293,8 +294,7 @@ object ArrivalGatePolicy {
                 distToPinM <= fbRadius ||
                     (closestDistM <= fbRadius && distToPinM <= closestDistM + CLOSEST_APPROACH_TOLERANCE_M)
             }
-            val withinRouteEnd = remainingRouteM.isFinite() && remainingRouteM >= 0.0 &&
-                remainingRouteM <= routeEndRadiusM(isHomeWork)
+            val withinRouteEnd = ArrivalStopPolicy.remainingRouteOk(remainingRouteM, accuracyM, isHomeWork)
             if (!withinPin || !withinRouteEnd || !stepNearEnd) {
                 slowTicks = 0
                 candidateSinceMs = 0L
@@ -302,8 +302,9 @@ object ArrivalGatePolicy {
             }
 
             // v6.1 N-01: 속도 미상(-1)이면 위치 변화 ≤ 2m 일 때만 정지로 인정한다
+            // v0.77: 오차가 크면 서행(3m/s, 10.8km/h)까지 도착 정차로 인정
             val stopped: Boolean = if (speedMps.isFinite() && speedMps >= 0.0) {
-                isSlowOrStopped(speedMps, isHomeWork)
+                speedMps <= ArrivalStopPolicy.slowSpeedLimitMps(accuracyM, isHomeWork)
             } else {
                 movedFromAnchor.isFinite() && movedFromAnchor <= UNKNOWN_SPEED_STOP_DELTA_M
             }

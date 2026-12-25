@@ -236,7 +236,7 @@ class V076FixesTest {
         assertTrue(svc.contains("val turnPassedNow = driving && nav?.isCurrentTurnPassed() == true"))
         assertTrue(svc.contains("val turnPassedNow = driving && navigationManager?.isCurrentTurnPassed() == true"))
         assertTrue(svc.contains("CenterTurnClearPolicy.effectiveNextManeuver("))
-        assertEquals(2, Regex("turnCleared = if \\(driving\\) turnPassedNow else false").findAll(svc).count())
+        assertEquals(2, Regex("turnCleared = if \\(driving\\) turnClearedNow else false").findAll(svc).count())
         assertTrue(nav.contains("fun isCurrentTurnPassed(): Boolean"))
         assertTrue(nav.contains("return turnTracker.lastPassedIndex() == currentStepIndex"))
     }

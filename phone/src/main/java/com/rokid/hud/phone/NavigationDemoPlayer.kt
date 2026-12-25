@@ -624,6 +624,14 @@ class NavigationDemoPlayer(
         // v3.1: 승차 구간은 **정류장 단위**로 나누어 전·후 안내를 넣는다(합치기 뒤에 해야 합쳐지지 않는다).
         legs = ArrayList(splitTransitLegs(legs))
 
+        // v0.77 (WALK-TRANSIT-DEMO-ICON-01 ①): 도보 모의주행·대중교통의 도보 구간은 핵심 지점(방향 전환·횡단보도·승하차·도착)
+        //   중심으로 축약한다 — 직진 구간은 뒤의 핵심 구간으로 합쳐 거리·시간 흐름은 그대로 둔다.
+        if (mode == TravelMode.WALKING) {
+            legs = ArrayList(pruneWalkKeyLegs(legs))
+        } else if (mode == TravelMode.TRANSIT) {
+            legs = ArrayList(pruneTransitWalkLegs(legs))
+        }
+
         // 시간 배분 — ① 실주행 기록 재생 ② 도보·자전거·대중교통 1× 현실 속도 ③ 차량 30초 압축
         if (replay != null) {
             // v0.75 (DEMO-REPLAY-01): 기록된 속도·타이밍 그대로 — 각 구간 시각을 기록 타임라인에서 가져온다
@@ -676,6 +684,49 @@ class NavigationDemoPlayer(
                 endMs = if (i == timed.size - 1) travelMs else leg.endMs.coerceAtLeast(leg.startMs + 1)
             )
         }
+    }
+
+    /**
+     * v0.77 (WALK-TRANSIT-DEMO-ICON-01 ①): 도보 구간(legs)을 핵심 지점 중심으로 줄인다.
+     *  - 핵심: 구간 첫 도보 스텝 · 횡단보도 · 좌·우회전·유턴 · 도착 · 승차/하차 전환
+     *  - 그 밖의 직진 구간은 뒤의 핵심 구간에 합쳐 불필요한 직진 대기 단계를 줄인다.
+     */
+    private fun pruneWalkKeyLegs(legs: List<RouteLeg>): List<RouteLeg> {
+        if (legs.size <= 1) return legs
+        return com.rokid.hud.shared.guide.DemoKeyPointPolicy.prune(
+            items = legs,
+            isKey = { i, leg ->
+                val next = leg.next
+                val firstOfRun = i == 0 || legs[i - 1].riding
+                val boarding = isRidingStep(next) || next.instruction.contains("승차") || next.instruction.contains("하차")
+                com.rokid.hud.shared.guide.DemoKeyPointPolicy.isWalkingKeyStep(
+                    next.instruction, next.maneuver, next.landmark,
+                    boardingNext = boarding, firstOfWalkRun = firstOfRun
+                )
+            },
+            startOf = { it.startM },
+            endOf = { it.endM },
+            merged = { leg, s, e -> leg.copy(startM = s, endM = e) }
+        )
+    }
+
+    /** v0.77: 대중교통 경로의 **도보 구간 묶음**만 각각 핵심 지점 중심으로 줄인다(승차 구간은 그대로). */
+    private fun pruneTransitWalkLegs(legs: List<RouteLeg>): List<RouteLeg> {
+        if (legs.size <= 1) return legs
+        val out = ArrayList<RouteLeg>(legs.size)
+        var i = 0
+        while (i < legs.size) {
+            if (legs[i].riding) {
+                out.add(legs[i])
+                i++
+                continue
+            }
+            var j = i
+            while (j < legs.size && !legs[j].riding) j++
+            out.addAll(pruneWalkKeyLegs(legs.subList(i, j)))
+            i = j
+        }
+        return out
     }
 
     /**

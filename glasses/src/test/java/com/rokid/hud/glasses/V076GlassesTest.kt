@@ -36,11 +36,13 @@ class V076GlassesTest {
 
     @Test
     fun `V076_g1 회전 완료 신호가 지난 회전 문구·화살표·다다음 예고를 지운다`() {
-        // 가운데 안내 문장 — 지난 회전 문구 제거 정책 사용
-        assertTrue(hudView.contains("CenterTurnClearPolicy.clearPassedInstruction(state.instruction, state.turnCleared)"))
+        // 가운데 안내 문장 — 지난 회전 문구 제거 정책 사용 (v0.77: TurnLookaheadPolicy 가 CenterTurnClearPolicy 를 감싼다)
+        assertTrue(hudView.contains("com.rokid.hud.shared.guide.TurnLookaheadPolicy.decideInstruction("))
+        assertTrue(repoFile("shared/src/main/java/com/rokid/hud/shared/guide/TurnLookaheadPolicy.kt").readText()
+            .contains("CenterTurnClearPolicy.clearPassedInstruction(instr, true)"))
         // 회전 완료 뒤 중앙 화살표는 다가오는 다음 회전 또는 직진
-        assertTrue(hudView.contains("else if (state.turnCleared) com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction("))
-        assertTrue(hudView.contains("CenterTurnClearPolicy.effectiveNextManeuver("))
+        assertTrue(hudView.contains("com.rokid.hud.shared.guide.TurnLookaheadPolicy.decideManeuver("))
+        assertTrue(hudView.contains("CenterTurnClearPolicy.shouldShowNextTurnPreview("))
         // tripleCenterManeuver 도 turnCleared 를 우선 처리
         val start = hudView.indexOf("private fun tripleCenterManeuver(): String {")
         assertTrue(start > 0)
@@ -102,7 +104,7 @@ class V076GlassesTest {
         val body = hudView.substring(start, start + 900)
         assertTrue(body.contains("TransitMapIconPolicy.KIND_SUBWAY"))
         assertTrue("겹침 시 건너뜀", body.contains("drawTransitPoiGlyph"))
-        assertTrue(hudView.contains("if (occupied.any { RectF.intersects(it, box) }) continue"))
+        assertTrue(hudView.contains("if (occupied.any { RectF.intersects(it, box) || (labelRect != null && RectF.intersects(it, labelRect)) }) continue"))
         assertEquals(TransitMapIconPolicy.KIND_SUBWAY, TransitMapIconPolicy.kindOf("subway"))
         assertTrue(hudState.contains("val transitPois: String = \"\""))
         assertTrue(btClient.contains("transitPois = parsed.msg.transitPois"))

@@ -38,10 +38,16 @@ class V63FixesTest {
         // 도보: 너무 빠르면(2.0m/s 초과) 후보 아님
         val fast = ArrivalGatePolicy.Tracker()
         assertFalse(fast.onFix(10.0, 10.0, 2.5, false, true, accuracyM = 8.0, timeMs = 1_000L, walking = true))
-        // 차량: 같은 1.4m/s 는 정지 기준(1.2m/s) 초과 → 도착 확정 안 됨
+        // v0.77 (ARRIVAL-EXIT-01): 정확도 8m(>3m)에서는 오차 비례 반경(10m)·서행 3.0m/s 까지 인정한다
+        //   — 실기기(GPS 10m·5.5km/h)에서 도착이 확정되지 않아 재탐색 루프가 돌던 문제 수정
         val drive = ArrivalGatePolicy.Tracker()
-        assertFalse(drive.onFix(6.0, 6.0, 1.4, false, true, accuracyM = 8.0, timeMs = 1_000L, walking = false))
-        assertFalse(drive.onFix(6.0, 6.0, 1.4, false, true, accuracyM = 8.0, timeMs = 3_000L, walking = false))
+        assertFalse(drive.onFix(6.0, 6.0, 3.5, false, true, accuracyM = 8.0, timeMs = 1_000L, walking = false))
+        assertFalse(drive.onFix(6.0, 6.0, 3.5, false, true, accuracyM = 8.0, timeMs = 3_000L, walking = false))
+        // 차량: 서행 정차(1.4m/s ≤ 3.0m/s) 2틱 + 1.5초 유지 → 도착 (정확도 8m)
+        val driveSlow = ArrivalGatePolicy.Tracker()
+        assertFalse(driveSlow.onFix(6.0, 6.0, 1.4, false, true, accuracyM = 8.0, timeMs = 1_000L))
+        assertFalse(driveSlow.onFix(6.0, 6.0, 1.4, false, true, accuracyM = 8.0, timeMs = 2_000L))
+        assertTrue(driveSlow.onFix(6.0, 6.0, 1.4, false, true, accuracyM = 8.0, timeMs = 3_000L))
         // 차량: 정지(1.0m/s) 2틱 + 1.5초 유지 → 도착
         val stopped = ArrivalGatePolicy.Tracker()
         assertFalse(stopped.onFix(6.0, 6.0, 1.0, false, true, accuracyM = 8.0, timeMs = 1_000L))

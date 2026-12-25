@@ -2602,6 +2602,12 @@ class NavigationManager(
                 val s = steps[i]
                 val straight = haversineM(pos.first, pos.second, s.locationLat, s.locationLng)
                 alongRouteDistanceTo(s.locationLat, s.locationLng, straight)
+            },
+            // v0.77 (TURN-SPEED-LOOKAHEAD-01): 경로 진행거리 기준 부호 있는 거리 — 회전점을 막 지나면 즉시 통과
+            signedDistanceAt = { i ->
+                val s = steps[i]
+                val straight = haversineM(pos.first, pos.second, s.locationLat, s.locationLng)
+                alongRouteSignedDistanceTo(s.locationLat, s.locationLng, straight)
             }
         ) ?: return null
         val step = steps.getOrNull(idx) ?: return null
@@ -2622,6 +2628,41 @@ class NavigationManager(
         val turnProgress = matcher.snapper.progressOf(turnLat, turnLng) ?: return straightM
         val d = turnProgress - fix.progressM
         return if (d >= 0.0) d else straightM
+    }
+
+    /**
+     * v0.77 (TURN-SPEED-LOOKAHEAD-01): 회전 지점까지의 **부호 있는** 경로 진행거리(m) — 지나면 음수.
+     * 경로선·진행거리를 모르면 NaN(호출부는 부호 판정을 건너뛴다).
+     */
+    private fun alongRouteSignedDistanceTo(turnLat: Double, turnLng: Double, straightM: Double): Double {
+        val fix = lastFix ?: return Double.NaN
+        if (fix.progressM < 0.0 || !matcher.snapper.hasRoute()) return Double.NaN
+        val turnProgress = matcher.snapper.progressOf(turnLat, turnLng) ?: return Double.NaN
+        return turnProgress - fix.progressM
+    }
+
+    /**
+     * v0.77 (CLEAR-DEPART-TEXT-01): 0번 출발 스텝을 실제로 벗어날 만큼 이동했는지.
+     * 이동 게이트([GpsMovementGate])가 출발을 확인하면 true — 폰은 이때 `turnCleared` 를 실어 `출발 — …` 글자를 지운다.
+     */
+    fun isDepartStepCleared(): Boolean {
+        if (!isNavigating) return false
+        if (travelMode != TravelMode.DRIVING) return false
+        val cur = steps.getOrNull(currentStepIndex) ?: return false
+        if (!com.rokid.hud.shared.guide.TurnLookaheadPolicy.isDepartStep(cur.instruction, cur.maneuver)) return false
+        return movementGate.hasMoved
+    }
+
+    /**
+     * v0.77 (TURN-SPEED-LOOKAHEAD-01): 지금 스텝이 안내 중인 회전이 아닐 때, 앞서 다가오는 다음 회전(안내문·방향·거리).
+     * 안경은 이 거리가 속도별 탄력 거리 안에 들어오면 글씨·화살표를 함께 그 회전으로 바꿔 보여 준다.
+     */
+    fun turnAhead(lat: Double, lng: Double): GuidanceTurn? {
+        if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return null
+        val cur = currentGuidanceTurn(lat, lng) ?: return null
+        if (cur.index == currentStepIndex) return null
+        if (!cur.distanceM.isFinite() || cur.distanceM < 0.0) return null
+        return cur
     }
 
     /** v2.27: 차량 단계별 음성 안내 — 방향전환마다 사전 안내·시점 안내 두 번만 말한다. */

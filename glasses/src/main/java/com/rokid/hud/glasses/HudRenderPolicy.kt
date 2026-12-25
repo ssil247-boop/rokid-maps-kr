@@ -2355,6 +2355,18 @@ object HudRenderPolicy {
     /** v6.2: 상단 우측 배터리 표시 영역(px) — 16px 글자 + 배터리 글리프가 들어갈 높이 24px */
     const val TOP_BATTERY_HEIGHT = 24f
     const val TOP_BATTERY_MARGIN = 8f
+    /** v0.77 (BATTERY-VISIBILITY-01): 폰 배터리 글자 크기(px) — 흐릿한 11px → 13px */
+    const val TOP_PHONE_BATTERY_TEXT_SIZE = 13f
+
+    /**
+     * v0.77 (BATTERY-VISIBILITY-01): 폰 배터리 표시 글씨 — 모르거나 오래되면 숨기지 않고 `폰 --%` 로 보여 준다.
+     */
+    fun phoneBatteryLabel(pct: Int, stale: Boolean): String =
+        if (pct in 0..100 && !stale) "폰 ${pct}%" else "폰 --%"
+
+    /** v0.77: 폰 배터리가 오래됐거나 없는지 — 안경 배터리와 같은 5분(TTL) 기준을 쓴다. */
+    fun phoneBatteryStale(pct: Int, updatedAtMs: Long, nowMs: Long): Boolean =
+        pct !in 0..100 || (updatedAtMs > 0L && nowMs - updatedAtMs > 300_000L)
 
     /**
      * v6.2: 내비 안내 중(3분할 포함) 상단 우측 배터리 영역 (left, top, right, bottom).

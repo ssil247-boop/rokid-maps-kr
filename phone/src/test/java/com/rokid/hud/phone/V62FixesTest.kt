@@ -105,7 +105,7 @@ class V62FixesTest {
         // 서비스: 과속 경고음은 음성 안내 토글과 별도 채널
         val svc = repoFile("phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt").readText()
         assertTrue(svc.contains("if (driving) {"))
-        assertTrue(svc.contains("isOverspeedChimeEnabled() && speedAlertGate.onTick(overNowMs, overNow)"))
+        assertTrue(svc.contains("isOverspeedChimeEnabled() && speedAlertGate.onTick(overNowMs, warnNow)"))
         assertTrue(svc.contains("PREF_OVERSPEED_CHIME_ENABLED"))
     }
 
@@ -531,7 +531,7 @@ class V62FixesTest {
         assertFalse("INTERNET 는 이미 있음", manifest.contains("ACCESS_BACKGROUND_LOCATION"))
         // 버전 61/6.2
         val gradle = repoFile("phone/build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 81"))
-        assertTrue(gradle.contains("versionName = \"0.76\""))
+        assertTrue(gradle.contains("versionCode = 82"))
+        assertTrue(gradle.contains("versionName = \"0.77\""))
     }
 }

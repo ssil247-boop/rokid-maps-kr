@@ -30,11 +30,12 @@ object CenterTurnClearPolicy {
     /**
      * 회전을 마친 직후의 안내 문장 — 지난 회전 문구면 빈 문자열로 지운다(안경은 도로명/위치 표시로 폴백).
      * 직진·도착 같은 현재 안내 문장은 그대로 둔다.
+     * v0.77 (CLEAR-DEPART-TEXT-01): 출발 스텝(`출발 — …`)도 출발 완료 뒤 `turnCleared` 가 오면 함께 지운다.
      */
     fun clearPassedInstruction(instruction: String?, turnCleared: Boolean): String {
         val instr = instruction?.trim().orEmpty()
         if (!turnCleared || instr.isEmpty()) return instr
-        return if (hasTurnKeyword(instr)) "" else instr
+        return if (hasTurnKeyword(instr) || instr.startsWith("출발")) "" else instr
     }
 
     /**

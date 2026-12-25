@@ -13,8 +13,13 @@ package com.rokid.hud.phone
 class GuidanceTurnTracker {
 
     companion object {
-        /** 최소 거리보다 이만큼 멀어지면 "지나갔다"로 본다(m). */
-        const val PASSED_MARGIN_M = 20.0
+        /**
+         * 최소 거리보다 이만큼 멀어지면 "지나갔다"로 본다(m).
+         * v0.77 (TURN-SPEED-LOOKAHEAD-01): 20m → 8m — 회전을 지난 뒤 지난 안내 글씨·화살표를 즉시 지우기 위해 민감도를 높였다.
+         */
+        const val PASSED_MARGIN_M = 8.0
+        /** v0.77: 경로 진행거리 기준 부호 있는 거리가 이보다 뒤(음수)면 아직 거리 최소값을 기다리지 않고 즉시 통과로 본다(m). */
+        const val PASSED_SIGN_M = 1.5
     }
 
     private var trackedIndex = -1
@@ -46,17 +51,29 @@ class GuidanceTurnTracker {
         currentStepIndex: Int,
         stepCount: Int,
         hasPoint: (Int) -> Boolean,
-        distanceAt: (Int) -> Double
+        distanceAt: (Int) -> Double,
+        /** v0.77 (TURN-SPEED-LOOKAHEAD-01): 경로 진행거리 기준 **부호 있는** 남은 거리(지나면 음수). 모르면 NaN. */
+        signedDistanceAt: ((Int) -> Double)? = null
     ): Int? {
+        fun passedBySign(i: Int): Boolean {
+            val s = signedDistanceAt?.invoke(i) ?: return false
+            return s.isFinite() && s < -PASSED_SIGN_M
+        }
         var idx = if (currentStepIndex == 0) 1 else currentStepIndex
         // v0.70 (LA-02): 연속 교차로 간격이 150m 보다 좁으면 currentStepIndex 가 앞 교차로를 다 지나기도
         //   전에 다음 교차로로 넘어간다. 아직 추적 중인 이전 회전점이 **지나지 않았으면** 그것을 계속 안내한다.
         if (trackedIndex in 0 until idx && trackedIndex < stepCount && hasPoint(trackedIndex)) {
             val dTracked = kotlin.math.abs(distanceAt(trackedIndex))
             if (dTracked < minDistM) minDistM = dTracked
-            if (dTracked <= minDistM + PASSED_MARGIN_M) return trackedIndex
-            // v0.76 (CENTER-CLEAR-TURN-01): 추적 중이던 회전 지점을 지나 다음 회전으로 넘어갔다.
-            passedIndex = trackedIndex
+            if (passedBySign(trackedIndex)) {
+                // v0.77: 회전점을 막 지났다(경로 진행거리 음수) → 즉시 통과
+                passedIndex = trackedIndex
+                idx = maxOf(idx, trackedIndex + 1)
+            } else if (dTracked <= minDistM + PASSED_MARGIN_M) return trackedIndex
+            else {
+                // v0.76 (CENTER-CLEAR-TURN-01): 추적 중이던 회전 지점을 지나 다음 회전으로 넘어갔다.
+                passedIndex = trackedIndex
+            }
         }
         while (idx < stepCount) {
             if (!hasPoint(idx)) {
@@ -72,8 +89,9 @@ class GuidanceTurnTracker {
                 } else if (d < minDistM) {
                     minDistM = d
                 }
-                if (d <= minDistM + PASSED_MARGIN_M) return idx
+                if (d <= minDistM + PASSED_MARGIN_M && !passedBySign(idx)) return idx
                 // v0.76 (CENTER-CLEAR-TURN-01): 현재 안내 중인 회전점을 지나 거리가 "최소거리+여유"보다 멀어졌다.
+                // v0.77: 경로 진행거리가 음수(이미 통과)면 여유를 기다리지 않고 즉시 통과 처리.
                 passedIndex = idx
                 idx++
                 continue

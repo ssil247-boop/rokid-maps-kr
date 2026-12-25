@@ -78,7 +78,7 @@ class V072PhoneReportTest {
     @Test
     fun `V072_LIMITBTN01 폰 제보 버튼 두 곳(제한속도·이동식 카메라) 모두 피드백 큐에 적재한다`() {
         assertTrue(service.contains("private fun queuePhoneReportFeedback("))
-        assertTrue(service.contains("source = PhoneReportFeedback.SOURCE"))
+        assertTrue(service.contains("source: String = PhoneReportFeedback.SOURCE"))
         assertTrue(service.contains("PhoneReportFeedback.queueAsync(applicationContext, meta, feedbackLogTail())"))
         val spd = service.substringAfter("fun reportSpeedLimitHere(limitKmh: Int): Boolean {").substringBefore("private fun effectiveTmapCategory(")
         assertTrue(spd.contains("queuePhoneReportFeedback("))

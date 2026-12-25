@@ -13,6 +13,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.Typeface
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.DashPathEffect
@@ -316,6 +317,8 @@ class MainActivity : AppCompatActivity() {
     private var routeOverlays: List<Overlay> = emptyList()
     /** 내 위치(방향 화살표/콘) 마커 — 지도 회전·중심 이동과 별도로 유지한다 */
     private var userMarker: Marker? = null
+    /** v0.77 (WALK-TRANSIT-DEMO-ICON-01 ③): 지도 내 위치 마커에 그린 승차 수단 키(빈 문자열=차량 화살표) */
+    private var userMarkerTransitKind: String = ""
     /** 지금 지도에 적용된 줌 레벨(부드러운 전환용) */
     private var navMapZoom: Double = PhoneNavMapPolicy.DRIVE_ZOOM
     /** 대중교통 승차 중 정류장·하차 정보 한 줄(진행 바 상세 줄에 보여 준다) */
@@ -518,6 +521,13 @@ class MainActivity : AppCompatActivity() {
                     //   osmdroid 는 마커를 `-지도회전 - 마커회전` 만큼 돌리므로 `-지도회전` 값을 넣어야 0°(위)가 된다.
                     // v0.76 (MYCAR-ARROW-HEADING-01): 길안내 진행 방향과 지도 회전의 차이만큼 화살표를 더 돌린다.
                     m.rotation = (com.rokid.hud.shared.guide.HeadingUpPolicy.markerRotationDegForMap(navMapOrientationDeg) - phoneArrowAngleDeg).toFloat()
+                    // v0.77 (WALK-TRANSIT-DEMO-ICON-01 ③): 대중교통 탑승 중이면 내 위치 마커도 버스·지하철·기차 그림으로 바꿔 안내 모양 자체를 보여 준다
+                    val rideKind = try { service?.transitVehicleNow().orEmpty() } catch (_: Exception) { "" }
+                    if (rideKind != userMarkerTransitKind) {
+                        userMarkerTransitKind = rideKind
+                        m.icon = if (rideKind.isNotBlank()) buildTransitUserMarkerIcon(rideKind) else buildUserMarkerIcon()
+                        m.rotation = 0f
+                    }
                     m.setVisible(true)
                 }
                 // v0.76 (TRANSIT-MAP-ICON-01): 대중교통 지도 버스정류장·지하철역 아이콘
@@ -5438,8 +5448,9 @@ class MainActivity : AppCompatActivity() {
             }
             val m = Marker(navMapView).apply {
                 position = GeoPoint(p.lat, p.lng)
-                icon = buildTransitPoiMarkerIcon(p.kind)
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                // v0.77 (WALK-TRANSIT-DEMO-ICON-01 ②): 아이콘 + 이름 라벨을 함께 그린 마커
+                icon = buildTransitPoiMarkerIcon(p.kind, p.name)
+                setAnchor(0.12f, Marker.ANCHOR_CENTER)
                 setOnMarkerClickListener(null)
                 isDraggable = false
                 title = p.name
@@ -5449,10 +5460,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** v0.76: 버스정류장 / 지하철역 마커 그림 — 흰 바탕 원 + 파란 단색 아이콘(버스 앞면 / 열차 앞면+고리). */
-    private fun buildTransitPoiMarkerIcon(kind: String): BitmapDrawable {
+    /**
+     * v0.76: 버스정류장 / 지하철역 마커 그림 — 흰 바탕 원 + 파란 단색 아이콘(버스 앞면 / 열차 앞면+고리).
+     * v0.77 (WALK-TRANSIT-DEMO-ICON-01 ②): 정류장·역 **이름 라벨**을 아이콘 오른쪽에 함께 그린다.
+     */
+    private fun buildTransitPoiMarkerIcon(kind: String, name: String = ""): BitmapDrawable {
         val size = (22 * resources.displayMetrics.density).toInt().coerceAtLeast(36)
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val label = com.rokid.hud.shared.guide.TransitMapIconPolicy.labelOf(name)
+        val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = size * 0.56f
+            typeface = android.graphics.Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            style = Paint.Style.STROKE
+            strokeWidth = size * 0.12f
+            typeface = android.graphics.Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val textW = if (label.isBlank()) 0f else txt.measureText(label)
+        val width = (size + 4 + textW + 6).toInt().coerceAtLeast(size)
+        val bmp = Bitmap.createBitmap(width, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         val cx = size / 2f
@@ -5476,6 +5504,49 @@ class MainActivity : AppCompatActivity() {
             c.drawLine(cx - size * 0.17f, cy - size * 0.06f, cx + size * 0.17f, cy - size * 0.06f, p)
             c.drawCircle(cx - size * 0.14f, cy + size * 0.17f, size * 0.045f, p)
             c.drawCircle(cx + size * 0.14f, cy + size * 0.17f, size * 0.045f, p)
+        }
+        if (label.isNotBlank()) {
+            val ty = cy - (txt.descent() + txt.ascent()) / 2f
+            val tx = size + 2f
+            // 검은 외곽선 위에 흰 글씨 — 어떤 지도 타일 위에서도 읽힌다
+            stroke.textSize = txt.textSize
+            c.drawText(label, tx, ty, stroke)
+            c.drawText(label, tx, ty, txt)
+        }
+        return BitmapDrawable(resources, bmp)
+    }
+
+    /** v0.77 (WALK-TRANSIT-DEMO-ICON-01 ③): 대중교통 탑승 중 폰 지도 내 위치 마커 — 버스·지하철·기차 그림. */
+    private fun buildTransitUserMarkerIcon(kind: String): BitmapDrawable {
+        val size = (34 * resources.displayMetrics.density).toInt().coerceAtLeast(48)
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cx = size / 2f
+        val cy = size / 2f
+        p.style = Paint.Style.FILL
+        p.color = Color.WHITE
+        c.drawCircle(cx, cy, size * 0.46f, p)
+        p.color = Color.parseColor("#2979FF")
+        c.drawCircle(cx, cy, size * 0.39f, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = size * 0.06f
+        p.strokeCap = Paint.Cap.ROUND
+        p.strokeJoin = Paint.Join.ROUND
+        p.color = Color.WHITE
+        when (kind) {
+            "subway", "train" -> {
+                c.drawRoundRect(cx - size * 0.20f, cy - size * 0.20f, cx + size * 0.20f, cy + size * 0.14f, size * 0.06f, size * 0.06f, p)
+                c.drawLine(cx - size * 0.12f, cy - size * 0.08f, cx + size * 0.12f, cy - size * 0.08f, p)
+                c.drawCircle(cx - size * 0.11f, cy + size * 0.21f, size * 0.04f, p)
+                c.drawCircle(cx + size * 0.11f, cy + size * 0.21f, size * 0.04f, p)
+            }
+            else -> {
+                c.drawRoundRect(cx - size * 0.26f, cy - size * 0.22f, cx + size * 0.26f, cy + size * 0.14f, size * 0.07f, size * 0.07f, p)
+                c.drawLine(cx - size * 0.17f, cy - size * 0.08f, cx + size * 0.17f, cy - size * 0.08f, p)
+                c.drawCircle(cx - size * 0.14f, cy + size * 0.21f, size * 0.05f, p)
+                c.drawCircle(cx + size * 0.14f, cy + size * 0.21f, size * 0.05f, p)
+            }
         }
         return BitmapDrawable(resources, bmp)
     }

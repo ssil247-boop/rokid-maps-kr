@@ -244,6 +244,13 @@ data class StateMessage(
      */
     val turnCleared: Boolean = false,
     /**
+     * v0.77 (TURN-SPEED-LOOKAHEAD-01): 지금 스텝이 직진·출발이거나 회전을 막 통과했을 때, 속도별 탄력 거리 안이면
+     * 미리 글씨·화살표로 보여 줄 **다가오는 회전** 안내(프로토콜 `taMv`/`taD`/`taIn`, 없으면 빈 문자열·-1).
+     */
+    val turnAheadManeuver: String = "",
+    val turnAheadDistM: Int = -1,
+    val turnAheadInstruction: String = "",
+    /**
      * v0.76 (TRANSIT-MAP-ICON-01): 대중교통 지도(안경 미니맵·폰 지도)에 아이콘으로 표시할 주변 정류장·역.
      * `TransitMapIconPolicy.encode` 형식(`bus|lat|lng|name;subway|lat|lng|name`), 실제 경로 정류장 좌표만 싣는다(프로토콜 `trPoi`).
      */

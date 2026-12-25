@@ -344,7 +344,9 @@ object VoiceFieldReportParser {
     // ── v5.2 (#13): 전 카테고리 확장 파서 도우미 ──────────────────────────────
 
     private val NEGATIVE_WORDS = listOf(
-        "아냐", "아니", "아닌", "아님", "아닌데", "해제", "빼", "없어", "없음", "없어졌", "지워", "취소", "말고", "아니야"
+        "아냐", "아니", "아닌", "아님", "아닌데", "해제", "빼", "없어", "없음", "없어졌", "지워", "취소", "말고", "아니야",
+        // v0.77 (VOICE-CAMERA-CRUD-01): 삭제 계열도 해제(부정)로 본다 — "과속 카메라 삭제"·"이동식 카메라 지워"
+        "삭제", "제거", "없애", "치워", "오탐"
     )
 
     /** 부정 표현이 없으면 등록(true), 있으면 해제(false). */
@@ -354,9 +356,11 @@ object VoiceFieldReportParser {
         listOf("노인보호구역", "노인보호", "노인구역", "실버존", "실버구역", "노인보호구역").any { t.contains(it) }
 
     private fun isFixedCameraMention(t: String): Boolean {
-        val fixed = t.contains("고정식") || t.contains("고정카메라") || t.contains("고정단속") || t.contains("고정형") ||
-            t.contains("과속카메라") || t.contains("단속카메라")
         val camera = t.contains("카메라") || t.contains("단속")
+        val fixed = t.contains("고정식") || t.contains("고정카메라") || t.contains("고정단속") || t.contains("고정형") ||
+            t.contains("과속카메라") || t.contains("단속카메라") ||
+            // v0.77 (VOICE-CAMERA-CRUD-01): "과속 카메라 등록/삭제"·"고정 카메라 추가" 변이 허용
+            (t.contains("과속") && camera) || (t.contains("고정") && camera)
         val mobile = t.contains("이동식") || t.contains("이동카메라") || t.contains("이동단속")
         return fixed && camera && !mobile
     }

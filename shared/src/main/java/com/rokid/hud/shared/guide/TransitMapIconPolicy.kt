@@ -57,6 +57,9 @@ object TransitMapIconPolicy {
 
     private fun cleanName(name: String): String = name.trim().replace("|", " ").replace(";", " ").take(MAX_NAME_CHARS)
 
+    /** v0.77 (WALK-TRANSIT-DEMO-ICON-01 ②): 지도에 그림과 함께 표시할 정류장·역 이름 라벨 — 비면 빈 문자열. */
+    fun labelOf(name: String?): String = cleanName(name.orEmpty())
+
     /** `kind|lat|lng|name;…` 로 직렬화한다(빈 목록이면 빈 문자열). */
     fun encode(pois: List<TransitMapPoi>): String {
         if (pois.isEmpty()) return ""

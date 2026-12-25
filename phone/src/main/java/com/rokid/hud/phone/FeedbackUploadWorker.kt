@@ -101,6 +101,22 @@ class FeedbackUploadWorker(
 /** v6.4: 내비 종료(도착·취소·종료) 시 피드백 일괄 업로드 작업을 예약한다. */
 object FeedbackUploadScheduler {
 
+    /**
+     * v0.77 (FEEDBACK-LOCAL-SYNC-01): **다음 실행 때 자동 재시도** — 로컬 큐에 못 올린 JSON 이 남아 있을 때만 예약한다.
+     * (앱 시작·서비스 시작에서 호출. 실패분은 그대로 남아 네트워크가 잡히면 WorkManager 가 올린다.)
+     */
+    fun enqueueIfPending(context: Context): Boolean {
+        return try {
+            val dir = File(context.applicationContext.filesDir, VoiceFeedbackPolicy.DIR_NAME)
+            val names = dir.listFiles()?.filter { it.isFile }?.map { it.name } ?: emptyList()
+            if (FeedbackBatchPolicy.pendingJsonNames(names).isEmpty()) return false
+            enqueue(context)
+        } catch (e: Exception) {
+            Log.w("FeedbackUploadScheduler", "재시도 예약 확인 실패: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
     /** 버튼 없이 자동으로 예약 — 네트워크 연결이 있을 때만 실행, 실패 시 지수 백오프 재시도. */
     fun enqueue(context: Context): Boolean {
         return try {

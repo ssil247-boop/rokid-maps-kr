@@ -181,6 +181,10 @@ object ProtocolConstants {
     const val FIELD_TRANSIT_POIS = "trPoi"
     /** v0.76 (TRANSIT-BOARD-ICON-01): 대중교통 승차 중 수단 `bus`|`subway`|`train` (없으면 생략) */
     const val FIELD_TRANSIT_VEHICLE = "trVh"
+    /** v0.77 (TURN-SPEED-LOOKAHEAD-01): 속도별 탄력 거리 안에서 미리 보여 줄 다가오는 회전 — 방향·남은 거리(m)·안내문 */
+    const val FIELD_TURN_AHEAD_MANEUVER = "taMv"
+    const val FIELD_TURN_AHEAD_DIST = "taD"
+    const val FIELD_TURN_AHEAD_INSTRUCTION = "taIn"
     /** v6.3: 안경 화면 밝기 자동 커브 ON/OFF·강도(SettingsMessage, 기본 ON·1.0) */
     const val FIELD_BRIGHTNESS_AUTO = "bAuto"
     const val FIELD_BRIGHTNESS_STRENGTH = "bStr"

@@ -588,17 +588,27 @@ class HudStreamingService : Service() {
     }
 
     /**
+     * v0.77 (FEEDBACK-LOCAL-SYNC-01): 내비 종료 시 — 로컬 저장 데이터(제한속도 오버라이드·사용자 카메라·삭제 억제
+     * 블랙리스트·과속 경고 진단)를 한 장의 스냅샷으로 큐에 적재한 뒤, 비공개 저장소 업로드를 예약한다.
+     */
+    private fun scheduleFeedbackUploadOnExit() {
+        try { LocalStateSnapshotPolicy.writeNow(applicationContext, BuildConfig.VERSION_NAME) } catch (_: Exception) {}
+        try { FeedbackUploadScheduler.enqueue(applicationContext) } catch (_: Exception) {}
+    }
+
+    /**
      * v6.4: 내비 종료(도착·취소·중지) 후 자동 종료를 예약한다.
      *  - 음성 제보 일괄 업로드를 WorkManager 에 위임(앱이 닫혀도 완료) → 안경 종료 신호 → 서비스 정리 → 폰 앱 종료
      */
     private fun scheduleEndAutoExit(reason: String, graceMs: Long) {
         // v6.8: 자동 종료가 꺼져 있어도 피드백 업로드 예약은 먼저 한다
-        try { FeedbackUploadScheduler.enqueue(applicationContext) } catch (_: Exception) {}
+        // v0.77: 로컬 스냅샷까지 함께 적재
+        scheduleFeedbackUploadOnExit()
         if (endAutoExitScheduled) return
         if (!autoExitSettingOn()) return
         endAutoExitScheduled = true
         Log.i(TAG, "자동 종료 예약 ($reason, ${graceMs}ms 뒤) — 피드백 일괄 업로드 예약")
-        try { FeedbackUploadScheduler.enqueue(applicationContext) } catch (_: Exception) {}
+        scheduleFeedbackUploadOnExit()
         mainHandler.removeCallbacks(endAutoExitRunnable)
         mainHandler.postDelayed(endAutoExitRunnable, graceMs)
     }
@@ -643,6 +653,14 @@ class HudStreamingService : Service() {
     private val cameraAdvanceTracker = SpeedCameraAdvanceTracker()
     /** v4.6: 전방 카메라/단속구간 제한 기준으로 지금 과속 중인지 — 통합 게이지에 넣는다 */
     @Volatile private var cameraZoneSpeeding: Boolean = false
+    // v0.77 (SPEED-ALERT-CAM-ONLY-01): 지금 전방에 유효(삭제·억제 제외) 단속 카메라가 있는지·남은 거리 — 경고음 게이트
+    @Volatile private var cameraAheadActive: Boolean = false
+    @Volatile private var cameraAheadDistM: Double = -1.0
+    private var speedAlertSilentLogged: Boolean = false
+    /** v0.77 (VOICE-CAMERA-CRUD-01): 삭제한 카메라 억제 블랙리스트 */
+    private val suppressedCameraStore by lazy { SuppressedCameraPrefs.get(applicationContext) }
+    /** v0.77 (SPEED-ALERT-CAM-ONLY-01 · FEEDBACK-LOCAL-SYNC-01): 과속 경고 진단 기록 */
+    private val speedAlertDiagStore by lazy { SpeedAlertDiagPrefs.get(applicationContext) }
     /** v4.6: 폰 '음성 안내' 설정(ttsEnabled) — OFF 면 띵동~·음성 모두 무음 */
     @Volatile private var voiceGuidanceEnabled: Boolean = true
     /** v2.24: 목적지 도착 시 안내 자동 종료 정책(도착·종료 안내 뒤 HUD·폰 상태 정리) */
@@ -1564,7 +1582,8 @@ class HudStreamingService : Service() {
         // v3.4: 안내가 끝나면 기본(차량용 800ms) 위치 요청으로 돌린다.
         refreshLocationTuningIfNeeded()
         // v6.8 (A-05): 내비 종료 시 **자동 종료 설정과 무관하게** 음성 제보 일괄 업로드를 예약한다.
-        try { FeedbackUploadScheduler.enqueue(applicationContext) } catch (_: Exception) {}
+        // v0.77 (FEEDBACK-LOCAL-SYNC-01): 종료 시 로컬 스냅샷(제한속도·카메라·억제·과속진단)도 함께 적재
+        scheduleFeedbackUploadOnExit()
         // v6.4 지시 4: 사용자가 안내를 종료(취소·중지)한 경우(announce=true) — 피드백 업로드 예약 후
         //   종료 음성을 마칠 때까지 잠시 뒤 안경·폰 앱을 자동 종료한다.
         if (announce) scheduleEndAutoExit("stopped", END_AUTO_EXIT_ANNOUNCE_GRACE_MS)
@@ -4009,10 +4028,16 @@ class HudStreamingService : Service() {
         //   물고 있는 GuidanceTurnTracker 와 어긋나 중앙 화살표만 우회전으로 뜨던 불일치 교정
         // v0.76 (CENTER-CLEAR-TURN-01): 방금 안내한 회전을 지나면 지난 회전 방향·문구를 지우고 다가오는 다음 회전만 보여 준다.
         val turnPassedNow = driving && nav?.isCurrentTurnPassed() == true
+        // v0.77 (CLEAR-DEPART-TEXT-01): 출발 스텝(0번)을 실제로 벗어나면 "출발 — …" 글자를 즉시 지운다
+        val departClearedNow = driving && nav?.isDepartStepCleared() == true
+        val turnClearedNow = turnPassedNow || departClearedNow
         val nextTurn = if (driving && hasFix) nav?.nextTurnPreview(lat, lng) else null
+        // v0.77 (TURN-SPEED-LOOKAHEAD-01): 속도별 탄력 거리 안에서 미리 보여 줄 다가오는 회전(지금 스텝과 다를 때만)
+        val turnAhead = if (driving && hasFix) nav?.turnAhead(lat, lng) else null
         val rawManeuver = if (driving) {
-            if (turnPassedNow) com.rokid.hud.shared.guide.CenterTurnClearPolicy.effectiveNextManeuver(
-                true, nextTurn?.maneuver, nextTurn?.distanceM ?: -1
+            if (turnClearedNow) com.rokid.hud.shared.guide.CenterTurnClearPolicy.effectiveNextManeuver(
+                true, turnAhead?.step?.maneuver ?: nextTurn?.maneuver,
+                turnAhead?.let { com.rokid.hud.phone.NextTurnPreviewPolicy.roundMeters(it.distanceM) } ?: (nextTurn?.distanceM ?: -1)
             ) else com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
                 nav?.currentManeuver.orEmpty(),
                 nav?.currentInstruction.orEmpty()
@@ -4128,7 +4153,11 @@ class HudStreamingService : Service() {
             eyeMode = eyeModeNow(),
             eyeBadge = eyeBadgeNow(),
             // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
-            turnCleared = if (driving) turnPassedNow else false,
+            // v0.77: 출발 완료 뒤 `출발` 글자도 같은 신호로 지우고, 다가오는 회전(탄력 거리)을 싫는다
+            turnCleared = if (driving) turnClearedNow else false,
+            turnAheadManeuver = turnAhead?.step?.maneuver.orEmpty(),
+            turnAheadDistM = turnAhead?.let { com.rokid.hud.phone.NextTurnPreviewPolicy.roundMeters(it.distanceM) } ?: -1,
+            turnAheadInstruction = turnAhead?.step?.instruction.orEmpty(),
             transitPois = transitPoisEncoded(lat, lng),
             transitVehicle = nav?.currentTransitVehicle.orEmpty()
         ).let { WalkGuidanceFilter.suppressVehicleOnly(it) }
@@ -4315,19 +4344,49 @@ class HudStreamingService : Service() {
         //       이어지면 즉시 1회 → 5초 간격으로 울리고, 허용 범위로 내려오면 리셋한다.
         //       폰 '음성 안내' 설정이 OFF 면 무음(게이트도 리셋).
         // v6.2 1·7: 과속 경고음(1-A 실크 딩동)은 음성 안내 토글(voiceGuidanceEnabled)과 분리된 별도 채널이다.
+        // v0.77 (SPEED-ALERT-CAM-ONLY-01): 지도·전방 300m 안에 유효한 단속 카메라가 없으면 제한속도를 초과해도 무음.
+        val camAheadNow = cameraAheadActive
+        val camDistNow = cameraAheadDistM
+        val warnNow = com.rokid.hud.shared.guide.SpeedAlertCameraPolicy.shouldWarn(
+            overSpeed = overSpeed, cameraZoneSpeeding = cameraZoneSpeeding,
+            cameraAhead = camAheadNow, cameraDistM = camDistNow
+        )
         if (driving) {
-            val overNow = overSpeed || cameraZoneSpeeding
-            if (isOverspeedChimeEnabled() && speedAlertGate.onTick(overNowMs, overNow)) {
+            if (isOverspeedChimeEnabled() && speedAlertGate.onTick(overNowMs, warnNow)) {
                 playSpeedAlertChime()
-            } else if (!overNow) {
-                // v5.2 (#10): 감속해 허용 범위로 내려오면 재생 중인 경고음·오디오 포커스를 즉시 해제
+                speedAlertSilentLogged = false
+                try {
+                    speedAlertDiagStore.add(
+                        event = "chime", lat = outLat, lng = outLng,
+                        speedKmh = speedKmh.roundToInt(), limitKmh = speedLimit,
+                        cameraDistM = if (camDistNow >= 0.0) camDistNow.roundToInt() else -1,
+                        cameraKey = nearestCameraKey
+                    )
+                } catch (_: Exception) {}
+            } else if (!warnNow) {
+                // v5.2 (#10): 감속해 허용 범위로 내려오거나 카메라가 없으면 재생 중인 경고음·오디오 포커스를 즉시 해제
                 try { speedAlertChime.stopNow() } catch (_: Exception) {}
+                if (overSpeed && !speedAlertSilentLogged) {
+                    speedAlertSilentLogged = true
+                    try {
+                        speedAlertDiagStore.add(
+                            event = "silent_no_camera", lat = outLat, lng = outLng,
+                            speedKmh = speedKmh.roundToInt(), limitKmh = speedLimit,
+                            cameraDistM = if (camDistNow >= 0.0) camDistNow.roundToInt() else -1,
+                            detail = com.rokid.hud.shared.guide.SpeedAlertCameraPolicy.silentReason(
+                                overSpeed, cameraZoneSpeeding, camAheadNow, camDistNow
+                            )
+                        )
+                    } catch (_: Exception) {}
+                }
             }
         } else {
             speedAlertGate.reset()
             try { speedAlertChime.stopNow() } catch (_: Exception) {}
         }
-        if (overSpeed) {
+        if (!overSpeed) speedAlertSilentLogged = false
+        // v0.77: 카메라 없는 제한속도 초과는 소리·과속 안내(all)를 내지 않는다 — 속도·제한 표시는 그대로 보낸다.
+        if (overSpeed && warnNow) {
             if (overNowMs - lastOverspeedWarnTime >= OVERSPEED_COOLDOWN_MS) {
                 lastOverspeedWarnTime = overNowMs
                 // v2.14: '경고음만' 설정은 상세 음성(폰 TTS)만 막는다 — 경고음은 위의 띵동~ 게이트가 맡는다.
@@ -4358,10 +4417,16 @@ class HudStreamingService : Service() {
         // v0.71 (HUD-01): 원본 길안내(현재 스텝 = 음성안내·하단 안내와 같은 SSOT) 기준 — tracker 지연과 무관하게 일치
         // v0.76 (CENTER-CLEAR-TURN-01): 회전을 지나면 지난 회전 방향을 지우고 다가오는 다음 회전만 보여 준다.
         val turnPassedNow = driving && navigationManager?.isCurrentTurnPassed() == true
+        // v0.77 (CLEAR-DEPART-TEXT-01): 출발 스텝을 벗어나면 "출발 — …" 글자를 즉시 지운다
+        val departClearedNow = driving && navigationManager?.isDepartStepCleared() == true
+        val turnClearedNow = turnPassedNow || departClearedNow
         val nextTurn = if (driving) navigationManager?.nextTurnPreview(outLat, outLng) else null
+        // v0.77 (TURN-SPEED-LOOKAHEAD-01): 속도별 탄력 거리 안에서 미리 보여 줄 다가오는 회전
+        val turnAhead = if (driving) navigationManager?.turnAhead(outLat, outLng) else null
         val rawManeuver = if (driving) {
-            if (turnPassedNow) com.rokid.hud.shared.guide.CenterTurnClearPolicy.effectiveNextManeuver(
-                true, nextTurn?.maneuver, nextTurn?.distanceM ?: -1
+            if (turnClearedNow) com.rokid.hud.shared.guide.CenterTurnClearPolicy.effectiveNextManeuver(
+                true, turnAhead?.step?.maneuver ?: nextTurn?.maneuver,
+                turnAhead?.let { com.rokid.hud.phone.NextTurnPreviewPolicy.roundMeters(it.distanceM) } ?: (nextTurn?.distanceM ?: -1)
             ) else com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
                 navigationManager?.currentManeuver.orEmpty(),
                 navigationManager?.currentInstruction.orEmpty()
@@ -4486,7 +4551,11 @@ class HudStreamingService : Service() {
                 eyeMode = eyeModeNow(),
                 eyeBadge = eyeBadgeNow(),
                 // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
-                turnCleared = if (driving) turnPassedNow else false,
+                // v0.77: 출발 완료 뒤 `출발` 글자도 같은 신호로 지우고, 다가오는 회전(탄력 거리)을 싫는다
+                turnCleared = if (driving) turnClearedNow else false,
+                turnAheadManeuver = turnAhead?.step?.maneuver.orEmpty(),
+                turnAheadDistM = turnAhead?.let { com.rokid.hud.phone.NextTurnPreviewPolicy.roundMeters(it.distanceM) } ?: -1,
+                turnAheadInstruction = turnAhead?.step?.instruction.orEmpty(),
                 transitPois = transitPoisNow,
                 transitVehicle = transitVehicleNow
         )))
@@ -5212,24 +5281,37 @@ class HudStreamingService : Service() {
                 if (limit > 0) "현재 제한속도는 ${limit}킬로입니다." else "현재 제한속도를 확인 중입니다."
             }
             is FieldReportCommand.ReportMobileCamera -> {
-                if (reportMobileCameraHere()) "이동식 단속 카메라를 등록했습니다. 안경에 이동식 카메라 그림을 표시합니다." else "현재 위치를 확인하지 못해 등록하지 못했습니다."
+                if (reportMobileCameraHere()) {
+                    currentPos()?.let { p ->
+                        queueCameraCrudFeedback("mobile", "add", p.first, p.second, true, "reportMobileCameraHere")
+                    }
+                    "이동식 단속 카메라를 등록했습니다. 안경에 이동식 카메라 그림을 표시합니다."
+                } else "현재 위치를 확인하지 못해 등록하지 못했습니다."
             }
             is FieldReportCommand.ReportFixedCamera -> {
                 val p = currentPos()
                 if (p == null) {
-                    "현재 위치를 확인하지 못해 고정 단속 카메라를 반영하지 못했습니다."
+                    "현재 위치를 확인하지 못해 과속 단속 카메라를 반영하지 못했습니다."
                 } else if (cmd.add) {
+                    // v0.77 (VOICE-CAMERA-CRUD-01): 과속 카메라 등록 — 로컬 알림 + 실제 카메라 목록(updateSpeedCameraState)에 반영
                     val saved = roadAlertStore.add("fixed_camera", p.first, p.second, text = "고정 단속 카메라")
                     if (saved != null) {
                         submitRoadReport("fixed_camera", "add", p.first, p.second)
+                        queueCameraCrudFeedback("fixed", "add", p.first, p.second, true, "roadAlertStore.add")
                         broadcastStateNow()
-                        "고정 단속 카메라로 등록했습니다."
-                    } else "고정 단속 카메라를 저장하지 못했습니다."
+                        "현재 위치에 과속 카메라를 등록했습니다."
+                    } else "과속 카메라를 저장하지 못했습니다."
                 } else {
-                    val n = roadAlertStore.removeNear("fixed_camera", p.first, p.second)
+                    // v0.77: 과속 카메라 삭제 — 내가 등록한 카메라 제거 + 공공 DB 카메라 억제 블랙리스트 등록
+                    val (removedUser, suppressed) = deleteCameraAt(p.first, p.second, mobile = false)
+                    val ok = removedUser > 0 || suppressed > 0
                     submitRoadReport("fixed_camera", "remove", p.first, p.second)
+                    queueCameraCrudFeedback("fixed", "remove", p.first, p.second, ok, "removedUser=$removedUser suppressed=$suppressed")
                     broadcastStateNow()
-                    if (n > 0) "고정 단속 카메라 지정을 해제했습니다." else "해제할 고정 단속 카메라가 없습니다."
+                    if (ok) {
+                        val extra = if (suppressed > 0) " 인근 공공 카메라 ${suppressed}대도 더 이상 안내하지 않습니다." else ""
+                        "과속 카메라를 삭제했습니다.$extra"
+                    } else "근처에 삭제할 과속 카메라가 없습니다."
                 }
             }
             is FieldReportCommand.SetSchoolZone -> {
@@ -5278,17 +5360,16 @@ class HudStreamingService : Service() {
                     "현재 위치를 확인하지 못해 $label 설정을 반영하지 못했습니다."
                 } else if (kind == "mobile_camera") {
                     // v0.70 (MC-01): 실제 이동식 카메라 저장소(MobileCameraStore)에서 가장 가까운 제보를 지운다.
-                    //   예전에는 다른 저장소(roadAlertStore)만 지워서 "이동식 카메라 없어졌어"가 항상 실패했다.
-                    val nearest = try { mobileCameraStore.nearby(p.first, p.second, 120.0).firstOrNull() } catch (_: Exception) { null }
-                    if (nearest != null) {
-                        try { mobileCameraStore.remove(nearest) } catch (_: Exception) {}
-                        submitRoadReport("mobile_camera", "remove", p.first, p.second)
-                        broadcastStateNow()
-                        "이동식 카메라 제보를 해제했습니다."
-                    } else {
-                        roadAlertStore.removeNear("mobile_camera", p.first, p.second)
-                        "해제할 이동식 카메라가 없습니다."
-                    }
+                    // v0.77 (VOICE-CAMERA-CRUD-01): 이동식 카메라 삭제 — 내 제보 제거 + 공공 DB 카메라 억제 블랙리스트 + 피드백 적재
+                    val (removedUser, suppressed) = deleteCameraAt(p.first, p.second, mobile = true)
+                    val ok = removedUser > 0 || suppressed > 0
+                    submitRoadReport("mobile_camera", "remove", p.first, p.second)
+                    queueCameraCrudFeedback("mobile", "remove", p.first, p.second, ok, "removedUser=$removedUser suppressed=$suppressed")
+                    broadcastStateNow()
+                    if (ok) {
+                        val extra = if (suppressed > 0) " 인근 공공 카메라 ${suppressed}대도 더 이상 안내하지 않습니다." else ""
+                        "이동식 카메라를 삭제했습니다.$extra"
+                    } else "근처에 삭제할 이동식 카메라가 없습니다."
                 } else if (kind == "school_zone") {
                     executeFieldReport(FieldReportCommand.SetSchoolZone(cmd.add))
                 } else if (cmd.add) {
@@ -5408,7 +5489,8 @@ class HudStreamingService : Service() {
         note: String,
         lat: Double,
         lng: Double,
-        limitKmh: Int
+        limitKmh: Int,
+        source: String = PhoneReportFeedback.SOURCE
     ) {
         try {
             val base = buildVoiceFeedbackMeta()
@@ -5416,7 +5498,7 @@ class HudStreamingService : Service() {
             val heading = if (h.isFinite() && h >= 0f) h else -1f
             val direction = if (heading >= 0f) RoadReportPrivacyFilter.compassDirection(heading) else ""
             val meta = base.copy(
-                source = PhoneReportFeedback.SOURCE,
+                source = source,
                 reportType = reportType,
                 sttText = summary,
                 command = reportType,
@@ -5432,6 +5514,61 @@ class HudStreamingService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "폰 제보 피드백 큐 적재 실패: ${e.message}")
         }
+    }
+
+    /**
+     * v0.77 (VOICE-CAMERA-CRUD-01): 카메라 삭제 — ① 내가 등록한 카메라(고정/이동식)를 지우고
+     * ② 인근 공공 DB 카메라를 억제 블랙리스트에 넣어 다시는 안내·경고하지 않게 한다.
+     * @return (지운 내 카메라 수, 억제한 공공 카메라 수)
+     */
+    private fun deleteCameraAt(lat: Double, lng: Double, mobile: Boolean): Pair<Int, Int> {
+        val now = System.currentTimeMillis()
+        val removedUser: Int = if (mobile) {
+            val nearest = try { mobileCameraStore.nearby(lat, lng, 120.0).firstOrNull() } catch (_: Exception) { null }
+            val n = if (nearest != null) {
+                try { mobileCameraStore.remove(nearest) } catch (_: Exception) {}
+                1
+            } else 0
+            n + try { roadAlertStore.removeNear("mobile_camera", lat, lng) } catch (_: Exception) { 0 }
+        } else {
+            try { roadAlertStore.removeNear("fixed_camera", lat, lng) } catch (_: Exception) { 0 }
+        }
+        var suppressed = 0
+        try {
+            val near = cameraDb.getCamerasNear(lat, lng, SuppressedCameraStore.DELETE_RADIUS_M)
+                .sortedBy { haversineM(lat, lng, it.lat, it.lng) }
+                .take(SuppressedCameraStore.MAX_SUPPRESS_PER_DELETE)
+            for (cam in near) {
+                if (suppressedCameraStore.isSuppressed(cam, now)) continue
+                suppressedCameraStore.add(
+                    cam.lat, cam.lng, key = cam.key,
+                    note = if (mobile) "voice mobile camera delete" else "voice fixed camera delete",
+                    nowMs = now
+                )
+                suppressed++
+            }
+        } catch (_: Exception) {}
+        // 지운 카메라의 1회 안내·통과 기록을 정리해 재접근 시 다시 울리지 않게 한다
+        try {
+            cameraSpoken.removeAll { it.startsWith(String.format(java.util.Locale.US, "%.5f,%.5f", lat, lng).take(11)) }
+            nearestCameraKey = ""
+        } catch (_: Exception) {}
+        return Pair(removedUser, suppressed)
+    }
+
+    /** v0.77 (VOICE-CAMERA-CRUD-01): 카메라 등록·삭제 이벤트를 비공개 피드백 큐(`feedback/`)에 적재한다. */
+    private fun queueCameraCrudFeedback(kind: String, action: String, lat: Double, lng: Double, applied: Boolean, detail: String) {
+        try {
+            val label = (if (kind == "mobile") "이동식" else "과속") + " 카메라 " + (if (action == "add") "등록" else "삭제")
+            queuePhoneReportFeedback(
+                reportType = "camera_crud",
+                summary = "$label · $detail",
+                applied = applied,
+                note = "voice_camera_crud kind=$kind action=$action ok=$applied $detail",
+                lat = lat, lng = lng, limitKmh = -1,
+                source = "voice_camera_crud"
+            )
+        } catch (_: Exception) {}
     }
 
     private fun submitRoadReport(category: String, value: String, lat: Double, lng: Double, direction: String = "") {
@@ -5818,6 +5955,9 @@ class HudStreamingService : Service() {
         cameraDistM = -1
         cameraLimitKmh = -1
         cameraAheadLimitKmh = -1
+        cameraAheadActive = false
+        cameraAheadDistM = -1.0
+        speedAlertSilentLogged = false
         // v0.70 (속도-04): 종료·모드 변경 시 TMAP 도로등급 캐시 잔류 제거
         tmapRoadCategory = -1
         tmapRoadName = ""
@@ -5966,7 +6106,10 @@ class HudStreamingService : Service() {
             haversineM(lat, lng, tmapLimitLat, tmapLimitLng) <= ROAD_LIMIT_VALID_M) tmapRoadHash else 0
 
         val cameras = if (cameraDb.count > 0) {
-            cameraDb.getCamerasNear(lat, lng, CAMERA_LOOKAHEAD_M + 100.0)
+            // v0.77 (VOICE-CAMERA-CRUD-01): 사용자가 삭제한(억제 블랙리스트) 공공 DB 카메라는 경고·안내 대상에서 뺀다
+            cameraDb.getCamerasNear(lat, lng, CAMERA_LOOKAHEAD_M + 100.0).filter { cam ->
+                try { !suppressedCameraStore.isSuppressed(cam) } catch (_: Exception) { true }
+            }
         } else {
             // 내장 DB 가 비어 있을 때만 OSM 비상 조회를 쓴다.
             speedLimitClient.getNearbySpeedCameras(lat, lng)
@@ -5979,7 +6122,18 @@ class HudStreamingService : Service() {
         } catch (e: Exception) {
             emptyList()
         }
-        val allCameras = if (reportedCameras.isEmpty()) cameras else cameras + reportedCameras
+        val allCameras = buildList {
+            addAll(cameras)
+            addAll(reportedCameras)
+            // v0.77 (VOICE-CAMERA-CRUD-01): 음성으로 등록한 과속(고정) 카메라를 실제 카메라 목록에 넣어 HUD 배지·경고음까지 동작시킨다
+            try {
+                for (a in roadAlertStore.active(now)) {
+                    if (a.kind != "fixed_camera") continue
+                    if (haversineM(lat, lng, a.lat, a.lng) > CAMERA_LOOKAHEAD_M + 100.0) continue
+                    add(SpeedCamera(lat = a.lat, lng = a.lng, maxspeedKmh = 0, typeMask = SpeedCamera.TYPE_SPEED))
+                }
+            } catch (_: Exception) {}
+        }
         updateActiveSection(lat, lng, now)
         if (allCameras.isNotEmpty()) {
             val keys = allCameras.map { it.key }.toHashSet()
@@ -6070,8 +6224,13 @@ class HudStreamingService : Service() {
             cameraIsMobileFlag = false
             lastCameraChimeMs = 0L
             cameraZoneSpeeding = false
+            cameraAheadActive = false
+            cameraAheadDistM = -1.0
             return
         }
+        // v0.77 (SPEED-ALERT-CAM-ONLY-01): 전방에 유효 카메라가 있다(억제·삭제분은 이미 목록에서 빠졌다)
+        cameraAheadActive = true
+        cameraAheadDistM = bestDist
         // v2.24: 전방 300m 안 제한속도 있는 카메라를 도로 제한속도 판정에도 넣는다(실제 단속 기준).
         // v5.7: 본 판정에서 도로명 비교까지 통과한 best 카메라가 300m 안이고 제한속도를 알면 그 값을 우선 사용한다.
         val cameraAhead = speedLimitResolver.cameraAheadLimit(
@@ -6119,6 +6278,14 @@ class HudStreamingService : Service() {
         if (com.rokid.hud.shared.guide.SpeedCameraRangePolicy.shouldAlert(bestDist) && cameraSpoken.add(best.key)) {
             // v3.6: 사용자 제보 이동식 단속 카메라는 접근 즉시 `띠링띠링` 알림음을 함께 울린다.
             if (best.isMobile) playOverspeedNoticeChime()
+            try {
+                speedAlertDiagStore.add(
+                    event = "camera_alert", lat = lat, lng = lng,
+                    speedKmh = (speedKmhForCamera).roundToInt(), limitKmh = limit,
+                    cameraDistM = bestDist.roundToInt(), cameraKey = best.key,
+                    detail = if (best.isMobile) "mobile" else "fixed"
+                )
+            } catch (_: Exception) {}
             uiCallback?.onSpeedCameraAlert(bestDist.roundToInt(), limit, best.isMobile)
         }
 

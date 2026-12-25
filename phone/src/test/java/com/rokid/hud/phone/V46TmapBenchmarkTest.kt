@@ -252,10 +252,10 @@ class V46TmapBenchmarkTest {
         assertTrue(svc.contains("voiceGuidanceEnabled = ttsEnabled"))
         // v6.2 1·7: 과속 경고음은 음성 안내 토글과 분리된 별도 채널 — driving 이면 울린다
         assertTrue(svc.contains("if (driving) {"))
-        assertTrue(svc.contains("isOverspeedChimeEnabled() && speedAlertGate.onTick(overNowMs, overNow)"))
+        assertTrue(svc.contains("isOverspeedChimeEnabled() && speedAlertGate.onTick(overNowMs, warnNow)"))
         assertTrue(svc.contains("PREF_OVERSPEED_CHIME_ENABLED"))
-        assertTrue(svc.contains("val overNow = overSpeed || cameraZoneSpeeding"))
-        assertTrue(svc.contains("speedAlertGate.onTick(overNowMs, overNow)"))
+        assertTrue(svc.contains("SpeedAlertCameraPolicy.shouldWarn("))
+        assertTrue(svc.contains("speedAlertGate.onTick(overNowMs, warnNow)"))
         assertTrue(svc.contains("playSpeedAlertChime()"))
         assertTrue(svc.contains("speedAlertChime.stopNow()"))
         assertTrue(svc.contains("speedAlertGate.reset()"))

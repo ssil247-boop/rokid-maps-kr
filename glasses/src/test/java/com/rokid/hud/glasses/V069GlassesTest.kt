@@ -78,7 +78,7 @@ class V069GlassesTest {
         assertTrue(hudView.contains("HudRenderPolicy.locationBadgeText(state.locationLabel, state.roadClass, state.roadName, state.highwayGuide)"))
         // 도착 상세 · 출발 상세
         assertTrue(hudView.contains("val arrivedDetail = if (arrived && state.destDetail.isNotBlank()) state.destDetail else \"\""))
-        assertTrue(hudView.contains("if (state.currentStepIndex == 0 && state.originDetail.isNotBlank()) badges.add(\"출발 \${state.originDetail}\")"))
+        assertTrue(hudView.contains("if (state.currentStepIndex == 0 && state.originDetail.isNotBlank() && !state.turnCleared) badges.add(\"출발 \${state.originDetail}\")"))
         // 건물 윤곽
         assertTrue(hudView.contains("private fun drawTriplePlaceOutline("))
         assertTrue(hudView.contains("drawTriplePlaceOutline(canvas, state.destOutline, gpxX, gpxY, n, scale, cx, cy, hudBrightGreen)"))

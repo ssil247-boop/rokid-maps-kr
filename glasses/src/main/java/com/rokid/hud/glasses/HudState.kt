@@ -85,6 +85,8 @@ data class HudState(
     val batteryUpdatedAtMs: Long = 0L,
     /** v6.2 G11: 폰 배터리 잔량(0~100, 모르면 -1) — 안경 상단 우측에 함께 표시 */
     val phoneBatteryPct: Int = -1,
+    /** v0.77 (BATTERY-VISIBILITY-01): 폰 배터리 값을 마지막으로 받은 시각(ms, 0이면 모름) — 5분 지나면 `폰 --%` */
+    val phoneBatteryUpdatedAtMs: Long = 0L,
     /** v6.2 H01: 폰 TTS 가 말하는 중인지 — true 면 안경 자체 TTS 는 이중 발화하지 않는다 */
     val phoneTtsActive: Boolean = true,
     /** v6.3: 경로·안내 전송 세대 번호 — 놓치면 resync 로 다시 받는다(0=구버전 폰) */
@@ -210,6 +212,10 @@ data class HudState(
     /** v3.2: 다다음 회전 예고 — 방향(`left`·`right`·`uturn`)과 현재 회전 지점부터의 거리(m). 없으면 빈 문자열·-1 */
     val nextTurnManeuver: String = "",
     val nextTurnDistM: Int = -1,
+    /** v0.77 (TURN-SPEED-LOOKAHEAD-01): 속도별 탄력 거리 안에서 미리 보여 줄 다가오는 회전(방향·거리·안내문) */
+    val turnAheadManeuver: String = "",
+    val turnAheadDistM: Int = -1,
+    val turnAheadInstruction: String = "",
     /** v6.8: 연속 회전 주의요망 — 가운데 칸 `주의요망` 배지 + 진한 방향 표시 */
     val nextTurnCaution: Boolean = false,
     /** v0.69 (6): 현재 주행 위치/도로명 강화 표시 — 고속도로명(`경부고속도로`) 또는 `인천 서구 가정동` */

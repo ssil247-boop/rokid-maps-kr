@@ -171,7 +171,7 @@ class V070FixesTest {
     // ── MC-01 / MC-03 이동식 카메라 ────────────────────────────────────
     @Test
     fun `V070_MC01 이동식 카메라 해제는 실제 MobileCameraStore remove 를 호출한다`() {
-        assertTrue(svc.contains("mobileCameraStore.nearby(p.first, p.second, 120.0).firstOrNull()"))
+        assertTrue(svc.contains("mobileCameraStore.nearby(lat, lng, 120.0).firstOrNull()"))
         assertTrue(svc.contains("mobileCameraStore.remove(nearest)"))
         val main = repoFile("phone/src/main/java/com/rokid/hud/phone/MainActivity.kt").readText()
         assertTrue(main.contains("이동식 최근 1건 삭제"))

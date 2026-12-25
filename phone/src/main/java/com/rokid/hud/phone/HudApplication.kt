@@ -27,6 +27,8 @@ class HudApplication : Application() {
         }
         createNotificationChannel()
         initRokidCxrSdk()
+        // v0.77 (FEEDBACK-LOCAL-SYNC-01): 지난번 내비 종료 때 못 올린 피드백이 남아 있으면 앱 시작에서 자동 재시도
+        try { FeedbackUploadScheduler.enqueueIfPending(this) } catch (_: Throwable) {}
     }
 
     private fun createNotificationChannel() {
