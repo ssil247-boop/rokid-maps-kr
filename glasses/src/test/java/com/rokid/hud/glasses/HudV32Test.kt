@@ -23,7 +23,7 @@ class HudV32Test {
 
     @Test
     fun `차선 요약 라벨은 차선 화살표 바로 위에서 가운데 정렬된다`() {
-        val cz = HudRenderPolicy.tripleCenterZone(w, h)
+        val cz = HudRenderPolicy.tripleGuideZone(w, h)
         val cx = (cz[0] + cz[2]) / 2f
         val label = HudRenderPolicy.tripleLaneLabelRect(w, h)
         val row = HudRenderPolicy.tripleLaneRowRect(w, h, 4)
@@ -117,7 +117,7 @@ class HudV32Test {
             val codes = listOf("L", "-", "R", "R", "R")
             val bars = HudRenderPolicy.tripleLaneUnderlineRects(sw, sh, codes)
             assertEquals(2, bars.size)
-            val cz = HudRenderPolicy.tripleCenterZone(sw, sh)
+            val cz = HudRenderPolicy.tripleGuideZone(sw, sh)
             for (bar in bars) {
                 assertTrue("구역 안", bar[0] >= cz[0] - 0.01f && bar[2] <= cz[2] + 0.01f)
                 assertTrue("화면 안", bar[1] >= 0f && bar[3] <= sh + 0.01f)
@@ -167,7 +167,7 @@ class HudV32Test {
 
     @Test
     fun `예고 줄은 배지 줄 아래 상태줄 위에 있고 다른 요소와 겹치지 않는다`() {
-        val cz = HudRenderPolicy.tripleCenterZone(w, h)
+        val cz = HudRenderPolicy.tripleGuideZone(w, h)
         val next = HudRenderPolicy.tripleNextTurnRect(w, h)
         val badge = HudRenderPolicy.tripleBadgeRect(w, h)
         val status = HudRenderPolicy.tripleStatusRect(w, h)

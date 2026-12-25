@@ -33,12 +33,12 @@ class V073GlassesTest {
 
     private class TestContext : ContextWrapper(null)
 
-    // ── MINIMAP-01: 28 : 32 : 40 ─────────────────────────────────────────
+    // ── MINIMAP-01: 28 : 32 : 40 → v0.79 위치 교환: 좌28(속도) | 중앙40(지도) | 우32(안내) ──
     @Test
-    fun `V073_g1 하단 3분할 비율은 28 대 32 대 40 이다`() {
+    fun `V073_g1 v0_79 위치 교환 뒤 하단 3분할 비율은 좌 28 중앙 40 지도 우 32 안내다`() {
         assertEquals(0.28f, HudRenderPolicy.TRIPLE_LEFT_FRACTION, 1e-4f)
-        assertEquals(0.32f, HudRenderPolicy.TRIPLE_CENTER_FRACTION, 1e-4f)
-        assertEquals(0.40f, HudRenderPolicy.TRIPLE_RIGHT_FRACTION, 1e-4f)
+        assertEquals(0.40f, HudRenderPolicy.TRIPLE_CENTER_FRACTION, 1e-4f)
+        assertEquals(0.32f, HudRenderPolicy.TRIPLE_RIGHT_FRACTION, 1e-4f)
         assertEquals(
             1f,
             HudRenderPolicy.TRIPLE_LEFT_FRACTION + HudRenderPolicy.TRIPLE_CENTER_FRACTION + HudRenderPolicy.TRIPLE_RIGHT_FRACTION,
@@ -49,16 +49,17 @@ class V073GlassesTest {
             val c = HudRenderPolicy.tripleCenterZone(w, h)
             val r = HudRenderPolicy.tripleRightZone(w, h)
             assertEquals("왼쪽 폭", w * 0.28f, l[2] - l[0], 0.01f)
-            assertEquals("가운데 폭", w * 0.32f, c[2] - c[0], 0.01f)
-            assertEquals("오른쪽 폭", w * 0.40f, r[2] - r[0], 0.01f)
+            assertEquals("가운데(지도) 폭", w * 0.40f, c[2] - c[0], 0.01f)
+            assertEquals("오른쪽(안내) 폭", w * 0.32f, r[2] - r[0], 0.01f)
             assertEquals("경계 맞닫", l[2], c[0], 0.001f)
             assertEquals("경계 맞닫", c[2], r[0], 0.001f)
         }
-        // 480px: 134.4 / 153.6 / 192px (참고 시안 134 / 154 / 192)
+        // 480px: 134.4 / 192(지도) / 153.6(안내) px — 지도·안내 칸 폭은 위치 교환 전과 같다
         val c480 = HudRenderPolicy.tripleCenterZone(480f, 640f)
         val r480 = HudRenderPolicy.tripleRightZone(480f, 640f)
-        assertEquals(153.6f, c480[2] - c480[0], 0.05f)
-        assertEquals(192f, r480[2] - r480[0], 0.05f)
+        assertEquals(192f, c480[2] - c480[0], 0.05f)
+        assertEquals(153.6f, r480[2] - r480[0], 0.05f)
+        assertEquals(c480[2] - c480[0], HudRenderPolicy.tripleMapRect(480f, 640f)[2] - HudRenderPolicy.tripleMapRect(480f, 640f)[0] + 4f, 0.1f)
     }
 
     @Test
@@ -66,9 +67,9 @@ class V073GlassesTest {
         for ((w, h) in listOf(480f to 640f, 320f to 480f)) {
             assertTrue("${w}x$h 겹침 0", HudRenderPolicy.tripleHasNoOverlap(w, h, 5))
             assertTrue("${w}x$h 상단 2/3 비움", HudRenderPolicy.tripleKeepsTopTwoThirdsEmpty(w, h, 5))
-            val c = HudRenderPolicy.tripleCenterZone(w, h)
+            val c = HudRenderPolicy.tripleGuideZone(w, h)
             val row = HudRenderPolicy.tripleLaneRowRect(w, h, 5)
-            assertTrue("차선 줄이 가운데 구역 안: $row vs $c", row[0] >= c[0] - 0.01f && row[2] <= c[2] + 0.01f)
+            assertTrue("차선 줄이 우측 안내 구역 안: $row vs $c", row[0] >= c[0] - 0.01f && row[2] <= c[2] + 0.01f)
             for (i in 0 until 5) {
                 val cell = HudRenderPolicy.tripleLaneCellRect(row, i, 5)
                 assertTrue("칸 $i 구역 안", cell[0] >= c[0] - 0.01f && cell[2] <= c[2] + 0.01f)
@@ -81,7 +82,7 @@ class V073GlassesTest {
             val zones = HudRenderPolicy.tripleZones(w, h)
             assertEquals(false, HudRenderPolicy.rectsIntersect(zones[0], zones[1]))
             assertEquals(false, HudRenderPolicy.rectsIntersect(zones[1], zones[2]))
-            assertTrue(HudRenderPolicy.tripleMapRect(w, h)[0] >= zones[2][0] - 0.01f)
+            assertTrue(HudRenderPolicy.tripleMapRect(w, h)[0] >= zones[1][0] - 0.01f)
         }
         // 480px 칸 폭은 26px 유지, 320px 은 좁아진 가운데에 맞춰 줄어든다
         assertEquals(26f, HudRenderPolicy.tripleLaneCellWidth(480f), 0.01f)
@@ -118,7 +119,7 @@ class V073GlassesTest {
     fun `V073_g4 HudView 는 접근 확대·경유 지점·차선 검증 게이트를 배선했다`() {
         val map = hudView.substringAfter("private fun drawTripleMiniMap(").substringBefore("private fun drawTriplePlaceOutline")
         assertTrue(map.contains("HudRenderPolicy.tripleApproachZoomActive("))
-        assertTrue(map.contains("HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach)"))
+        assertTrue(map.contains("HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach, state.junctionZoom)"))
         val via = hudView.substringAfter("private fun drawTripleViaPoints(").substringBefore("private fun drawTripleTransitArrival(")
         assertTrue(via.contains("HudRenderPolicy.tripleViaLabel(state.viaPoints)"))
         assertTrue(via.contains("HudRenderPolicy.tripleTransitArrivalRect(w, h)"))

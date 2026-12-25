@@ -51,7 +51,7 @@ class HudV50Test {
     @Test
     fun `신호 배지는 가운데 구역 맨 아래 대중교통 도착 줄 자리 안에 들어온다`() {
         val r = HudRenderPolicy.tripleTransitArrivalRect(w, h)
-        val z = HudRenderPolicy.tripleCenterZone(w, h)
+        val z = HudRenderPolicy.tripleGuideZone(w, h)
         assertTrue(r[0] >= z[0] && r[2] <= z[2])
         assertTrue(r[3] <= HudRenderPolicy.tripleBandBottom(h))
         assertTrue(HudRenderPolicy.TRIPLE_SIGNAL_TEXT_SIZE in 10f..16f)
@@ -71,7 +71,7 @@ class HudV50Test {
     fun `터널 아치 포털 자리는 가운데 구역 안이고 다른 요소와 겹치지 않는다`() {
         for ((sw, sh) in listOf(480f to 640f, 640f to 480f, 480f to 480f)) {
             val portal = HudRenderPolicy.tripleTunnelPortalRect(sw, sh)
-            val z = HudRenderPolicy.tripleCenterZone(sw, sh)
+            val z = HudRenderPolicy.tripleGuideZone(sw, sh)
             assertTrue("구역 안", portal[0] >= z[0] && portal[2] <= z[2])
             assertTrue("띠 안", portal[1] >= HudRenderPolicy.tripleBandTop(sh) && portal[3] <= HudRenderPolicy.tripleBandBottom(sh))
             for (other in listOf(
@@ -141,7 +141,7 @@ class HudV50Test {
             "HudRenderPolicy.tripleShowsSignalBadge(state.signalState)",
             "HudRenderPolicy.tripleShowsTunnelPortal(state.structureKind",
             "HudRenderPolicy.tripleCautionBadge(state.cautionText, state.cautionDistM)",
-            "HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach)",
+            "HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach, state.junctionZoom)",
             "state.v5ExtrasEnabled && HudRenderPolicy.tripleShowsTunnelPortal",
             "hudMapGreen"
         )) {

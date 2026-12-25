@@ -486,7 +486,8 @@ class MainActivity : AppCompatActivity() {
                 // v3.8: 도보 안내(대중교통 도보 구간 포함)는 근접 줌 18.8, 승차·주행은 16.5로 부드럽게 전환
                 // v5.0: 교차로·지하차도·IC/JC 300m 안에서는 다이내믹 줌 — 자동 확대·복귀
                 val walking = isWalkingGuidanceNow()
-                val zoomTarget = DynamicZoomPolicy.phoneTargetZoom(walking, service?.dynamicZoomBoost() ?: 0f)
+                // v0.79 (JUNCTION-AUTO-ZOOM-01): 좌회전·우회전 교차로 진입 전에는 지도를 한층 더 당겨 보여 준다(통과 후 원래 축척 복귀)
+                val zoomTarget = DynamicZoomPolicy.phoneTargetZoom(walking, service?.dynamicZoomBoost() ?: 0f, service?.junctionZoomLevel() ?: 0f)
                 navMapZoom = PhoneNavMapPolicy.stepZoom(navMapZoom, zoomTarget)
                 navMapView.controller.setZoom(navMapZoom)
                 // v0.71 (WALK-01): 도보 안내 중 폰 지도 2배 확대(차량·자전거는 1.0 유지)

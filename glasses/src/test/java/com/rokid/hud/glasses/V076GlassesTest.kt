@@ -67,8 +67,8 @@ class V076GlassesTest {
         for ((w, h) in sizes) {
             assertTrue("${w}x$h 승차 수단 아이콘 겹침", HudRenderPolicy.tripleTransitVehicleNoOverlap(w, h))
             val r = HudRenderPolicy.tripleTransitVehicleRect(w, h)
-            val z = HudRenderPolicy.tripleCenterZone(w, h)
-            assertTrue("${w}x$h 중심 구역 안", r[0] >= z[0] && r[2] <= z[2] && r[1] >= z[1] && r[3] <= z[3])
+            val z = HudRenderPolicy.tripleGuideZone(w, h)
+            assertTrue("${w}x$h 우측 안내 구역 안", r[0] >= z[0] && r[2] <= z[2] && r[1] >= z[1] && r[3] <= z[3])
             assertTrue("${w}x$h 상단 2/3 비움", r[1] >= HudRenderPolicy.tripleBandTop(h) - 0.01f)
         }
     }

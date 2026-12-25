@@ -122,6 +122,10 @@ object ProtocolCodec {
         if (msg.dynamicZoom > 0.001f && msg.dynamicZoom.isFinite()) {
             put(ProtocolConstants.FIELD_DYNAMIC_ZOOM, msg.dynamicZoom.toDouble())
         }
+        // v0.79 (JUNCTION-AUTO-ZOOM-01): 교차로 진입 자동 확대 강도(0..1) — 기본 0이면 생략
+        if (msg.junctionZoom > 0.001f && msg.junctionZoom.isFinite()) {
+            put(ProtocolConstants.FIELD_JUNCTION_ZOOM, msg.junctionZoom.toDouble())
+        }
         // v5.0: 급커브·사고다발 주의 배지 — 없으면 생략
         if (msg.cautionKind.isNotEmpty()) put(ProtocolConstants.FIELD_CAUTION_KIND, msg.cautionKind)
         if (msg.cautionText.isNotEmpty()) put(ProtocolConstants.FIELD_CAUTION_TEXT, msg.cautionText)
@@ -562,6 +566,7 @@ object ProtocolCodec {
                         signalRemainSec = json.optInt(ProtocolConstants.FIELD_SIGNAL_REMAIN, -1),
                         signalLabel = json.optString(ProtocolConstants.FIELD_SIGNAL_LABEL, ""),
                         dynamicZoom = json.optDouble(ProtocolConstants.FIELD_DYNAMIC_ZOOM, 0.0).toFloat(),
+                        junctionZoom = json.optDouble(ProtocolConstants.FIELD_JUNCTION_ZOOM, 0.0).toFloat(),
                         cautionKind = json.optString(ProtocolConstants.FIELD_CAUTION_KIND, ""),
                         cautionText = json.optString(ProtocolConstants.FIELD_CAUTION_TEXT, ""),
                         cautionDistM = json.optInt(ProtocolConstants.FIELD_CAUTION_DIST, -1),

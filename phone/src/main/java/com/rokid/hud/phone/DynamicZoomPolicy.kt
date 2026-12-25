@@ -24,6 +24,12 @@ object DynamicZoomPolicy {
     /** 폰 지도 줌 상한 — 도보 근접 줌(18.8)을 침범하지 않는다. */
     const val PHONE_ZOOM_MAX = 17.4
 
+    /** v0.79 (JUNCTION-AUTO-ZOOM-01): 교차로 진입 자동 확대(0..1)가 더하는 최대 줌 가산 */
+    const val PHONE_JUNCTION_GAIN = 0.9
+
+    /** v0.79: 교차로 자동 확대를 포함한 폰 지도 줌 상한 — 도보 근접 줌(18.8) 아래 */
+    const val PHONE_JUNCTION_ZOOM_MAX = 18.2
+
     private val JUNCTION_TOKENS = listOf(
         "ic", "jc", "나들목", "분기점", "진출입로", "진출로", "진출", "합류", "램프",
         "교차로", "사거리", "삼거리", "오거리", "지하차도", "지하도로", "터널"
@@ -66,12 +72,17 @@ object DynamicZoomPolicy {
         return false
     }
 
-    /** 폰 전면 지도 목표 줌 — 도보 근접 줌은 그대로 두고 주행/승차에만 자동 확대를 더한다. */
-    fun phoneTargetZoom(walking: Boolean, boost: Float): Double {
+    /**
+     * 폰 전면 지도 목표 줌 — 도보 근접 줌은 그대로 두고 주행/승차에만 자동 확대를 더한다.
+     * v0.79 (JUNCTION-AUTO-ZOOM-01): 좌회전·우회전 교차로 진입 [junctionZoom](0..1) 만큼 추가 확대한다.
+     */
+    fun phoneTargetZoom(walking: Boolean, boost: Float, junctionZoom: Float = 0f): Double {
         val base = PhoneNavMapPolicy.targetZoom(walking)
         if (walking) return base
         val b = if (boost.isFinite()) boost.coerceIn(0f, 1f) else 0f
-        return (base + PHONE_ZOOM_GAIN * b).coerceAtMost(PHONE_ZOOM_MAX)
+        val j = if (junctionZoom.isFinite()) junctionZoom.coerceIn(0f, 1f) else 0f
+        val cap = if (j > 0f) PHONE_JUNCTION_ZOOM_MAX else PHONE_ZOOM_MAX
+        return (base + PHONE_ZOOM_GAIN * b + PHONE_JUNCTION_GAIN * j).coerceAtMost(cap)
     }
 
     /**

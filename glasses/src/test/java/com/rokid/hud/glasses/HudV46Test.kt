@@ -194,8 +194,8 @@ class HudV46Test {
         assertTrue(HudRenderPolicy.tripleHasNoOverlap(w, h))
         val map = HudRenderPolicy.tripleMapRect(w, h)
         assertTrue(map[2] - map[0] >= 120f && map[3] - map[1] >= 140f)
-        // 미니맵은 오른쪽 구역 안
-        val rz = HudRenderPolicy.tripleRightZone(w, h)
+        // v0.79 위치 교환: 미니맵은 가운데 구역 안
+        val rz = HudRenderPolicy.tripleMapZone(w, h)
         assertTrue(map[0] >= rz[0] && map[2] <= w && map[3] <= rz[3])
     }
 

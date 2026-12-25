@@ -109,7 +109,7 @@ class V50DemoAndSwitchesTest {
             "V5ExtrasSetting.save(this, checked)",
             "etSeoulTDataKey = findViewById(R.id.etSeoulTDataKey)",
             "etPoliceSignalKey = findViewById(R.id.etPoliceSignalKey)",
-            "DynamicZoomPolicy.phoneTargetZoom(walking, service?.dynamicZoomBoost() ?: 0f)",
+            "DynamicZoomPolicy.phoneTargetZoom(walking, service?.dynamicZoomBoost() ?: 0f, service?.junctionZoomLevel() ?: 0f)",
             "navTunnelPortal.bind(",
             "svc.signalBannerText()?.let { \"🚦 \$it\" }",
             "svc.cautionBannerText()",

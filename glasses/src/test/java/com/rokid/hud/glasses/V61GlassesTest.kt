@@ -86,7 +86,7 @@ class V61GlassesTest {
         val zones = HudRenderPolicy.tripleZones(w, h)
         val map = HudRenderPolicy.tripleMapRect(w, h)
         val status = HudRenderPolicy.tripleStatusRect(w, h)
-        val center = HudRenderPolicy.tripleCenterZone(w, h)
+        val center = HudRenderPolicy.tripleGuideZone(w, h)
         val laneLabel = HudRenderPolicy.tripleLaneLabelRect(w, h)
         val laneRow = HudRenderPolicy.tripleLaneRowRect(w, h, 4)
         assertTrue(HudRenderPolicy.tripleLaneVisible("L,L,S,S", 80.0, 50f))

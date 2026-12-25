@@ -46,7 +46,7 @@ class HudV35Test {
 
     @Test
     fun `실시간 도착 줄은 가운데 구역 맨 아래에 있고 상태줄 위다`() {
-        val cz = HudRenderPolicy.tripleCenterZone(w, h)
+        val cz = HudRenderPolicy.tripleGuideZone(w, h)
         val r = HudRenderPolicy.tripleTransitArrivalRect(w, h)
         val nextTurn = HudRenderPolicy.tripleNextTurnRect(w, h)
         val status = HudRenderPolicy.tripleStatusRect(w, h)

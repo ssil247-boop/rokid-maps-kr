@@ -250,7 +250,8 @@ class V63FixesTest {
         assertTrue(svc.contains("arrivalSummary = arrivalSummaryText"))
         assertTrue(svc.contains("alightAlert = nav?.alightAlertText"))
         assertTrue(svc.contains("fillArrivalSummary"))
-        assertTrue(svc.contains("ArrivalSummaryPolicy.arrivalKeepMs"))
+        // v0.79 (ARRIVAL-IMMEDIATE-EXIT-01): 도착 화면 유지 대기 없이 즉시 종료한다
+        assertTrue(svc.contains("executeArrivalImmediateExit(session)"))
         assertTrue(svc.contains("fun handleWakeFromGlasses"))
         assertTrue(svc.contains("wake_phone"))
         assertTrue(svc.contains("deadSessions"))

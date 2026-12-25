@@ -397,6 +397,7 @@ class BluetoothClient(
                     signalRemainSec = parsed.msg.signalRemainSec,
                     signalLabel = parsed.msg.signalLabel,
                     dynamicZoom = parsed.msg.dynamicZoom,
+                    junctionZoom = parsed.msg.junctionZoom,
                     cautionKind = parsed.msg.cautionKind,
                     cautionText = parsed.msg.cautionText,
                     cautionDistM = parsed.msg.cautionDistM,

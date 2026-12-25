@@ -596,7 +596,8 @@ class HudStreamingService : Service() {
      * 블랙리스트·과속 경고 진단)를 한 장의 스냅샷으로 큐에 적재한 뒤, 비공개 저장소 업로드를 예약한다.
      */
     private fun scheduleFeedbackUploadOnExit() {
-        try { LocalStateSnapshotPolicy.writeNow(applicationContext, BuildConfig.VERSION_NAME) } catch (_: Exception) {}
+        // v0.79 (SNAPSHOT-DEDUPE-01): 같은 세션·같은 내용 스냅샷은 1회만 적재(세션 ID + 내용 해시 dedupe)
+        try { LocalStateSnapshotPolicy.writeNow(applicationContext, BuildConfig.VERSION_NAME, navSession) } catch (_: Exception) {}
         try { FeedbackUploadScheduler.enqueue(applicationContext) } catch (_: Exception) {}
     }
 
@@ -606,15 +607,44 @@ class HudStreamingService : Service() {
      */
     private fun scheduleEndAutoExit(reason: String, graceMs: Long) {
         // v6.8: 자동 종료가 꺼져 있어도 피드백 업로드 예약은 먼저 한다
-        // v0.77: 로컬 스냅샷까지 함께 적재
+        // v0.77: 로컬 스냅샷까지 함께 적재(v0.79: 같은 세션·같은 내용은 1회만 적재 — LocalStateSnapshotPolicy dedupe)
         scheduleFeedbackUploadOnExit()
         if (endAutoExitScheduled) return
         if (!autoExitSettingOn()) return
         endAutoExitScheduled = true
         Log.i(TAG, "자동 종료 예약 ($reason, ${graceMs}ms 뒤) — 피드백 일괄 업로드 예약")
-        scheduleFeedbackUploadOnExit()
         mainHandler.removeCallbacks(endAutoExitRunnable)
         mainHandler.postDelayed(endAutoExitRunnable, graceMs)
+    }
+
+    /**
+     * v0.79 (ARRIVAL-IMMEDIATE-EXIT-01): 목적지 도착 확정 즉시 — 도착화면 대기(4초/30초)·5초 카운트다운 없이
+     * ① 길안내 종료 ② 안경 앱 즉시 종료(autoExitNow → 안경 finishFromAutoExit) ③ 폰 앱 즉시 종료.
+     * 종료 직전 WorkManager 비동기 업로드 예약([scheduleFeedbackUploadOnExit])이 반드시 먼저 걸린다.
+     * 자동 종료 설정이 OFF 면 기존처럼 안내만 조용히 종료하고 앱은 열어 둔다.
+     */
+    private fun executeArrivalImmediateExit(session: Int) {
+        mainHandler.removeCallbacks(autoExitRunnable)
+        mainHandler.removeCallbacks(endAutoExitRunnable)
+        endAutoExitScheduled = false
+        autoExitSequencer.reset()
+        // ① 종료 직전 피드백·로컬 스냅샷 비동기 업로드 예약(WorkManager) — 앱이 닫혀도 업로드가 이어진다
+        scheduleFeedbackUploadOnExit()
+        if (!autoExitSettingOn()) {
+            stopNavigation(announce = false)
+            return
+        }
+        Log.i(TAG, "목적지 도착 — 즉시 안내 종료·안경/폰 앱 종료 (세션 $session)")
+        // ② 안경에 종료 신호(autoExitNow)를 force 전송 → 안경 HUD finishFromAutoExit()
+        autoExitNowFlag = true
+        try { broadcastState(force = true) } catch (_: Exception) {}
+        // ③ 안경이 종료 신호를 받을 짧은 틈(END_AUTO_EXIT_GRACE_MS) 뒤 스트림·서비스 정리 → 폰 앱 종료
+        mainHandler.postDelayed({
+            try { SessionStateStore.clear(applicationContext) } catch (_: Exception) {}
+            try { arrivalPolicy.onNavigationStopped() } catch (_: Exception) {}
+            try { disconnectAndStop() } catch (_: Exception) {}
+            try { uiCallback?.onAutoExitFinished() } catch (_: Exception) {}
+        }, END_AUTO_EXIT_GRACE_MS)
     }
     /** 안경이 알려 준 배터리 잔량(%) — 폰 화면 표시용 */
     @Volatile var glassesBatteryPct: Int = -1
@@ -1032,19 +1062,9 @@ class HudStreamingService : Service() {
                 val plan = arrivalPolicy.onArrived(navSession, now)
                 if (plan != null) {
                     val session = navSession
-                    val keepMs = ArrivalSummaryPolicy.arrivalKeepMs(activeTripModeKey())
-                    val delay = maxOf(ArrivalGuidePolicy.DEFAULT_TEARDOWN_DELAY_MS, keepMs)
-                    mainHandler.postDelayed({
-                        if (arrivalPolicy.shouldTeardown(session, System.currentTimeMillis())) {
-                            Log.i(TAG, "목적지 도착 — 안내 자동 종료(세션 $session, 도착화면 ${delay}ms 유지)")
-                            if (autoExitSettingOn()) {
-                                // v6.4 지시 4: 도착 요약 화면을 유지한 뒤 피드백 업로드·BT/FGS 정리·안경/폰 자동 종료
-                                scheduleEndAutoExit("arrival", END_AUTO_EXIT_GRACE_MS)
-                            } else {
-                                stopNavigation(announce = false)
-                            }
-                        }
-                    }, delay)
+                    // v0.79 (ARRIVAL-IMMEDIATE-EXIT-01): 도착 확정 즉시 — 도착화면 4초/30초 대기·카운트다운 없이
+                    //   ① 길안내 종료 ② 안경 앱 즉시 종료(autoExitNow) ③ 폰 앱 즉시 종료(finishAndRemoveTask)
+                    executeArrivalImmediateExit(session)
                 }
                 uiCallback?.onArrived()
             }
@@ -1458,6 +1478,8 @@ class HudStreamingService : Service() {
         sectionTracker.clear()
         navSession++
         arrivalPolicy.onNavigationStarted(navSession)
+        // v0.79 (SNAPSHOT-DEDUPE-01): 새 안내(세션) 시작 — 종료 스냅샷 dedupe 기록을 지운다(새 여정은 같은 내용도 1회 적재)
+        try { LocalStateSnapshotPolicy.resetDedupe(applicationContext) } catch (_: Exception) {}
         // v5.6: 새 안내를 시작하면 도착 후 자동 종료 카운트다운을 초기화한다
         autoExitSequencer.reset()
         autoExitNowFlag = false
@@ -1493,6 +1515,8 @@ class HudStreamingService : Service() {
         voiceNavigator?.cancelSilent()
         navSession++
         arrivalPolicy.onNavigationStarted(navSession)
+        // v0.79 (SNAPSHOT-DEDUPE-01): 새 안내(세션) 시작 — 종료 스냅샷 dedupe 기록을 지운다
+        try { LocalStateSnapshotPolicy.resetDedupe(applicationContext) } catch (_: Exception) {}
         autoExitSequencer.reset()
         autoExitNowFlag = false
         endAutoExitScheduled = false
@@ -3787,6 +3811,25 @@ class HudStreamingService : Service() {
     /** v5.0: 자동 확대 강도(0..1) — 폰 지도가 목표 줌을 정할 때 읽는다. */
     fun dynamicZoomBoost(): Float = if (v5ExtrasOn()) dynamicZoomTracker.boost else 0f
 
+    /**
+     * v0.79 (JUNCTION-AUTO-ZOOM-01): 좌회전·우회전 등 교차로 진입 자동 확대 강도(0..1) — 폰 지도가 읽는다.
+     * 회전을 통과하면(다음 스텝이 직진이거나 거리가 멀어) 0 → 원래 축척으로 돌아온다.
+     */
+    fun junctionZoomLevel(): Float {
+        if (isDemoRunning()) return 0f
+        if (!isDrivingGuidance()) return 0f
+        val nav = navigationManager ?: return 0f
+        if (!nav.isNavigating) return 0f
+        return try {
+            val (lat, lng) = getLastLocation()
+            val dist = nav.getDisplayDistanceToNextStep(lat, lng)
+            val speedKmh = lastSpeed.coerceAtLeast(0f) * 3.6f
+            com.rokid.hud.shared.guide.JunctionAutoZoomPolicy.zoomLevel(
+                dist, nav.currentManeuver, nav.currentInstruction, speedKmh
+            )
+        } catch (_: Exception) { 0f }
+    }
+
     /** v5.0: 폰 배너용 신호등 배지 — `[▲ 진행 12s] 직진 · 참고용 · 실제 신호등 확인 필수`. 없으면 null. */
     fun signalBannerText(): String? {
         if (!signalDisplayOn()) return null
@@ -4004,6 +4047,10 @@ class HudStreamingService : Service() {
         var speedLimit = if (hasFix) effectiveSpeedLimitKmh(lat, lng) else -1
         // 도로 제한속도를 모를 때는 전방 카메라 제한속도로 보완한다(모순 방지: 도로 값이 있으면 그대로).
         if (speedLimit <= 0 && driving && cameraLimitKmh > 0) speedLimit = cameraLimitKmh
+        // v0.79 (SPEED-DIAG-LIMIT10-RANGE-01): 10km/h 저속 제한이 전방 300m 유효 카메라의 본선 제한(>=30)을 덮지 않는다
+        if (driving) speedLimit = com.rokid.hud.shared.guide.SpeedAlertCameraPolicy.guardLowSpeedLimit(
+            speedLimit, cameraAheadActive, cameraAheadDistM, cameraAheadLimitKmh
+        )
         // v2.27: 고속도로 구간 제한속도 보정(옆 일반도로 오인 방지)
         if (driving) speedLimit = HighwayClassifier.effectiveSpeedLimitKmh(speedLimit, roadClass)
         // v6.0 H1-07: 구간단속 제한속도는 고속도로 기본값(100)으로 덮지 않는다
@@ -4112,6 +4159,10 @@ class HudStreamingService : Service() {
         lastStructureKind = structure?.first?.key.orEmpty()
         lastStructureName = structure?.second.orEmpty()
         val outlinePair = outlineBudgetPair(originOutline, destOutline)
+        // v0.79 (JUNCTION-AUTO-ZOOM-01): 좌회전·우회전 등 교차로 진입 전 자동 확대 강도(0..1) — 통과하면 0(원래 축척 복귀)
+        val junctionZoomNow = if (driving) com.rokid.hud.shared.guide.JunctionAutoZoomPolicy.zoomLevel(
+            distToNext, rawManeuver, nav?.currentInstruction.orEmpty(), speedKmh
+        ) else 0f
         return StateMessage(
             lat, lng, bearing, lastSpeed, lastAccuracy,
             speedLimitKmh = speedLimit, distToNextStep = distToNextForState, overSpeed = overSpeed,
@@ -4167,6 +4218,7 @@ class HudStreamingService : Service() {
             signalEstimated = v5.signalEstimated,
             signalSource = v5.signalSource,
             dynamicZoom = v5.dynamicZoom,
+            junctionZoom = junctionZoomNow,
             cautionKind = v5.cautionKind,
             cautionText = v5.cautionText,
             cautionDistM = v5.cautionDistM,
@@ -4384,6 +4436,10 @@ class HudStreamingService : Service() {
         var speedLimit = effectiveSpeedLimitKmh(outLat, outLng)
         // 도로 제한속도를 모를 때(-1)는 전방 카메라 제한속도로 보완한다(v2.15).
         if (speedLimit <= 0 && driving && cameraLimitKmh > 0) speedLimit = cameraLimitKmh
+        // v0.79 (SPEED-DIAG-LIMIT10-RANGE-01): 10km/h 저속 제한이 전방 300m 유효 카메라의 본선 제한(>=30)을 덮지 않는다
+        if (driving) speedLimit = com.rokid.hud.shared.guide.SpeedAlertCameraPolicy.guardLowSpeedLimit(
+            speedLimit, cameraAheadActive, cameraAheadDistM, cameraAheadLimitKmh
+        )
         // v2.27: 고속도로 구간에서는 옆 일반도로의 낮은 제한속도를 쓰지 않고 고속도로 기본값으로 보정한다.
         if (driving) speedLimit = HighwayClassifier.effectiveSpeedLimitKmh(speedLimit, roadClass)
         // v6.0 H1-07: 구간단속 제한속도(예: 70)는 고속도로 기본값으로 덮지 않는다
@@ -4550,6 +4606,10 @@ class HudStreamingService : Service() {
         lastStructureKind = structure?.first?.key.orEmpty()
         lastStructureName = structure?.second.orEmpty()
         val outlinePair = outlineBudgetPair(originOutline, destOutline)
+        // v0.79 (JUNCTION-AUTO-ZOOM-01): 좌회전·우회전 등 교차로 진입 전 자동 확대 강도(0..1) — 통과하면 0(원래 축척 복귀)
+        val junctionZoomNow = if (driving) com.rokid.hud.shared.guide.JunctionAutoZoomPolicy.zoomLevel(
+            distToNext, rawManeuver, navigationManager?.currentInstruction.orEmpty(), speedKmh
+        ) else 0f
         // v0.70 (opt P1-4): 안경이 없으면 State 인코딩을 하지 않는다
         if (clients.isNotEmpty()) {
         val stateJson = ProtocolCodec.encodeState(WalkGuidanceFilter.suppressVehicleOnly(
@@ -4607,6 +4667,7 @@ class HudStreamingService : Service() {
                 signalEstimated = v5.signalEstimated,
                 signalSource = v5.signalSource,
                 dynamicZoom = v5.dynamicZoom,
+                junctionZoom = junctionZoomNow,
                 cautionKind = v5.cautionKind,
                 cautionText = v5.cautionText,
                 cautionDistM = v5.cautionDistM,
@@ -6273,14 +6334,16 @@ class HudStreamingService : Service() {
             // v0.70 (SC-01): 직전에 전방(ahead)으로 판정됐던 카메라만 '통과'로 본다 — 반대차선·옆 도로 카메라가
             //   통과로 찍혀 방금 연 구간을 즉시 해제하거나 반대방향 시점으로 거짓 구간을 열던 버그 수정.
             val mobileSelfReport = cam.isMobile && prevD != null && prevD < 5.0
-            val passedByDistance = prevAhead && !mobileSelfReport && prevD != null && prevD <= CAMERA_PASSED_DIST_M && d > prevD + 12.0
-            val passedBySign = prevAhead && !mobileSelfReport && prevFwd != null && fwdNow.isFinite() && prevFwd.isFinite() &&
-                prevFwd > 0.0 && prevFwd <= CAMERA_LOOKAHEAD_M && fwdNow < -3.0
+            // v0.79 (CAMERA-PASS-CLEAR-01): 통과 판정 히스테리시스 제거 — 부호 반전(<=0)·거리 반전(+1.5m) 즉시 통과
+            val passedByDistance = prevAhead && !mobileSelfReport && com.rokid.hud.shared.guide.CameraPassClearPolicy.passedByDistance(prevD, d)
+            val passedBySign = prevAhead && !mobileSelfReport && com.rokid.hud.shared.guide.CameraPassClearPolicy.passedBySign(prevFwd, fwdNow)
             if (passedByDistance || passedBySign) {
                 cameraPassedAt[key] = now
                 cameraLastDist.remove(key)
                 cameraLastForward.remove(key)
                 cameraLastAhead.remove(key)
+                // v0.79 (CAMERA-PASS-CLEAR-01): 통과 즉시 경고표지·카메라 아이콘·거리/과속 문구·경고음·TTS 를 지운다
+                clearCameraAlertNow()
                 // 구간단속 시점을 지나면 종점까지 구간 추적을 시작하고, 짝 맞는 종점을 지나면 해제한다(SC-01).
                 if (cam.isSectionStart) startActiveSection(cam, lat, lng, now)
                 else if (cam.isSectionEnd && sectionTracker.isActive && sectionEndMatches(cam)) clearActiveSection()
@@ -6317,15 +6380,8 @@ class HudStreamingService : Service() {
         }
 
         if (best == null) {
-            nearestCameraKey = ""
-            cameraDistM = -1
-            cameraLimitKmh = -1
-            cameraAheadLimitKmh = -1
-            cameraIsMobileFlag = false
-            lastCameraChimeMs = 0L
-            cameraZoneSpeeding = false
-            cameraAheadActive = false
-            cameraAheadDistM = -1.0
+            // v0.79 (CAMERA-PASS-CLEAR-01): 전방 카메라가 없으면 표지·과속 상태·경고음을 즉시 모두 비운다
+            clearCameraAlertNow()
             return
         }
         // v0.77 (SPEED-ALERT-CAM-ONLY-01): 전방에 유효 카메라가 있다(억제·삭제분은 이미 목록에서 빠졌다)
@@ -6394,9 +6450,34 @@ class HudStreamingService : Service() {
         val speedKmh = speedKmhForCamera
         // v6.2 S-08: 카메라존 과속 임계도 사용자 허용 마진(overspeedToleranceKmh)을 따른다(3km/h 고정 제거)
         // v6.2 S-14: 과속 단속 비트가 없는 신호전용 카메라는 과속 경고음 대상이 아니다.
-        val speeding = best.hasSpeedEnforcement && limit > 0 && speedKmh > limit + overspeedToleranceKmh()
+        // v0.79 (SPEED-DIAG-LIMIT10-RANGE-01): ① 300m 밖 카메라(785m) 제한으로 카메라존 과속을 만들지 않는다
+        //   ② 10km/h 저속 제한이 본선 카메라 제한(60)을 덮지 않도록 guardLowSpeedLimit 로 보정한다
+        val zoneLimit = com.rokid.hud.shared.guide.SpeedAlertCameraPolicy.guardLowSpeedLimit(
+            limit, cameraAhead = true, cameraDistM = bestDist, cameraLimitKmh = cameraAheadLimitKmh
+        )
+        val speeding = best.hasSpeedEnforcement && zoneLimit > 0 && speedKmh > zoneLimit + overspeedToleranceKmh() &&
+            com.rokid.hud.shared.guide.SpeedAlertCameraPolicy.cameraInAlertRange(true, bestDist)
         cameraZoneSpeeding = speeding
         if (!speeding) lastCameraChimeMs = 0L
+    }
+
+    /**
+     * v0.79 (CAMERA-PASS-CLEAR-01): 과속단속카메라 단속지점을 통과했거나 전방 카메라가 없을 때
+     * 경고표지·카메라 아이콘·거리/과속 문구·경고음(차임)·과속 게이트를 **즉시 모두 비운다**.
+     */
+    private fun clearCameraAlertNow() {
+        nearestCameraKey = ""
+        cameraDistM = -1
+        cameraLimitKmh = -1
+        cameraAheadLimitKmh = -1
+        cameraIsMobileFlag = false
+        lastCameraChimeMs = 0L
+        cameraZoneSpeeding = false
+        cameraAheadActive = false
+        cameraAheadDistM = -1.0
+        try { speedAlertChime.stopNow() } catch (_: Exception) {}
+        speedAlertGate.reset()
+        speedAlertSilentLogged = false
     }
 
     /**

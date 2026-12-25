@@ -227,8 +227,8 @@ class HudV30Test {
     }
 
     @Test
-    fun `차선 화살표 열은 가운데 구역 맨 위에서 가로 가운데 정렬된다`() {
-        val cz = HudRenderPolicy.tripleCenterZone(w, h)
+    fun `차선 화살표 열은 우측 안내 구역 맨 위에서 가로 가운데 정렬된다`() {
+        val cz = HudRenderPolicy.tripleGuideZone(w, h)
         val cx = (cz[0] + cz[2]) / 2f
         for (n in 1..5) {
             val row = HudRenderPolicy.tripleLaneRowRect(w, h, n)
@@ -251,7 +251,7 @@ class HudV30Test {
 
     @Test
     fun `회전과 거리 줄은 차선 줄 아래, 도로명은 그 아래, 배지는 맨 아래에 온다`() {
-        val cz = HudRenderPolicy.tripleCenterZone(w, h)
+        val cz = HudRenderPolicy.tripleGuideZone(w, h)
         val lane = HudRenderPolicy.tripleLaneRowRect(w, h, 4)
         val man = HudRenderPolicy.tripleManeuverRect(w, h)
         val road = HudRenderPolicy.tripleRoadRect(w, h)
@@ -339,7 +339,7 @@ class HudV30Test {
 
     @Test
     fun `초미니 지도는 오른쪽 구역 안에 있고 충분히 크다`() {
-        val rz = HudRenderPolicy.tripleRightZone(w, h)
+        val rz = HudRenderPolicy.tripleMapZone(w, h)
         val m = HudRenderPolicy.tripleMapRect(w, h)
         assertTrue(m[0] >= rz[0] && m[2] <= w && m[3] <= rz[3])
         assertTrue(m[2] - m[0] >= 120f)

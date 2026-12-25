@@ -3442,9 +3442,9 @@ class HudView @JvmOverloads constructor(
         canvas.drawLine(left + size * 0.06f, bottom + size * 0.28f, right - size * 0.06f, bottom + size * 0.28f, p)
     }
 
-    /** 가운데 구역 — 차선 화살표 열·회전 아이콘+남은 거리·도로/진입 안내명+배지. */
+    /** 차선안내·회전·도식 구역 (v0.79: 가운데에서 우측으로 이동) — 차선 화살표 열·회전 아이콘+남은 거리·도로/진입 안내명+배지. */
     private fun drawTripleCenterZone(canvas: Canvas, w: Float, h: Float) {
-        val z = HudRenderPolicy.tripleCenterZone(w, h)
+        val z = HudRenderPolicy.tripleGuideZone(w, h)
         val cx = (z[0] + z[2]) / 2f
 
         // 1) 차선·갈림길 그림 — v6.7 (4)(6): 터널은 아치 포털, 지하차도는 지하 입구, 고속도로 진입·출구·합류·고가·교차로는
@@ -4736,7 +4736,7 @@ class HudView @JvmOverloads constructor(
         val approach = if (state.v5ExtrasEnabled) HudRenderPolicy.tripleApproachZoomActive(
             state.dynamicZoom, state.underpass, state.structureKind, state.highwayEntry, state.highwayGuideKind
         ) else false
-        val scale = HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach)
+        val scale = HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach, state.junctionZoom)
         val n = (1 shl zoom).toDouble()
         val fracX = (state.longitude + 180.0) / 360.0 * n
         val latRad = Math.toRadians(state.latitude)

@@ -26,6 +26,60 @@ object LocalStateSnapshotPolicy {
     const val SOURCE = "local_state_snapshot"
     const val REPORT_TYPE = "local_state"
     const val COMMAND = "LocalStateSnapshot"
+    /** v0.79 (SNAPSHOT-DEDUPE-01): 같은 세션·같은 내용 스냅샷을 1회만 적재하기 위한 dedupe 키 저장소 */
+    const val DEDUPE_PREFS = "local_state_snapshot_dedupe"
+    const val KEY_LAST_DEDUPE = "last_dedupe_key"
+
+    /**
+     * v0.79 (SNAPSHOT-DEDUPE-01): 스냅샷 **내용 지문** — 제한속도·로드알림·이동식·억제·과속진단의
+     * 현재 내용 전체를 SHA-256 16진 문자열로 요약한다(ts 제외 — 같은 내용이면 같은 값).
+     */
+    fun fingerprint(
+        overrides: List<SpeedLimitOverride>,
+        alerts: List<RoadAlert>,
+        mobileCameras: List<MobileCameraStore.Report>,
+        suppressed: List<SuppressedCameraStore.Entry>,
+        diag: List<SpeedAlertDiagStore.Entry>
+    ): String {
+        val sb = StringBuilder()
+        for (v in overrides) sb.append("O,").append(v.lat).append(',').append(v.lng).append(',')
+            .append(v.limitKmh).append(',').append(v.radiusM).append(',').append(v.roadName)
+            .append(',').append(v.cameraKey).append(',').append(v.createdAtMs).append(';')
+        for (a in alerts) sb.append("A,").append(a.kind).append(',').append(a.lat).append(',').append(a.lng)
+            .append(',').append(a.radiusM).append(',').append(a.text).append(',').append(a.createdAtMs).append(';')
+        for (m in mobileCameras) sb.append("M,").append(m.lat).append(',').append(m.lng).append(',')
+            .append(m.reportedAtMs).append(',').append(m.limitKmh).append(';')
+        for (e in suppressed) sb.append("S,").append(e.lat).append(',').append(e.lng).append(',')
+            .append(e.atMs).append(',').append(e.key).append(';')
+        for (d in diag) sb.append("D,").append(d.ts).append(',').append(d.event).append(',')
+            .append(d.speedKmh).append(',').append(d.limitKmh).append(',').append(d.cameraDistM).append(',')
+            .append(d.cameraKey).append(',').append(d.detail).append(';')
+        return sha256Hex(sb.toString())
+    }
+
+    /** v0.79: dedupe 키 — `세션ID:내용해시`. 같은 세션에서 같은 내용이면 같은 키. */
+    fun dedupeKey(sessionId: Int, contentHash: String): String = "$sessionId:$contentHash"
+
+    private fun sha256Hex(text: String): String {
+        return try {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            val bytes = md.digest(text.toByteArray(Charsets.UTF_8))
+            val sb = StringBuilder(bytes.size * 2)
+            for (b in bytes) sb.append(String.format(Locale.US, "%02x", b.toInt() and 0xff))
+            sb.toString()
+        } catch (_: Exception) {
+            // 해시를 못 만들면 대신 길이·해시코드로 — 내용이 같으면 같은 값이 나온다
+            "${text.length}:${text.hashCode()}"
+        }
+    }
+
+    /** v0.79: 새 안내(세션)가 시작되면 dedupe 기록을 지운다 — 새 여정은 같은 내용이어도 1회 적재한다. */
+    fun resetDedupe(context: Context) {
+        try {
+            val app = context.applicationContext ?: context
+            app.getSharedPreferences(DEDUPE_PREFS, Context.MODE_PRIVATE).edit().remove(KEY_LAST_DEDUPE).apply()
+        } catch (_: Exception) {}
+    }
 
     fun buildJson(
         nowMs: Long,
@@ -108,9 +162,11 @@ object LocalStateSnapshotPolicy {
 
     /**
      * 지금 로컬 저장소 전체를 한 장의 스냅샷 JSON 으로 `filesDir/fieldreports/feedback_{epoch}.json` 에 쓴다.
-     * @return 적재한 파일(실패하면 null — 실패해도 내비 종료를 막지 않는다).
+     * v0.79 (SNAPSHOT-DEDUPE-01): **세션 ID + 내용 해시**가 직전에 적재한 것과 같으면 다시 쓰지 않는다
+     *   (종료 경로가 여러 번 불려도 같은 스냅샷이 3중 업로드되지 않는다).
+     * @return 적재한 파일(중복·실패면 null — 실패해도 내비 종료를 막지 않는다).
      */
-    fun writeNow(context: Context, appVersion: String, nowMs: Long = System.currentTimeMillis()): File? {
+    fun writeNow(context: Context, appVersion: String, sessionId: Int = -1, nowMs: Long = System.currentTimeMillis()): File? {
         return try {
             val app = context.applicationContext ?: context
             val overrides = try { SpeedLimitOverridePrefs.get(app).all() } catch (_: Exception) { emptyList() }
@@ -121,6 +177,10 @@ object LocalStateSnapshotPolicy {
             } catch (_: Exception) { emptyList() }
             val suppressed = try { SuppressedCameraPrefs.get(app).all(nowMs) } catch (_: Exception) { emptyList() }
             val diag = try { SpeedAlertDiagPrefs.get(app).all() } catch (_: Exception) { emptyList() }
+            // v0.79 (SNAPSHOT-DEDUPE-01): 같은 세션·같은 내용이면 다시 적재하지 않는다
+            val key = dedupeKey(sessionId, fingerprint(overrides, alerts, mobile, suppressed, diag))
+            val prefs = app.getSharedPreferences(DEDUPE_PREFS, Context.MODE_PRIVATE)
+            if (prefs.getString(KEY_LAST_DEDUPE, null) == key) return null
             val json = buildJson(nowMs, appVersion, overrides, alerts, mobile, suppressed, diag)
             val dir = File(app.filesDir, VoiceFeedbackPolicy.DIR_NAME).apply { mkdirs() }
             // 같은 ms 파일이 이미 있으면 1ms 씩 뒤로 밀어 충돌을 피한다
@@ -129,6 +189,7 @@ object LocalStateSnapshotPolicy {
             var guard = 0
             while (f.exists() && guard < 50) { epoch += 1; f = File(dir, VoiceFeedbackPolicy.fileNameOf(epoch, "json")); guard++ }
             f.writeText(json, Charsets.UTF_8)
+            prefs.edit().putString(KEY_LAST_DEDUPE, key).apply()
             VoiceFeedbackPolicy.pruneLocal(dir)
             f
         } catch (_: Exception) {

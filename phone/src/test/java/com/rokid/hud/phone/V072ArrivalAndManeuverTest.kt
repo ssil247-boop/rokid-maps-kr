@@ -59,7 +59,8 @@ class V072ArrivalAndManeuverTest {
         val uiAt = arrived.indexOf("uiCallback?.onArrived()")
         assertTrue("래치가 sendStep 보다 먼저", latchAt in 0 until sendStepAt)
         assertTrue("래치가 uiCallback?.onArrived() 보다 먼저", latchAt in 0 until uiAt)
-        assertTrue(arrived.contains("scheduleEndAutoExit(\"arrival\", END_AUTO_EXIT_GRACE_MS)"))
+        // v0.79 (ARRIVAL-IMMEDIATE-EXIT-01): 도착 확정 즉시 안내 종료·안경/폰 종료
+        assertTrue(arrived.contains("executeArrivalImmediateExit(session)"))
         // 안내 종료 시 래치 초기화
         val stop = service.substringAfter("fun stopNavigation(announce: Boolean = true) {").substringBefore("private fun refreshLocationTuningIfNeeded()")
         assertTrue(stop.contains("arrivalSpeechLatch.reset()"))

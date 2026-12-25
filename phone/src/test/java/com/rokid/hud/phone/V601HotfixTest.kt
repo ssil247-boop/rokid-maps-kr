@@ -179,8 +179,8 @@ class V601HotfixTest {
     fun `버전은 6_0_1 versionCode 59 이다`() {
         for (module in listOf("phone", "glasses")) {
             val text = repoFile("$module/build.gradle.kts").readText()
-            assertTrue("$module versionCode = 83", Regex("""versionCode\s*=\s*83\b""").containsMatchIn(text))
-            assertTrue("$module versionName = \"0.78\"", text.contains("versionName = \"0.78\""))
+            assertTrue("$module versionCode = 84", Regex("""versionCode\s*=\s*84\b""").containsMatchIn(text))
+            assertTrue("$module versionName = \"0.79\"", text.contains("versionName = \"0.79\""))
             assertFalse("$module versionCode = 58 잔존", Regex("""versionCode\s*=\s*58\b""").containsMatchIn(text))
         }
     }

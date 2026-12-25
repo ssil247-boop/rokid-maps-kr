@@ -155,7 +155,8 @@ class V077FixesTest {
 
         // 서비스: 종료 경로(도착·중지·자동 종료)가 스냅샷 적재 후 업로드 예약
         assertTrue(svc.contains("private fun scheduleFeedbackUploadOnExit()"))
-        assertTrue(svc.contains("LocalStateSnapshotPolicy.writeNow(applicationContext, BuildConfig.VERSION_NAME)"))
+        // v0.79 (SNAPSHOT-DEDUPE-01): 세션 ID 를 함께 넘겨 같은 세션·같은 내용 스냅샷 중복 적재를 막는다
+        assertTrue(svc.contains("LocalStateSnapshotPolicy.writeNow(applicationContext, BuildConfig.VERSION_NAME, navSession)"))
         assertTrue(svc.contains("try { FeedbackUploadScheduler.enqueue(applicationContext) } catch (_: Exception) {}"))
         assertTrue(svc.contains("scheduleFeedbackUploadOnExit()"))
         // 실패분은 남아 다음 실행 때 재시도
@@ -308,21 +309,23 @@ class V077FixesTest {
     }
 
     @Test
-    fun `V077_6b 도착하면 안내 종료·요약·피드백 업로드·자동 종료가 이어진다`() {
-        // 도착 확정 → onArrived (요약·유지 후 자동 종료)
+    fun `V077_6b v0_79 도착하면 즉시 안내 종료·피드백 업로드·자동 종료가 이어진다`() {
+        // v0.79 (ARRIVAL-IMMEDIATE-EXIT-01): 도착 확정 즉시 executeArrivalImmediateExit 로 직행한다
         assertTrue(svc.contains("override fun onArrived() {"))
-        assertTrue(svc.contains("if (autoExitSettingOn()) {"))
-        assertTrue(svc.contains("scheduleEndAutoExit(\"arrival\", END_AUTO_EXIT_GRACE_MS)"))
-        assertTrue(svc.contains("ScheduleEndAutoExit") || svc.contains("scheduleEndAutoExit("))
+        assertTrue(svc.contains("executeArrivalImmediateExit(session)"))
+        assertTrue(svc.contains("private fun executeArrivalImmediateExit(session: Int)"))
+        assertTrue(svc.contains("if (!autoExitSettingOn()) {"))
         // 자동 종료 실행: autoExitNow 전송 → 종료
         assertTrue(svc.contains("autoExitNowFlag = true"))
         assertTrue(svc.contains("broadcastState(force = true)"))
         // 자동 종료 설정 기본값 ON
         assertTrue(repoFile("$phoneSrc/AutoExitOnArrivalSetting.kt").readText().contains("const val DEFAULT_ON = true"))
-        // 도착 시 피드백 업로드 예약이 함께 걸린다(스냅샷 포함)
-        assertTrue(svc.contains("private fun scheduleEndAutoExit(reason: String, graceMs: Long)"))
-        val body = svc.substringAfter("private fun scheduleEndAutoExit(reason: String, graceMs: Long) {").substringBefore("}\n")
+        // 도착 즉시 종료 직전에 피드백 업로드 예약이 먼저 걸린다(스냅샷 포함)
+        val body = svc.substringAfter("private fun executeArrivalImmediateExit(session: Int) {").substringBefore("    }\n")
         assertTrue(body.contains("scheduleFeedbackUploadOnExit()"))
+        assertTrue(svc.contains("private fun scheduleEndAutoExit(reason: String, graceMs: Long)"))
+        val handleBody = svc.substringAfter("private fun scheduleEndAutoExit(reason: String, graceMs: Long) {").substringBefore("    }\n")
+        assertTrue(handleBody.contains("scheduleFeedbackUploadOnExit()"))
     }
 
     // ── 7. BATTERY-VISIBILITY-01: 폰 배터리 전송 ─────────────────────────────

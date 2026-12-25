@@ -134,6 +134,11 @@ data class StateMessage(
      */
     val dynamicZoom: Float = 0f,
     /**
+     * v0.79 (JUNCTION-AUTO-ZOOM-01): 좌회전·우회전 등 교차로 진입 전 자동 확대 강도(0..1, 프로토콜 `jz`).
+     * 진입 거리에서 0 → 30m 안에서 1, 회전을 통과하면 0(원래 축척 복귀). 기본 0 은 프로토콜에서 생략.
+     */
+    val junctionZoom: Float = 0f,
+    /**
      * v5.0: 급커브·사고다발 주의 배지 — 종류 키(`sharp_curve` | `accident`), 표시 문구, 남은 거리(m).
      * 없으면 빈 문자열·-1(프로토콜 `czK`/`czT`/`czD`).
      */

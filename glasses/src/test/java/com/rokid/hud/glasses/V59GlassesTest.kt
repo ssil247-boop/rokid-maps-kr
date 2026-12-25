@@ -18,14 +18,14 @@ class V59GlassesTest {
     // ── ⑤ 하단 3분할 맨 우측 미니맵 위치 ───────────────────────────────────
 
     @Test
-    fun `3분할 미니맵은 오른쪽 구역 안에 좌우 대칭으로 놓이고 중심이 구역 중심과 같다`() {
-        val right = HudRenderPolicy.tripleRightZone(w, h)
+    fun `v0_79 3분할 미니맵은 가운데 구역 안에 좌우 대칭으로 놓이고 중심이 구역 중심과 같다`() {
+        val right = HudRenderPolicy.tripleMapZone(w, h)
         val map = HudRenderPolicy.tripleMapRect(w, h)
         assertEquals("왼쪽 여백", HudRenderPolicy.TRIPLE_MAP_SIDE_MARGIN, map[0] - right[0], 1e-4f)
         assertEquals("오른쪽 여백", HudRenderPolicy.TRIPLE_MAP_SIDE_MARGIN, right[2] - map[2], 1e-4f)
         val rightCenter = (right[0] + right[2]) / 2f
         val mapCenter = (map[0] + map[2]) / 2f
-        assertEquals("미니맵 중심 = 오른쪽 구역 중심", rightCenter, mapCenter, 1e-4f)
+        assertEquals("미니맵 중심 = 가운데 구역 중심", rightCenter, mapCenter, 1e-4f)
         // v0.71 (WALK-01) 도보 미니맵 2배 확대(줌 19·배율 0.6) — 반경 22~29m
         val r = HudRenderPolicy.tripleMapRadiusM(w, h, 37.5, walking = true)
         assertTrue("도보 반경 $r", r in 33.0..41.0)
@@ -92,8 +92,8 @@ class V59GlassesTest {
         assertEquals(HudRenderPolicy.TRIPLE_STATUS_LINE_H, status[3] - status[1], 1e-4f)
         // 모든 하단 요소는 상태줄 위에서 끝난다
         for (z in zones + listOf(map)) assertTrue("상태줄 침범: ${z[3]} > ${status[1]}", z[3] <= status[1] + 1e-4f)
-        // 미니맵은 가운데 구역·상태줄과 겹치지 않는다
-        val center = HudRenderPolicy.tripleCenterZone(w, h)
+        // 미니맵은 우측 안내 구역·상태줄과 겹치지 않는다
+        val center = HudRenderPolicy.tripleGuideZone(w, h)
         assertFalse(HudRenderPolicy.rectsIntersect(map, center))
         assertFalse(HudRenderPolicy.rectsIntersect(map, status))
         assertFalse(HudRenderPolicy.rectsIntersect(zones[0], zones[1]))
