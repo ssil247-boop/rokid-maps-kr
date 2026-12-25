@@ -464,6 +464,12 @@ class MainActivity : AppCompatActivity() {
     private var navMapOrientationDeg: Double = 0.0
     /** v5.9 (3): 탄력 지도 회전 dt 계산용 — 마지막 갱신 시각(ms) */
     private var navMapLastTickMs: Long = 0L
+    /** v0.76 (MYCAR-ARROW-HEADING-01): 폰 지도 내 위치 화살표 회전(도)·직전 진행 방향 유지(정차 노이즈 억제) */
+    private var phoneArrowAngleDeg: Double = 0.0
+    private var phoneHeadingHoldDeg: Double = 0.0
+    private var phoneHeadingHoldInit: Boolean = false
+    /** v0.76 (TRANSIT-MAP-ICON-01): 폰 지도 버스정류장·지하철역 마커 */
+    private val transitPoiMarkers = HashMap<String, Marker>()
     /** v5.9 (3): 나침반(북쪽 표시) 회전용 뷰 */
     private var navCompass: TextView? = null
     private val navMapUpdateRunnable = object : Runnable {
@@ -493,6 +499,16 @@ class MainActivity : AppCompatActivity() {
                     navMapOrientationDeg, targetBearing, dtMs
                 )
                 try { navMapView.setMapOrientation(navMapOrientationDeg.toFloat()) } catch (_: Exception) {}
+                // v0.76 (MYCAR-ARROW-HEADING-01): 내 차 화살표 — 길안내 진행 방향(경로 접선)에 맞춰 회전
+                val travelHeading = try {
+                    val prev = if (phoneHeadingHoldInit) phoneHeadingHoldDeg else targetBearing
+                    service?.selfArrowHeadingDeg(targetBearing.toFloat(), prev) ?: targetBearing
+                } catch (_: Exception) { targetBearing }
+                phoneHeadingHoldDeg = travelHeading
+                phoneHeadingHoldInit = true
+                phoneArrowAngleDeg = com.rokid.hud.shared.guide.MyCarArrowPolicy.arrowAngleDeg(
+                    navMapOrientationDeg, travelHeading, phoneArrowAngleDeg, dtMs
+                )
                 // v3.8: 내 위치를 화면 가운데보다 32% 아래에 둔다 — 앞쪽 진행 경로가 넓게 보인다.
                 val h = if (navMapView.height > 0) navMapView.height else 1200
                 try { navMapView.setMapCenterOffset(0, PhoneNavMapPolicy.userOffsetPx(h)) } catch (_: Exception) {}
@@ -500,9 +516,12 @@ class MainActivity : AppCompatActivity() {
                     m.position = GeoPoint(lat, lng)
                     // v5.9 (4): 지도 회전각과 마커 회전을 함께 맞춰 화살표가 늘 진행 방향(위)을 가리키게 한다.
                     //   osmdroid 는 마커를 `-지도회전 - 마커회전` 만큼 돌리므로 `-지도회전` 값을 넣어야 0°(위)가 된다.
-                    m.rotation = com.rokid.hud.shared.guide.HeadingUpPolicy.markerRotationDegForMap(navMapOrientationDeg).toFloat()
+                    // v0.76 (MYCAR-ARROW-HEADING-01): 길안내 진행 방향과 지도 회전의 차이만큼 화살표를 더 돌린다.
+                    m.rotation = (com.rokid.hud.shared.guide.HeadingUpPolicy.markerRotationDegForMap(navMapOrientationDeg) - phoneArrowAngleDeg).toFloat()
                     m.setVisible(true)
                 }
+                // v0.76 (TRANSIT-MAP-ICON-01): 대중교통 지도 버스정류장·지하철역 아이콘
+                updateTransitPoiMarkers()
                 navMapView.invalidate()
             } catch (e: Exception) {
                 // v5.1: 200ms 틱에서 예외가 나도 앱을 죽이지 않고 기록만 남긴다.
@@ -5391,6 +5410,74 @@ class MainActivity : AppCompatActivity() {
         }
         userMarker = marker
         navMapView.overlays.add(marker)
+    }
+
+    /** v0.76 (TRANSIT-MAP-ICON-01): 폰 지도 대중교통 아이콘 마커 갱신 — 실제 경로 정류장·역 좌표만 쓴다. */
+    private fun updateTransitPoiMarkers() {
+        if (!::navMapView.isInitialized) return
+        val pois = try { service?.transitMapPoisNow().orEmpty() } catch (_: Exception) { emptyList() }
+        val wanted = HashMap<String, com.rokid.hud.shared.guide.TransitMapPoi>()
+        for (p in pois) {
+            val key = p.kind + "|" + String.format(java.util.Locale.US, "%.4f", p.lat) + "|" +
+                String.format(java.util.Locale.US, "%.4f", p.lng) + "|" + p.name
+            wanted[key] = p
+        }
+        val it = transitPoiMarkers.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (!wanted.containsKey(e.key)) {
+                navMapView.overlays.remove(e.value)
+                it.remove()
+            }
+        }
+        for ((key, p) in wanted) {
+            val existing = transitPoiMarkers[key]
+            if (existing != null) {
+                existing.position = GeoPoint(p.lat, p.lng)
+                continue
+            }
+            val m = Marker(navMapView).apply {
+                position = GeoPoint(p.lat, p.lng)
+                icon = buildTransitPoiMarkerIcon(p.kind)
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                setOnMarkerClickListener(null)
+                isDraggable = false
+                title = p.name
+            }
+            transitPoiMarkers[key] = m
+            navMapView.overlays.add(m)
+        }
+    }
+
+    /** v0.76: 버스정류장 / 지하철역 마커 그림 — 흰 바탕 원 + 파란 단색 아이콘(버스 앞면 / 열차 앞면+고리). */
+    private fun buildTransitPoiMarkerIcon(kind: String): BitmapDrawable {
+        val size = (22 * resources.displayMetrics.density).toInt().coerceAtLeast(36)
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cx = size / 2f
+        val cy = size / 2f
+        p.style = Paint.Style.FILL
+        p.color = Color.WHITE
+        c.drawCircle(cx, cy, size * 0.46f, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = size * 0.055f
+        p.strokeCap = Paint.Cap.ROUND
+        p.strokeJoin = Paint.Join.ROUND
+        p.color = Color.parseColor("#1E88E5")
+        if (kind == com.rokid.hud.shared.guide.TransitMapIconPolicy.KIND_SUBWAY) {
+            c.drawCircle(cx, cy, size * 0.37f, p)
+            c.drawRoundRect(cx - size * 0.19f, cy - size * 0.17f, cx + size * 0.19f, cy + size * 0.12f, size * 0.05f, size * 0.05f, p)
+            c.drawLine(cx - size * 0.12f, cy - size * 0.06f, cx + size * 0.12f, cy - size * 0.06f, p)
+            c.drawCircle(cx - size * 0.10f, cy + size * 0.15f, size * 0.035f, p)
+            c.drawCircle(cx + size * 0.10f, cy + size * 0.15f, size * 0.035f, p)
+        } else {
+            c.drawRoundRect(cx - size * 0.26f, cy - size * 0.19f, cx + size * 0.26f, cy + size * 0.10f, size * 0.06f, size * 0.06f, p)
+            c.drawLine(cx - size * 0.17f, cy - size * 0.06f, cx + size * 0.17f, cy - size * 0.06f, p)
+            c.drawCircle(cx - size * 0.14f, cy + size * 0.17f, size * 0.045f, p)
+            c.drawCircle(cx + size * 0.14f, cy + size * 0.17f, size * 0.045f, p)
+        }
+        return BitmapDrawable(resources, bmp)
     }
 
     /** v3.8: 내 위치 마커 아이콘 — 흰 테두리 파란 원 + 위를 향한 흰 화살표(콘). */

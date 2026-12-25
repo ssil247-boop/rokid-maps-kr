@@ -186,6 +186,12 @@ data class HudState(
     val lanePublic: Boolean = false,
     /** v0.73 (CENTER-01): 가운데 보조 줄 — 중간 경유 지점 이름(예: `가정교차로 · 계산역`). 없으면 빈 문자열 */
     val viaPoints: String = "",
+    /** v0.76 (CENTER-CLEAR-TURN-01): 방금 안내한 회전을 지나 직진 구간 — 지난 회전 문구를 지우고 다음 회전만 표시 */
+    val turnCleared: Boolean = false,
+    /** v0.76 (TRANSIT-MAP-ICON-01): 대중교통 미니맵 정류장·역 아이콘 — `TransitMapIconPolicy.decode` 로 읽는다 */
+    val transitPois: String = "",
+    /** v0.76 (TRANSIT-BOARD-ICON-01): 대중교통 승차 중 수단 — `bus` | `subway` | `train` */
+    val transitVehicle: String = "",
     /**
      * v2.28: 지하차도 안내 — `enter`(지하차도 진입) | `side`(우측 옆길) | `side_left`(좌측 옆길).
      * 빈 문자열이면 지하차도와 무관한 구간이다.

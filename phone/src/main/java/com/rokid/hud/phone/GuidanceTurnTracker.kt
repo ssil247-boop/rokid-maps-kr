@@ -19,15 +19,21 @@ class GuidanceTurnTracker {
 
     private var trackedIndex = -1
     private var minDistM = Double.MAX_VALUE
+    /** v0.76 (CENTER-CLEAR-TURN-01): 방금 지나간(통과한) 회전 지점 번호 — 없으면 -1. */
+    private var passedIndex = -1
 
     /** 경로가 바뀌거나 안내가 끝나면 초기화한다. */
     fun reset() {
         trackedIndex = -1
         minDistM = Double.MAX_VALUE
+        passedIndex = -1
     }
 
     /** 지금 추적 중인 스텝 번호(테스트·디버그용). */
     fun trackedStepIndex(): Int = trackedIndex
+
+    /** v0.76: 마지막으로 통과한 회전 지점 번호(테스트·디버그용). */
+    fun lastPassedIndex(): Int = passedIndex
 
     /**
      * @param currentStepIndex 지금 스텝 번호
@@ -49,6 +55,8 @@ class GuidanceTurnTracker {
             val dTracked = kotlin.math.abs(distanceAt(trackedIndex))
             if (dTracked < minDistM) minDistM = dTracked
             if (dTracked <= minDistM + PASSED_MARGIN_M) return trackedIndex
+            // v0.76 (CENTER-CLEAR-TURN-01): 추적 중이던 회전 지점을 지나 다음 회전으로 넘어갔다.
+            passedIndex = trackedIndex
         }
         while (idx < stepCount) {
             if (!hasPoint(idx)) {
@@ -65,6 +73,8 @@ class GuidanceTurnTracker {
                     minDistM = d
                 }
                 if (d <= minDistM + PASSED_MARGIN_M) return idx
+                // v0.76 (CENTER-CLEAR-TURN-01): 현재 안내 중인 회전점을 지나 거리가 "최소거리+여유"보다 멀어졌다.
+                passedIndex = idx
                 idx++
                 continue
             }

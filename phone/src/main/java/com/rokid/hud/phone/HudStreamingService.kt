@@ -1946,8 +1946,63 @@ class HudStreamingService : Service() {
             destOutline = "",
             restAreaName = restAreaName,
             restAreaDistM = restAreaDistM,
-            restAreaText = restAreaText
+            restAreaText = restAreaText,
+            // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
+            turnCleared = frame.turnCleared,
+            transitPois = com.rokid.hud.shared.guide.TransitMapIconPolicy.encode(
+                player?.transitPoisAt(frame.elapsedMs).orEmpty()
+            ),
+            transitVehicle = frame.transitVehicle
         ))
+    }
+
+    /** v0.76 (TRANSIT-MAP-ICON-01): 지도(안경·폰)에 표시할 주변 정류장·역 — 모의주행이면 재생기 정류장. */
+    fun transitMapPoisNow(): List<com.rokid.hud.shared.guide.TransitMapPoi> {
+        val demo = demoPlayer
+        if (demo != null) return try {
+            demo.transitPoisAt((System.currentTimeMillis() - demoStartedAtMs).toInt().coerceAtLeast(0))
+        } catch (_: Exception) { emptyList() }
+        val pos = navigationManager?.displayState()
+        val lat = pos?.lat ?: lastLat
+        val lng = pos?.lng ?: lastLng
+        return try { navigationManager?.transitMapPois(lat, lng).orEmpty() } catch (_: Exception) { emptyList() }
+    }
+
+    /** v0.76 (MYCAR-ARROW-HEADING-01): 폰 지도 내 위치 화살표용 진행 방향 — 경로 접선(길안내 방향) 우선, 정차 중 직전 방향 유지. */
+    fun selfArrowHeadingDeg(mapBearingDeg: Float, prevHoldDeg: Double): Double {
+        val demo = demoPlayer
+        if (demo != null) {
+            return try {
+                val elapsed = (System.currentTimeMillis() - demoStartedAtMs).toInt().coerceAtLeast(0)
+                val pos = demo.positionAt(elapsed)
+                val speed = demo.frameAt(elapsed).speedKmh / 3.6f
+                val tangent = com.rokid.hud.shared.guide.MyCarArrowPolicy.routeTangentHeadingDeg(
+                    demo.routeResult().waypoints, pos.latitude, pos.longitude
+                )
+                com.rokid.hud.shared.guide.MyCarArrowPolicy.travelHeadingDeg(
+                    tangent, mapBearingDeg.toDouble(), speed, prevHoldDeg
+                )
+            } catch (_: Exception) { mapBearingDeg.toDouble() }
+        }
+        val nav = navigationManager
+        val pos = nav?.displayState()
+        val lat = pos?.lat ?: lastLat
+        val lng = pos?.lng ?: lastLng
+        val tangent = if (nav?.isNavigating == true) {
+            com.rokid.hud.shared.guide.MyCarArrowPolicy.routeTangentHeadingDeg(nav.routePoints, lat, lng)
+        } else null
+        return com.rokid.hud.shared.guide.MyCarArrowPolicy.travelHeadingDeg(
+            tangent, mapBearingDeg.toDouble(), lastSpeed, prevHoldDeg
+        )
+    }
+
+    /** v0.76 (TRANSIT-BOARD-ICON-01): 지금 승차 중인 대중교통 수단 — `bus` | `subway` | `train` | "". */
+    fun transitVehicleNow(): String {
+        val demo = demoPlayer
+        if (demo != null) return try {
+            demo.frameAt((System.currentTimeMillis() - demoStartedAtMs).toInt().coerceAtLeast(0)).transitVehicle
+        } catch (_: Exception) { "" }
+        return navigationManager?.currentTransitVehicle.orEmpty()
     }
 
     /** 가상 체험 스텝을 안경에 보낸다(다음 회전 정보 포함). */
@@ -2885,8 +2940,11 @@ class HudStreamingService : Service() {
         lastLandmarkLng = lng
         landmarkExecutor.execute {
             val tmapKey = RouteApiSettings.load(applicationContext).tmapKey
+            // v0.76 (WALK-BUILDING-OUTLINE-01): 도보 안내 중에는 좁은 도보 지도 범위에 맞춘 250m 반경으로 랜드마크(역·출구 등)를 조회한다.
+            val walkingNow = navigationManager?.activeModeKey == TravelMode.WALKING.key || navigationManager?.isWalkingGuidance == true
+            val radiusM = if (walkingNow) 250 else MajorLandmarkClient.QUERY_RADIUS_M
             val items = try {
-                MajorLandmarkClient.fetch(lat, lng, tmapKey = tmapKey)
+                MajorLandmarkClient.fetch(lat, lng, radiusM = radiusM, tmapKey = tmapKey)
             } catch (e: Exception) {
                 Log.w(TAG, "주요 지점 조회 실패: ${e.message}")
                 emptyList()
@@ -3949,10 +4007,17 @@ class HudStreamingService : Service() {
         // v0.69 (1·3): 안내 문장의 `대각선` 을 방향 표기로 보완한 뒤, 속도별 탄력 거리(300~1000m) 밖은 직진으로 둔다
         // v0.71 (HUD-01): 원본 길안내(현재 스텝 = 음성안내·하단 안내와 같은 SSOT)를 기준으로 — 직전 회전을
         //   물고 있는 GuidanceTurnTracker 와 어긋나 중앙 화살표만 우회전으로 뜨던 불일치 교정
-        val rawManeuver = if (driving) com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
-            nav?.currentManeuver.orEmpty(),
-            nav?.currentInstruction.orEmpty()
-        ) else ""
+        // v0.76 (CENTER-CLEAR-TURN-01): 방금 안내한 회전을 지나면 지난 회전 방향·문구를 지우고 다가오는 다음 회전만 보여 준다.
+        val turnPassedNow = driving && nav?.isCurrentTurnPassed() == true
+        val nextTurn = if (driving && hasFix) nav?.nextTurnPreview(lat, lng) else null
+        val rawManeuver = if (driving) {
+            if (turnPassedNow) com.rokid.hud.shared.guide.CenterTurnClearPolicy.effectiveNextManeuver(
+                true, nextTurn?.maneuver, nextTurn?.distanceM ?: -1
+            ) else com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
+                nav?.currentManeuver.orEmpty(),
+                nav?.currentInstruction.orEmpty()
+            )
+        } else ""
         val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay(
             rawManeuver,
             distToNext,
@@ -3965,8 +4030,6 @@ class HudStreamingService : Service() {
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
         // v0.74 (LEFT-ETA-01): 도착 시각은 도보·대중교통·자전거에도 보낸다(왼쪽 칸 24시간 HH:mm + 소요시간)
         val etaMinutes = nav?.remainingEtaMinutes() ?: -1
-        // v3.2: 가까운 다다음 회전 예고 — 현재 회전을 지나 400m 안에 이어지는 회전
-        val nextTurn = if (driving && hasFix) nav?.nextTurnPreview(lat, lng) else null
         // v5.0: 신호등 배지 · 자동 확대 · 주의 배지
         val v5 = computeV5State(
             driving, System.currentTimeMillis(), lat, lng, bearing, distToNext,
@@ -4060,11 +4123,27 @@ class HudStreamingService : Service() {
             restAreaName = restAreaName,
             restAreaDistM = restAreaDistM,
             restAreaText = restAreaText,
-            // v0.71 (SIGN-01 / EYE-01): 방면 이정표지판 · 배터리 절약+눈 피로 방지 모드
+        // v0.71 (SIGN-01 / EYE-01): 방면 이정표지판 · 배터리 절약+눈 피로 방지 모드
             signBoard = if (driving) signBoardEncoded(turn, rawManeuver, nav?.currentInstruction.orEmpty(), distToNext, speedKmh.toDouble()) else "",
             eyeMode = eyeModeNow(),
-            eyeBadge = eyeBadgeNow()
+            eyeBadge = eyeBadgeNow(),
+            // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
+            turnCleared = if (driving) turnPassedNow else false,
+            transitPois = transitPoisEncoded(lat, lng),
+            transitVehicle = nav?.currentTransitVehicle.orEmpty()
         ).let { WalkGuidanceFilter.suppressVehicleOnly(it) }
+    }
+
+    /** v0.76 (TRANSIT-MAP-ICON-01): State 에 싣는 정류장·역 직렬화 문자열 — 모의주행이면 재생기 정류장. */
+    private fun transitPoisEncoded(lat: Double, lng: Double): String {
+        val demo = demoPlayer
+        if (demo != null) return try {
+            com.rokid.hud.shared.guide.TransitMapIconPolicy.encode(
+                demo.transitPoisAt((System.currentTimeMillis() - demoStartedAtMs).toInt().coerceAtLeast(0))
+            )
+        } catch (_: Exception) { "" }
+        val nav = navigationManager ?: return ""
+        return try { com.rokid.hud.shared.guide.TransitMapIconPolicy.encode(nav.transitMapPois(lat, lng)) } catch (_: Exception) { "" }
     }
 
     /** v3.9: 목적지까지 남은 거리(m) — 목적지 이름을 아는 경우에만(모르면 -1). */
@@ -4277,10 +4356,17 @@ class HudStreamingService : Service() {
         // v5.2 (#14): 교차로 안내 방향 — 3분할 중앙·AR 화살표·차선폭 보정 통일 기준
         // v0.69 (1·3): 안내 문장 `대각선` 보완 후 속도별 탄력 거리(300~1000m) 밖은 직진으로 둔다
         // v0.71 (HUD-01): 원본 길안내(현재 스텝 = 음성안내·하단 안내와 같은 SSOT) 기준 — tracker 지연과 무관하게 일치
-        val rawManeuver = if (driving) com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
-            navigationManager?.currentManeuver.orEmpty(),
-            navigationManager?.currentInstruction.orEmpty()
-        ) else ""
+        // v0.76 (CENTER-CLEAR-TURN-01): 회전을 지나면 지난 회전 방향을 지우고 다가오는 다음 회전만 보여 준다.
+        val turnPassedNow = driving && navigationManager?.isCurrentTurnPassed() == true
+        val nextTurn = if (driving) navigationManager?.nextTurnPreview(outLat, outLng) else null
+        val rawManeuver = if (driving) {
+            if (turnPassedNow) com.rokid.hud.shared.guide.CenterTurnClearPolicy.effectiveNextManeuver(
+                true, nextTurn?.maneuver, nextTurn?.distanceM ?: -1
+            ) else com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
+                navigationManager?.currentManeuver.orEmpty(),
+                navigationManager?.currentInstruction.orEmpty()
+            )
+        } else ""
         val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay(
             rawManeuver,
             distToNext,
@@ -4293,8 +4379,9 @@ class HudStreamingService : Service() {
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
         // v0.74 (LEFT-ETA-01): 도착 시각은 도보·대중교통·자전거에도 보낸다(왼쪽 칸 24시간 HH:mm + 소요시간)
         val etaMinutes = navigationManager?.remainingEtaMinutes() ?: -1
-        // v3.2: 가까운 다다음 회전 예고 — 현재 회전을 지나 400m 안에 이어지는 회전
-        val nextTurn = if (driving) navigationManager?.nextTurnPreview(outLat, outLng) else null
+        // v0.76: 대중교통 지도 아이콘·승차 수단 아이콘 (한 번만 계산해 두 빌더가 같은 값을 싣는다)
+        val transitPoisNow = transitPoisEncoded(outLat, outLng)
+        val transitVehicleNow = navigationManager?.currentTransitVehicle.orEmpty()
         // v2.28: 주변 지하차도·고속도로 램프(OSM)를 백그라운드로 갱신해 둔다 — 다음 상태부터 반영된다.
         if (driving) RoadFeatureClient.refresh(outLat, outLng)
         // v2.22: 주행 중이면 주변 주유소 가격을 가끔 다시 조회해 안경 지도에 보낸다.
@@ -4397,7 +4484,11 @@ class HudStreamingService : Service() {
                 // v0.71 (SIGN-01 / EYE-01): 방면 이정표지판 · 배터리 절약+눈 피로 방지 모드
                 signBoard = if (driving) signBoardEncoded(turn, rawManeuver, navigationManager?.currentInstruction.orEmpty(), distToNext, speedKmh.toDouble()) else "",
                 eyeMode = eyeModeNow(),
-                eyeBadge = eyeBadgeNow()
+                eyeBadge = eyeBadgeNow(),
+                // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
+                turnCleared = if (driving) turnPassedNow else false,
+                transitPois = transitPoisNow,
+                transitVehicle = transitVehicleNow
         )))
         // v0.70 (opt P1-4): 같은 State 는 다시 보내지 않는다
         if (stateJson != lastEncodedState) {

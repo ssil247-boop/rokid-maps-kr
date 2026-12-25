@@ -2,6 +2,7 @@ package com.rokid.hud.phone
 
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import com.rokid.hud.shared.guide.WalkEventPolicy
 
 /**
  * v2.21: 도보 음성 안내 문장 규칙 — 안드로이드에 의존하지 않는 순수 계산이라 단위 테스트로 검증한다.
@@ -38,6 +39,27 @@ object WalkVoiceRules {
     const val STRAIGHT_MARGIN_M = 10.0
     /** 목적지 안내 거리(m) */
     const val ARRIVE_M = 40.0
+    /** v0.76 (WALK-VOICE-01): 횡단보도 사전 예고 거리(m) — `30미터 앞 횡단보도입니다. 좌우를 확인하고 건너세요` */
+    const val CROSSWALK_FAR_M = WalkEventPolicy.CROSSWALK_FAR_M
+    /** v0.76 (WALK-VOICE-01): 횡단보도 직전 안내 거리(m) — `지금 횡단보도를 건너세요` */
+    const val CROSSWALK_NOW_M = WalkEventPolicy.CROSSWALK_NOW_M
+
+    /** v0.76 (WALK-VOICE-01): 이 스텝이 횡단보도 이벤트인지(문장·랜드마크·방향 표기). */
+    fun isCrosswalk(instruction: String, landmark: String = "", maneuver: String = ""): Boolean =
+        WalkEventPolicy.isCrosswalkStep(instruction, maneuver, landmark)
+
+    /** v0.76: 횡단보도 사전 예고 — `30미터 앞 횡단보도입니다. 좌우를 확인하고 건너세요` (회전이 함께면 `건너서 우회전하세요`). */
+    fun crosswalkFarText(distM: Double, maneuver: String = "", imperial: Boolean = false): String {
+        val dist = distancePhrase(distM, imperial)
+        val tail = if (isTurnManeuver(maneuver)) "건너서 ${turnWord(maneuver)}하세요" else "좌우를 확인하고 건너세요"
+        return "${dist} 앞 횡단보도입니다. $tail"
+    }
+
+    /** v0.76: 횡단보도 직전 — `지금 횡단보도를 건너세요` (회전이 함께면 `건너서 우회전하세요`). */
+    fun crosswalkNowText(maneuver: String = ""): String {
+        val tail = if (isTurnManeuver(maneuver)) "건너서 ${turnWord(maneuver)}하세요" else "건너세요"
+        return "지금 횡단보도를 $tail"
+    }
 
     /** 방향 표기(OSRM·TMAP·네이버·구글)를 한국어 회전 이름으로 바꾼다. */
     fun turnWord(maneuver: String): String {
@@ -133,10 +155,17 @@ object WalkVoiceRules {
         maneuver: String,
         distM: Double,
         landmark: String = "",
-        imperial: Boolean = false
+        imperial: Boolean = false,
+        /** v0.76: 스텝 안내문 — 횡단보도 아이템이면 횡단보도 문장으로 시작한다 */
+        instruction: String = ""
     ): String {
         val head = "도보 안내를 시작합니다."
         if (distM <= 0.0) return head
+        if (isCrosswalk(instruction, landmark, maneuver)) {
+            return if (distM <= CROSSWALK_FAR_M) "$head ${crosswalkFarText(distM, maneuver, imperial)}"
+            else if (isTurnManeuver(maneuver)) "$head ${farText(maneuver, distM, landmark, imperial)}"
+            else head
+        }
         return when {
             isArriveManeuver(maneuver) -> "$head ${arriveText(distM, imperial)}"
             isTurnManeuver(maneuver) -> "$head ${farText(maneuver, distM, landmark, imperial)}"
@@ -191,10 +220,18 @@ class WalkVoiceAnnouncer {
      * "도보 안내를 시작합니다. 직진 200미터 후 우회전입니다" 바로 뒤에 "직진 200미터 가세요"나
      * "직진 200미터 후 우회전입니다"가 또 붙지 않도록.
      */
-    fun primeLegStart(maneuver: String, distM: Double, imperial: Boolean = false, index: Int = 0) {
+    fun primeLegStart(maneuver: String, distM: Double, imperial: Boolean = false, index: Int = 0, instruction: String = "") {
         if (distM.isNaN() || distM < 0.0) return
         // 시작 안내는 그 스텝(기본 0번)에서 나온 것이다 — 첫 announce 가 이력을 지우지 않도록 맞춰 둔다.
         stepIndex = index
+        // v0.76: 횡단보도 시작 안내가 이미 읽은 단계도 표시한다.
+        if (WalkVoiceRules.isCrosswalk(instruction, "", maneuver)) {
+            if (distM <= WalkVoiceRules.CROSSWALK_FAR_M) spoken.add("cross_far")
+            if (distM <= WalkVoiceRules.CROSSWALK_NOW_M) { spoken.add("cross_now"); spoken.add("cross_far") }
+            if (distM <= WalkVoiceRules.CROSSWALK_FAR_M && WalkVoiceRules.isTurnManeuver(maneuver)) spoken.add("far")
+            if (distM <= WalkVoiceRules.CROSSWALK_NOW_M) spoken.add("now")
+            return
+        }
         // 회전이 이미 120m 안이라면 시작 안내가 그 회전을 미리 말했다(18m 안이면 지금 안내도 지난 것으로 본다).
         if (WalkVoiceRules.isTurnManeuver(maneuver)) {
             if (distM <= WalkVoiceRules.FAR_M) spoken.add("far")
@@ -226,7 +263,9 @@ class WalkVoiceAnnouncer {
         distM: Double,
         landmark: String = "",
         imperial: Boolean = false,
-        moving: Boolean = true
+        moving: Boolean = true,
+        /** v0.76 (WALK-VOICE-01): 스텝 안내문 — 횡단보도를 감지해 횡단보도 음성 안내를 낸다 */
+        instruction: String = ""
     ): String? {
         onStep(index)
         if (distM.isNaN() || distM < 0.0) return null
@@ -237,6 +276,25 @@ class WalkVoiceAnnouncer {
         if (WalkVoiceRules.isArriveManeuver(maneuver)) {
             if (distM > WalkVoiceRules.ARRIVE_M) return null
             return if (spoken.add("arrive")) WalkVoiceRules.arriveText(distM, imperial) else null
+        }
+
+        // 1-b) v0.76 (WALK-VOICE-01): 횡단보도 — 사전 예고(30m 안) 1회 + 직전(8m 안) 1회를 절대 삼키지 않는다.
+        //     회전이 함께 있는 스텝이면 "건너서 우회전하세요" 로 합쳐 말하고, 회전 단계도 소진 처리한다.
+        if (WalkEventPolicy.isCrosswalkStep(instruction, maneuver, landmark)) {
+            val turn = WalkVoiceRules.isTurnManeuver(maneuver)
+            if (distM <= WalkVoiceRules.CROSSWALK_NOW_M) {
+                val first = spoken.add("cross_now")
+                spoken.add("cross_far")
+                if (turn) { spoken.add("now"); spoken.add("far") }
+                return if (first) WalkVoiceRules.crosswalkNowText(maneuver) else null
+            }
+            if (distM <= WalkVoiceRules.CROSSWALK_FAR_M) {
+                val first = spoken.add("cross_far")
+                if (turn) spoken.add("far")
+                return if (first) WalkVoiceRules.crosswalkFarText(distM, maneuver, imperial) else null
+            }
+            // 30m 밖 — 횡단보도 안내는 기다린다. 회전이 함께 있으면 회전 사전 안내(120m)만 진행한다.
+            if (!turn) return null
         }
 
         // 2) 회전 — v3.6: 한 회전당 **최대 2회**만. 미리(120m 안) 1회 + 지금(18m 안) 1회.

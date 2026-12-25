@@ -45,9 +45,12 @@ class V52UiWiringTest {
 
     @Test
     fun `2 폰 지도 차량 화살표가 진행 방위에 맞춰 실시간 회전한다`() {
-        // v5.9 (3·4): 지도 Heading-Up 탄력 회전 + 마커 회전을 지도 회전각에 맞춰 화살표가 늘 위(진행 방향)를 가리킨다.
+        // v5.9 (3·4): 지도 Heading-Up 탄력 회전 + 마커 회전을 지도 회전각에 맞춰 화살표가 늘 진행 방향을 가리킨다.
+        // v0.76 (MYCAR-ARROW-HEADING-01): 길안내 진행 방향(경로 접선)과의 차이만큼 화살표를 더 돌린다.
         assertTrue(main.contains("HeadingUpPolicy.elasticMapRotationDeg("))
-        assertTrue(main.contains("HeadingUpPolicy.markerRotationDegForMap(navMapOrientationDeg).toFloat()"))
+        assertTrue(main.contains("HeadingUpPolicy.markerRotationDegForMap(navMapOrientationDeg) - phoneArrowAngleDeg).toFloat()"))
+        assertTrue(main.contains("MyCarArrowPolicy.arrowAngleDeg("))
+        assertTrue(main.contains("service?.selfArrowHeadingDeg("))
         // 예전처럼 0f 로 고정되지 않는다
         assertFalse(main.contains("m.rotation = 0f\n                    m.setVisible(true)"))
     }
@@ -178,9 +181,12 @@ class V52UiWiringTest {
         // v6.0 P0-4: stateManeuver 는 탄력 거리 게이트를 거쳐 straight/회전으로 결정된다
         assertTrue(svc.contains("val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay("))
         // v0.71 (HUD-01): 원본 길안내(현재 스텝 = 음성·하단 안내 SSOT)를 기준으로 rawManeuver 를 계산한다
+        // v0.76 (CENTER-CLEAR-TURN-01): 회전을 지나면 다음 회전 방향으로 대체하는 분기가 들어 있다
         assertTrue(svc.contains("nav?.currentManeuver.orEmpty(),"))
         assertTrue(svc.contains("navigationManager?.currentManeuver.orEmpty(),"))
-        assertTrue(svc.contains("val rawManeuver = if (driving) com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction("))
+        assertTrue(svc.contains("val rawManeuver = if (driving) {"))
+        assertTrue(svc.contains("com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction("))
+        assertEquals(2, Regex("""val rawManeuver = if \(driving\) \{""").findAll(svc).count())
         assertTrue(svc.contains("stateManeuver = if (demoDriving) frame.maneuver else \"\""))
         val view = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudView.kt").readText()
         assertTrue(view.contains("stateManeuver"))

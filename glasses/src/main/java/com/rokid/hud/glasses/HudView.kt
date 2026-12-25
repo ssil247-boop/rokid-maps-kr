@@ -114,6 +114,15 @@ class HudView @JvmOverloads constructor(
     // v2.11 윤곽선 모드: 타일 비트맵은 TileManager 가 이미 '초록 윤곽선 + 완전 투명 바탕'으로 가공해 둔다.
     // 여기에 초록 휘도 필터를 다시 씌우면 선이 어두워지고 안쪽 음영이 되살아나므로 필터 없이 그대로 그린다.
     private val tilePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    /** v0.76 (WALK-BUILDING-OUTLINE-01): 도보 건물 윤곽선 타일은 더 연하게 그려 경로·화살표에 양보한다 */
+    private val walkTilePaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+        alpha = com.rokid.hud.shared.guide.WalkMapPolicy.WALK_TILE_ALPHA
+    }
+    /** v0.76 (MYCAR-ARROW-HEADING-01): 내 차 화살표 회전·차선 이동 평활 상태 */
+    private var carArrowAngleDeg: Double = 0.0
+    private var carArrowDrawMs: Long = 0L
+    private var carLaneShiftPx: Float = 0f
+    private var playerHeadingHoldDeg: Double = Double.NaN
     private val routePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 7f
         strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
@@ -771,6 +780,12 @@ class HudView @JvmOverloads constructor(
         if (isWalking()) com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
             HudRenderPolicy.walkingManeuver(state.maneuver, state.nextManeuver), activeInstruction()
         )
+        // v0.76 (CENTER-CLEAR-TURN-01): 회전을 마친 뒤에는 다가오는 다음 회전 방향만 보여 준다(없으면 직진).
+        else if (state.turnCleared) com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
+            com.rokid.hud.shared.guide.CenterTurnClearPolicy.effectiveNextManeuver(
+                true, state.nextTurnManeuver, state.nextTurnDistM
+            ), ""
+        )
         else com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay(
             com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
                 state.effectiveManeuver(), state.instruction
@@ -790,6 +805,9 @@ class HudView @JvmOverloads constructor(
      */
     private fun tripleCenterManeuver(): String {
         if (isWalking()) return activeManeuver()
+        // v0.76 (CENTER-CLEAR-TURN-01): 회전을 마치고 직진 구간에 들어서면 지난 회전 화살표를 지우고
+        //   다가오는 다음 회전(nextTurn) 또는 직진으로 통일한다.
+        if (state.turnCleared) return activeManeuver()
         // v0.70 (화살표-01): 폰이 게이트를 덮어 보낸 stateManeuver 대신 **게이트 전 rawManeuver** 를 기준으로 본다 —
         //   예전에는 raw=infer(stateManeuver="straight")="straight" 라 가드가 꺼져 2km 전부터 ↰ 가 다시 떴다.
         val preGate = com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
@@ -831,9 +849,10 @@ class HudView @JvmOverloads constructor(
         return com.rokid.hud.shared.guide.CenterManeuverPolicy.alignWithMapDirection(geomAligned, mapExitDelta)
     }
 
-    /** 도보 화면의 안내 문장 — 다음 회전 문장이 있으면 그것을 쓴다. */
+    /** 도보 화면의 안내 문장 — 다음 회전 문장이 있으면 그것을 쓴다. v0.76: 회전을 마치면 지난 회전 문구를 지운다. */
     private fun activeInstruction(): String =
-        if (isWalking()) HudRenderPolicy.walkingInstruction(state.instruction, state.nextInstruction) else state.instruction
+        if (isWalking()) HudRenderPolicy.walkingInstruction(state.instruction, state.nextInstruction)
+        else com.rokid.hud.shared.guide.CenterTurnClearPolicy.clearPassedInstruction(state.instruction, state.turnCleared)
 
     /** 도착 화면인가(도착 안내 + 남은 거리 0). */
     private fun isArrivedScreen(): Boolean =
@@ -2026,7 +2045,8 @@ class HudView @JvmOverloads constructor(
                         screenX.toInt(), screenY.toInt(),
                         (screenX + tileSizeOnScreen).toInt() + 1, (screenY + tileSizeOnScreen).toInt() + 1
                     )
-                    canvas.drawBitmap(bmp, null, tileDestRect, tilePaint)
+                    // v0.76 (WALK-BUILDING-OUTLINE-01): 도보 건물 윤곽선 타일은 얇고 연하게 — 경로·화살표가 먼저 보이게
+                    canvas.drawBitmap(bmp, null, tileDestRect, if (!majorOnly) walkTilePaint else tilePaint)
                 }
             }
         }
@@ -2137,13 +2157,12 @@ class HudView @JvmOverloads constructor(
      * 회전 구간에서는 안내 아이콘(좌·우회전)과 같은 쪽으로 꺾인다.
      */
     private fun playerArrowAngleDeg(): Float {
-        val travel = if (displayBearingDeg.isFinite() && displayBearingDeg != 0f) {
-            displayBearingDeg.toDouble()
-        } else {
-            HudRenderPolicy.routeTangentHeadingDeg(
-                state.waypoints, state.latitude, state.longitude
-            ) ?: displayBearingDeg.toDouble()
-        }
+        // v0.76 (MYCAR-ARROW-HEADING-01): 경로 접선(길안내 진행 방향)을 우선 쓰고, 정차·저속 중에는 직전 방향을 유지한다.
+        val tangent = HudRenderPolicy.routeTangentHeadingDeg(state.waypoints, state.latitude, state.longitude)
+        val travel = com.rokid.hud.shared.guide.MyCarArrowPolicy.travelHeadingDeg(
+            tangent, displayBearingDeg.toDouble(), state.speed, playerHeadingHoldDeg
+        )
+        playerHeadingHoldDeg = travel
         val turnKnown = state.turnLat != 0.0 || state.turnLng != 0.0
         val exit = if (turnKnown) {
             HudRenderPolicy.turnExitHeadingDeg(state.waypoints, state.turnLat, state.turnLng)
@@ -3411,6 +3430,9 @@ class HudView @JvmOverloads constructor(
             drawTripleTunnelPortal(canvas, w, h)
         } else if (state.v5ExtrasEnabled && HudRenderPolicy.tripleShowsUnderpassPortal(state.structureKind, state.underpass)) {
             drawTripleUnderpassPortal(canvas, w, h)
+        } else if (HudRenderPolicy.tripleTransitVehicleKind(state.transitVehicle).isNotEmpty()) {
+            // v0.76 (TRANSIT-BOARD-ICON-01): 승차 중 버스는 버스모양, 지하철은 지하철모양 그림 표시
+            drawTripleTransitVehicleIcon(canvas, w, h)
         } else if (isDriving() && !state.indoorParking && !eyeMinimal) {
             when (forkKind) {
                 com.rokid.hud.shared.guide.LaneForkKind.HIGHWAY_ENTER -> drawTripleHighwayEntryGraphic(canvas, w, h, forkKind)
@@ -3626,8 +3648,30 @@ class HudView @JvmOverloads constructor(
         }
 
         // 5) v3.2: 가까운 다다음 회전 예고 — `이어서 110m ↰` (화살표는 글자가 아니라 도형)
-        if (!arrived && HudRenderPolicy.tripleShowsNextTurn(state.nextTurnManeuver, state.nextTurnDistM)) {
+        // v0.76 (CENTER-CLEAR-TURN-01): 회전을 마친 직후에는 다음 회전이 이미 중앙 화살표다 — 예고를 숨긴다.
+        if (!arrived && com.rokid.hud.shared.guide.CenterTurnClearPolicy.shouldShowNextTurnPreview(
+                state.turnCleared, state.nextTurnManeuver, state.nextTurnDistM
+            )
+        ) {
             drawTripleNextTurnPreview(canvas, w, h)
+        }
+    }
+
+    /**
+     * v0.76 (TRANSIT-BOARD-ICON-01): 승차 중 수단 그림 — 버스면 버스모양, 지하철이면 지하철모양, 기차면 기차모양.
+     * 가운데 구역 맨 윗줄(차선 화살표 자리)에 크게 그린다.
+     */
+    private fun drawTripleTransitVehicleIcon(canvas: Canvas, w: Float, h: Float) {
+        val kind = HudRenderPolicy.tripleTransitVehicleKind(state.transitVehicle)
+        if (kind.isEmpty()) return
+        val r = HudRenderPolicy.tripleTransitVehicleRect(w, h)
+        val cx = (r[0] + r[2]) / 2f
+        val cy = (r[1] + r[3]) / 2f
+        val size = HudRenderPolicy.TRIPLE_TRANSIT_VEHICLE_SIZE * HudRenderPolicy.tripleCenterScale(h)
+        when (kind) {
+            "subway" -> drawTripleSubwayIcon(canvas, cx, cy, size)
+            "train" -> drawTripleTrainIcon(canvas, cx, cy, size)
+            else -> drawTripleBusIcon(canvas, cx, cy, size)
         }
     }
 
@@ -4475,7 +4519,31 @@ class HudView @JvmOverloads constructor(
                 canvas.drawCircle(s[0], s[1], 2.4f, tripleTurnDotPaint)
             }
         }
-        drawTripleCarArrow(canvas, cx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE, playerArrowAngleDeg())
+        drawTripleTransitPois(canvas, gpxX, gpxY, n, scale, cx, cy, left, top, mw, mh)
+        // v0.76 (WALK-BUILDING-OUTLINE-01): 도보 얇은 건물 외곽선 + 주요 랜드마크(역·출구 등) 이름
+        if (walking) drawTripleWalkLandmarks(canvas, gpxX, gpxY, n, scale, cx, cy, left, top, mw, mh)
+        // v0.76 (MYCAR-ARROW-HEADING-01): 내 차 화살표 — 길안내 진행 방향(경로 접선)에 맞춰 회전하고
+        //   공개 차선 코드가 있으면 권장 차선 쪽으로 부드럽게 이동한다. 저속 정차 중에는 방위를 유지한다.
+        val arrowNowMs = android.os.SystemClock.elapsedRealtime()
+        val arrowDtMs = if (carArrowDrawMs > 0L) (arrowNowMs - carArrowDrawMs).coerceIn(1L, 500L) else 16L
+        carArrowDrawMs = arrowNowMs
+        val tangent = HudRenderPolicy.routeTangentHeadingDeg(state.waypoints, state.latitude, state.longitude)
+        val travelHeading = com.rokid.hud.shared.guide.MyCarArrowPolicy.travelHeadingDeg(
+            tangent, state.bearing.toDouble(), state.speed, playerHeadingHoldDeg
+        )
+        playerHeadingHoldDeg = travelHeading
+        val arrowAngle = com.rokid.hud.shared.guide.MyCarArrowPolicy.arrowAngleDeg(
+            displayBearingDeg.toDouble(), travelHeading, carArrowAngleDeg, arrowDtMs
+        )
+        carArrowAngleDeg = arrowAngle
+        val targetShift = com.rokid.hud.shared.guide.MyCarArrowPolicy.fadeByTurnDistance(
+            com.rokid.hud.shared.guide.MyCarArrowPolicy.laneShiftPx(
+                state.laneTurns, state.effectiveManeuver(), scale = scale.coerceAtMost(1f)
+            ), state.distToNextStep
+        )
+        carLaneShiftPx += (targetShift - carLaneShiftPx) * 0.25f
+        if (kotlin.math.abs(carLaneShiftPx) < 0.15f) carLaneShiftPx = 0f
+        drawTripleCarArrow(canvas, cx + carLaneShiftPx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE, arrowAngle.toFloat())
         canvas.restore()
         // v6.3 N-P2-08: 지도 타일 출처 표기(OSM/CARTO ODbL·CC BY-SA) — 미니맵 우하단 6px 한 줄
         try {
@@ -4484,8 +4552,102 @@ class HudView @JvmOverloads constructor(
     }
 
     /**
+     * v0.76 (TRANSIT-MAP-ICON-01): 대중교통 미니맵의 버스정류장·지하철역 아이콘 —
+     * 폰이 실제 경로 정류장 좌표만 `state.transitPois` 로 보낸다. 서로 겹치면 뒤의 것은 건너뛴다.
+     */
+    private fun drawTripleTransitPois(
+        canvas: Canvas, gpxX: Double, gpxY: Double, n: Double, scale: Float,
+        cx: Float, cy: Float, left: Float, top: Float, mw: Float, mh: Float
+    ) {
+        if (state.transitPois.isBlank()) return
+        val pois = com.rokid.hud.shared.guide.TransitMapIconPolicy.visible(
+            com.rokid.hud.shared.guide.TransitMapIconPolicy.decode(state.transitPois),
+            state.latitude, state.longitude, com.rokid.hud.shared.guide.TransitMapIconPolicy.MAP_RADIUS_M
+        )
+        if (pois.isEmpty()) return
+        val occupied = ArrayList<RectF>(pois.size + 1)
+        occupied.add(RectF(cx - 13f, cy - 13f, cx + 13f, cy + 13f))
+        val half = 8.5f
+        for (p in pois) {
+            val s = projectToScreen(p.lat, p.lng, gpxX, gpxY, n, scale, cx, cy)
+            if (s[0] < left + half + 1f || s[0] > left + mw - half - 1f || s[1] < top + half + 1f || s[1] > top + mh - half - 1f) continue
+            val box = RectF(s[0] - half, s[1] - half, s[0] + half, s[1] + half)
+            if (occupied.any { RectF.intersects(it, box) }) continue
+            occupied.add(box)
+            drawTransitPoiGlyph(canvas, s[0], s[1], p.kind)
+        }
+    }
+
+    /** 버스정류장(버스 앞면+기둥 표지) / 지하철역(원형 역 표지+열차 앞면) 단색 `#00FF66` 아이콘. */
+    private fun drawTransitPoiGlyph(canvas: Canvas, x: Float, y: Float, kind: String) {
+        canvas.drawCircle(x, y, 8.6f, tripleMarkerNotchPaint)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            style = Paint.Style.STROKE
+            strokeWidth = 1.25f
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+        }
+        if (kind == com.rokid.hud.shared.guide.TransitMapIconPolicy.KIND_SUBWAY) {
+            canvas.drawCircle(x, y, 7.4f, p)
+            canvas.drawRoundRect(RectF(x - 3.6f, y - 3.4f, x + 3.6f, y + 2.2f), 1.0f, 1.0f, p)
+            canvas.drawLine(x - 2.4f, y - 1.4f, x + 2.4f, y - 1.4f, p)
+            canvas.drawCircle(x - 1.9f, y + 2.8f, 0.7f, p)
+            canvas.drawCircle(x + 1.9f, y + 2.8f, 0.7f, p)
+        } else {
+            canvas.drawRoundRect(RectF(x - 4.8f, y - 3.6f, x + 4.8f, y + 1.6f), 1.2f, 1.2f, p)
+            canvas.drawLine(x - 3.4f, y - 1.2f, x + 3.4f, y - 1.2f, p)
+            canvas.drawCircle(x - 2.8f, y + 3.0f, 0.8f, p)
+            canvas.drawCircle(x + 2.8f, y + 3.0f, 0.8f, p)
+            canvas.drawLine(x + 5.6f, y - 3.4f, x + 5.6f, y + 3.6f, p)
+            canvas.drawCircle(x + 5.6f, y - 4.2f, 1.3f, p)
+        }
+    }
+
+    /**
+     * v0.76 (WALK-BUILDING-OUTLINE-01): 도보 미니맵 랜드마크 이름(역·출구·관공서 등) —
+     * `state.landmarks`(폰이 OSM·위키백과에서 고른 실제 주요 지점)에서 가까운 것만 작은 점+이름으로 그린다.
+     */
+    private fun drawTripleWalkLandmarks(
+        canvas: Canvas, gpxX: Double, gpxY: Double, n: Double, scale: Float,
+        cx: Float, cy: Float, left: Float, top: Float, mw: Float, mh: Float
+    ) {
+        val items = com.rokid.hud.shared.guide.WalkMapPolicy.visibleLandmarks(
+            state.landmarks, state.latitude, state.longitude
+        )
+        if (items.isEmpty()) return
+        val s = HudRenderPolicy.tripleCenterScale(height.toFloat()).coerceIn(0.8f, 1f)
+        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = com.rokid.hud.shared.guide.WalkMapPolicy.LANDMARK_TEXT_SIZE * s
+        }
+        val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hudBrightGreen; style = Paint.Style.FILL }
+        val occupied = ArrayList<RectF>(items.size + 1)
+        occupied.add(RectF(cx - 14f, cy - 14f, cx + 14f, cy + 14f))
+        for (lm in items) {
+            val pos = projectToScreen(lm.lat, lm.lng, gpxX, gpxY, n, scale, cx, cy)
+            val px = pos[0]
+            val py = pos[1]
+            if (px < left + 6f || px > left + mw - 6f || py < top + 8f || py > top + mh - 8f) continue
+            val w = tp.measureText(lm.name)
+            val onLeft = px + 5f + w > left + mw - 2f
+            val textLeft = if (onLeft) px - 5f else px + 5f
+            val rect = if (onLeft) RectF(textLeft - w, py - tp.textSize * 0.6f, px + 3f, py + tp.textSize * 0.6f)
+            else RectF(px - 3f, py - tp.textSize * 0.6f, textLeft + w, py + tp.textSize * 0.6f)
+            if (rect.left < left + 1f || rect.right > left + mw - 1f || rect.top < top + 1f || rect.bottom > top + mh - 1f) continue
+            if (occupied.any { RectF.intersects(it, rect) }) continue
+            occupied.add(rect)
+            canvas.drawCircle(px, py, 1.9f, dot)
+            tp.textAlign = if (onLeft) Paint.Align.RIGHT else Paint.Align.LEFT
+            canvas.drawText(lm.name, textLeft, py + tp.textSize * 0.36f, tp)
+        }
+    }
+
+    /**
      * v0.69 (8): 미니맵 위 **건물 윤곽(외곽선)** — 회전된 지도 좌표계 안에서 닫힌 폴리곤을 그린다.
      * 데이터는 폰이 OSM `building` 폴리곤에서만 보낸다(없으면 빈 문자열 → 아무것도 그리지 않는다).
+     * v0.76 (WALK-BUILDING-OUTLINE-01): 도보에서는 **면 채움 금지** — 얇은 외곽선으로 연하게만 그린다.
      */
     private fun drawTriplePlaceOutline(
         canvas: Canvas, encoded: String, gpxX: Double, gpxY: Double, n: Double, scale: Float,
@@ -4524,12 +4686,19 @@ class HudView @JvmOverloads constructor(
             }
             path.close()
             val k = when (lv) { 1 -> 1f; 2 -> 0.40f; else -> 0.22f }
-            outlineFillPaint.color = alphaScale(color, k)
-            outlineFillPaint.alpha = (36 * k).toInt().coerceAtLeast(6)
-            outlineStrokePaint.color = alphaScale(color, k)
-            outlineStrokePaint.strokeWidth = when (lv) { 1 -> 2.0f; 2 -> 1.5f; else -> 1.2f }
-            canvas.drawPath(path, outlineFillPaint)
-            canvas.drawPath(path, outlineStrokePaint)
+            if (isWalkingHud()) {
+                // v0.76: 솔리드 금지 — 얇은 외곽선만, 연하게(경로·내 위치·회전 화살표보다 뒤)
+                outlineStrokePaint.color = alphaScale(color, k * com.rokid.hud.shared.guide.WalkMapPolicy.BUILDING_OUTLINE_ALPHA)
+                outlineStrokePaint.strokeWidth = com.rokid.hud.shared.guide.WalkMapPolicy.outlineStrokeWidth(lv)
+                canvas.drawPath(path, outlineStrokePaint)
+            } else {
+                outlineFillPaint.color = alphaScale(color, k)
+                outlineFillPaint.alpha = (36 * k).toInt().coerceAtLeast(6)
+                outlineStrokePaint.color = alphaScale(color, k)
+                outlineStrokePaint.strokeWidth = when (lv) { 1 -> 2.0f; 2 -> 1.5f; else -> 1.2f }
+                canvas.drawPath(path, outlineFillPaint)
+                canvas.drawPath(path, outlineStrokePaint)
+            }
         }
     }
 

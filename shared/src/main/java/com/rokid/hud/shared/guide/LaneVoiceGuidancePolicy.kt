@@ -56,6 +56,47 @@ object LaneVoiceGuidancePolicy {
     }
 
     /**
+     * v0.76 (DEMO-EVENT-01): 칸 코드 문자열(`L,L,-,-` · `S,S,R`)로 차선별 안내 문장을 만든다 — 모의주행 이벤트 안내용.
+     * 유효한 칸이 하나도 없으면 null(추측 금지).
+     */
+    fun textForLaneTurns(maneuver: String?, laneTurns: String?): String? {
+        val raw = laneTurns?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val codes = raw.split(",").map { LaneGuidePolicy.normalizeCell(it.trim()) }
+        if (codes.none { it != LaneGuidePolicy.CODE_NONE }) return null
+        val parts = ArrayList<String>()
+        var i = 0
+        while (i < codes.size) {
+            val code = codes[i]
+            if (code == LaneGuidePolicy.CODE_NONE) { i++; continue }
+            var j = i
+            while (j + 1 < codes.size && codes[j + 1] == code) j++
+            val word = codeWord(code)
+            if (word.isNotEmpty()) parts.add("${lanesText(i..j)} $word")
+            i = j + 1
+        }
+        if (parts.isEmpty()) return null
+        val full = parts.joinToString(", ") + "입니다."
+        if (parts.size <= 3 && full.length <= MAX_TEXT_CHARS) return full
+        val mw = maneuverWord(maneuver)
+        val usable = codes.indices.filter { cells -> codesIt(codes, cells, maneuver) }
+        if (usable.isEmpty() || mw.isEmpty()) return full
+        return "${mw}은 ${usable.joinToString("·") { (it + 1).toString() }}차선입니다."
+    }
+
+    private fun codesIt(codes: List<String>, idx: Int, maneuver: String?): Boolean {
+        val need = when {
+            maneuverWord(maneuver).startsWith("좌") -> 'L'
+            maneuverWord(maneuver).startsWith("우") -> 'R'
+            maneuverWord(maneuver).contains("유턴") -> 'U'
+            maneuverWord(maneuver).contains("회전교차로") -> 'C'
+            maneuverWord(maneuver) == "직진" -> 'S'
+            else -> return true
+        }
+        return codes[idx].contains(need)
+    }
+
+    /**
      * 차선별 안내 문장 — 공개 자료가 없으면 null(호출부는 아무것도 말하지 않는다).
      */
     fun textFor(maneuver: String?, lanes: List<LaneInfo>): String? {

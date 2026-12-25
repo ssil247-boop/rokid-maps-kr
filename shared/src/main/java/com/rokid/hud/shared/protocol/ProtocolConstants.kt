@@ -175,6 +175,12 @@ object ProtocolConstants {
     const val FIELD_SIGN_BOARD = "sgnB"
     const val FIELD_EYE_MODE = "eyeM"
     const val FIELD_EYE_BADGE = "eyeB"
+    /** v0.76 (CENTER-CLEAR-TURN-01): 방금 안내한 회전을 지나 직진 구간에 들어섰는지(true 일 때만 싣는다) */
+    const val FIELD_TURN_CLEARED = "tnClr"
+    /** v0.76 (TRANSIT-MAP-ICON-01): 대중교통 미니맵 정류장·역 — `kind|lat|lng|name;…` (없으면 생략) */
+    const val FIELD_TRANSIT_POIS = "trPoi"
+    /** v0.76 (TRANSIT-BOARD-ICON-01): 대중교통 승차 중 수단 `bus`|`subway`|`train` (없으면 생략) */
+    const val FIELD_TRANSIT_VEHICLE = "trVh"
     /** v6.3: 안경 화면 밝기 자동 커브 ON/OFF·강도(SettingsMessage, 기본 ON·1.0) */
     const val FIELD_BRIGHTNESS_AUTO = "bAuto"
     const val FIELD_BRIGHTNESS_STRENGTH = "bStr"

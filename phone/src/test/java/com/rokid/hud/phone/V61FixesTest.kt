@@ -133,10 +133,13 @@ class V61FixesTest {
     @Test
     fun `N_03 폰의 두 상태 빌더가 rawManeuver 를 탄력 게이트 전 방향으로 싣는다`() {
         // v0.69 (3): 안내 문장의 대각선 보완(inferFromInstruction)을 거친 뒤 탄력 게이트한다
+        // v0.76 (CENTER-CLEAR-TURN-01): 회전 완료 뒤 다음 회전으로 대체하는 분기가 두 빌더에 들어 있다
         assertEquals(
             "rawManeuver 빌더 2곳", 2,
-            Regex("""val rawManeuver = if \(driving\) com\.rokid\.hud\.shared\.guide\.CenterManeuverPolicy\.inferFromInstruction\(""").findAll(svcSrc).count()
+            Regex("""val rawManeuver = if \(driving\) \{""").findAll(svcSrc).count()
         )
+        assertTrue("inferFromInstruction 사용", Regex("""com\.rokid\.hud\.shared\.guide\.CenterManeuverPolicy\.inferFromInstruction\(""").findAll(svcSrc).count() >= 2)
+        assertTrue(svcSrc.contains("CenterTurnClearPolicy.effectiveNextManeuver("))
         assertTrue("stateManeuver 빌더 2곳 + 데모 1곳", Regex("rawManeuver = rawManeuver,").findAll(svcSrc).count() >= 2)
         // 표시용 stateManeuver 게이트는 v0.69 중앙 탄력 거리 게이트로 유지
         assertTrue(svcSrc.contains("val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay("))

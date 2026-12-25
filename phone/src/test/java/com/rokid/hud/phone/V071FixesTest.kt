@@ -227,9 +227,10 @@ class V071FixesTest {
         assertEquals(2.0f, PhoneNavMapPolicy.mapScale(true), 0.0001f)
         assertEquals(1.0f, PhoneNavMapPolicy.mapScale(false), 0.0001f)
         assertTrue(mainActivity.contains("applyPhoneWalkMapScale(walking)"))
-        // HUD-01: 두 빌더 모두 원본 길안내(currentManeuver/currentInstruction) 기준
-        assertTrue(service.contains("nav?.currentManeuver.orEmpty(),\n            nav?.currentInstruction.orEmpty()"))
-        assertTrue(service.contains("navigationManager?.currentManeuver.orEmpty(),\n            navigationManager?.currentInstruction.orEmpty()"))
+        // HUD-01: 두 빌더 모두 원본 길안내(currentManeuver/currentInstruction) 기준 (v0.76: 회전 완료 뒤 다음 회전으로 대체 분기 추가)
+        assertTrue(service.contains("nav?.currentManeuver.orEmpty(),"))
+        assertTrue(service.contains("navigationManager?.currentManeuver.orEmpty(),"))
+        assertTrue(service.contains("CenterTurnClearPolicy.effectiveNextManeuver("))
         // APT-01: 아파트 레이어 외곽선 + 폰 지도 레이어 표시
         val place = repoFile("phone/src/main/java/com/rokid/hud/phone/PlaceDetailClient.kt").readText()
         assertTrue(place.contains("ApartmentOutlinePolicy.parseOverpass(body, lat, lng)"))

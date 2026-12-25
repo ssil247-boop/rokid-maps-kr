@@ -2,7 +2,13 @@ package com.rokid.hud.phone
 
 import com.rokid.hud.shared.guide.DemoSpeedPolicy
 import com.rokid.hud.shared.guide.DemoTimingPolicy
+import com.rokid.hud.shared.guide.LaneVoiceGuidancePolicy
 import com.rokid.hud.shared.guide.ReplayTimeline
+import com.rokid.hud.shared.guide.TransitMapIconPolicy
+import com.rokid.hud.shared.guide.TransitMapPoi
+import com.rokid.hud.shared.guide.TransitVehiclePolicy
+import com.rokid.hud.shared.guide.WalkEventPolicy
+import com.rokid.hud.shared.protocol.LaneInfo
 import com.rokid.hud.shared.protocol.SummaryPoint
 import com.rokid.hud.shared.protocol.Waypoint
 import kotlin.math.cos
@@ -192,7 +198,11 @@ data class DemoFrame(
     val cautionDistM: Int = -1,
     /** v5.0: 차선 코드·도로명 */
     val laneTurns: String = "",
-    val roadName: String = ""
+    val roadName: String = "",
+    /** v0.76 (CENTER-CLEAR-TURN-01): 직전 구간이 방향 전환이었고 지금은 직진 구간 — 지난 회전 문구를 지운다 */
+    val turnCleared: Boolean = false,
+    /** v0.76 (TRANSIT-BOARD-ICON-01): 승차 중 대중교통 수단 — `bus` | `subway` | `train` (아니면 빈 문자열) */
+    val transitVehicle: String = ""
 ) {
     /** 폰·안경 과속 판정과 같은 식(제한속도 + 허용). */
     fun overSpeed(toleranceKmh: Int = 3): Boolean =
@@ -301,7 +311,9 @@ class NavigationDemoPlayer(
     private val routeLegs: List<RouteLeg> = if (realRoute != null) buildRouteLegs(realRoute) else emptyList()
     val segments: List<DemoSegment> = when {
         realRoute != null -> routeSegments(routeLegs)
-        mode == TravelMode.DRIVING || mode == TravelMode.BICYCLE -> drivingSegments()
+        mode == TravelMode.DRIVING -> drivingSegments()
+        // v0.76 (DEMO-EVENT-01): 자전거도 횡단보도·회전·자전거도로 전환 이벤트 중심 시나리오
+        mode == TravelMode.BICYCLE -> bicycleSegments()
         mode == TravelMode.TRANSIT -> transitSegments()
         else -> walkingSegments()
     }
@@ -343,6 +355,16 @@ class NavigationDemoPlayer(
         val inSeg = t.coerceAtMost(seg.endMs - 1)
         val finished = t >= finishMs
         val arrivedNow = seg.arrived || finished
+        // v0.76 (CENTER-CLEAR-TURN-01): 직전 구간이 방향 전환이고 지금 직진 구간이면 지난 회전 문구를 지운다.
+        val prevSeg = segments.getOrNull(index - 1)
+        val clearedNow = !finished && prevSeg != null && !seg.arrived &&
+            WalkEventPolicy.isDirectionChange(prevSeg.maneuver) &&
+            !WalkEventPolicy.isDirectionChange(seg.maneuver) &&
+            !WalkVoiceRules.isArriveManeuver(seg.maneuver)
+        // v0.76 (TRANSIT-BOARD-ICON-01): 승차 구간일 때만 버스·지하철·기차 수단 키를 보낸다.
+        val vehicleNow = if (!finished && TransitVehiclePolicy.isRidingType(seg.transitType)) {
+            TransitVehiclePolicy.vehicleFor(seg.transitType, seg.instruction, seg.transitLine)
+        } else ""
         return DemoFrame(
             elapsedMs = t,
             mode = mode,
@@ -378,7 +400,9 @@ class NavigationDemoPlayer(
             cautionText = if (finished) "" else seg.cautionText,
             cautionDistM = if (finished) -1 else seg.cautionDistAt(inSeg),
             laneTurns = if (finished) "" else seg.laneTurns,
-            roadName = if (finished) "" else seg.roadName
+            roadName = if (finished) "" else seg.roadName,
+            turnCleared = clearedNow,
+            transitVehicle = vehicleNow
         )
     }
 
@@ -816,6 +840,12 @@ class NavigationDemoPlayer(
                     TransitBoardingRules.walkToBoardText(leg.next, lenM)
                 } else announceFor(leg.next, lenM)
             }
+            // v0.76 (DEMO-EVENT-01): 차량·자전거 회전에 공개 차선 자료가 있으면 차선 전환 이벤트도 함께 읽는다.
+            val laneVoice = if (voice != null && !riding && leg.next.lanes.isNotEmpty() &&
+                (mode == TravelMode.DRIVING || mode == TravelMode.BICYCLE) &&
+                StepVoiceRules.isGuidanceTurn(leg.next.maneuver)
+            ) laneEventVoice(leg) else null
+            val segVoice = if (laneVoice != null && !voice!!.contains(laneVoice)) "$voice $laneVoice" else voice
             // v3.5: 하단 3분할 왼쪽 아이콘 모드 — 승차 구간은 버스/지하철, 그 밖에는 도보·차량
             val rideStepForIcon = leg.ride ?: leg.next
             val segIconMode = when {
@@ -864,7 +894,7 @@ class NavigationDemoPlayer(
                     transitLine = if (riding) rideStepForIcon.transitLine else "",
                     boardStop = if (riding) rideStepForIcon.boardStop else "",
                     alightStop = if (riding) rideStepForIcon.alightStop else "",
-                    voice = voice,
+                    voice = segVoice,
                     // 경고음은 재생 전체에서 한 번만 — 카메라가 여러 번 나와도 시끄럽지 않게.
                     chime = if (!chimeUsed && hazard.overSpeed) {
                         chimeUsed = true
@@ -966,14 +996,25 @@ class NavigationDemoPlayer(
         if (WalkVoiceRules.isArriveManeuver(next.maneuver)) {
             return WalkVoiceRules.arriveText(distM.coerceAtLeast(0.0))
         }
-        if (mode == TravelMode.WALKING) {
-            return when {
-                WalkVoiceRules.isTurnManeuver(next.maneuver) -> when {
-                    distM <= WalkVoiceRules.NOW_M -> WalkVoiceRules.nowText(next.maneuver)
-                    distM <= WalkVoiceRules.MID_M -> WalkVoiceRules.nearText(next.maneuver, distM)
-                    else -> WalkVoiceRules.farText(next.maneuver, distM, next.landmark)
+        // v0.76 (DEMO-EVENT-01): 도보·자전거·대중교통 도보 구간은 핵심 전환 이벤트(횡단보도·방향 전환·자전거도로) 중심으로 안내한다.
+        val walkLike = mode == TravelMode.WALKING || mode == TravelMode.BICYCLE ||
+            (mode == TravelMode.TRANSIT && !TransitVehiclePolicy.isRidingType(next.transitType)) ||
+            next.transitType.equals("walk", true) || next.transitType.equals("walking", true)
+        if (walkLike) {
+            if (WalkEventPolicy.isCrosswalkStep(next.instruction, next.maneuver, next.landmark)) {
+                return when {
+                    distM <= WalkVoiceRules.CROSSWALK_NOW_M -> WalkVoiceRules.crosswalkNowText(next.maneuver)
+                    else -> WalkVoiceRules.crosswalkFarText(distM, next.maneuver)
                 }
-                else -> WalkVoiceRules.straightText(distM, first = distM > WalkVoiceRules.STRAIGHT_MIN_ANNOUNCE_M)
+            }
+            if (mode == TravelMode.BICYCLE && WalkEventPolicy.isBicyclePathTransition(next.instruction)) {
+                return "자전거도로로 전환합니다. ${WalkVoiceRules.distancePhrase(distM.coerceAtLeast(0.0))} 앞입니다"
+            }
+            if (!WalkVoiceRules.isTurnManeuver(next.maneuver)) return null
+            return when {
+                distM <= WalkVoiceRules.NOW_M -> WalkVoiceRules.nowText(next.maneuver)
+                distM <= WalkVoiceRules.MID_M -> WalkVoiceRules.nearText(next.maneuver, distM)
+                else -> WalkVoiceRules.farText(next.maneuver, distM, next.landmark)
             }
         }
         // v2.27: 차량은 방향전환이 있는 스텝만 사전·시점 두 번 말한다(직진·도착은 침몹).
@@ -986,6 +1027,33 @@ class NavigationDemoPlayer(
                 StepVoiceRules.advanceText(next.instruction, next.maneuver, distM, roadClass, fork)
             null -> null
         }
+    }
+
+    /**
+     * v0.76 (DEMO-EVENT-01): 모의주행 차선 전환 이벤트 음성 — 공개 차선 자료(LaneInfo·칸 코드)가 있을 때만.
+     * 자료가 없는 구간은 아무것도 말하지 않는다(추측 금지).
+     */
+    private fun laneEventVoice(leg: RouteLeg): String? {
+        val s = leg.next
+        return if (s.lanes.isNotEmpty()) LaneVoiceGuidancePolicy.textFor(s.maneuver, s.lanes) else null
+    }
+
+    /** v0.76 (TRANSIT-MAP-ICON-01): 모의주행 대중교통 경로의 실제 정류장·역 좌표(가까운 순). */
+    fun transitPoisAt(elapsedMs: Int): List<TransitMapPoi> {
+        if (mode != TravelMode.TRANSIT) return emptyList()
+        val pos = positionAt(elapsedMs)
+        val all = ArrayList<TransitMapPoi>()
+        // 버스 정류장 — 출발지 북쪽 선상에 70m 간격(모의주행 기본 시나리오)
+        DEMO_TRANSIT_STOPS.forEachIndexed { i, name ->
+            val p = offset(baseLat, baseLng, northM = 120.0 + i * 70.0, eastM = -24.0)
+            all.add(TransitMapPoi(TransitMapIconPolicy.KIND_BUS, p.latitude, p.longitude, name))
+        }
+        // 지하철역 — 환승 구간 부근 동쪽 선상에 150m 간격
+        DEMO_SUBWAY_STOPS.forEachIndexed { i, name ->
+            val p = offset(baseLat, baseLng, northM = 520.0 + i * 150.0, eastM = 80.0)
+            all.add(TransitMapPoi(TransitMapIconPolicy.KIND_SUBWAY, p.latitude, p.longitude, name))
+        }
+        return TransitMapIconPolicy.visible(all, pos.latitude, pos.longitude)
     }
 
     /** 안내 문구 — 비어 있으면 방향 표기로 만든다. */
@@ -1118,12 +1186,23 @@ class NavigationDemoPlayer(
                 )
             ),
             DemoSegment(
-                key = "turn_300", startMs = 6_000, endMs = 8_500,
+                key = "lane_guide", startMs = 6_000, endMs = 7_500,
                 instruction = turnInstruction, maneuver = "right",
-                distStartM = 300.0, distEndM = 120.0,
-                speedStartKmh = 45f, speedEndKmh = 38f, speedLimitKmh = 50,
-                cameraDistStartM = 300, cameraDistEndM = 260, cameraLimitKmh = 50,
-                signalState = "red", signalRemainStartSec = 25, signalRemainEndSec = 22, signalLabel = "직진",
+                distStartM = 300.0, distEndM = 225.0,
+                speedStartKmh = 45f, speedEndKmh = 42f, speedLimitKmh = 50,
+                cameraDistStartM = 300, cameraDistEndM = 280, cameraLimitKmh = 50,
+                signalState = "red", signalRemainStartSec = 25, signalRemainEndSec = 23, signalLabel = "직진",
+                laneTurns = lanes, roadName = "만수로",
+                // v0.76 (DEMO-EVENT-01): 차선 전환 이벤트 안내 — 공개 칸 코드(S,S,R)에서만 만든다.
+                voice = LaneVoiceGuidancePolicy.textForLaneTurns("right", lanes)
+            ),
+            DemoSegment(
+                key = "turn_300", startMs = 7_500, endMs = 8_500,
+                instruction = turnInstruction, maneuver = "right",
+                distStartM = 225.0, distEndM = 120.0,
+                speedStartKmh = 42f, speedEndKmh = 38f, speedLimitKmh = 50,
+                cameraDistStartM = 280, cameraDistEndM = 260, cameraLimitKmh = 50,
+                signalState = "red", signalRemainStartSec = 23, signalRemainEndSec = 22, signalLabel = "직진",
                 laneTurns = lanes, roadName = "만수로",
                 voice = null
             ),
@@ -1490,9 +1569,10 @@ class NavigationDemoPlayer(
         return out
     }
 
-    /** 도보 — 확대 지도 + 1m 단위 도보 음성 → 도착. */
+    /** 도보 — 확대 지도 + 1m 단위 도보 음성 + 횡단보도 → 도착. */
     private fun walkingSegments(): List<DemoSegment> {
         val turnInstruction = "우회전 — 스타벅스"
+        val crossInstruction = "횡단보도 건너기 — 만수로"
         return listOf(
             DemoSegment(
                 key = "start", startMs = 0, endMs = 3_000,
@@ -1522,25 +1602,115 @@ class NavigationDemoPlayer(
                 speedStartKmh = 4.5f, speedEndKmh = 4.5f,
                 voice = WalkVoiceRules.nowText("right")
             ),
+            // v0.76 (DEMO-EVENT-01): 횡단보도 사전 예고 1회 + 직전 1회 — 도보 모의주행 핵심 전환 이벤트
             DemoSegment(
-                key = "walk_straight", startMs = 11_000, endMs = 15_000,
+                key = "walk_cross_far", startMs = 11_000, endMs = 13_500,
+                instruction = crossInstruction, maneuver = "straight",
+                distStartM = 30.0, distEndM = 12.0,
+                speedStartKmh = 4.5f, speedEndKmh = 4.5f,
+                voice = WalkVoiceRules.crosswalkFarText(30.0)
+            ),
+            DemoSegment(
+                key = "walk_cross_now", startMs = 13_500, endMs = 15_500,
+                instruction = crossInstruction, maneuver = "straight",
+                distStartM = 12.0, distEndM = 0.0,
+                speedStartKmh = 4.5f, speedEndKmh = 4.5f,
+                voice = WalkVoiceRules.crosswalkNowText()
+            ),
+            DemoSegment(
+                key = "walk_straight", startMs = 15_500, endMs = 18_000,
                 instruction = "직진 — 목적지까지", maneuver = "straight",
                 distStartM = 130.0, distEndM = 70.0,
                 speedStartKmh = 4.5f, speedEndKmh = 4.5f,
                 voice = WalkVoiceRules.straightText(70.0, first = false)
             ),
             DemoSegment(
-                key = "walk_arrive_near", startMs = 15_000, endMs = 18_000,
+                key = "walk_arrive_near", startMs = 18_000, endMs = 20_000,
                 instruction = "직진 — 목적지까지", maneuver = "straight",
                 distStartM = 70.0, distEndM = 35.0,
                 speedStartKmh = 4.5f, speedEndKmh = 4.5f,
                 voice = WalkVoiceRules.arriveText(40.0)
             ),
             DemoSegment(
-                key = "arrive", startMs = 18_000, endMs = 22_000,
+                key = "arrive", startMs = 20_000, endMs = 24_000,
                 instruction = "목적지 도착", maneuver = "arrive",
                 distStartM = 0.0, distEndM = 0.0,
                 speedStartKmh = 4.5f, speedEndKmh = 0f,
+                voice = GuidanceVoice.ARRIVAL_TEXT,
+                arrived = true
+            )
+        )
+    }
+
+    /**
+     * v0.76 (DEMO-EVENT-01): 자전거 모의주행 — 회전·횡단보도·자전거도로 전환 이벤트 중심 시나리오.
+     * 실제 주행과 같은 18km/h 안팍으로 달리며 핵심 전환만 또렷하게 안내한다.
+     */
+    private fun bicycleSegments(): List<DemoSegment> {
+        val crossInstruction = "횡단보도 건너기 — 만수로"
+        val turnInstruction = "우회전 — 자전거도로 진입"
+        return listOf(
+            DemoSegment(
+                key = "start", startMs = 0, endMs = 3_000,
+                instruction = "직진 — 인천시청 자전거도로", maneuver = "straight",
+                distStartM = 200.0, distEndM = 160.0,
+                speedStartKmh = 18f, speedEndKmh = 18f, speedLimitKmh = 30,
+                voice = GuidanceVoice.START_TEXT
+            ),
+            DemoSegment(
+                key = "bike_cross_far", startMs = 3_000, endMs = 5_500,
+                instruction = crossInstruction, maneuver = "straight",
+                distStartM = 30.0, distEndM = 12.0,
+                speedStartKmh = 18f, speedEndKmh = 16f, speedLimitKmh = 30,
+                voice = WalkVoiceRules.crosswalkFarText(30.0)
+            ),
+            DemoSegment(
+                key = "bike_cross_now", startMs = 5_500, endMs = 7_000,
+                instruction = crossInstruction, maneuver = "straight",
+                distStartM = 12.0, distEndM = 0.0,
+                speedStartKmh = 16f, speedEndKmh = 14f, speedLimitKmh = 30,
+                voice = WalkVoiceRules.crosswalkNowText()
+            ),
+            DemoSegment(
+                key = "bike_turn_far", startMs = 7_000, endMs = 9_000,
+                instruction = turnInstruction, maneuver = "right",
+                distStartM = 120.0, distEndM = 45.0,
+                speedStartKmh = 14f, speedEndKmh = 12f, speedLimitKmh = 30,
+                voice = WalkVoiceRules.farText("right", 120.0, landmark = "자전거도로")
+            ),
+            DemoSegment(
+                key = "bike_turn_near", startMs = 9_000, endMs = 10_500,
+                instruction = turnInstruction, maneuver = "right",
+                distStartM = 45.0, distEndM = 12.0,
+                speedStartKmh = 12f, speedEndKmh = 10f, speedLimitKmh = 30,
+                voice = WalkVoiceRules.nearText("right", 45.0)
+            ),
+            DemoSegment(
+                key = "bike_turn_now", startMs = 10_500, endMs = 12_000,
+                instruction = turnInstruction, maneuver = "right",
+                distStartM = 12.0, distEndM = 0.0,
+                speedStartKmh = 10f, speedEndKmh = 9f, speedLimitKmh = 30,
+                voice = WalkVoiceRules.nowText("right")
+            ),
+            DemoSegment(
+                key = "bike_path", startMs = 12_000, endMs = 15_000,
+                instruction = "자전거도로 전환 — 경인아라뱃길", maneuver = "straight",
+                distStartM = 80.0, distEndM = 40.0,
+                speedStartKmh = 9f, speedEndKmh = 18f, speedLimitKmh = 30,
+                voice = "자전거도로로 전환합니다. 자전거 전용 도로로 합류하세요."
+            ),
+            DemoSegment(
+                key = "bike_arrive_near", startMs = 15_000, endMs = 18_000,
+                instruction = "직진 — 목적지까지", maneuver = "straight",
+                distStartM = 40.0, distEndM = 20.0,
+                speedStartKmh = 18f, speedEndKmh = 12f, speedLimitKmh = 30,
+                voice = WalkVoiceRules.arriveText(30.0)
+            ),
+            DemoSegment(
+                key = "arrive", startMs = 18_000, endMs = 22_000,
+                instruction = "목적지 도착", maneuver = "arrive",
+                distStartM = 0.0, distEndM = 0.0,
+                speedStartKmh = 12f, speedEndKmh = 0f, speedLimitKmh = 30,
                 voice = GuidanceVoice.ARRIVAL_TEXT,
                 arrived = true
             )

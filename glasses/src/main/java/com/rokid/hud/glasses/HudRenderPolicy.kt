@@ -1643,6 +1643,46 @@ object HudRenderPolicy {
         return if (raw.size > TRIPLE_LANE_MAX) raw.take(TRIPLE_LANE_MAX) else raw
     }
 
+    // ── v0.76 (TRANSIT-BOARD-ICON-01): 대중교통 승차 중 버스·지하철 모양 아이콘 ──────────
+    /** 승차 수단 아이콘 영역 — 가운데 구역 맨 윗줄(차선 화살표 자리, 승차 중에는 차선이 없다). */
+    const val TRIPLE_TRANSIT_VEHICLE_TOP = 5f
+    const val TRIPLE_TRANSIT_VEHICLE_H = 44f
+    /** 아이콘 크기(px, 480 기준) */
+    const val TRIPLE_TRANSIT_VEHICLE_SIZE = 30f
+    fun tripleTransitVehicleRect(w: Float, h: Float): FloatArray {
+        val z = tripleCenterZone(w, h)
+        val s = tripleCenterScale(h)
+        val cx = (z[0] + z[2]) / 2f
+        val half = 26f * tripleCenterWidthScale(w)
+        val top = z[1] + TRIPLE_TRANSIT_VEHICLE_TOP * s
+        return floatArrayOf(cx - half, top, cx + half, top + TRIPLE_TRANSIT_VEHICLE_H * s)
+    }
+
+    /** 승차 수단 아이콘을 그릴지 — `bus` | `subway` | `train` 만 인정한다(그 밖에는 빈 값). */
+    fun tripleTransitVehicleKind(transitVehicle: String?): String = when (transitVehicle?.trim()?.lowercase()) {
+        "bus" -> "bus"
+        "subway" -> "subway"
+        "train" -> "train"
+        else -> ""
+    }
+
+    /** v0.76: 승차 수단 아이콘 영역이 가운데 구역 안에 있고 다른 요소(아래 줄·지도·상태줄)와 겹치지 않는가. */
+    fun tripleTransitVehicleNoOverlap(w: Float, h: Float): Boolean {
+        val r = tripleTransitVehicleRect(w, h)
+        val z = tripleCenterZone(w, h)
+        if (r[0] < z[0] - 0.01f || r[2] > z[2] + 0.01f || r[1] < z[1] - 0.01f || r[3] > z[3] + 0.01f) return false
+        val others = listOf(
+            "maneuver" to tripleManeuverRect(w, h),
+            "road" to tripleRoadRect(w, h),
+            "badge" to tripleBadgeRect(w, h),
+            "nextTurn" to tripleNextTurnRect(w, h),
+            "transitArrival" to tripleTransitArrivalRect(w, h),
+            "map" to tripleMapRect(w, h),
+            "status" to tripleStatusRect(w, h)
+        )
+        return others.none { rectsIntersect(r, it.second) }
+    }
+
     /** 회전 아이콘 + 남은 거리 줄의 사각형 (left, top, right, bottom) — 가운데 구역. */
     const val TRIPLE_MANEUVER_TOP = 52f
     const val TRIPLE_MANEUVER_H = 50f

@@ -74,6 +74,10 @@ object ProtocolCodec {
         if (msg.laneTurns.isNotEmpty()) put(ProtocolConstants.FIELD_LANE_TURNS, msg.laneTurns)
         if (msg.lanePublic) put(ProtocolConstants.FIELD_LANE_PUBLIC, true)
         if (msg.viaPoints.isNotEmpty()) put(ProtocolConstants.FIELD_VIA_POINTS, msg.viaPoints)
+        // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
+        if (msg.turnCleared) put(ProtocolConstants.FIELD_TURN_CLEARED, true)
+        if (msg.transitPois.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_POIS, msg.transitPois)
+        if (msg.transitVehicle.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_VEHICLE, msg.transitVehicle)
         if (msg.underpass.isNotEmpty()) put(ProtocolConstants.FIELD_UNDERPASS, msg.underpass)
         if (msg.underpassName.isNotEmpty()) put(ProtocolConstants.FIELD_UNDERPASS_NAME, msg.underpassName)
         if (msg.highwayEntry.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_ENTRY, msg.highwayEntry)
@@ -507,6 +511,10 @@ object ProtocolCodec {
                         laneTurns = json.optString(ProtocolConstants.FIELD_LANE_TURNS, ""),
                         lanePublic = json.optBoolean(ProtocolConstants.FIELD_LANE_PUBLIC, false),
                         viaPoints = json.optString(ProtocolConstants.FIELD_VIA_POINTS, ""),
+                        // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
+                        turnCleared = json.optBoolean(ProtocolConstants.FIELD_TURN_CLEARED, false),
+                        transitPois = json.optString(ProtocolConstants.FIELD_TRANSIT_POIS, ""),
+                        transitVehicle = json.optString(ProtocolConstants.FIELD_TRANSIT_VEHICLE, ""),
                         underpass = json.optString(ProtocolConstants.FIELD_UNDERPASS, ""),
                         underpassName = json.optString(ProtocolConstants.FIELD_UNDERPASS_NAME, ""),
                         highwayEntry = json.optString(ProtocolConstants.FIELD_HIGHWAY_ENTRY, ""),

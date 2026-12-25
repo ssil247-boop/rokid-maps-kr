@@ -643,6 +643,50 @@ class NavigationManager(
         return com.rokid.hud.shared.guide.IntermediatePointsPolicy.label(out)
     }
 
+    /**
+     * v0.76 (CENTER-CLEAR-TURN-01): 방금 안내한 회전 지점을 지나 직진 구간에 들어섰는지.
+     * GuidanceTurnTracker 가 현재 스텝의 회전점을 통과했다고 기록하면 지난 회전 문구를 지우는 신호다.
+     */
+    fun isCurrentTurnPassed(): Boolean {
+        if (!isNavigating || steps.isEmpty()) return false
+        return turnTracker.lastPassedIndex() == currentStepIndex
+    }
+
+    /** v0.76 (TRANSIT-BOARD-ICON-01): 대중교통 승차 중인 수단(`bus`|`subway`|`train`) — 승차 구간이 아니면 빈 문자열. */
+    val currentTransitVehicle: String
+        get() {
+            if (!isNavigating || travelMode != TravelMode.TRANSIT) return ""
+            val cur = steps.getOrNull(currentStepIndex) ?: return ""
+            if (!isRideStep(cur)) return ""
+            return com.rokid.hud.shared.guide.TransitVehiclePolicy.vehicleFor(
+                cur.transitType, cur.instruction, cur.transitLine
+            )
+        }
+
+    /**
+     * v0.76 (TRANSIT-MAP-ICON-01): 대중교통 지도에 표시할 주변 버스정류장·지하철역 — 실제 경로 정류장 좌표만 쓴다.
+     * 지금 승차 스텝과 앞으로 탈 승차 스텝(도보→승차 포함)의 정류장 목록에서 가까운 순으로 고른다.
+     */
+    fun transitMapPois(lat: Double, lng: Double): List<com.rokid.hud.shared.guide.TransitMapPoi> {
+        if (!isNavigating || travelMode != TravelMode.TRANSIT || steps.isEmpty()) return emptyList()
+        if (!lat.isFinite() || !lng.isFinite()) return emptyList()
+        val out = LinkedHashMap<String, com.rokid.hud.shared.guide.TransitMapPoi>()
+        fun addPoi(kind: String, pLat: Double, pLng: Double, name: String) {
+            if (!com.rokid.hud.shared.guide.TransitMapIconPolicy.validCoord(pLat, pLng)) return
+            val key = "$kind|${pLat.toInt()}|${pLng.toInt()}|${name.trim()}"
+            out.putIfAbsent(key, com.rokid.hud.shared.guide.TransitMapPoi(kind, pLat, pLng, name.trim()))
+        }
+        for (i in currentStepIndex until minOf(steps.size, currentStepIndex + 8)) {
+            val s = steps.getOrNull(i) ?: continue
+            if (!isRideStep(s)) continue
+            val kind = com.rokid.hud.shared.guide.TransitMapIconPolicy.kindOf(s.transitType)
+            addPoi(kind, s.locationLat, s.locationLng, s.boardStop)
+            for (st in s.transitStops) addPoi(kind, st.lat, st.lon, st.name)
+            if (out.size >= 24) break
+        }
+        return com.rokid.hud.shared.guide.TransitMapIconPolicy.visible(out.values.toList(), lat, lng)
+    }
+
     /** 경유 지점 이름 후보 — 시설물 > IC/JC 안내명 > 안내문·랜드마크 속 IC/JC > 랜드마크 > 도로명. */
     private fun viaNameForStep(s: NavigationStep): String {
         val facility = s.facilityName.trim()
@@ -2522,9 +2566,9 @@ class NavigationManager(
         val dist = if (lastLat != 0.0 || lastLng != 0.0) {
             haversineM(lastLat, lastLng, next.locationLat, next.locationLng)
         } else next.distance
-        val text = WalkVoiceRules.legStartText(next.maneuver, dist, next.landmark, useImperialForVoice)
+        val text = WalkVoiceRules.legStartText(next.maneuver, dist, next.landmark, useImperialForVoice, next.instruction)
         // 방금 읽은 거리를 다시 읽지 않도록(“직진 200미터 후 우회전” 바로 뒤에 “직진 200미터 가세요”) 미리 표시한다.
-        walkVoice.primeLegStart(next.maneuver, dist, useImperialForVoice, currentStepIndex)
+        walkVoice.primeLegStart(next.maneuver, dist, useImperialForVoice, currentStepIndex, next.instruction)
         mainHandler.post { if (isNavigating) callback.onWalkAnnouncement(text) }
     }
 
@@ -2738,7 +2782,9 @@ class NavigationManager(
             distM = dist,
             landmark = next.landmark,
             imperial = useImperialForVoice,
-            moving = moving
+            moving = moving,
+            // v0.76 (WALK-VOICE-01): 스텝 안내문의 횡단보도 키워드를 감지해 횡단보도 음성 안내를 낸다.
+            instruction = next.instruction
         ) ?: return
         mainHandler.post { if (isNavigating) callback.onWalkAnnouncement(text) }
     }

@@ -258,7 +258,10 @@ class HudV46Test {
         assertTrue(view.contains("canvas.drawPath(notch, tripleRouteArrowNotchPaint)"))
         assertTrue(view.contains("tripleChevronNotchPaint"))
         // 자차는 Heading-Up 유지(지도 회전 기준 플레이어 각도)
-        assertTrue(fn.contains("drawTripleCarArrow(canvas, cx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE, playerArrowAngleDeg())"))
+        // v0.76 (MYCAR-ARROW-HEADING-01): 길안내 방향·차선 위치에 맞춰 회전·이동한다
+        assertTrue(fn.contains("drawTripleCarArrow(canvas, cx + carLaneShiftPx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE, arrowAngle.toFloat())"))
+        assertTrue(fn.contains("MyCarArrowPolicy.travelHeadingDeg("))
+        assertTrue(fn.contains("MyCarArrowPolicy.arrowAngleDeg("))
     }
 
     @Test

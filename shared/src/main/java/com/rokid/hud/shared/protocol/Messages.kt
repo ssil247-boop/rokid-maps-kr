@@ -237,7 +237,22 @@ data class StateMessage(
      * v0.73 (CENTER-01): 가운데 화면 보조 줄에 표시할 **중간 경유 지점** 문구 — 예: `가정교차로 · 계산역`.
      * 폰이 실제 경로 스텝(도로명·IC/JC·시설물·랜드마크)에서만 만들며, 없으면 빈 문자열(프로토콜 `viaP`).
      */
-    val viaPoints: String = ""
+    val viaPoints: String = "",
+    /**
+     * v0.76 (CENTER-CLEAR-TURN-01): 방금 안내한 회전 지점을 지나 직진 구간에 들어섰는지.
+     * true 면 안경이 가운데 화면의 지난 회전 문구(`좌회전 — …`)를 지우고 다가오는 다음 회전만 보여 준다(프로토콜 `tnClr`, true 일 때만 생략 없이 싣는다).
+     */
+    val turnCleared: Boolean = false,
+    /**
+     * v0.76 (TRANSIT-MAP-ICON-01): 대중교통 지도(안경 미니맵·폰 지도)에 아이콘으로 표시할 주변 정류장·역.
+     * `TransitMapIconPolicy.encode` 형식(`bus|lat|lng|name;subway|lat|lng|name`), 실제 경로 정류장 좌표만 싣는다(프로토콜 `trPoi`).
+     */
+    val transitPois: String = "",
+    /**
+     * v0.76 (TRANSIT-BOARD-ICON-01): 대중교통 승차 중인 수단 — `bus`(버스) | `subway`(지하철) | `train`(기차).
+     * 승차 중이 아니면 빈 문자열(프로토콜 `trVh`).
+     */
+    val transitVehicle: String = ""
 )
 
 data class Waypoint(

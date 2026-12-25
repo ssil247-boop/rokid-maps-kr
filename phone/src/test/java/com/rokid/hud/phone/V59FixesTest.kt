@@ -61,10 +61,11 @@ class V59FixesTest {
     @Test
     fun `3·4 폰 지도는 탄력 Heading-Up 회전을 쓰고 마커 회전각은 지도 회전각에서 계산한다`() {
         val updateStart = main.indexOf("private val navMapUpdateRunnable")
-        val updateBody = main.substring(updateStart, minOf(main.length, updateStart + 3200))
+        val updateBody = main.substring(updateStart, minOf(main.length, updateStart + 5200))
         assertTrue(updateBody.contains("HeadingUpPolicy.elasticMapRotationDeg("))
         assertTrue(updateBody.contains("navMapView.setMapOrientation(navMapOrientationDeg.toFloat())"))
-        assertTrue(updateBody.contains("HeadingUpPolicy.markerRotationDegForMap(navMapOrientationDeg).toFloat()"))
+        // v0.76 (MYCAR-ARROW-HEADING-01): 지도 회전각 + 길안내 진행 방향 회전을 함께 적용한다
+        assertTrue(updateBody.contains("HeadingUpPolicy.markerRotationDegForMap(navMapOrientationDeg) - phoneArrowAngleDeg).toFloat()"))
         // 예전 북쪽 고정 틱이 지도 회전을 0 으로 덮지 않는다
         val headingStart = main.indexOf("private val mapHeadingRunnable")
         val headingBody = main.substring(headingStart, minOf(main.length, headingStart + 900))
