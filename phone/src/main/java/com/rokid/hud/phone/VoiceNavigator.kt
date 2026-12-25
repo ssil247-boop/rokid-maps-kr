@@ -1021,12 +1021,6 @@ class VoiceNavigator(
     private fun startScoForRecognition() {
         // v6.3 N-P1-02: 이미 자체 SCO 를 잡고 있으면 중복 acquire/startBluetoothSco 를 하지 않는다
         if (ownSco) return
-        // v6.5: 순정 내비 알림 연동 ON 이면 MODE_IN_COMMUNICATION·SCO 를 잡지 않는다 — 오디오 완전 양보
-        if (MirrorNavPolicy.shouldReleaseAudioForMirror(
-                try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false })) {
-            stopScoForSpeech()
-            return
-        }
         //       자체 SCO 는 OwnAudioModeGuard 로 공유해 라우터가 외부 VoIP 통화로 오인하지 않게 한다.
         val am = audioManager ?: return
         try {
@@ -1048,6 +1042,15 @@ class VoiceNavigator(
 
     /** v5.5: 오디오 완전 양보 — 잡혀 있던 SCO·통화 모드를 즉시 `MODE_NORMAL` 로 해제한다. */
     fun yieldAudio() = stopScoForSpeech()
+
+    /** v0.75 (VOICE-DUCK-01): 지금 목적지 안내 TTS 가 말하고 있는지 — 원터치 음성 제보 덕킹 판단용. */
+    fun isSpeakingNow(): Boolean = try { tts?.isSpeaking == true } catch (_: Exception) { false }
+
+    /** v0.75 (VOICE-DUCK-01): 읽고 있던 TTS 를 즉시 멈추고 SCO·통화 모드를 정리한다. */
+    fun stopSpeechNow() {
+        try { tts?.stop() } catch (_: Exception) {}
+        stopScoForSpeech()
+    }
 
     private fun stopScoForSpeech() {
         val am = audioManager ?: return

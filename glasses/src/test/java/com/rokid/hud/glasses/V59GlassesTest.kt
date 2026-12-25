@@ -52,46 +52,6 @@ class V59GlassesTest {
     // ── ① 속도별 탄력 화살표·차선 ─────────────────────────────────────────
 
     @Test
-    fun `안경 AR 화살표도 속도별 탄력 거리로 전환한다`() {
-        val mode = HudRenderPolicy.DriveArMode.TURN_LEFT
-        // 100km/h → 4.5초 리드 = 125m : 110m 앞에서도 좌회전 전환
-        assertEquals(
-            HudRenderPolicy.DriveArMode.TURN_LEFT,
-            HudRenderPolicy.driveArModeAlignedToManeuver(HudRenderPolicy.DriveArMode.STRAIGHT, "left", 110.0, "", speedKmh = 100f)
-        )
-        // 50km/h → 62.5m : 110m 앞에서는 직진, 60m 앞에서 좌회전
-        assertEquals(
-            HudRenderPolicy.DriveArMode.STRAIGHT,
-            HudRenderPolicy.driveArModeAlignedToManeuver(HudRenderPolicy.DriveArMode.STRAIGHT, "left", 110.0, "", speedKmh = 50f)
-        )
-        assertEquals(
-            HudRenderPolicy.DriveArMode.TURN_LEFT,
-            HudRenderPolicy.driveArModeAlignedToManeuver(HudRenderPolicy.DriveArMode.STRAIGHT, "left", 60.0, "", speedKmh = 50f)
-        )
-        // 속도를 모르면(구버전 호환) 기존 60m
-        assertEquals(
-            HudRenderPolicy.DriveArMode.TURN_LEFT,
-            HudRenderPolicy.driveArModeAlignedToManeuver(HudRenderPolicy.DriveArMode.STRAIGHT, "left", 60.0)
-        )
-        assertEquals(
-            HudRenderPolicy.DriveArMode.STRAIGHT,
-            HudRenderPolicy.driveArModeAlignedToManeuver(HudRenderPolicy.DriveArMode.STRAIGHT, "left", 61.0)
-        )
-        // 음성·원터치 수정(override)은 거리·속도와 무관하게 즉시
-        assertEquals(
-            HudRenderPolicy.DriveArMode.TURN_RIGHT,
-            HudRenderPolicy.driveArModeAlignedToManeuver(HudRenderPolicy.DriveArMode.STRAIGHT, "left", 300.0, "right", speedKmh = 30f)
-        )
-        // mode 가 OFF 면 그대로 OFF
-        assertEquals(
-            HudRenderPolicy.DriveArMode.OFF,
-            HudRenderPolicy.driveArModeAlignedToManeuver(HudRenderPolicy.DriveArMode.OFF, "left", 10.0, "right", speedKmh = 100f)
-        )
-        // 안 쓰는 변수 경고 방지용
-        assertTrue(mode == HudRenderPolicy.DriveArMode.TURN_LEFT)
-    }
-
-    @Test
     fun `차선 안내는 속도별 탄력 거리 안에서만 보인다`() {
         val lanes = "L,L,-,-"
         assertFalse(HudRenderPolicy.tripleLaneVisible("", 50.0, 50f))

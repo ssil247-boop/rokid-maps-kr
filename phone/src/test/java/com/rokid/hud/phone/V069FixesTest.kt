@@ -141,10 +141,10 @@ class V069FixesTest {
     fun `V069_6 버전 72 와 0_69 그리고 보존 항목이 남아 있다`() {
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phoneGradle.contains("versionCode = 79"))
-        assertTrue(phoneGradle.contains("versionName = \"0.74\""))
-        assertTrue(glassesGradle.contains("versionCode = 79"))
-        assertTrue(glassesGradle.contains("versionName = \"0.74\""))
+        assertTrue(phoneGradle.contains("versionCode = 80"))
+        assertTrue(phoneGradle.contains("versionName = \"0.75\""))
+        assertTrue(glassesGradle.contains("versionCode = 80"))
+        assertTrue(glassesGradle.contains("versionName = \"0.75\""))
         // 절대 보존: BT SPP UUID·비공개 저장소 기본값·토큰 0
         val spp = repoFile("shared/src/main/java/com/rokid/hud/shared/protocol/ProtocolConstants.kt").readText()
         val sppPolicy = repoFile("shared/src/main/java/com/rokid/hud/shared/guide/SppLinkPolicy.kt").readText()

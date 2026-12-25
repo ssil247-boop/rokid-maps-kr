@@ -74,11 +74,6 @@ class SpeedAlertChime(private val context: Context) {
         }
     }
 
-    /** v5.5: 순정 내비 알림 연동 ON 이면 경고음·오디오 포커스를 모두 양보한다(v6.5 복원). */
-    private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror(
-        try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false }
-    )
-
     /** 과속 `1-A 실크 딩동` 재생 — 제한속도 초과 시(쿨다운은 SpeedAlertGate 가 관리). */
     fun playDdingDong() = playSilk()
 
@@ -98,9 +93,11 @@ class SpeedAlertChime(private val context: Context) {
         abandonAudioFocus()
     }
 
+    /** v0.75 (VOICE-DUCK-01): 지금 차임이 울리는 중인지 — 원터치 음성 제보 덕킹 판단용. */
+    fun isPlayingNow(): Boolean = playing
+
     /** 오디오 포커스(짧은 duck) 요청 — 실패해도 재생은 계속한다. */
     private fun requestAudioFocus() {
-        if (mirrorAudioYielded()) return
         val am = audioManager ?: return
         try {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
@@ -146,7 +143,6 @@ class SpeedAlertChime(private val context: Context) {
     }
 
     private fun playSilk(rate: Float = 1f, volume: Float = 1f) {
-        if (mirrorAudioYielded()) return
         if (silkFailed) { playFallback(); return }
         if (silkLoaded && silkSampleId != 0) {
             try {
@@ -193,7 +189,6 @@ class SpeedAlertChime(private val context: Context) {
 
     /** SoundPool 을 못 쓸 때만 — 짧은 단조 벨 한 번. */
     private fun playFallback() {
-        if (mirrorAudioYielded()) return
         try {
             val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_MUSIC, 100).also { toneGenerator = it }
             tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 180)

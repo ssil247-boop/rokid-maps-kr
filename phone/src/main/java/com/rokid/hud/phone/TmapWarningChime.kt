@@ -44,14 +44,8 @@ class TmapWarningChime(private val context: Context) {
         play(WarningChimeSynth.overspeedNoticePcm(), WarningChimeSynth.durationMs(WarningChimeSynth.overspeedNoticeNotes()))
     }
 
-    /** v5.5: 순정 내비 알림 연동 ON 이면 경고음을 양보한다(v6.5 복원). */
-    private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror(
-        try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false }
-    )
-
     private fun play(pcm: ShortArray, durationMs: Int) {
         if (pcm.isEmpty()) return
-        if (mirrorAudioYielded()) return
         try {
             releaseTrack()
             val attributes = AudioAttributes.Builder()
@@ -89,7 +83,6 @@ class TmapWarningChime(private val context: Context) {
 
     /** v2.23까지 쓰던 단조 벨 — AudioTrack 을 못 쓸 때만. */
     private fun playFallback() {
-        if (mirrorAudioYielded()) return
         try {
             val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_MUSIC, 100).also { toneGenerator = it }
             tg.startTone(ToneGenerator.TONE_PROP_BEEP2, 160)
@@ -110,6 +103,11 @@ class TmapWarningChime(private val context: Context) {
             if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop()
         } catch (_: Exception) {}
         try { track.release() } catch (_: Exception) {}
+    }
+
+    /** v0.75 (VOICE-DUCK-01): 지금 울리는 경고음을 즉시 멈춘다(음성 제보 원터치 덕킹). */
+    fun stopNow() {
+        releaseTrack()
     }
 
     /** 서비스가 끝날 때 정리한다. */

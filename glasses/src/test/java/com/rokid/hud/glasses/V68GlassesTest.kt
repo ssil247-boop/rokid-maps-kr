@@ -82,10 +82,16 @@ class V68GlassesTest {
         val activity = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudActivity.kt").readText()
         assertTrue(activity.contains("startLocalVoiceReport()"))
         assertTrue(activity.contains("btClient.sendHudAction(ACTION_VOICE_REPORT)"))
-        assertTrue(activity.contains("일출 전·일몰 후 최소 밝기"))
-        // 밝기 정책
+        // v0.75 (BRIGHT-SYNC-01): 내비 밝기는 안경 기본 밝기 단계와 실시간 연동한다
+        assertTrue(activity.contains("BrightnessSyncPolicy.resolve("))
+        assertTrue(activity.contains("startBaseBrightnessSync()"))
+        assertTrue(activity.contains("readSystemBrightness()"))
+        // 밝기 정책(폴백용 자동 커브) 은 그대로 남아 있다
         val policy = repoFile("shared/src/main/java/com/rokid/hud/shared/guide/HudBrightnessPolicy.kt").readText()
         assertTrue(policy.contains("MIN_BRIGHTNESS_LEVEL = 4"))
-        assertTrue(policy.contains("일출 전·일몰 후 = 최소 밝기(밝기 4)"))
+        // 기본 밝기 연동 정책
+        val sync = repoFile("shared/src/main/java/com/rokid/hud/shared/guide/BrightnessSyncPolicy.kt").readText()
+        assertTrue(sync.contains("fractionFromSystem"))
+        assertTrue(sync.contains("changed("))
     }
 }

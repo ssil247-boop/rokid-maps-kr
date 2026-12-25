@@ -22,6 +22,9 @@ object VoiceRetryPolicy {
     const val ERR_NETWORK = 2
     const val ERR_NETWORK_TIMEOUT = 3
     const val ERR_SERVER_DISCONNECTED = 11
+    /** v0.75 (VOICE-DUCK-01): TTS·경고음이 오디오를 쥐고 있을 때 나는 오류 — 덕킹 후 재시도 */
+    const val ERR_AUDIO = 3
+    const val ERR_RECOGNIZER_BUSY = 8
 
     /** 첫 시도 포함 최대 시도 횟수 */
     const val MAX_ATTEMPTS = 3
@@ -31,7 +34,8 @@ object VoiceRetryPolicy {
     const val MAX_SESSION_TOTAL_MS = 20_000L
 
     fun isRetryable(error: Int): Boolean = when (error) {
-        ERR_NO_MATCH, ERR_SPEECH_TIMEOUT, ERR_SERVER_DISCONNECTED, ERR_NETWORK, ERR_NETWORK_TIMEOUT -> true
+        ERR_NO_MATCH, ERR_SPEECH_TIMEOUT, ERR_SERVER_DISCONNECTED, ERR_NETWORK, ERR_NETWORK_TIMEOUT,
+        ERR_AUDIO, ERR_RECOGNIZER_BUSY -> true
         else -> false
     }
 

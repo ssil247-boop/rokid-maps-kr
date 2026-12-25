@@ -98,11 +98,12 @@ class V0712VoiceHotfixTest {
     @Test
     fun `V0712_VOICE01 취소는 비프 뒤 시작 예약까지 취소하고 중복 start 는 하나만 시작한다`() {
         // start(): 듣는 중·예약 중이면 중복 시작 금지, 예약은 260ms 뒤 pendingStartRunnable 하나만
-        val startFn = reporter.substringAfter("fun start(): Boolean {").substringBefore("private val pendingStartRunnable")
+        val startFn = reporter.substringAfter("fun start(settleMs: Long = 0L): Boolean {").substringBefore("private val pendingStartRunnable")
         assertTrue(startFn.contains("if (listening || pendingStart) return true"))
         assertTrue(startFn.contains("sessionToken++"))
         assertTrue(startFn.contains("pendingStart = true"))
-        assertTrue(startFn.contains("mainHandler.postDelayed(pendingStartRunnable, START_DELAY_MS)"))
+        // v0.75 (VOICE-DUCK-01): 덕킹 정착 대기를 반영해 maxOf(START_DELAY_MS, settleMs) 뒤 start — 기본은 START_DELAY_MS
+        assertTrue(startFn.contains("mainHandler.postDelayed(pendingStartRunnable, maxOf(START_DELAY_MS, settleMs))"))
         // cancel(): 예약 취소 + 토큰 무효화
         val cancelFn = reporter.substringAfter("fun cancel() {").substringBefore("private fun stopListening()")
         assertTrue(cancelFn.contains("mainHandler.removeCallbacks(pendingStartRunnable)"))
@@ -150,9 +151,27 @@ class V0712VoiceHotfixTest {
     fun `V0712 버전 0_71_2 versionCode 77`() {
         val phone = repoFile("phone/build.gradle.kts").readText()
         val glasses = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phone.contains("versionCode = 79"))
-        assertTrue(phone.contains("versionName = \"0.74\""))
-        assertTrue(glasses.contains("versionCode = 79"))
-        assertTrue(glasses.contains("versionName = \"0.74\""))
+        assertTrue(phone.contains("versionCode = 80"))
+        assertTrue(phone.contains("versionName = \"0.75\""))
+        assertTrue(glasses.contains("versionCode = 80"))
+        assertTrue(glasses.contains("versionName = \"0.75\""))
+    }
+
+    // ── v0.75 (VOICE-DUCK-01) 영구 회귀: TTS 출력 중 원터치 음성 제보 ──────────
+    @Test
+    fun `V0712_VOICE01 TTS 출력 중 원터치 음성 제보 - 덕킹 후 재시도 대상 확장`() {
+        val service = repoFile("phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt").readText()
+        val main = repoFile("phone/src/main/java/com/rokid/hud/phone/MainActivity.kt").readText()
+        for (sym in listOf("duckAudioForVoiceReport()", "private fun duckAudioForVoiceReport(): Boolean",
+            "uiCallback?.onVoiceReportDuck()", "warningChime.stopNow()", "speedAlertChime.stopNow()",
+            "voiceNavigator?.stopSpeechNow()", "VoiceDuckPolicy.settleDelayMs(ducked)")) {
+            assertTrue("TTS 중 원터치 덕킹 배선 $sym", service.contains(sym))
+        }
+        assertTrue("MainActivity TTS 중단 콜백", main.contains("override fun onVoiceReportDuck()"))
+        assertTrue(VoiceRetryPolicy.isRetryable(VoiceRetryPolicy.ERR_AUDIO))
+        assertTrue(VoiceRetryPolicy.isRetryable(VoiceRetryPolicy.ERR_RECOGNIZER_BUSY))
+        // 덕킹이 듣기 시작보다 먼저
+        val fn = service.substring(service.indexOf("fun startVoiceFieldReport()"), service.indexOf("fun isVoiceFieldReportListening()"))
+        assertTrue(fn.indexOf("duckAudioForVoiceReport()") < fn.indexOf("reporter.start("))
     }
 }

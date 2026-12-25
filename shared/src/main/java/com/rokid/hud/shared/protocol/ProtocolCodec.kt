@@ -102,35 +102,6 @@ object ProtocolCodec {
         // v3.9: 도보 3분할 중앙 목적지 줄 — 목적지 이름·남은 거리(m)
         if (msg.destName.isNotEmpty()) put(ProtocolConstants.FIELD_DEST_NAME, msg.destName)
         if (msg.remainingDestDistM >= 0) put(ProtocolConstants.FIELD_DEST_REM, msg.remainingDestDistM)
-        // v3.9: 도보 중앙 AR 화살표 — 표시 여부와 목표 상대 각도
-        if (msg.walkArActive) {
-            put(ProtocolConstants.FIELD_WALK_AR_ACTIVE, true)
-            put(ProtocolConstants.FIELD_WALK_AR_REL, fin(msg.walkArRelativeBearing.toDouble()))
-        }
-        // v4.0: 차량 중앙 AR 안내 — 표시 여부·모드·차선변경 방향·회전 상대 각도
-        if (msg.driveArActive) {
-            put(ProtocolConstants.FIELD_DRIVE_AR_ACTIVE, true)
-            if (msg.driveArMode.isNotEmpty()) put(ProtocolConstants.FIELD_DRIVE_AR_MODE, msg.driveArMode)
-            if (msg.driveArLaneDir != 0) put(ProtocolConstants.FIELD_DRIVE_AR_LANE_DIR, msg.driveArLaneDir)
-            put(ProtocolConstants.FIELD_DRIVE_AR_REL, fin(msg.driveArRelativeBearing.toDouble()))
-        }
-        // v4.0: 코너 카메라 보조 AR 보정 각도 — 0이 아니면 싣는다
-        if (msg.cameraAssistOffsetDeg != 0f && msg.cameraAssistOffsetDeg.isFinite()) {
-            put(ProtocolConstants.FIELD_CAMERA_ASSIST_OFFSET, msg.cameraAssistOffsetDeg.toDouble())
-        }
-        // v4.1: 교차로 통과 후 카메라 차선폭·중심 보정 — 기본값(1.0·0.0)이 아니면 싣는다
-        if (msg.laneWidthScale != 1.0f && msg.laneWidthScale.isFinite()) {
-            put(ProtocolConstants.FIELD_LANE_WIDTH_SCALE, msg.laneWidthScale.toDouble())
-        }
-        if (msg.laneCenterOffset != 0.0f && msg.laneCenterOffset.isFinite()) {
-            put(ProtocolConstants.FIELD_LANE_CENTER_OFFSET, msg.laneCenterOffset.toDouble())
-        }
-        // v4.2: AR 애니메이션 OFF — 기본(true)이면 생략한다
-        if (!msg.arAnimationEnabled) put(ProtocolConstants.FIELD_AR_ANIMATION, false)
-        // v4.3: 필요할 때만 차량 AR 켜기 — 기본(false)이면 생략한다
-        if (msg.arTurnOnlyEnabled) put(ProtocolConstants.FIELD_AR_TURN_ONLY, true)
-        // v4.3: 카메라 보조 AR 스위치 — 기본(false)이면 생략한다
-        if (msg.cameraAssistEnabled) put(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, true)
         // v5.0: 실시간 신호등 — 상태·남은 초·방향/라벨(없으면 생략)
         if (msg.signalState.isNotEmpty()) put(ProtocolConstants.FIELD_SIGNAL_STATE, msg.signalState)
         if (msg.signalRemainSec >= 0) put(ProtocolConstants.FIELD_SIGNAL_REMAIN, msg.signalRemainSec)
@@ -149,8 +120,6 @@ object ProtocolCodec {
         if (msg.stateManeuver.isNotEmpty()) put(ProtocolConstants.FIELD_STATE_MANEUVER, msg.stateManeuver)
         // v6.1 N-03: 탄력 게이트 전 원래 방향(차선 강조·요약 전용)
         if (msg.rawManeuver.isNotEmpty()) put(ProtocolConstants.FIELD_RAW_MANEUVER, msg.rawManeuver)
-        // v5.8: 안경 원터치+음성 AR 방향 수정 — 없으면 생략
-        if (msg.arDirectionOverride.isNotEmpty()) put(ProtocolConstants.FIELD_AR_DIRECTION_OVERRIDE, msg.arDirectionOverride)
         // v5.2: 사용자 도로 알림(공사중·사고·정체 등) — 없으면 생략
         if (msg.roadAlertKind.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_ALERT_KIND, msg.roadAlertKind)
         if (msg.roadAlertText.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_ALERT_TEXT, msg.roadAlertText)
@@ -165,24 +134,6 @@ object ProtocolCodec {
         if (msg.highwayGuide.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_GUIDE, msg.highwayGuide)
         if (msg.highwayGuideKind.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_GUIDE_KIND, msg.highwayGuideKind)
         if (msg.highwayGuideSide.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_GUIDE_SIDE, msg.highwayGuideSide)
-        // v5.4: 순정 내비 알림 연동 모드 — 기본 false 는 생략(구버전 완전 호환), 나머지도 빈 값이면 생략
-        if (msg.mirrorMode) put(ProtocolConstants.FIELD_MIRROR_MODE, true)
-        if (msg.mirrorSource.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_SOURCE, msg.mirrorSource)
-        if (msg.mirrorEtaText.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_ETA_TEXT, msg.mirrorEtaText)
-        if (msg.mirrorRemainText.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_REMAIN_TEXT, msg.mirrorRemainText)
-        if (msg.mirrorLaneHint.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_LANE_HINT, msg.mirrorLaneHint)
-        if (msg.mirrorLaneCodes.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_LANE_CODES, msg.mirrorLaneCodes)
-        if (msg.mirrorChipText.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_CHIP_TEXT, msg.mirrorChipText)
-        if (msg.mirrorChipKind.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_CHIP_KIND, msg.mirrorChipKind)
-        // v5.6: 연동 모드 미니맵(기본 true 생략) · 분기 상세 박스
-        if (!msg.mirrorMiniMap) put(ProtocolConstants.FIELD_MIRROR_MINI_MAP, false)
-        if (msg.mirrorBoxKind.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_BOX_KIND, msg.mirrorBoxKind)
-        if (msg.mirrorBoxVariant.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_BOX_VARIANT, msg.mirrorBoxVariant)
-        if (msg.mirrorBoxTitle.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_BOX_TITLE, msg.mirrorBoxTitle)
-        if (msg.mirrorBoxSubtitle.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_BOX_SUBTITLE, msg.mirrorBoxSubtitle)
-        if (msg.mirrorBoxLaneHint.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_BOX_LANE_HINT, msg.mirrorBoxLaneHint)
-        if (msg.mirrorBoxLaneCodes.isNotEmpty()) put(ProtocolConstants.FIELD_MIRROR_BOX_LANE_CODES, msg.mirrorBoxLaneCodes)
-        if (msg.mirrorBoxDistM >= 0) put(ProtocolConstants.FIELD_MIRROR_BOX_DIST, msg.mirrorBoxDistM)
         // v5.6: 도착 후 자동 종료 카운트다운 배너 · 종료 신호
         if (msg.autoExitText.isNotEmpty()) put(ProtocolConstants.FIELD_AUTO_EXIT_TEXT, msg.autoExitText)
         if (msg.autoExitNow) put(ProtocolConstants.FIELD_AUTO_EXIT_NOW, true)
@@ -336,13 +287,6 @@ object ProtocolCodec {
         put(ProtocolConstants.FIELD_MAP_STYLE, msg.mapStyle)
         put(ProtocolConstants.FIELD_OVERSPEED_TOLERANCE, msg.overspeedToleranceKmh)
         put(ProtocolConstants.FIELD_HUD_OFFSET_X, msg.hudOffsetX)
-        // v3.9: 도보 중앙 AR 화살표 스위치
-        put(ProtocolConstants.FIELD_WALK_AR_ARROW, msg.walkArArrow)
-        // v4.0: 차량 중앙 AR 안내 스위치
-        put(ProtocolConstants.FIELD_DRIVE_AR_ARROW, msg.driveArArrow)
-        // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치
-        put(ProtocolConstants.FIELD_AR_TURN_ONLY, msg.arTurnOnlyEnabled)
-        put(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, msg.cameraAssistEnabled)
         // v5.7: 안경 상시 대기 ON/OFF
         put(ProtocolConstants.FIELD_GLASSES_STANDBY, msg.glassesStandby)
         // v6.2 H01: 폰 TTS 발화 중 여부(기본 true — 안경 자체 TTS 와 이중 발화 방지)
@@ -589,23 +533,6 @@ object ProtocolCodec {
                         indoorParking = json.optBoolean(ProtocolConstants.FIELD_INDOOR_PARKING, false),
                         destName = json.optString(ProtocolConstants.FIELD_DEST_NAME, ""),
                         remainingDestDistM = json.optInt(ProtocolConstants.FIELD_DEST_REM, -1),
-                        walkArActive = json.optBoolean(ProtocolConstants.FIELD_WALK_AR_ACTIVE, false),
-                        walkArRelativeBearing = json.optDouble(ProtocolConstants.FIELD_WALK_AR_REL, 0.0).toFloat(),
-                        // v4.0: 차량 중앙 AR 안내 — 모드·차선변경 방향·회전 상대 각도
-                        driveArActive = json.optBoolean(ProtocolConstants.FIELD_DRIVE_AR_ACTIVE, false),
-                        driveArMode = json.optString(ProtocolConstants.FIELD_DRIVE_AR_MODE, ""),
-                        driveArLaneDir = json.optInt(ProtocolConstants.FIELD_DRIVE_AR_LANE_DIR, 0),
-                        driveArRelativeBearing = json.optDouble(ProtocolConstants.FIELD_DRIVE_AR_REL, 0.0).toFloat(),
-                        // v4.0: 코너 카메라 보조 AR 보정 각도
-                        cameraAssistOffsetDeg = json.optDouble(ProtocolConstants.FIELD_CAMERA_ASSIST_OFFSET, 0.0).toFloat(),
-                        // v4.1: 교차로 통과 후 카메라 차선폭·중심 보정 (기본 1.0·0.0)
-                        laneWidthScale = json.optDouble(ProtocolConstants.FIELD_LANE_WIDTH_SCALE, 1.0).toFloat(),
-                        laneCenterOffset = json.optDouble(ProtocolConstants.FIELD_LANE_CENTER_OFFSET, 0.0).toFloat(),
-                        // v4.2: AR 애니메이션 스위치 — 없으면 기본 true
-                        arAnimationEnabled = json.optBoolean(ProtocolConstants.FIELD_AR_ANIMATION, true),
-                        // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치 — 없으면 기본 false
-                        arTurnOnlyEnabled = json.optBoolean(ProtocolConstants.FIELD_AR_TURN_ONLY, false),
-                        cameraAssistEnabled = json.optBoolean(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, false),
                         // v5.0: 실시간 신호등 · 자동 확대 강도 · 급커브/사고다발 주의 배지 — 없으면 기본값
                         signalState = json.optString(ProtocolConstants.FIELD_SIGNAL_STATE, ""),
                         signalRemainSec = json.optInt(ProtocolConstants.FIELD_SIGNAL_REMAIN, -1),
@@ -620,7 +547,6 @@ object ProtocolCodec {
                         stateManeuver = json.optString(ProtocolConstants.FIELD_STATE_MANEUVER, ""),
                         // v6.1 N-03: 탄력 게이트 전 원래 방향(차선 강조·요약 전용)
                         rawManeuver = json.optString(ProtocolConstants.FIELD_RAW_MANEUVER, ""),
-                        arDirectionOverride = json.optString(ProtocolConstants.FIELD_AR_DIRECTION_OVERRIDE, ""),
                         roadAlertKind = json.optString(ProtocolConstants.FIELD_ROAD_ALERT_KIND, ""),
                         roadAlertText = json.optString(ProtocolConstants.FIELD_ROAD_ALERT_TEXT, ""),
                         roadAlertDistM = json.optInt(ProtocolConstants.FIELD_ROAD_ALERT_DIST, -1),
@@ -632,23 +558,6 @@ object ProtocolCodec {
                         highwayGuide = json.optString(ProtocolConstants.FIELD_HIGHWAY_GUIDE, ""),
                         highwayGuideKind = json.optString(ProtocolConstants.FIELD_HIGHWAY_GUIDE_KIND, ""),
                         highwayGuideSide = json.optString(ProtocolConstants.FIELD_HIGHWAY_GUIDE_SIDE, ""),
-                        // v5.4: 순정 내비 알림 연동 — 없으면 기본값(false·빈 문자열)
-                        mirrorMode = json.optBoolean(ProtocolConstants.FIELD_MIRROR_MODE, false),
-                        mirrorSource = json.optString(ProtocolConstants.FIELD_MIRROR_SOURCE, ""),
-                        mirrorEtaText = json.optString(ProtocolConstants.FIELD_MIRROR_ETA_TEXT, ""),
-                        mirrorRemainText = json.optString(ProtocolConstants.FIELD_MIRROR_REMAIN_TEXT, ""),
-                        mirrorLaneHint = json.optString(ProtocolConstants.FIELD_MIRROR_LANE_HINT, ""),
-                        mirrorLaneCodes = json.optString(ProtocolConstants.FIELD_MIRROR_LANE_CODES, ""),
-                        mirrorChipText = json.optString(ProtocolConstants.FIELD_MIRROR_CHIP_TEXT, ""),
-                        mirrorChipKind = json.optString(ProtocolConstants.FIELD_MIRROR_CHIP_KIND, ""),
-                        mirrorMiniMap = json.optBoolean(ProtocolConstants.FIELD_MIRROR_MINI_MAP, true),
-                        mirrorBoxKind = json.optString(ProtocolConstants.FIELD_MIRROR_BOX_KIND, ""),
-                        mirrorBoxVariant = json.optString(ProtocolConstants.FIELD_MIRROR_BOX_VARIANT, ""),
-                        mirrorBoxTitle = json.optString(ProtocolConstants.FIELD_MIRROR_BOX_TITLE, ""),
-                        mirrorBoxSubtitle = json.optString(ProtocolConstants.FIELD_MIRROR_BOX_SUBTITLE, ""),
-                        mirrorBoxLaneHint = json.optString(ProtocolConstants.FIELD_MIRROR_BOX_LANE_HINT, ""),
-                        mirrorBoxLaneCodes = json.optString(ProtocolConstants.FIELD_MIRROR_BOX_LANE_CODES, ""),
-                        mirrorBoxDistM = json.optInt(ProtocolConstants.FIELD_MIRROR_BOX_DIST, -1),
                         autoExitText = json.optString(ProtocolConstants.FIELD_AUTO_EXIT_TEXT, ""),
                         autoExitNow = json.optBoolean(ProtocolConstants.FIELD_AUTO_EXIT_NOW, false),
                         // v6.3: 경로·안내 세대 번호 · 도착 완료 요약 · 내릴 역 알림
@@ -745,10 +654,6 @@ object ProtocolCodec {
                         mapStyle = json.optString(ProtocolConstants.FIELD_MAP_STYLE, "road"),
                         overspeedToleranceKmh = json.optInt(ProtocolConstants.FIELD_OVERSPEED_TOLERANCE, 3),
                         hudOffsetX = json.optInt(ProtocolConstants.FIELD_HUD_OFFSET_X, 0),
-                        walkArArrow = json.optBoolean(ProtocolConstants.FIELD_WALK_AR_ARROW, true),
-                        driveArArrow = json.optBoolean(ProtocolConstants.FIELD_DRIVE_AR_ARROW, true),
-                        arTurnOnlyEnabled = json.optBoolean(ProtocolConstants.FIELD_AR_TURN_ONLY, false),
-                        cameraAssistEnabled = json.optBoolean(ProtocolConstants.FIELD_CAMERA_ASSIST_ENABLED, false),
                         glassesStandby = json.optBoolean(ProtocolConstants.FIELD_GLASSES_STANDBY, true),
                         phoneTtsActive = json.optBoolean(ProtocolConstants.FIELD_PHONE_TTS_ACTIVE, true),
                         // v6.3: 안경 밝기 자동 커브 · 지하철 HUD 글자/음성

@@ -61,8 +61,6 @@ class HudStreamingService : Service() {
         private const val NOTIFICATION_ID = 1
         /** v2.17: 폰 앱 '연결 끊기' 명령 액션 */
         const val ACTION_DISCONNECT = "com.rokid.hud.phone.action.DISCONNECT"
-        /** v6.6: 순정 내비 알림 수신 시 [HudNotificationListenerService] 가 요청하는 스트리밍 서버 자동 시작 액션 */
-        const val ACTION_START_MIRROR_SERVER = "com.rokid.hud.phone.action.START_MIRROR_SERVER"
         /** v4.5: 이 프로세스에서 스트리밍 서비스가 실제로 살아 있는지 — 화면 재생성 뒤 상태 복원에 쓴다. */
         @Volatile private var processRunning = false
         /** v4.5: Activity 가 화면 재생성·복귀 때 서비스 생존 여부를 확인한다. */
@@ -277,18 +275,9 @@ class HudStreamingService : Service() {
     @Volatile private var gyroZRadPerSec: Float = 0f
     /** 걷는 동안 경로 접선·GPS 방위를 부드럽게 따라가는 방위 평활기 */
     private val walkHeadingFilter = WalkHeadingFilter()
-    // ── v4.0: 코너 카메라 보조 AR (실험 스위치, 기본 OFF) ─────────────────────
-    /** 전방 카메라 저주기 스냅샷 → 소실점 보정(±12°) — 처음 필요할 때 만든다. */
-    private var cornerCameraAssist: CornerCameraAssist? = null
-    private fun cameraAssist(): CornerCameraAssist =
-        cornerCameraAssist ?: CornerCameraAssist(applicationContext).also { cornerCameraAssist = it }
     // ── v4.1: 교차로 통과 후 카메라 차선폭·중심 보정 ───────────────────────
     /** 마지막으로 안경에 보낸 스텝의 방향 표기 — 스텝이 넘어갈 때 직전(통과한) 교차로 방향 판정에 쓴다. */
     @Volatile private var lastSentStepManeuver: String = ""
-    /** 교차로(직진·좌회전·우회전)를 통과한 시각(ms) — 0이면 통과 직후 아님. */
-    @Volatile private var cornerPassedAtMs: Long = 0L
-    /** 통과한 교차로의 방향 표기 */
-    @Volatile private var cornerPassedManeuver: String = ""
     /** 지금 위치 요청이 도보용(600ms·FINE·WaitForAccurateLocation)인지 — 모드가 바뀔 때만 다시 등록한다. */
     private var locationTunedForWalking = false
 
@@ -574,26 +563,9 @@ class HudStreamingService : Service() {
     @Volatile private var lastRestReminderMs = 0L
     @Volatile private var lastMovingAtMs = 0L
 
-    // ── v5.4: 순정 내비 알림 연동(네이버지도·티맵·카카오내비·카카오맵) ──
-    /** 알림 리스너가 해석한 마지막 순정 내비 상태 */
-    @Volatile private var mirrorNavState: MirrorNavState? = null
-    /** 마지막 순정 알림 수신 시각(ms) — [MirrorNavPolicy.MIRROR_STALE_MS] 지나면 해제 */
-    @Volatile private var mirrorNavAtMs: Long = 0L
-    /** v5.4: 카카오 보조 차선 조회 전용 단일 스레드 */
-    private val mirrorLaneExecutor = Executors.newSingleThreadExecutor()
-    /** v5.4: 보조 차선 조회 캐시·쿨다운 */
-    private val mirrorLaneGate = MirrorLaneHintGate()
-    @Volatile private var mirrorLaneQuerying = false
-    @Volatile private var mirrorLaneCache: MirrorLaneHintResult? = null
-    @Volatile private var mirrorLaneCacheKey: String = ""
     // ── v5.6: 도착 후 자동 종료 (5초 유예 카운트다운 → 폰·안경 앱 종료) ──
     private val autoExitSequencer = AutoExitSequencer()
     @Volatile private var autoExitNowFlag = false
-    @Volatile private var mirrorArrivalTextSeen = false
-    // ── v5.8 (6): 안경 원터치 + 음성 AR 방향 수정 ──
-    @Volatile private var arDirOverride: String = ""
-    @Volatile private var arDirOverrideAtMs: Long = 0L
-    @Volatile private var arDirOverrideStepKey: String = ""
     private val autoExitRunnable = object : Runnable {
         override fun run() { tickAutoExit() }
     }
@@ -607,7 +579,6 @@ class HudStreamingService : Service() {
             autoExitNowFlag = true
             try { broadcastState(force = true) } catch (_: Exception) {}
             mainHandler.postDelayed({
-                try { releaseAudioForMirror() } catch (_: Exception) {}
                 try { SessionStateStore.clear(applicationContext) } catch (_: Exception) {}
                 try { arrivalPolicy.onNavigationStopped() } catch (_: Exception) {}
                 try { disconnectAndStop() } catch (_: Exception) {}
@@ -711,11 +682,6 @@ class HudStreamingService : Service() {
             Log.i(TAG, "ACTION_DISCONNECT 수신 — 안경 연결 종료")
             disconnectAndStop()
             return START_NOT_STICKY
-        }
-        // v6.6: 순정 내비 알림이 오면 알림 리스너가 이 액션으로 스트리밍 서버를 자동 시작한다.
-        //       아래 일반 시작 경로를 그대로 탄다(이미 running 이면 초기화 없이 서비스만 유지).
-        if (intent?.action == ACTION_START_MIRROR_SERVER) {
-            Log.i(TAG, "ACTION_START_MIRROR_SERVER 수신 — 순정 내비 알림 연동 자동 시작 (running=$running)")
         }
         processRunning = true
         startForegroundWithTypes()
@@ -838,9 +804,6 @@ class HudStreamingService : Service() {
         wakeLock = null
         voiceNavigator?.release()
         voiceNavigator = null
-        // v4.0: 코너 카메라 보조 AR 카메라 정리
-        try { cornerCameraAssist?.release() } catch (_: Exception) {}
-        cornerCameraAssist = null
         try { voiceFieldReporter?.release() } catch (_: Exception) {}
         voiceFieldReporter = null
         // v2.23: 서비스가 내려가는 중에는 종료 안내를 읽지 않는다(사용자가 안내를 끝낸 것이 아님).
@@ -861,7 +824,6 @@ class HudStreamingService : Service() {
         fuelExecutor.shutdownNow()
         auxExecutor.shutdownNow()
         landmarkExecutor.shutdownNow()
-        mirrorLaneExecutor.shutdownNow()
         txExecutor.shutdownNow()
         // v0.70 (opt P1-5): Overpass 제한속도 클라이언트 실행기 종료(서비스 재생성 시 스레드 누적 방지)
         try { speedLimitClient.close() } catch (_: Exception) {}
@@ -895,8 +857,7 @@ class HudStreamingService : Service() {
     /**
      * v2.17: 폰 앱에서 '연결 끊기'를 눌렀을 때.
      *
-     * 알림 리스너(`HudNotificationListenerService`)가 이 서비스에 바인딩하고 있어 `stopSelf()` 만으로는
-     * `onDestroy` 가 불리지 않을 수 있다. 그래서 `onDestroy` 와 같은 정리(소켓·안경 세션·위치 수신·
+     * `stopSelf()` 만으로는 `onDestroy` 가 곧바로 불리지 않을 수 있다. 그래서 `onDestroy` 와 같은 정리(소켓·안경 세션·위치 수신·
      * 틱·전경 알림·WakeLock)를 여기서 직접 하고, 스레드풀·타일 캐시는 다시 '스트리밍 시작'할 수 있도록 남겨 둔다.
      * `running=false` 로 두면 다음 `onStartCommand` 가 처음부터 다시 초기화한다.
      */
@@ -912,7 +873,6 @@ class HudStreamingService : Service() {
         routeRetryCount = 0; stepRetryCount = 0
         autoExitSequencer.reset()
         autoExitNowFlag = false
-        mirrorArrivalTextSeen = false
         modeArbiter.reset()
         stateTickerHandler.removeCallbacksAndMessages(null)
         landmarkTickHandler.removeCallbacksAndMessages(null)
@@ -987,6 +947,14 @@ class HudStreamingService : Service() {
                 // v3.9: 톨게이트 요금·차종 안내에 쓸 경로 결과(TMAP totalFare·고속도로 거리)
                 currentRouteResultForToll = result
                 if (reroute) resetGuidanceTrackersForReroute()
+                // v0.75 (DEMO-REPLAY-01): 새 차량 주행 시작 — 실주행 기록 세션을 연다(재탐색이면 이어서 누적)
+                if (!reroute) {
+                    try {
+                        if (activeTripModeKey() == TravelMode.DRIVING.key) {
+                            driveRecordingStore.startSession("driving", destinationName)
+                        }
+                    } catch (_: Exception) {}
+                }
                 // v0.70 (opt P1-4): 새 경로 — 외곽선 전송 예산 리셋(첫 2건 State 에 싣는다)·상태 캐시 초기화
                 outlineSendBudget = 2
                 lastEncodedState = null
@@ -1006,8 +974,6 @@ class HudStreamingService : Service() {
                 try { broadcastState(force = true) } catch (_: Exception) {}
             }
             override fun onStepChanged(step: NavigationStep) {
-                // v4.1: 스텝이 넘어갔다 = 직전 교차로를 통과했다 — 교차로(직진·좌회전·우회전)면 10초 재보정 창 시작
-                noteCornerPassed(lastSentStepManeuver)
                 sendStep(step)
                 // v6.2 W02: 스텝마다 전체 StepsList(64KB)를 재전송하지 않는다 — 창 경계를 넘었을 때만 다시 보낸다.
                 val navNow = navigationManager
@@ -1024,13 +990,17 @@ class HudStreamingService : Service() {
             }
             /** v3.6: 도착 안내 문구(집·회사는 전용 문구) — v0.72: 세션당 1회 래치 */
             override fun onArrivalSpeech(text: String) {
-                if (mirrorVoiceMuted()) return
-                if (!arrivalSpeechLatch.allow(navSession)) return
+                                if (!arrivalSpeechLatch.allow(navSession)) return
                 uiCallback?.onArrivalSpeech(text)
             }
             override fun onArrived() {
                 // v0.72 (V072-ARRIVE-01): 같은 여정의 도착 화면·요약·음성은 한 번만 — 중복 콜백은 통째로 무시
                 if (!arrivalUiLatch.allow(navSession)) return
+                // v0.75 (DEMO-REPLAY-01): 주행 완료 — 실주행 기록을 저장한다(모의주행 재현용)
+                try {
+                    val saved = driveRecordingStore.finishSession(destinationName, lastLat, lastLng)
+                    if (saved != null) Log.i(TAG, "실주행 기록 저장 — ${DriveRecordingPrefs.describe(saved)}")
+                } catch (_: Exception) {}
                 sendStep(NavigationStep(ArrivalGuidePolicy.ARRIVAL_TEXT, "arrive", 0.0, 0.0, lastLat, lastLng))
                 // v6.3 지시 2: 도착 완료 화면 요약 — 모드별 요약 줄 + 친환경 한 줄(도보·자전거·대중교통)
                 fillArrivalSummary()
@@ -1062,13 +1032,13 @@ class HudStreamingService : Service() {
             override fun onTransitProgress(info: String, announcement: String?) {
                 // v5.4: 연동 모드 ON 이면 자체 대중교통 음성 안내도 음소거
                 // v6.3 지시 9: 지하철 HUD 음성 ON/OFF 설정 반영
-                val speak = if (!subwayVoiceEnabled) null else if (mirrorVoiceMuted()) null else announcement
+                val speak = if (!subwayVoiceEnabled) null else announcement
                 uiCallback?.onTransitProgress(info, speak)
             }
             /** v3.5: 대중교통 실시간 도착 정보 — 안경 HUD 글을 바로 갱신하고 폰·음성으로 넘긴다. */
             override fun onTransitArrival(hudText: String, speech: String?) {
                 broadcastStateNow()
-                if (mirrorVoiceMuted()) {
+                if (false) {
                     uiCallback?.onTransitArrival(hudText, null)
                 } else {
                     uiCallback?.onTransitArrival(hudText, speech)
@@ -1080,22 +1050,19 @@ class HudStreamingService : Service() {
             }
             /** 전방 과속 단속 카메라 접근(TTS 1회) — v5.2 (#16) 정차 중 같은 카메라 반복 차단 */
             override fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int, isMobile: Boolean) {
-                if (mirrorVoiceMuted()) return
-                if (!guardAllows("cam", "limit=${limitKmh} mobile=$isMobile")) return
+                                if (!guardAllows("cam", "limit=${limitKmh} mobile=$isMobile")) return
                 uiCallback?.onSpeedCameraAlert(distanceM, limitKmh, isMobile)
             }
             /** v4.6: 약 600m 단속구간 사전 예고(TMAP 벤치마킹) — v5.2 (#16) 반복 차단 */
             override fun onSpeedCameraAdvance(text: String) {
-                if (mirrorVoiceMuted()) return
-                if (!guardAllows("camAdvance", text)) return
+                                if (!guardAllows("camAdvance", text)) return
                 // v5.2 (#10): 600m 예고음은 제한속도 초과 경고음(`띵동~`)과 다른 경쾌한 2음(`띠링~`)
                 playSpeedAdvanceChime()
                 uiCallback?.onSpeedCameraAdvance(text)
             }
             /** v2.22: 어린이보호구역 진입 전/안내 경고 — v5.2 (#16) 정차 중 반복 차단 */
             override fun onSchoolZoneAlert(distanceM: Int, name: String, inZone: Boolean) {
-                if (mirrorVoiceMuted()) return
-                if (!guardAllows("school", "$name inZone=$inZone")) return
+                                if (!guardAllows("school", "$name inZone=$inZone")) return
                 uiCallback?.onSchoolZoneAlert(distanceM, name, inZone)
             }
             override fun onRestReminder(text: String) {
@@ -1130,8 +1097,7 @@ class HudStreamingService : Service() {
             /** v2.21: 도보 음성 안내 문장 — 폰 앱이 TTS 설정을 확인해 말한다. */
             override fun onWalkAnnouncement(text: String) {
                 // v5.4: 순정 내비 알림 연동 모드 ON 이면 자체 TTS 자동 음소거(순정 앱이 읽는다 — 소리 중복 0건)
-                if (mirrorVoiceMuted()) return
-                // v6.1 N-07: "지금/곧" 임박 안내는 1.5초 최소간격을 우회한다(중복만 차단)
+                                // v6.1 N-07: "지금/곧" 임박 안내는 1.5초 최소간격을 우회한다(중복만 차단)
                 if (!stateTtsGate.allow(text, System.currentTimeMillis(), priority = com.rokid.hud.shared.guide.HudAdaptivePolicy.isPriorityAnnouncement(text))) return
                 uiCallback?.onWalkAnnouncement(text)
             }
@@ -1140,8 +1106,7 @@ class HudStreamingService : Service() {
              * v3.9: 주차장·건물 안으로 판정되면 회전·유턴 안내를 막고, 도로로 나오면 즉시 재개한다.
              */
             override fun onStepVoiceAnnouncement(text: String) {
-                if (mirrorVoiceMuted()) return
-                if (indoorParkingGuard.shouldBlockSpeech(text)) return
+                                if (indoorParkingGuard.shouldBlockSpeech(text)) return
                 // v5.2 (#16): 차량 정차·신호 대기 중 같은 안내가 다시 오면 차단(실제로 이동하면 1회 허용)
                 if (!guardAllows("step", text)) return
                 // v6.1 N-07: "지금 좌회전"·"곧 우회전" 등 임박 안내는 1.5초 최소간격에 드롭되지 않게 우선순위 적용
@@ -1150,8 +1115,7 @@ class HudStreamingService : Service() {
             }
             /** v2.23: 길안내 시작·종료 음성 안내 — "길안내를 시작하겠습니다." / "길안내를 마칩니다." */
             override fun onGuidanceAnnouncement(text: String) {
-                if (mirrorVoiceMuted()) return
-                if (indoorParkingGuard.shouldBlockSpeech(text)) return
+                                if (indoorParkingGuard.shouldBlockSpeech(text)) return
                 uiCallback?.onGuidanceAnnouncement(text)
             }
         })
@@ -1221,7 +1185,7 @@ class HudStreamingService : Service() {
             eyeLastBreakMinute = min
             eyeBreakBadgeUntilMs = nowMs + com.rokid.hud.shared.guide.EyeComfortPolicy.BREAK_BADGE_MS
             try {
-                if (!mirrorVoiceMuted()) announceGuidance(com.rokid.hud.shared.guide.EyeComfortPolicy.BREAK_VOICE_TEXT)
+                announceGuidance(com.rokid.hud.shared.guide.EyeComfortPolicy.BREAK_VOICE_TEXT)
             } catch (_: Exception) {}
         }
         return if (nowMs < eyeBreakBadgeUntilMs) com.rokid.hud.shared.guide.EyeComfortPolicy.BREAK_BADGE_TEXT else ""
@@ -1533,14 +1497,12 @@ class HudStreamingService : Service() {
         SessionStateStore.clear(applicationContext)
         highwayMatch.reset()
         resetEyeComfortSession()
+        // v0.75 (DEMO-REPLAY-01): 도착 전 중지 — 미완주 기록은 버린다(완료 기록만 저장)
+        try { driveRecordingStore.cancelSession() } catch (_: Exception) {}
         navigationManager?.stopNavigation(announce)
         modeArbiter.onRealStopped()
         // v4.1: 교차로 통과 후 차선 보정 창 초기화
-        cornerPassedAtMs = 0L
-        cornerPassedManeuver = ""
         lastSentStepManeuver = ""
-        // v5.8 (6): 안경 원터치+음성 AR 방향 수정값도 비운다
-        clearArDirectionOverride()
         sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))
         sendRoute(emptyList(), 0.0, 0.0, "driving")
         arrivalSummaryText = ""
@@ -1700,7 +1662,18 @@ class HudStreamingService : Service() {
                 // v3.6: 준비 중에 실제 길안내가 시작됐으면 가상 테스트를 시작하지 않는다(상호 배제).
                 if (!modeArbiter.canStartDemo || navigationManager?.isNavigating == true) return@post
                 val player = if (route != null && route.waypoints.size >= 2) {
-                    NavigationDemoPlayer.fromRoute(route, mode, fromLat, fromLng, destName, hazards)
+                    // v0.75 (DEMO-REPLAY-01): 이 경로의 실주행 기록이 있으면 기록된 속도·타이밍 그대로 재생한다
+                    var replay: com.rokid.hud.shared.guide.ReplayTimeline? = null
+                    try {
+                        if (mode == TravelMode.DRIVING) {
+                            val rec = driveRecordingStore.findReplayFor(route.waypoints)
+                            if (rec != null) {
+                                replay = driveRecordingStore.timelineFor(rec, route.waypoints)
+                                if (replay != null) Log.i(TAG, "모의주행 실주행 기록 재생 — ${DriveRecordingPrefs.describe(rec)}")
+                            }
+                        }
+                    } catch (_: Exception) { replay = null }
+                    NavigationDemoPlayer.fromRoute(route, mode, fromLat, fromLng, destName, hazards, replay = replay)
                 } else {
                     // 경로를 못 구했으면(키 없음·네트워크 오류) 기본 시나리오로라도 체험한다.
                     if (destName.isNotBlank()) {
@@ -1812,10 +1785,7 @@ class HudStreamingService : Service() {
         demoHandler.removeCallbacks(demoTicker)
         modeArbiter.onDemoStopped()
         resetEyeComfortSession()
-        cornerPassedAtMs = 0L
-        cornerPassedManeuver = ""
         lastSentStepManeuver = ""
-        clearArDirectionOverride()
         // 안경·폰의 안내 상태를 실제 중지와 똑같이 정리한다(경로를 비우면 안경이 "경로 안내를 종료했습니다").
         sendStep(NavigationStep("", "", 0.0, 0.0, 0.0, 0.0))
         sendRoute(emptyList(), 0.0, 0.0, "driving")
@@ -1897,33 +1867,7 @@ class HudStreamingService : Service() {
         val player = demoPlayer
         val pos = player?.positionAt(frame.elapsedMs) ?: com.rokid.hud.shared.protocol.Waypoint(0.0, 0.0)
         val turn = player?.turnPointAt(frame.elapsedMs)
-        // v3.9: 도보 가상 체험에서도 중앙 AR 화살표 — 다음 회전점 방향과 진행 방위의 상대 각도
-        val demoHeading = player?.headingAt(frame.elapsedMs) ?: 0f
-        val demoWalk = frame.mode.key == TravelMode.WALKING.key &&
-            try { WalkArArrowSetting.load(applicationContext) } catch (_: Exception) { WalkArArrowSetting.DEFAULT_ON }
-        val demoRel = if (demoWalk && turn != null) {
-            val tb = bearingDeg(pos.latitude, pos.longitude, turn.latitude, turn.longitude).toFloat()
-            WalkArArrowPolicy.relativeBearingDeg(tb, demoHeading)
-        } else 0f
-        val demoArActive = demoWalk && turn != null
-        // v4.0: 가상 주행에서도 차량 중앙 AR — 직진/차선변경 모드·상대 각도
         val demoDriving = frame.mode.key == TravelMode.DRIVING.key
-        val demoDriveAr = DriveArArrowPolicy.compute(
-            driving = demoDriving,
-            navigating = true,
-            switchOn = driveArArrowOn(),
-            indoorParking = false,
-            arrived = frame.arrived,
-            hasFix = true,
-            maneuver = frame.maneuver,
-            distToTurnM = frame.distToNextStep,
-            targetBearingDeg = if (turn != null) bearingDeg(pos.latitude, pos.longitude, turn.latitude, turn.longitude).toFloat() else 0f,
-            headingDeg = demoHeading,
-            speedKmh = frame.speedKmh,
-            // v4.3: 필요할 때만 차량 AR — 가상 주행에서도 직진 평상시 숨김
-            turnOnly = arTurnOnlyOn(),
-            instruction = frame.instruction
-        )
         // v5.0: 모의주행 확장 — 신호등 배지 · 자동 확대 · 주의 배지 · 확장 안내 스위치
         val v5On = v5ExtrasOn()
         val demoSignalOn = signalDisplayOn()
@@ -1939,7 +1883,7 @@ class HudStreamingService : Service() {
         lastStructureKind = frame.structureKind
         lastStructureName = frame.structureName
         val demoAlert = if (demoDriving) roadAlertStore.ahead(pos.latitude, pos.longitude) else null
-        return WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(StateMessage(
+        return WalkGuidanceFilter.suppressVehicleOnly(StateMessage(
             latitude = pos.latitude,
             longitude = pos.longitude,
             // v2.26: 경로선을 따라가는 진행 방위 — 안경 지도가 실제 주행처럼 돌아가고
@@ -1965,19 +1909,6 @@ class HudStreamingService : Service() {
             // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
             iconMode = frame.iconMode,
             transitArrivalText = frame.transitArrivalText,
-            // v3.9: 도보 중앙 AR 화살표
-            walkArActive = demoArActive,
-            walkArRelativeBearing = demoRel,
-            // v4.0: 차량 중앙 AR 안내
-            driveArActive = demoDriveAr.active,
-            driveArMode = demoDriveAr.mode,
-            driveArLaneDir = demoDriveAr.laneDir,
-            driveArRelativeBearing = demoDriveAr.relativeBearingDeg,
-            // v4.2: AR 애니메이션(스르륵) 스위치
-            arAnimationEnabled = arAnimationOn(),
-            // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치
-            arTurnOnlyEnabled = arTurnOnlyOn(),
-            cameraAssistEnabled = cameraAssistOn(),
             // v5.0: 모의주행에서도 신호등 배지 · 자동 확대 · 터널 아치 · 주의 배지 · 차선 분기 그림을 시험한다.
             signalState = if (demoSignalOn) frame.signalState else "",
             signalRemainSec = if (demoSignalOn) frame.signalRemainSec else -1,
@@ -2016,7 +1947,7 @@ class HudStreamingService : Service() {
             restAreaName = restAreaName,
             restAreaDistM = restAreaDistM,
             restAreaText = restAreaText
-        )))
+        ))
     }
 
     /** 가상 체험 스텝을 안경에 보낸다(다음 회전 정보 포함). */
@@ -2203,6 +2134,8 @@ class HudStreamingService : Service() {
     private data class RoadClassDecision(val roadClass: RoadClass, val roadName: String, val overridden: Boolean)
     /** v6.4: 점수제 맵매칭 + 히스테리시스 상태(경로·주행마다 초기화) */
     private val highwayMatch = HighwayMatchPolicy()
+    /** v0.75 (DEMO-REPLAY-01): 실주행 기록 저장소 — 실제 차량 길안내 중 GPS 표본을 누적해 도착 시 저장 */
+    private val driveRecordingStore by lazy { DriveRecordingStore(applicationContext) }
 
     /**
      * 경로 스텝이 말하는 도로구분([raw])과 GPS·OSM·표준노드링크 근거를 합쳐 최종 도로구분을 정한다.
@@ -2276,14 +2209,6 @@ class HudStreamingService : Service() {
         travelMode: String = "driving", overspeedAlert: Boolean = true,
         overspeedChimeOnly: Boolean = true, mapStyle: String = "road",
         overspeedToleranceKmh: Int = 3, hudOffsetX: Int = 0,
-        /** v3.9: 도보 중앙 AR 화살표 스위치 */
-        walkArArrow: Boolean = true,
-        /** v4.0: 차량 중앙 AR 안내 스위치 */
-        driveArArrow: Boolean = true,
-        /** v4.3: 필요할 때만 차량 AR 켜기 */
-        arTurnOnlyEnabled: Boolean = false,
-        /** v4.3: 카메라 보조 AR 스위치(안경 카메라 차선 정렬 조건) */
-        cameraAssistEnabled: Boolean = false,
         /** v5.7: 안경 상시 대기 ON/OFF */
         glassesStandby: Boolean = true,
         /** v6.3 N-P1-01: 폰 TTS 엔진이 지금 실제로 말할 수 있는지 — false면 안경 자체 TTS 가 대신 읽는다 */
@@ -2294,8 +2219,7 @@ class HudStreamingService : Service() {
             ttsEnabled, useImperial, useMiniMap, miniMapStyle, streamNotifications,
             showUpcomingSteps, showTurnAlert, tileCacheSizeMb, showSpeed, showSpeedLimit,
             travelMode, overspeedAlert, overspeedChimeOnly, mapStyle,
-            overspeedToleranceKmh, hudOffsetX, walkArArrow, driveArArrow,
-            arTurnOnlyEnabled, cameraAssistEnabled, glassesStandby,
+            overspeedToleranceKmh, hudOffsetX, glassesStandby,
             phoneTtsActive = phoneTtsActive,
             // v6.3: 안경 밝기 자동 커브 · 지하철 HUD 글자/음성 설정
             brightnessAuto = v63.getBoolean(V63Settings.KEY_BRIGHTNESS_AUTO, true),
@@ -3303,8 +3227,6 @@ class HudStreamingService : Service() {
                         scheduleAutoPushCheck()
                         // v6.6: hello_ack 인사·캐시 재전송·읽기는 안경별 전용 데몬 스레드에서 — acceptLoop 는 즉시 다음 연결을 받는다.
                         runClientReader(session)
-                        // v6.6: 안경이 다시 붙으면 연동 ON 일 때 떠 있는 순정 내비 알림을 재스캔한다.
-                        requestMirrorNotificationScan()
                     } catch (e: Exception) {
                         if (running) Log.w(TAG, "$label accept failed: ${e.message}")
                     }
@@ -4045,13 +3967,6 @@ class HudStreamingService : Service() {
         val etaMinutes = nav?.remainingEtaMinutes() ?: -1
         // v3.2: 가까운 다다음 회전 예고 — 현재 회전을 지나 400m 안에 이어지는 회전
         val nextTurn = if (driving && hasFix) nav?.nextTurnPreview(lat, lng) else null
-        // v3.9: 도보 중앙 AR 화살표 상태(도보 안내 중 · 설정 ON · 주차장/건물 내 아님)
-        val walkAr = if (hasFix) walkArStateFor(lat, lng, bearing) else (false to 0f)
-        // v4.0: 차량 중앙 AR 안내(운전 모드에서만) · 코너 카메라 보조 보정(±12°)
-        val driveAr = if (hasFix) driveArStateFor(lat, lng, bearing, lastSpeed * 3.6f) else DriveArArrowPolicy.Result.INACTIVE
-        val camAssist = if (hasFix) cameraAssistCorrection(lat, lng, driving = driving, walkingAr = walkAr.first) else 0f
-        // v4.1: 교차로 통과 후 카메라가 추정한 차선폭 비율·차로 중심 오프셋 (폴백 1.0/0.0)
-        val laneGeo = if (hasFix) postCornerLaneGeometry(lat, lng, driving) else LaneGeometry.IDENTITY
         // v5.0: 신호등 배지 · 자동 확대 · 주의 배지
         val v5 = computeV5State(
             driving, System.currentTimeMillis(), lat, lng, bearing, distToNext,
@@ -4108,23 +4023,6 @@ class HudStreamingService : Service() {
             indoorParking = driving && indoorParkingActive,
             destName = destinationName,
             remainingDestDistM = remainingDestinationDistM(lat, lng),
-            // v3.9: 도보 중앙 3D AR 화살표 — 도보 안내 중·설정 ON·실내 아님일 때 상대 각도
-            walkArActive = walkAr.first,
-            walkArRelativeBearing = RoadVanishingEstimator.applyOffsetDeg(walkAr.second, camAssist),
-            // v4.0: 차량 중앙 AR 안내 — 직진/차선변경 모드·차선변경 방향·상대 각도(카메라 보정 포함)
-            driveArActive = driveAr.active,
-            driveArMode = driveAr.mode,
-            driveArLaneDir = driveAr.laneDir,
-            driveArRelativeBearing = RoadVanishingEstimator.applyOffsetDeg(driveAr.relativeBearingDeg, camAssist),
-            cameraAssistOffsetDeg = camAssist,
-            // v4.1: 교차로 통과 후 카메라 차선폭·중심 보정
-            laneWidthScale = laneGeo.widthScale,
-            laneCenterOffset = laneGeo.centerOffset,
-            // v4.2: AR 애니메이션(스르륵) 스위치 — OFF 면 안경이 정적으로 고정 표시
-            arAnimationEnabled = arAnimationOn(),
-            // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치(안경 카메라 차선 정렬 조건)
-            arTurnOnlyEnabled = arTurnOnlyOn(),
-            cameraAssistEnabled = cameraAssistOn(),
             // v5.0: 실시간 신호등 · 자동 확대 · 주의 배지 · 확장 안내 스위치
             signalState = v5.signalState,
             signalRemainSec = v5.signalRemainSec,
@@ -4166,175 +4064,7 @@ class HudStreamingService : Service() {
             signBoard = if (driving) signBoardEncoded(turn, rawManeuver, nav?.currentInstruction.orEmpty(), distToNext, speedKmh.toDouble()) else "",
             eyeMode = eyeModeNow(),
             eyeBadge = eyeBadgeNow()
-        ).let { WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay(it))) }
-    }
-
-    /**
-     * v3.9: 도보 중앙 AR 화살표 상태 — (표시 여부, 목표 상대 각도).
-     * 도보 안내 중 · 설정 스위치 ON · 주차장/건물 내 아님일 때만 켠다.
-     * 목표는 다음 회전/웨이포인트([NavigationManager.currentGuidanceTurn] → [NavigationManager.nextStep]).
-     */
-    private fun walkArStateFor(lat: Double, lng: Double, headingDeg: Float): Pair<Boolean, Float> {
-        val nav = navigationManager ?: return false to 0f
-        if (!nav.isNavigating || indoorParkingActive) return false to 0f
-        // v4.0: 대중교통 버스·지하철 탑승/대기 중에는 중앙 AR 을 끄고 기존 하단 3분할 안내만 쓴다.
-        //       대중교통의 도보 이동·환승 도보 구간은 아래 walking 조건에 걸려 AR 이 켜진다.
-        val icon = nav.activeIconMode
-        if (ArScopePolicy.isTransitRide(icon)) return false to 0f
-        val walking = nav.activeModeKey == TravelMode.WALKING.key || nav.activeIconMode == "walking" ||
-            icon == "walk" || nav.isWalkingGuidance
-        if (!walking || !ArScopePolicy.isWalkArScope(nav.activeModeKey, icon, nav.isWalkingGuidance)) return false to 0f
-        val on = try { WalkArArrowSetting.load(applicationContext) } catch (_: Exception) { WalkArArrowSetting.DEFAULT_ON }
-        if (!on) return false to 0f
-        if (lat == 0.0 && lng == 0.0) return false to 0f
-        val turn = nav.currentGuidanceTurn(lat, lng)
-        val target = turn?.step?.takeIf { it.locationLat != 0.0 || it.locationLng != 0.0 } ?: nav.nextStep
-        if (target == null) return false to 0f
-        if (target.locationLat == 0.0 && target.locationLng == 0.0) return false to 0f
-        val targetBearing = bearingDeg(lat, lng, target.locationLat, target.locationLng).toFloat()
-        val rel = WalkArArrowPolicy.relativeBearingDeg(targetBearing, headingDeg)
-        return true to rel
-    }
-
-    /** v4.0: 차량 중앙 AR 안내 스위치 (EncryptedSharedPreferences, 기본 ON). */
-    private fun driveArArrowOn(): Boolean = try {
-        DriveArArrowSetting.load(applicationContext)
-    } catch (_: Exception) {
-        DriveArArrowSetting.DEFAULT_ON
-    }
-
-    /** v4.0: 코너 카메라 보조 AR 스위치 (EncryptedSharedPreferences, 기본 OFF). */
-    private fun cameraAssistOn(): Boolean = try {
-        CameraAssistSetting.load(applicationContext)
-    } catch (_: Exception) {
-        CameraAssistSetting.DEFAULT_ON
-    }
-
-    /** v4.2: AR 애니메이션(스르륵) 스위치 (EncryptedSharedPreferences, 기본 ON). */
-    private fun arAnimationOn(): Boolean = try {
-        ArAnimationSetting.load(applicationContext)
-    } catch (_: Exception) {
-        ArAnimationSetting.DEFAULT_ON
-    }
-
-    /** v4.3: 필요할 때만 차량 AR 켜기 스위치 (EncryptedSharedPreferences, 기본 OFF). */
-    private fun arTurnOnlyOn(): Boolean = try {
-        ArTurnOnlySetting.load(applicationContext)
-    } catch (_: Exception) {
-        ArTurnOnlySetting.DEFAULT_ON
-    }
-
-    /**
-     * v4.0: 차량 중앙 AR 상태 — 운전 안내 중 · 스위치 ON · 주차장/건물 내 아님일 때만 활성.
-     * 다음 회전(교차로) 150m 안이면 좌/우 차선변경 유도(`lane_left`/`lane_right`), 그 밖에는 `straight`.
-     */
-    private fun driveArStateFor(lat: Double, lng: Double, headingDeg: Float, speedKmh: Float): DriveArArrowPolicy.Result {
-        val nav = navigationManager ?: return DriveArArrowPolicy.Result.INACTIVE
-        val driving = nav.isNavigating && ArScopePolicy.isDriveArScope(nav.activeModeKey, nav.activeIconMode, nav.isWalkingGuidance)
-        if (!driving) return DriveArArrowPolicy.Result.INACTIVE
-        val turn = nav.currentGuidanceTurn(lat, lng)
-        val maneuver = turn?.step?.maneuver ?: nav.currentManeuver
-        val dist = turn?.distanceM ?: -1.0
-        val instruction = turn?.step?.instruction ?: ""
-        val highwayEntry = try { nav.entryGuidance(lat, lng)?.highway?.key.orEmpty() } catch (_: Exception) { "" }
-        val targetBearing = if (turn != null && (turn.step.locationLat != 0.0 || turn.step.locationLng != 0.0)) {
-            bearingDeg(lat, lng, turn.step.locationLat, turn.step.locationLng).toFloat()
-        } else 0f
-        val arrived = nav.currentManeuver.contains("arrive", true) && nav.currentStepDistance <= 0.0
-        return DriveArArrowPolicy.compute(
-            driving = driving,
-            navigating = nav.isNavigating,
-            switchOn = driveArArrowOn(),
-            indoorParking = indoorParkingActive,
-            arrived = arrived,
-            hasFix = lat != 0.0 || lng != 0.0,
-            maneuver = maneuver,
-            distToTurnM = dist,
-            targetBearingDeg = targetBearing,
-            headingDeg = headingDeg,
-            speedKmh = speedKmh,
-            // v4.3: 필요할 때만 차량 AR — 직진 평상시 숨김, 회전 250m·차선변경·IC/JC 진입 때만
-            turnOnly = arTurnOnlyOn(),
-            instruction = instruction,
-            highwayEntry = highwayEntry
-        )
-    }
-
-    /** v4.0: 회전/코너까지 남은 거리(m) — 카메라 보조 AR 범위(50m) 판정용. 없으면 -1. */
-    private fun arCornerDistanceM(lat: Double, lng: Double, driving: Boolean, walkingAr: Boolean): Double {
-        val nav = navigationManager ?: return -1.0
-        if (!nav.isNavigating) return -1.0
-        val turn = nav.currentGuidanceTurn(lat, lng)
-        if (driving) return turn?.distanceM ?: -1.0
-        if (!walkingAr) return -1.0
-        val target = turn?.step?.takeIf { it.locationLat != 0.0 || it.locationLng != 0.0 } ?: nav.nextStep
-        if (target == null || (target.locationLat == 0.0 && target.locationLng == 0.0)) return -1.0
-        return haversineM(lat, lng, target.locationLat, target.locationLng)
-    }
-
-    /**
-     * v4.0: 코너 카메라 보조 AR 보정 각도(도, ±12) — 스위치 ON · 회전/코너 50m 안 · 권한 있음 ·
-     * 실내 아님일 때만 2~3초 간격 스냅샷을 찍는다. 그 밖에는 0(나침반+GPS만 사용).
-     */
-    private fun cameraAssistCorrection(lat: Double, lng: Double, driving: Boolean, walkingAr: Boolean): Float {
-        val nav = navigationManager ?: return 0f
-        val cornerDist = arCornerDistanceM(lat, lng, driving, walkingAr)
-        val assist = cameraAssist()
-        val should = CornerCameraAssistPolicy.shouldAssist(
-            switchOn = cameraAssistOn(),
-            navigating = nav.isNavigating,
-            indoorParking = indoorParkingActive,
-            hasFix = lat != 0.0 || lng != 0.0,
-            hasCameraPermission = assist.hasPermission(),
-            cornerDistanceM = cornerDist
-        )
-        return assist.update(System.currentTimeMillis(), should)
-    }
-
-    /**
-     * v4.1: 스텝이 넘어간 직후(통과한 교차로) — 직진·좌회전·우회전이면 차선 보정 창을 연다.
-     * 차량 운전 중일 때만이며, 스위치 OFF·권한 없음·신뢰도 낮음은 [LaneGeometry.IDENTITY] 폴백이다.
-     */
-    private fun noteCornerPassed(passedManeuver: String) {
-        val m = passedManeuver.trim().lowercase()
-        if (m.isEmpty()) return
-        if (m.contains("arrive") || m.contains("depart") || m.contains("start")) return
-        val isCorner = m.contains("straight") || m.contains("left") || m.contains("right") || m.contains("uturn")
-        if (!isCorner) return
-        val nav = navigationManager ?: return
-        if (!nav.isNavigating) return
-        if (!ArScopePolicy.isDriveArScope(nav.activeModeKey, nav.activeIconMode, nav.isWalkingGuidance)) return
-        cornerPassedAtMs = System.currentTimeMillis()
-        cornerPassedManeuver = passedManeuver
-    }
-
-    /**
-     * v4.1: 교차로 통과 직후 10초 안에 저주기 카메라 스냅샷 1~2회로 차선폭 비율·차로 중심 오프셋을 추정한다.
-     * 차량 운전 중이 아니거나 창 밖이면 [LaneGeometry.IDENTITY](1.0/0.0) 폴백.
-     */
-    private fun postCornerLaneGeometry(lat: Double, lng: Double, driving: Boolean): LaneGeometry {
-        val nav = navigationManager ?: return LaneGeometry.IDENTITY
-        val passedAt = cornerPassedAtMs
-        if (passedAt <= 0L || !driving) return LaneGeometry.IDENTITY
-        val m = cornerPassedManeuver.trim().lowercase()
-        val isCorner = m.contains("straight") || m.contains("left") || m.contains("right") || m.contains("uturn")
-        if (!isCorner) return LaneGeometry.IDENTITY
-        val msSince = System.currentTimeMillis() - passedAt
-        val assist = cameraAssist()
-        val active = CornerCameraAssistPolicy.shouldRecalibrateAfterCorner(
-            switchOn = cameraAssistOn(),
-            navigating = nav.isNavigating,
-            indoorParking = indoorParkingActive,
-            hasFix = lat != 0.0 || lng != 0.0,
-            hasCameraPermission = assist.hasPermission(),
-            msSinceCornerPass = msSince
-        )
-        val g = assist.updatePostCorner(System.currentTimeMillis(), active)
-        if (msSince > CornerCameraAssistPolicy.POST_CORNER_WINDOW_MS) {
-            cornerPassedAtMs = 0L
-            cornerPassedManeuver = ""
-        }
-        return g
+        ).let { WalkGuidanceFilter.suppressVehicleOnly(it) }
     }
 
     /** v3.9: 목적지까지 남은 거리(m) — 목적지 이름을 아는 경우에만(모르면 -1). */
@@ -4423,6 +4153,17 @@ class HudStreamingService : Service() {
             speedAccuracyMps = if (loc.hasSpeedAccuracy()) loc.speedAccuracyMetersPerSecond else Float.NaN,
             bearingAccuracyDeg = if (loc.hasBearingAccuracy()) loc.bearingAccuracyDegrees else Float.NaN
         )
+        // v0.75 (DEMO-REPLAY-01): 실제 차량 길안내 중 GPS 표본을 1초 간격으로 누적한다(도착 시 저장)
+        try {
+            if (navigationManager?.isNavigating == true && isDrivingGuidance() && driveRecordingStore.isRecording) {
+                driveRecordingStore.addSample(
+                    lat = fixLat, lng = fixLng,
+                    speedKmh = if (loc.hasSpeed()) loc.speed * 3.6f else -1f,
+                    bearingDeg = if (loc.hasBearing()) loc.bearing else Float.NaN,
+                    roadName = navigationManager?.displayState()?.roadName.orEmpty()
+                )
+            }
+        } catch (_: Exception) {}
         // v2.27: 화면·안경·거리는 **경로선에 스냅된 위치**를 쓴다(원시 GPS 오차 15~30m 흡수).
         val pos = navigationManager?.displayState()
         val outLat = pos?.lat ?: loc.latitude
@@ -4451,6 +4192,23 @@ class HudStreamingService : Service() {
         ) else RoadClassDecision(roadClassRaw, roadNameRaw, false)
         val roadClass = roadDecision.roadClass
         val roadName = roadDecision.roadName
+        // v0.75 (REROUTE-HWY-01): 실제 도로 관측(고속도로 판정·속도 추세·램프 이력·방위·정확도)을 내비에 넘겨
+        //   경로이탈·도로 불일치(국도 안내 중 고속도로 진입 등)면 즉시 최적경로로 재탐색한다.
+        if (isDrivingGuidance()) {
+            try {
+                navigationManager?.updateRoadObservation(
+                    actualHighway = roadClass.isHighway,
+                    actualRoadName = roadName,
+                    speedKmh = loc.speed.coerceAtLeast(0f) * 3.6f,
+                    accuracyM = loc.accuracy,
+                    headingDeg = displayBearing,
+                    rampSignal = roadDecision.overridden ||
+                        com.rokid.hud.shared.guide.RerouteRoadPolicy.instructionSaysHighwayEntry(
+                            navigationManager?.currentInstruction, roadName
+                        )
+                )
+            } catch (_: Exception) {}
+        }
         // 전방 과속 단속 카메라·구간단속·어린이보호구역·과속 알림음은 상태 메시지보다 먼저 갱신한다.
         updateSpeedCameraState(loc)
         updateSchoolZoneState(loc)
@@ -4490,7 +4248,7 @@ class HudStreamingService : Service() {
             speedAlertGate.reset()
             try { speedAlertChime.stopNow() } catch (_: Exception) {}
         }
-        if (overSpeed && !mirrorVoiceMuted()) {
+        if (overSpeed) {
             if (overNowMs - lastOverspeedWarnTime >= OVERSPEED_COOLDOWN_MS) {
                 lastOverspeedWarnTime = overNowMs
                 // v2.14: '경고음만' 설정은 상세 음성(폰 TTS)만 막는다 — 경고음은 위의 띵동~ 게이트가 맡는다.
@@ -4537,13 +4295,6 @@ class HudStreamingService : Service() {
         val etaMinutes = navigationManager?.remainingEtaMinutes() ?: -1
         // v3.2: 가까운 다다음 회전 예고 — 현재 회전을 지나 400m 안에 이어지는 회전
         val nextTurn = if (driving) navigationManager?.nextTurnPreview(outLat, outLng) else null
-        // v3.9: 도보 중앙 AR 화살표 — 표시 중 walking 이면 지금 방위(회전벡터 반영)로 상대 각도를 계산한다.
-        val walkAr = walkArStateFor(outLat, outLng, displayBearing)
-        // v4.0: 차량 중앙 AR 안내(운전 모드에서만) · 코너 카메라 보조 보정(±12°)
-        val driveAr = driveArStateFor(outLat, outLng, displayBearing, speedKmh)
-        val camAssist = cameraAssistCorrection(outLat, outLng, driving = driving, walkingAr = walkAr.first)
-        // v4.1: 교차로 통과 후 카메라가 추정한 차선폭 비율·차로 중심 오프셋 (폴백 1.0/0.0)
-        val laneGeo = postCornerLaneGeometry(outLat, outLng, driving)
         // v2.28: 주변 지하차도·고속도로 램프(OSM)를 백그라운드로 갱신해 둔다 — 다음 상태부터 반영된다.
         if (driving) RoadFeatureClient.refresh(outLat, outLng)
         // v2.22: 주행 중이면 주변 주유소 가격을 가끔 다시 조회해 안경 지도에 보낸다.
@@ -4558,7 +4309,7 @@ class HudStreamingService : Service() {
         val outlinePair = outlineBudgetPair(originOutline, destOutline)
         // v0.70 (opt P1-4): 안경이 없으면 State 인코딩을 하지 않는다
         if (clients.isNotEmpty()) {
-        val stateJson = ProtocolCodec.encodeState(WalkGuidanceFilter.suppressVehicleOnly(applyArDirectionOverride(applyMirrorOverlay(
+        val stateJson = ProtocolCodec.encodeState(WalkGuidanceFilter.suppressVehicleOnly(
             StateMessage(outLat, outLng, displayBearing, speedForNav, loc.accuracy,
                 speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
                 transitStopInfo = navigationManager?.transitStopInfo ?: "",
@@ -4606,20 +4357,6 @@ class HudStreamingService : Service() {
                 indoorParking = driving && indoorParkingActive,
                 destName = destinationName,
                 remainingDestDistM = remainingDestinationDistM(outLat, outLng),
-                walkArActive = walkAr.first,
-                walkArRelativeBearing = RoadVanishingEstimator.applyOffsetDeg(walkAr.second, camAssist),
-                // v4.0: 차량 중앙 AR 안내 — 직진/차선변경 모드·차선변경 방향·상대 각도(카메라 보정 포함)
-                driveArActive = driveAr.active,
-                driveArMode = driveAr.mode,
-                driveArLaneDir = driveAr.laneDir,
-                driveArRelativeBearing = RoadVanishingEstimator.applyOffsetDeg(driveAr.relativeBearingDeg, camAssist),
-                cameraAssistOffsetDeg = camAssist,
-                laneWidthScale = laneGeo.widthScale,
-                laneCenterOffset = laneGeo.centerOffset,
-                arAnimationEnabled = arAnimationOn(),
-                // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치(안경 카메라 차선 정렬 조건)
-                arTurnOnlyEnabled = arTurnOnlyOn(),
-                cameraAssistEnabled = cameraAssistOn(),
                 // v5.0: 실시간 신호등 · 자동 확대 · 주의 배지 · 확장 안내 스위치
                 signalState = v5.signalState,
                 signalRemainSec = v5.signalRemainSec,
@@ -4660,16 +4397,14 @@ class HudStreamingService : Service() {
                 // v0.71 (SIGN-01 / EYE-01): 방면 이정표지판 · 배터리 절약+눈 피로 방지 모드
                 signBoard = if (driving) signBoardEncoded(turn, rawManeuver, navigationManager?.currentInstruction.orEmpty(), distToNext, speedKmh.toDouble()) else "",
                 eyeMode = eyeModeNow(),
-                eyeBadge = eyeBadgeNow())
-        ))))
+                eyeBadge = eyeBadgeNow()
+        )))
         // v0.70 (opt P1-4): 같은 State 는 다시 보내지 않는다
         if (stateJson != lastEncodedState) {
             lastEncodedState = stateJson
             if (enqueueState(stateJson) > 0) lastStateBroadcastMs = System.currentTimeMillis()
         }
         }
-        // v5.4: 순정 내비 연동 중 — 회전 300m 이내면 보조 차선 조회를 예약한다(캐시·쿨다운 게이트).
-        try { maybeQueryMirrorLaneHint() } catch (_: Exception) {}
     }
 
     /** v2.22: 과속 경고 허용 속도(제한속도 +0/+10/+15/+20) — 폰 설정값. */
@@ -5286,13 +5021,37 @@ class HudStreamingService : Service() {
         }
         // 목적지 음성 대화가 떠 있으면 조용히 정리한 뒤 제보를 듣는다.
         voiceNavigator?.cancelSilent()
+        // v0.75 (VOICE-DUCK-01): 내비 TTS·경고음이 출력 중이어도 원터치 제보를 받는다 —
+        //   진행 중인 소리를 즉시 멈추고 오디오 포커스·SCO 를 정리한 뒤 정착 대기 후 듣기 시작한다.
+        val ducked = duckAudioForVoiceReport()
         broadcastVoicePrompt("listening", "🎤 음성 제보 대기 중...")
-        val started = reporter.start()
+        val started = reporter.start(
+            settleMs = com.rokid.hud.shared.guide.VoiceDuckPolicy.settleDelayMs(ducked)
+        )
         if (!started) {
             broadcastVoicePrompt("error", "음성 인식을 시작하지 못했습니다")
             mainHandler.postDelayed({ broadcastVoicePrompt("idle", "") }, 2_000L)
         }
         return started
+    }
+
+    /**
+     * v0.75 (VOICE-DUCK-01): 원터치 음성 제보 직전 오디오 덕킹.
+     * ① TTS 중지 → ② 경고음(과속·주의) 중지 → ③ 오디오 포커스 반납 → ④ SCO/통화모드 해제.
+     * @return 실제로 무언가 끊었으면 true(정착 대기 적용).
+     */
+    private fun duckAudioForVoiceReport(): Boolean {
+        val ttsSpeaking = try { voiceNavigator?.isSpeakingNow() == true } catch (_: Exception) { false }
+        val chimePlaying = try { speedAlertChime.isPlayingNow() } catch (_: Exception) { false }
+        val ducked = com.rokid.hud.shared.guide.VoiceDuckPolicy.shouldDuck(ttsSpeaking, chimePlaying)
+        // MainActivity 가 가진 TTS(길안내 음성)도 콜백으로 함께 중단한다
+        try { uiCallback?.onVoiceReportDuck() } catch (_: Exception) {}
+        try { speedAlertChime.stopNow() } catch (_: Exception) {}
+        try { warningChime.stopNow() } catch (_: Exception) {}
+        try { voiceNavigator?.stopSpeechNow() } catch (_: Exception) {}
+        try { voiceFieldReporter?.yieldAudio() } catch (_: Exception) {}
+        Log.i(TAG, "음성 제보 덕킹 — tts=$ttsSpeaking chime=$chimePlaying ducked=$ducked")
+        return ducked
     }
 
     /** v3.9: 지금 음성 제보를 듣고 있는지(폰 버튼 표시·중복 호출 방지용). */
@@ -5344,21 +5103,6 @@ class HudStreamingService : Service() {
             is FieldReportCommand.CancelNavigation -> {
                 stopNavigation()
                 null
-            }
-            // v5.8 (6): 안경 원터치 + 음성 AR 방향 수정 — "좌회전 방향으로 바꿔" · "우회전으로 수정" · "직진으로 정정"
-            is FieldReportCommand.CorrectArDirection -> {
-                val label = ArDirectionCorrection.label(cmd.direction)
-                if (!isDrivingGuidance()) {
-                    "지금은 차량 안내가 아니라 AR 화살표 방향을 바꾸지 않았습니다."
-                } else if (label.isEmpty()) {
-                    "방향을 알아듣지 못했습니다. 좌회전·우회전·직진 중 하나로 말씀해 주세요."
-                } else {
-                    arDirOverride = ArDirectionCorrection.normalize(cmd.direction)
-                    arDirOverrideAtMs = System.currentTimeMillis()
-                    arDirOverrideStepKey = arStepKey()
-                    broadcastStateNow()
-                    "AR 화살표 방향을 ${label}(으)로 수정했습니다."
-                }
             }
             is FieldReportCommand.SetSpeedLimit -> {
                 if (reportSpeedLimitHere(cmd.kmh)) {
@@ -6303,8 +6047,7 @@ class HudStreamingService : Service() {
      */
     private fun playSpeedAlertChime() {
         // v5.4: 순정 내비 알림 연동 모드 ON 이면 자체 경고음 자동 음소거(순정 앱이 낸다 — 소리 중복 0건)
-        if (mirrorVoiceMuted()) return
-        try {
+                try {
             speedAlertChime.playUrgentDdingDong()
         } catch (e: Exception) {
             Log.w(TAG, "띵동~ 과속 경고음 재생 실패: ${e.message}")
@@ -6313,8 +6056,7 @@ class HudStreamingService : Service() {
 
     /** v5.2 (#10): 600m 단속구간 사전 예고음 — 올라가는 `띠링~` (과속 경고음과 구분). */
     private fun playSpeedAdvanceChime() {
-        if (mirrorVoiceMuted()) return
-        try {
+                try {
             speedAlertChime.playAdvanceChime()
         } catch (e: Exception) {
             Log.w(TAG, "예고음 재생 실패: ${e.message}")
@@ -6326,8 +6068,7 @@ class HudStreamingService : Service() {
      * (v2.23까지는 ToneGenerator 단조 벨을 두 번 울렸다)
      */
     private fun playOverspeedWarningChime() {
-        if (mirrorVoiceMuted()) return
-        try {
+                try {
             warningChime.playOverspeedWarning()
         } catch (e: Exception) {
             Log.w(TAG, "과속 카메라 경고음 재생 실패: ${e.message}")
@@ -6336,109 +6077,17 @@ class HudStreamingService : Service() {
 
     /** v2.24: 일반 과속 주의 1회 알림 — 2음 `"띠-링!"`. */
     private fun playOverspeedNoticeChime() {
-        if (mirrorVoiceMuted()) return
-        try {
+                try {
             warningChime.playOverspeedNotice()
         } catch (e: Exception) {
             Log.w(TAG, "과속 주의음 재생 실패: ${e.message}")
         }
     }
 
-    // ── v5.4: 순정 내비 알림 연동 ───────────────────────────────────────────
-
-    /** v6.5: 연동 모드 ON 이면 자체 TTS·경고음 자동 음소거([MirrorNavPolicy.muteSelfVoiceInMirrorMode]). */
-    private fun mirrorVoiceMuted(): Boolean =
-        MirrorNavPolicy.muteSelfVoiceInMirrorMode(MirrorNavSetting.loadCached(applicationContext))
-
-    // ── v5.8 (6): 안경 원터치 + 음성 AR 방향 수정 ──
-
-    /** 지금 안내 중인 스텝 키(`안내문구|방향`) — 스텝을 지나면 방향 수정값을 자동 해제하는 데 쓴다. */
-    private fun arStepKey(lat: Double = lastLat, lng: Double = lastLng): String {
-        val nav = navigationManager ?: return ""
-        val step = nav.currentGuidanceTurn(lat, lng)?.step ?: return nav.currentManeuver.takeIf { it.isNotBlank() }?.let { "|$it" } ?: ""
-        return "${step.instruction}|${step.maneuver}"
-    }
-
-    /** 지금 유효한 AR 방향 수정값(`left`|`right`|`straight`, 없으면 빈 문자열). */
-    private fun currentArDirOverride(nowMs: Long = System.currentTimeMillis()): String {
-        val ov = arDirOverride
-        if (ov.isBlank()) return ""
-        val curKey = arStepKey()
-        return if (ArDirectionCorrection.isActive(ov, arDirOverrideAtMs, nowMs, arDirOverrideStepKey, curKey)) ov else ""
-    }
-
-    /** StateMessage 에 AR 방향 수정값을 덮어쓴다(유효한 수정값이 없으면 그대로). */
-    private fun applyArDirectionOverride(msg: StateMessage): StateMessage {
-        val ov = currentArDirOverride()
-        if (ov.isBlank()) return msg
-        return ArDirectionCorrection.apply(msg, ov)
-    }
-
-    private fun clearArDirectionOverride() {
-        arDirOverride = ""
-        arDirOverrideAtMs = 0L
-        arDirOverrideStepKey = ""
-    }
-
-    /** v5.4: 자체 길안내 음성 — 연동 모드 ON 이면 조용히 건너뛴다(순정 앱이 읽는다). */
+    /** v5.4: 자체 길안내 음성 안내. */
     private fun announceGuidance(text: String) {
-        if (mirrorVoiceMuted()) return
         uiCallback?.onGuidanceAnnouncement(text)
     }
-
-    /**
-     * v5.4: 알림 리스너가 해석한 순정 내비 상태를 받는다.
-     * 즉시 안경으로 상태를 보내고(위치 틱을 기다리지 않음) 필요한 보조 차선 조회를 예약한다.
-     */
-    fun onExternalNavNotification(state: MirrorNavState) {
-        mirrorNavState = state
-        mirrorNavAtMs = System.currentTimeMillis()
-        // v5.6: 도착 문구가 들어오면 도착 후 자동 종료 트리거(방어적 처리 — 보통 리스너가 먼저 잡는다)
-        if (AutoExitOnArrivalPolicy.isArrivalText(state.rawText)) {
-            mirrorArrivalTextSeen = true
-            maybeStartAutoExit(AutoExitOnArrivalPolicy.REASON_MIRROR_ARRIVAL_TEXT)
-        } else if (!autoExitSequencer.isCountingDown && !autoExitNowFlag) {
-            // 새 안내가 다시 시작됐다 — 이전 도착·취소 상태 초기화
-            autoExitSequencer.reset()
-        }
-        mainHandler.post {
-            broadcastStateNow()
-            maybeQueryMirrorLaneHint()
-        }
-    }
-
-    /**
-     * v5.6: 순정 내비 알림 문구가 `목적지 도착`·`도착`·`안내 종료` 등이면 호출한다(알림 리스너에서).
-     * 도착 후 자동 종료 5초 유예 카운트다운을 시작한다.
-     */
-    fun onMirrorArrivalText(text: String) {
-        if (!AutoExitOnArrivalPolicy.isArrivalText(text)) return
-        mirrorArrivalTextSeen = true
-        maybeStartAutoExit(AutoExitOnArrivalPolicy.REASON_MIRROR_ARRIVAL_TEXT)
-    }
-
-    /** v5.4: 순정 내비 알림이 사라지면(같은 출처 패키지) 연동 상태를 해제한다. */
-    fun onExternalNavNotificationRemoved(packageName: String) {
-        val cur = mirrorNavState
-        if (cur != null) {
-            if (cur.source.packages.none { it.equals(packageName, ignoreCase = true) }) return
-        } else if (MirrorNavSource.fromPackage(packageName) == null) {
-            return
-        }
-        mirrorNavState = null
-        mirrorNavAtMs = 0L
-        mirrorLaneGate.clear()
-        mirrorLaneCache = null
-        mirrorLaneCacheKey = ""
-        // v5.6: 도착 문구를 본 뒤 진행 중 순정 내비 알림이 사라졌다 → 도착 후 자동 종료 트리거
-        if (AutoExitOnArrivalPolicy.mirrorRemovedAfterArrival(mirrorArrivalTextSeen)) {
-            mirrorArrivalTextSeen = false
-            maybeStartAutoExit(AutoExitOnArrivalPolicy.REASON_MIRROR_NOTI_REMOVED)
-        }
-        mainHandler.post { broadcastStateNow() }
-    }
-
-    // ── v5.6: 도착 후 자동 종료 — 5초 유예 카운트다운 → 폰·안경 앱 종료 ──────
 
     private fun autoExitSettingOn(): Boolean =
         try { AutoExitOnArrivalSetting.loadCached(applicationContext) } catch (_: Exception) { true }
@@ -6526,156 +6175,9 @@ class HudStreamingService : Service() {
         // v6.1 N-08: 자동 종료 신호(autoExitNow)는 300ms 스로틀에 드롭되지 않게 반드시 force 전송
         try { broadcastState(force = true) } catch (_: Exception) {}
         mainHandler.postDelayed({
-            try { releaseAudioForMirror() } catch (_: Exception) {}
             try { disconnectAndStop() } catch (_: Exception) {}
             try { uiCallback?.onAutoExitFinished() } catch (_: Exception) {}
         }, 400L)
-    }
-
-    /** v5.4 → v6.6: 연동 설정이 바뀌면 즉시 안경 상태를 갱신하고 보조 차선 조회를 예약한다. */
-    fun onExternalNavSettingChanged() {
-        // v5.5: 연동 ON 으로 바뀌면 잡혀 있던 통화 모드·오디오 포커스·TTS·경고음을 즉시 해제한다
-        if (MirrorNavPolicy.shouldReleaseAudioForMirror(MirrorNavSetting.loadCached(applicationContext))) {
-            releaseAudioForMirror()
-            // v6.6: 연동 ON 전환 순간 이미 떠 있던 순정 내비 알림을 즉시 스캔한다.
-            requestMirrorNotificationScan()
-        }
-        mainHandler.post {
-            broadcastStateNow()
-            maybeQueryMirrorLaneHint()
-        }
-    }
-
-    /** v6.6: 알림 리스너에게 `activeNotifications` 재스캔을 요청한다(연동 ON 일 때만 · 실패해도 0). */
-    private fun requestMirrorNotificationScan() {
-        try {
-            if (!MirrorNavSetting.loadCached(applicationContext)) return
-            HudNotificationListenerService.requestActiveScan()
-        } catch (_: Throwable) {}
-    }
-
-    /**
-     * v5.5: **오디오 완전 양보** — 연동 ON 전환 즉시·앱 시작 시 호출한다.
-     * 자체 TTS·음성 인식 SCO·합성 차임·과속 경고음을 모두 멈추고 통화 모드를 `MODE_NORMAL` 로 되돌린다.
-     */
-    fun releaseAudioForMirror() {
-        try { voiceNavigator?.yieldAudio() } catch (_: Exception) {}
-        try { voiceFieldReporter?.yieldAudio() } catch (_: Exception) {}
-        try { speedAlertChime.stopNow() } catch (_: Exception) {}
-        try { warningChime.release() } catch (_: Exception) {}
-    }
-
-    /** v5.4 → v6.6: 지금 연동 HUD 가 유효한가 — 설정 ON + 순정 알림 있음 + 6시간 안전 상한 안(정차 중에는 해제되지 않음). */
-    internal fun mirrorNavActive(nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (!MirrorNavSetting.loadCached(applicationContext)) return false
-        if (mirrorNavState == null) return false
-        return MirrorNavPolicy.isFresh(mirrorNavAtMs, nowMs)
-    }
-
-    /**
-     * v5.4: StateMessage 에 순정 내비 연동 덮어쓰기를 적용한다.
-     * 설정 OFF·최근 알림 없음이면 원본 메시지를 그대로 돌려준다(v5.3 동작 100% 보존).
-     */
-    internal fun applyMirrorOverlay(msg: StateMessage): StateMessage {
-        if (!mirrorNavActive()) return msg
-        val noti = mirrorNavState ?: return msg
-        val now = System.currentTimeMillis()
-        val key = mirrorLaneGate.keyFor(msg.latitude, msg.longitude, noti.maneuver)
-        val laneHint = if (mirrorLaneCacheKey == key) mirrorLaneCache else mirrorLaneGate.cachedResult(key, now)
-        val tol = overspeedToleranceKmh()
-        val overlay = MirrorNavPolicy.overlay(
-            noti = noti,
-            db = MirrorNavPolicy.DbFallback(
-                cameraDistM = msg.cameraDistM,
-                cameraLimitKmh = msg.cameraLimitKmh,
-                cameraIsMobile = msg.cameraIsMobile,
-                roadAlertKind = msg.roadAlertKind,
-                roadAlertText = msg.roadAlertText,
-                roadAlertDistM = msg.roadAlertDistM,
-                schoolZoneDistM = msg.schoolZoneDistM,
-                schoolZoneName = msg.schoolZoneName,
-                inSchoolZone = msg.inSchoolZone,
-                sectionRemainingM = msg.sectionRemainingM,
-                speedLimitKmh = msg.speedLimitKmh
-            ),
-            laneHintEnabled = MirrorLaneHintSetting.loadCached(applicationContext),
-            laneHint = laneHint,
-            speedMps = msg.speed,
-            toleranceKmh = tol,
-            // v5.6: 연동 모드 미니맵(기본 ON) · 분기 상세 박스(기본 ON)
-            miniMapEnabled = MirrorMiniMapSetting.loadCached(applicationContext),
-            junctionBoxEnabled = MirrorJunctionBoxSetting.loadCached(applicationContext)
-        )
-        val speedKmh = msg.speed.coerceAtLeast(0f) * 3.6f
-        val over = overlay.speedLimitKmh > 0 && speedKmh > overlay.speedLimitKmh + tol
-        return msg.copy(
-            speedLimitKmh = overlay.speedLimitKmh,
-            overSpeed = over,
-            distToNextStep = if (overlay.distanceM >= 0) overlay.distanceM.toDouble() else msg.distToNextStep,
-            stateManeuver = overlay.maneuver,
-            roadName = overlay.roadName,
-            travelMode = overlay.travelMode,
-            iconMode = overlay.iconMode,
-            transitArrivalText = if (overlay.travelMode == "transit") overlay.transitText else msg.transitArrivalText,
-            mirrorMode = true,
-            mirrorSource = overlay.mirrorSource,
-            mirrorEtaText = overlay.mirrorEtaText,
-            mirrorRemainText = overlay.mirrorRemainText,
-            mirrorLaneHint = overlay.mirrorLaneHint,
-            mirrorLaneCodes = overlay.mirrorLaneCodes,
-            mirrorChipText = overlay.mirrorChipText,
-            mirrorChipKind = overlay.mirrorChipKind,
-            // v5.6: 연동 모드 Heading-Up 미니맵 ON/OFF · 교차로/고속도로 분기 상세 박스
-            mirrorMiniMap = overlay.mirrorMiniMap,
-            mirrorBoxKind = overlay.mirrorBoxKind,
-            mirrorBoxVariant = overlay.mirrorBoxVariant,
-            mirrorBoxTitle = overlay.mirrorBoxTitle,
-            mirrorBoxSubtitle = overlay.mirrorBoxSubtitle,
-            mirrorBoxLaneHint = overlay.mirrorBoxLaneHint,
-            mirrorBoxLaneCodes = overlay.mirrorBoxLaneCodes,
-            mirrorBoxDistM = overlay.mirrorBoxDistM
-        )
-    }
-
-    /**
-     * v5.4: 회전 300m 이내 + 보조 차선 힌트 ON + 카카오 REST 키 있음일 때만
-     * 백그라운드로 경량 보조 조회 1회(캐시 60초·쿨다운 20초). 키 없음·실패·불일치는 폴백 힌트로 처리된다.
-     */
-    private fun maybeQueryMirrorLaneHint() {
-        if (!mirrorNavActive()) return
-        val noti = mirrorNavState ?: return
-        val hintOn = MirrorLaneHintSetting.loadCached(applicationContext)
-        if (!MirrorNavPolicy.needsLaneHint(noti.maneuver, noti.distanceM, hintOn)) return
-        if (mirrorLaneQuerying) return
-        val pos = navigationManager?.displayState()
-        val lat = pos?.lat ?: lastLat
-        val lng = pos?.lng ?: lastLng
-        if (lat == 0.0 && lng == 0.0) return
-        val now = System.currentTimeMillis()
-        val key = mirrorLaneGate.keyFor(lat, lng, noti.maneuver)
-        if (!mirrorLaneGate.shouldQuery(key, lat, lng, now)) return
-        val keys = try { RouteApiSettings.load(applicationContext) } catch (_: Exception) { null }
-        if (keys == null || !keys.hasKakao) return // 키 미입력 — 안경은 단순 방향 힌트로 폴백
-        val apiKey = keys.kakaoRestKey
-        val bearing = lastHeadingDeg ?: lastBearing
-        val maneuver = noti.maneuver
-        val dist = noti.distanceM
-        mirrorLaneGate.markQuery(now)
-        mirrorLaneQuerying = true
-        mirrorLaneExecutor.execute {
-            val hint = try {
-                MirrorLaneHintClient.fetchHint(apiKey, lat, lng, bearing, maneuver, dist)
-            } catch (_: Exception) {
-                null
-            }
-            mainHandler.post {
-                mirrorLaneQuerying = false
-                mirrorLaneGate.put(key, lat, lng, System.currentTimeMillis(), hint)
-                mirrorLaneCache = hint
-                mirrorLaneCacheKey = key
-                broadcastStateNow()
-            }
-        }
     }
 
     private fun bearingDeg(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {

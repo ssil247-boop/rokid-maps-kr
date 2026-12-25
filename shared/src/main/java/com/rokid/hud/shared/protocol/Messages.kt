@@ -122,52 +122,6 @@ data class StateMessage(
     val destName: String = "",
     val remainingDestDistM: Int = -1,
     /**
-     * v3.9: 도보 중앙 3D AR 화살표 — 지금 표시할지(도보 안내 중 · 설정 ON · 주차장/건물 내 아님)와
-     * 목표 방향까지의 상대 각도(`targetBearing - heading`, -180~180도, 양수=오른쪽).
-     */
-    val walkArActive: Boolean = false,
-    val walkArRelativeBearing: Float = 0f,
-    /**
-     * v4.0: 차량 중앙 AR 안내 — 지금 표시할지(차량 안내 중 · 설정 ON · 주차장/건물 내 아님),
-     * 모드(`straight` 직진 유지 | `lane_left` | `lane_right` 좌·우 차선변경·회전 진입 유도),
-     * 차선변경 방향(-1 왼쪽 · 0 없음 · +1 오른쪽), 회전 지점까지 상대 각도(도, +오른쪽).
-     */
-    val driveArActive: Boolean = false,
-    val driveArMode: String = "",
-    val driveArLaneDir: Int = 0,
-    val driveArRelativeBearing: Float = 0f,
-    /**
-     * v4.0: 코너 카메라 보조 AR 보정 각도(도, ±12 범위) — 실험 스위치 ON · 회전/코너 50m 안 ·
-     * 카메라 권한 있음일 때만 계산되며, 그 밖에는 0(나침반+GPS만 사용).
-     */
-    val cameraAssistOffsetDeg: Float = 0f,
-    /**
-     * v4.1: 교차로(직진·좌회전·우회전) 통과 후 10초 안에 카메라 스냅샷 1~2회로 추정한
-     * 차선폭 비율(0.75~1.25) — 안경 차량 AR 화살표 폭 보정. 카메라 OFF·권한 없음·신뢰도 낮음은 1.0.
-     */
-    val laneWidthScale: Float = 1.0f,
-    /**
-     * v4.1: 교차로 통과 후 카메라가 추정한 차로 중심 오프셋(-1..1, 오른쪽 +) —
-     * 안경 차량 AR 화살표 수평 위치 보정. 기본 0.
-     */
-    val laneCenterOffset: Float = 0.0f,
-    /**
-     * v4.2: AR 애니메이션(스르륵) 스위치 — 기본 true. false 면 안경이 흐르는 셰브론 펄스·
-     * 회전 보간·차선 슬라이드를 멈추고 정적으로 고정 표시한다(프로토콜 `arAnim`, 기본값이면 생략).
-     */
-    val arAnimationEnabled: Boolean = true,
-    /**
-     * v4.3: **필요할 때만 차량 AR 켜기** — true 면 평상시 직진 구간에서는 차량 AR 을 숨기고
-     * 교차로 회전(좌·우회전·유턴 250m 이내)·차선 변경·나들목/분기점/IC/JC 진입 때만 켠다.
-     * 프로토콜 `arTurnOnly`, 기본 false 는 생략.
-     */
-    val arTurnOnlyEnabled: Boolean = false,
-    /**
-     * v4.3: 카메라 보조 AR 스위치(폰 설정) — 안경 전방 카메라 차선 정렬은 이 값이 true 이고
-     * 차량 주행 중일 때만 동작한다(기본 false, 프로토콜 `camArOn`).
-     */
-    val cameraAssistEnabled: Boolean = false,
-    /**
      * v5.0: 실시간 신호등 정보 — 상태(`green` | `red` | `yellow`), 남은 초, 방향/라벨(예: `직진`).
      * 신호등 정보 표시 OFF 이거나 정보가 없으면 빈 문자열·-1(프로토콜 `sgS`/`sgR`/`sgL`).
      */
@@ -232,59 +186,12 @@ data class StateMessage(
     /** v6.8: 고속도로 출구 좌/우(`left`|`right`) — 출구 그림 방향 */
     val highwayGuideSide: String = "",
     /**
-     * v5.4: 순정 내비(네이버지도·티맵·카카오내비·카카오맵) 알림 연동 모드 — true 면 안경이
-     * 연동 전용 HUD(상단 우측 배터리·상단 중앙 단속/공사 칩, 가운데 60% 직진 시 완전 비움,
-     * 회전 300m 이내 보조 차선, 하단 3분할)를 그린다. 기본 false 는 생략(구버전 완전 호환, 프로토콜 `mirrorMode`).
-     */
-    val mirrorMode: Boolean = false,
-    /** v5.4: 연동 출처 — `naver` | `tmap` | `kakao` (프로토콜 `mirrorSource`). 없으면 생략. */
-    val mirrorSource: String = "",
-    /** v5.4: 순정 알림의 도착 예정 문구 (예: `도착 19:12`, 프로토콜 `mirrorEtaText`). 없으면 생략. */
-    val mirrorEtaText: String = "",
-    /** v5.4: 순정 알림의 남은 시간·거리 (예: `남은 38분 · 24.5km`, 프로토콜 `mirrorRemainText`). 없으면 생략. */
-    val mirrorRemainText: String = "",
-    /** v5.4: 회전 300m 이내 보조 차선 힌트 (예: `우회전 3·4차선 (보조 참고)` / `우회전 → 우측 차선`, 프로토콜 `mirrorLaneHint`). 없으면 생략. */
-    val mirrorLaneHint: String = "",
-    /** v5.4: 보조 차선 4칸 코드 (예: `S,S,R,R`, 프로토콜 `mirrorLaneCodes`). 없으면 안경이 힌트 문구로 추정. */
-    val mirrorLaneCodes: String = "",
-    /** v5.4: 상단 중앙 단속/공사 칩 문구 (순정 알림 1순위 → 경찰청 단속카메라 DB·로컬 DB 보완, 프로토콜 `mirrorChipText`). 없으면 생략. */
-    val mirrorChipText: String = "",
-    /** v5.4: 상단 칩 종류 — `camera_noti` | `camera_db` | `mobile` | `construction` | `school` | `section` | `caution` (프로토콜 `mirrorChipKind`). 없으면 생략. */
-    val mirrorChipKind: String = "",
-    /**
-     * v5.6: 연동 모드 미니맵 ON/OFF — false 면 안경 오른쪽 구역에 Heading-Up 미니맵을 그리지 않고
-     * v5.4 의 도착 시각·남은 시간·나침반을 그대로 그린다(프로토콜 `mmap`, 기본 true 는 생략).
-     */
-    val mirrorMiniMap: Boolean = true,
-    /**
-     * v5.6: 교차로·고속도로/IC/JC 분기 상세 박스 종류 — `junction`(교차로) | `highway`(고속도로·IC/JC·요금소).
-     * 빈 문자열이면 박스를 그리지 않는다(가운데 60% 완전 비움 · 프로토콜 `mjK`).
-     */
-    val mirrorBoxKind: String = "",
-    /** v5.6: 분기 박스 모식도 종류 — `left`|`right`|`uturn`|`highway_enter`|`ic_exit`|`jc`|`fork`|`toll` (프로토콜 `mjV`). */
-    val mirrorBoxVariant: String = "",
-    /** v5.6: 분기 박스 제목 — 예: `만수사거리`, `경인고속도로 진입` (프로토콜 `mjT`). */
-    val mirrorBoxTitle: String = "",
-    /** v5.6: 분기 박스 보조 줄 — 예: `우회전`, `서인천IC · 서울 방면` (프로토콜 `mjS`). */
-    val mirrorBoxSubtitle: String = "",
-    /** v5.6: 분기 박스 차선 안내 문구 — 예: `우회전 3·4차선 (보조 참고)`, `우측 차선으로 진출` (프로토콜 `mjH`). */
-    val mirrorBoxLaneHint: String = "",
-    /** v5.6: 분기 박스 보조 차선 4칸 코드 — 예: `S,S,R,R` (프로토콜 `mjC`). */
-    val mirrorBoxLaneCodes: String = "",
-    /** v5.6: 분기 박스 남은 거리(m) — 없으면 -1 (프로토콜 `mjD`). */
-    val mirrorBoxDistM: Int = -1,
-    /**
      * v5.6: 도착 후 자동 종료 5초 카운트다운 배너 문구 — 예: `도착했습니다 — 5초 후 자동 종료 (취소 가능)`.
      * 안경 HUD 가 화면 위에 그대로 표시한다(프로토콜 `axT`, 없으면 생략).
      */
     val autoExitText: String = "",
     /** v5.6: 도착 후 자동 종료 신호 — true 를 받은 안경 앱은 HUD 를 깔끔히 종료(finishAndRemoveTask)한다(프로토콜 `axX`). */
     val autoExitNow: Boolean = false,
-    /**
-     * v5.8: 안경 원터치 + 음성 AR 방향 수정 — `left` | `right` | `straight`.
-     * 값이 있으면 안경이 교차로 임박 거리와 무관하게 AR 화살표 방향을 이 값으로 즉시 맞춘다(프로토콜 `arDir`, 기본 빈 값 생략).
-     */
-    val arDirectionOverride: String = "",
     /**
      * v6.3: 경로·스텝 전송 세대 번호 — sendRoute/sendStep/sendStepsList/sendSummary 중 하나를 보낼 때마다 증가한다.
      * 안경은 마지막으로 반영한 세대와 다르면 `resync` 를 보내 놓친 경로·안내를 다시 받는다(기본 0 = 구버전 폰, 비교 생략).
@@ -422,14 +329,6 @@ data class SettingsMessage(
     val overspeedToleranceKmh: Int = 3,
     /** v2.22: 안경 HUD 좌우 위치 조정(px, -120~120) — 운전자 눈 위치에 맞춤 */
     val hudOffsetX: Int = 0,
-    /** v3.9: 도보 중앙 AR 화살표 표시 스위치(폰 설정, 기본 ON) */
-    val walkArArrow: Boolean = true,
-    /** v4.0: 차량 중앙 AR 안내 스위치(폰 설정, 기본 ON) */
-    val driveArArrow: Boolean = true,
-    /** v4.3: 필요할 때만 차량 AR 켜기(폰 설정, 기본 OFF) */
-    val arTurnOnlyEnabled: Boolean = false,
-    /** v4.3: 카메라 보조 AR 스위치(폰 설정, 기본 OFF) — 안경 카메라 차선 정렬 동작 조건 */
-    val cameraAssistEnabled: Boolean = false,
     /** v5.7: 안경 상시 대기 ON/OFF(폰 설정, 기본 ON) — 안경 부팅 시 BtStandbyService 시작 여부 */
     val glassesStandby: Boolean = true,
     /** v6.2 H01: 폰 TTS 가 말하는 중인지 — true 면 안경 자체 TTS 는 같은 안내를 두 번 읽지 않는다 */

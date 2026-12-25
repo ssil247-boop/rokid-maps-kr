@@ -1,6 +1,8 @@
 package com.rokid.hud.phone
 
 import com.rokid.hud.shared.guide.DemoSpeedPolicy
+import com.rokid.hud.shared.guide.DemoTimingPolicy
+import com.rokid.hud.shared.guide.ReplayTimeline
 import com.rokid.hud.shared.protocol.SummaryPoint
 import com.rokid.hud.shared.protocol.Waypoint
 import kotlin.math.cos
@@ -210,7 +212,14 @@ class NavigationDemoPlayer(
     /** v2.26: 경로 위 실제 단속카메라·어린이보호구역(폰 내장 DB에서 뽑아 넘긴다) */
     private val hazards: List<RouteHazard> = emptyList(),
     /** v2.26: 도착·요약에 쓰는 목적지 이름 */
-    private val destinationName: String = ""
+    private val destinationName: String = "",
+    /**
+     * v0.75 (DEMO-REPLAY-01): **실주행 기록 타임라인** — 있으면 기록된 속도·타이밍 그대로 재생한다.
+     * null 이면 기존 적정 속도(DemoSpeedPolicy) 모의주행으로 자동 폴백.
+     */
+    private val replay: ReplayTimeline? = null,
+    /** v0.75 (DEMO-REALSPEED-01): 도보·자전거·대중교통 현실 속도 모의주행의 배속(기본 1×) */
+    private val timeMultiplier: Float = DemoTimingPolicy.DEFAULT_SPEED_MULTIPLIER
 ) {
 
     companion object {
@@ -267,7 +276,9 @@ class NavigationDemoPlayer(
             startLat: Double = 0.0,
             startLng: Double = 0.0,
             destinationName: String = "",
-            hazards: List<RouteHazard> = emptyList()
+            hazards: List<RouteHazard> = emptyList(),
+            replay: ReplayTimeline? = null,
+            timeMultiplier: Float = DemoTimingPolicy.DEFAULT_SPEED_MULTIPLIER
         ): NavigationDemoPlayer =
             NavigationDemoPlayer(
                 mode = mode,
@@ -275,7 +286,9 @@ class NavigationDemoPlayer(
                 baseLng = startLng,
                 realRoute = route,
                 hazards = hazards,
-                destinationName = destinationName
+                destinationName = destinationName,
+                replay = replay,
+                timeMultiplier = timeMultiplier
             )
     }
 
@@ -334,7 +347,13 @@ class NavigationDemoPlayer(
             elapsedMs = t,
             mode = mode,
             segmentKey = seg.key,
-            speedKmh = if (finished) 0f else seg.speedAt(inSeg),
+            speedKmh = if (finished) 0f else {
+                // v0.75 (DEMO-REPLAY-01): 실주행 기록 재생 중에는 그 시각의 기록 속도를 그대로 보여 준다
+                val recorded = if (replay != null && !seg.arrived) {
+                    try { replay.speedAt(t.toLong()) } catch (_: Exception) { Float.NaN }
+                } else Float.NaN
+                if (recorded.isFinite() && recorded >= 0f) recorded else seg.speedAt(inSeg)
+            },
             speedLimitKmh = seg.speedLimitKmh,
             instruction = seg.instruction,
             maneuver = seg.maneuver,
@@ -440,6 +459,12 @@ class NavigationDemoPlayer(
 
     /** v2.26: 목적지까지 실제로 계산된 경로로 돌고 있는가(아니면 기본 샘플 시나리오). */
     val isRouteBased: Boolean get() = realRoute != null
+
+    /** v0.75 (DEMO-REPLAY-01): 실주행 기록을 그대로 재생 중인가(아니면 적정 속도 모의주행). */
+    val isReplay: Boolean get() = replay != null
+
+    /** v0.75 (DEMO-REALSPEED-01): 도보·자전거·대중교통 1× 현실 속도 모의주행인가. */
+    val isRealTime: Boolean get() = replay == null && DemoTimingPolicy.usesRealTime(mode.key)
 
     /** 기본 샘플 시나리오의 경로(목적지 없이 테스트를 눌렀을 때). */
     private fun sampleRouteResult(): RouteResult = when (mode) {
@@ -575,7 +600,39 @@ class NavigationDemoPlayer(
         // v3.1: 승차 구간은 **정류장 단위**로 나누어 전·후 안내를 넣는다(합치기 뒤에 해야 합쳐지지 않는다).
         legs = ArrayList(splitTransitLegs(legs))
 
-        // 시간 배분 — 거리 비율 + 최소 시간 보장.
+        // 시간 배분 — ① 실주행 기록 재생 ② 도보·자전거·대중교통 1× 현실 속도 ③ 차량 30초 압축
+        if (replay != null) {
+            // v0.75 (DEMO-REPLAY-01): 기록된 속도·타이밍 그대로 — 각 구간 시각을 기록 타임라인에서 가져온다
+            var prevEnd = 0
+            val timedReplay = legs.map { leg ->
+                val sMs = replay.elapsedAtProgress(leg.startM).toInt().coerceAtLeast(prevEnd)
+                val eMs = replay.elapsedAtProgress(leg.endM).toInt().coerceAtLeast(sMs + 1)
+                prevEnd = eMs
+                leg.copy(startMs = sMs, endMs = eMs)
+            }
+            return timedReplay
+        }
+        if (DemoTimingPolicy.usesRealTime(mode.key)) {
+            // v0.75 (DEMO-REALSPEED-01): 도보 4.5km/h · 자전거 18km/h · 버스 26km/h(+정류장 20s·신호 12s) · 지하철 36/기차 60km/h(+역 30s)
+            val durations = legs.map { leg ->
+                val d = DemoTimingPolicy.legDurationMs(
+                    DemoTimingPolicy.Leg(
+                        distanceM = (leg.endM - leg.startM).coerceAtLeast(0.0),
+                        mode = mode.key,
+                        transitType = leg.ride?.transitType.orEmpty(),
+                        riding = leg.riding,
+                        stopCount = leg.ride?.transitStops?.size?.coerceAtLeast(1) ?: 1
+                    )
+                )
+                DemoTimingPolicy.applyMultiplier(d, timeMultiplier).coerceAtLeast(1L)
+            }
+            var acc = 0L
+            return legs.mapIndexed { i, leg ->
+                val sMs = acc.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                acc += durations[i]
+                leg.copy(startMs = sMs, endMs = acc.coerceAtMost(Int.MAX_VALUE.toLong()).toInt().coerceAtLeast(sMs + 1))
+            }
+        }
         val travelMs = (ROUTE_TOTAL_MS - ARRIVAL_HOLD_MS).coerceAtLeast(8_000)
         val minWeight = if (totalM > 0.0) totalM * 0.02 else 1.0
         val weights = legs.map { (it.endM - it.startM).coerceAtLeast(minWeight) }

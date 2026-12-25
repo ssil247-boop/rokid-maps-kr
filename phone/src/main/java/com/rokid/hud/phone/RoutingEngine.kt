@@ -99,7 +99,7 @@ object RoutingEngine {
             }
             if (!dup) distinct.add(c)
         }
-        val choice = FrequentRoutePolicy.choose(distinct, history)
+        val choice = FrequentRoutePolicy.choose(distinct, history, nowMs = System.currentTimeMillis())
         return choice ?: RouteChoice(recommended, FrequentRoutePolicy.NOTICE_NO_HISTORY, candidateLabel = "추천")
     }
 

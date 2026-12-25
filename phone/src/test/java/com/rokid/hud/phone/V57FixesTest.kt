@@ -114,33 +114,6 @@ class V57FixesTest {
     // ── 1-D. 순정 알림 파서 km/h 형식 ────────────────────────────────────────
 
     @Test
-    fun `1-D 알림 파서가 km-h 와 시속 형식을 읽고 거리 문구를 제한속도로 오탐하지 않는다`() {
-        val p1 = ExternalNavNotificationParser.parse("com.nhn.android.nmap", "네이버지도", "단속 250m (50km/h)")
-        assertNotNull(p1)
-        assertEquals(50, p1!!.speedLimitKmh)
-        assertEquals(250, p1.cameraDistM)
-
-        val p2 = ExternalNavNotificationParser.parse("com.skt.tmap.ku", "T map", "속도제한 60km/h")
-        assertNotNull(p2)
-        assertEquals(60, p2!!.speedLimitKmh)
-
-        val p3 = ExternalNavNotificationParser.parse("com.locnall.KimGiSa", "카카오내비", "단속카메라 300m (시속 50km)")
-        assertNotNull(p3)
-        assertEquals(50, p3!!.speedLimitKmh)
-        assertEquals(300, p3.cameraDistM)
-
-        // 거리 문구 `구간` 오탐 방지 — 제한속도를 읽지 않는다
-        val p4 = ExternalNavNotificationParser.parse("com.nhn.android.nmap", "네이버지도", "고속도로 100km 구간")
-        assertTrue(p4 == null || p4.speedLimitKmh == -1)
-        // 기존 형식 유지
-        val p5 = ExternalNavNotificationParser.parse("com.nhn.android.nmap", "네이버지도", "250m 앞 단속카메라 · 50km 단속")
-        assertNotNull(p5)
-        assertEquals(50, p5!!.speedLimitKmh)
-    }
-
-    // ── 1-E. 월드컵로 고속도로 오분류 제거 ──────────────────────────────────
-
-    @Test
     fun `1-E 월드컵로는 일반도로로 분류한다`() {
         assertEquals(RoadClass.GENERAL, HighwayClassifier.fromRoadName("월드컵로"))
         assertEquals(RoadClass.GENERAL, HighwayClassifier.fromRoadName("서울 월드컵로"))
@@ -194,21 +167,6 @@ class V57FixesTest {
     }
 
     // ── 2-C. 미확인 차선 수 단순 힌트 ────────────────────────────────────────
-
-    @Test
-    fun `2-C 차선 수를 모르면 숫자 4칸을 지어내지 않고 단순 방향 힌트만 낸다`() {
-        assertEquals("", MirrorNavPolicy.kakaoLaneHint("right").codes)
-        assertEquals("우회전 → 우측 차선", MirrorNavPolicy.kakaoLaneHint("right").label)
-        assertEquals("", MirrorNavPolicy.kakaoLaneHint("left").codes)
-        assertEquals("좌회전 → 좌측 차선", MirrorNavPolicy.kakaoLaneHint("left").label)
-        assertEquals(-1, MirrorLaneHintClient.laneCountOf(null, 0))
-        // 실제 차선 수가 있으면 숫자 라벨 유지
-        assertEquals("S,S,R,R", MirrorNavPolicy.kakaoLaneHint("right", 4).codes)
-        // 기본값 차선: 좌회전 1칸
-        assertEquals(listOf("L", "-", "-", "-"), com.rokid.hud.shared.guide.LaneGuidePolicy.defaultCells("L"))
-    }
-
-    // ── 3-B. 저속 주행에서도 반복 차단 ───────────────────────────────────────
 
     @Test
     fun `3-B 같은 안내는 속도와 무관하게 30m 이동 전까지 차단한다`() {

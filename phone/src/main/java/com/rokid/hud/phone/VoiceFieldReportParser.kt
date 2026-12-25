@@ -49,11 +49,6 @@ sealed class FieldReportCommand {
     data class SetRoadAlert(val kind: String, val add: Boolean) : FieldReportCommand()
     /** v5.2 (#13): 고정 단속 카메라 등록/해제 */
     data class ReportFixedCamera(val add: Boolean) : FieldReportCommand()
-    /**
-     * v5.8 (6): 안경 원터치 + 음성 **AR 화살표 방향 수정** — `direction` 은 `left`|`right`|`straight`.
-     * 예: `"좌회전 방향으로 바꿔"`, `"우회전으로 수정"`, `"직진으로 정정"`.
-     */
-    data class CorrectArDirection(val direction: String) : FieldReportCommand()
     /** 안내 취소 — 기존 1터치 음성 `"안내취소"` 호환 */
     data object CancelNavigation : FieldReportCommand()
     /**
@@ -103,7 +98,6 @@ object VoiceFieldReportParser {
         if (isSchoolZoneMention(text)) return FieldReportCommand.SetSchoolZone(isAffirmativeForZone(text, listOf("어린이보호구역", "어린이보호", "보호구역", "스쿨존")))
 
         // 1.2) v5.8 (6): 안경 원터치 + 음성 AR 방향 수정 — "좌회전 방향으로 바꿔" · "우회전으로 수정" · "직진으로 정정"
-        parseArDirectionCorrection(text)?.let { return it }
 
         // 1.5) v5.2 (#13): 도로 알림 전 카테고리 — 공사중 · 사고 · 정체 · 위험물 · 차단
         roadAlertKindOf(text)?.let { kind -> return FieldReportCommand.SetRoadAlert(kind, isAffirmative(text)) }
@@ -301,35 +295,6 @@ object VoiceFieldReportParser {
         "안보여", "안보임", "안보", "안나와", "안나옴", "안떠", "없어", "없음",
         "왜", "언제", "어디", "뭐", "무슨", "어때", "맞아"
     )
-
-    /**
-     * 문장이 AR 화살표 방향 수정 명령인가 — 방향(좌회전·우회전·직진) + 수정 키워드(바꿔·수정·정정 등).
-     * 차선(차선·차로) 언급이 있으면 차선 보정으로 보고 여기서는 처리하지 않는다.
-     */
-    private fun parseArDirectionCorrection(normalized: String): FieldReportCommand.CorrectArDirection? {
-        if (isLaneMention(normalized)) return null
-        // v6.0 사용자 지시 #1: 수정 동사가 없어도 "화살표 안내 좌회전" · "증강현실 화살표 직진" · "SR/AR 화살표 우회전" 인식
-        val arrowMention = normalized.contains("화살표") || normalized.contains("증강현실") ||
-            normalized.contains("ar") || normalized.contains("sr") || normalized.contains("에이알") || normalized.contains("에스알")
-        val hasCorrection = AR_CORRECTION_KEYWORDS.any { normalized.contains(it) }
-        if (!hasCorrection && !arrowMention) return null
-        // v6.1 N-16: "좌회전 화살표가 안 보여" 같은 불만·질문은 교정 명령이 아니다 — 수정 동사가 있을 때만 허용
-        if (!hasCorrection && AR_COMPLAINT_OR_QUESTION.any { normalized.contains(it) }) return null
-        // v6.0 P5-12: 유턴은 AR 방향(좌/우/직)으로 단정할 수 없어 거부한다
-        if (normalized.contains("유턴")) return null
-        // "안내취소" 같은 명령과 섞이지 않게 방향 단어가 꼭 있어야 한다.
-        // v5.9 (2): "현위치 방향 화살표"·"안내 화살표"·"화살표"처럼 화살표를 지칭하고
-        //   좌회전/우회전/직진 + 수정/정정/바꿀것 등을 말해도 반영한다(화살표·방향 언급이 있어도 동일).
-        val direction = when {
-            normalized.contains("좌회전") || normalized.contains("좌측") || normalized.contains("왼쪽") || normalized.contains("좌로") -> "left"
-            normalized.contains("우회전") || normalized.contains("우측") || normalized.contains("오른쪽") || normalized.contains("우로") -> "right"
-            normalized.contains("직진") || normalized.contains("직선") || normalized.contains("직행") -> "straight"
-            else -> return null
-        }
-        // 제한속도 수정(숫자·속도 언급)은 제한속도 명령으로 남겨 둔다.
-        if (isSpeedMention(normalized) && !normalized.contains("방향") && !normalized.contains("화살표") && !arrowMention) return null
-        return FieldReportCommand.CorrectArDirection(direction)
-    }
 
     /**
      * v6.0 사용자 지시 #5: `"12차선좌회전34차선우회전"`(normalize 후) 처럼 차선 묶음+방향이 이어진 문장을

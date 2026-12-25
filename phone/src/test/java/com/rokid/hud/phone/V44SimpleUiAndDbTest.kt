@@ -57,8 +57,8 @@ class V44SimpleUiAndDbTest {
         }
         // 메인에서 설정 패널로 옮긴 것 — 메인에는 없어야 한다
         // v4.5: 스트리밍 버튼(btnStart)은 설정 창 밖 메인 헤더로 되돌아왔다(V45StreamingNavFlowTest 에서 별도 검증).
-        for (id in listOf("etTmapKey", "spinnerRoutingProvider", "btnSaveApiKeys", "switchTts", "switchArAnimation",
-            "switchArTurnOnly", "switchCameraArAssist", "switchDriveArArrow", "switchWalkArArrow", "spinnerVehicleClass",
+        for (id in listOf("etTmapKey", "spinnerRoutingProvider", "btnSaveApiKeys", "switchTts",
+            "spinnerVehicleClass",
             "spinnerOverspeedTolerance", "btnScanGlasses", "btnUpdateGlassesApp", "btnUpdateCheck",
             "btnGlassesFirmware", "switchAutoGlassesUpdate", "btnBuyMeACoffee", "btnPrefRecommended", "btnSaveHome")) {
             assertFalse("$id 는 메인이 아니라 설정 패널에 있어야 한다", id in mainIds)
@@ -79,8 +79,8 @@ class V44SimpleUiAndDbTest {
         val update = idsIn(parseXml("phone/src/main/res/layout/settings_panel_update.xml"))
         val support = idsIn(parseXml("phone/src/main/res/layout/settings_panel_support.xml"))
 
-        for (id in listOf("switchTts", "switchWalkArArrow", "switchDriveArArrow", "switchCameraArAssist", "switchArTurnOnly",
-            "switchArAnimation", "spinnerVehicleClass", "spinnerOverspeedTolerance", "seekHudOffset", "spinnerFuelKind",
+        for (id in listOf("switchTts",
+            "spinnerVehicleClass", "spinnerOverspeedTolerance", "seekHudOffset", "spinnerFuelKind",
             "btnEditHomeWork", "btnReportHistory", "btnCrashLog", "crashSummaryText", "btnPrefRecommended",
             "btnPrefFrequent", "btnSaveHome", "btnSaveWork", "spinnerCacheSize", "btnClearCache")) {
             assertTrue("세부 설정의 $id", id in detail)

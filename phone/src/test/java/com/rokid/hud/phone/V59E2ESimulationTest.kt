@@ -18,7 +18,7 @@ import kotlin.math.hypot
 
 /**
  * v5.9 **E2E 시뮬레이션** — 한 줄로 이어서 검증한다.
- *  A. 저속(30km/h)·고속(100km/h) 주행에서 차선·AR 화살표 전환 거리가 속도 비례 탄력적으로 달라진다.
+ *  A. 저속(30km/h)·고속(100km/h) 주행에서 차선·회전 안내 전환 거리가 속도 비례 탄력적으로 달라진다.
  *  B. 가속도·자이로 칼만 퓨전 + 경로선 스냅 → 튀는 GPS 보정, NETWORK fix 차단, 100m 전 사전 도착 안내 1회.
  *  C. TMAP 실시간 교통 응답 → 프로토콜 → 안경 미니맵 혼잡 구간 → 480×640 미니맵 우측 구역 좌표.
  */
@@ -31,20 +31,18 @@ class V59E2ESimulationTest {
         fun firstTurnDistance(speedKmh: Float): Double {
             var d = 300.0
             while (d >= 0.0) {
-                val r = DriveArArrowPolicy.compute(
-                    driving = true, navigating = true, switchOn = true, indoorParking = false,
-                    arrived = false, hasFix = true, maneuver = "left", distToTurnM = d,
-                    targetBearingDeg = 270f, headingDeg = 0f, speedKmh = speedKmh
-                )
-                if (!DriveArArrowPolicy.isStraight(r.mode)) return d
+                if (ElasticDisplayPolicy.withinTurnRange(speedKmh.toDouble(), d)) return d
                 d -= 0.1
             }
             return -1.0
         }
         val slow = firstTurnDistance(30f)
         val fast = firstTurnDistance(100f)
-        assertEquals(ElasticDisplayPolicy.turnRangeM(30.0), slow, 0.15)
-        assertEquals(ElasticDisplayPolicy.turnRangeM(100.0), fast, 0.15)
+        // 전방 예측(0.5초) 이 포함되므로 turnRangeM + 예측거리 안에서 전환된다
+        val predSlow = 30.0 / 3.6 * ElasticDisplayPolicy.FORWARD_PREDICT_SEC
+        val predFast = 100.0 / 3.6 * ElasticDisplayPolicy.FORWARD_PREDICT_SEC
+        assertTrue("slow=$slow", slow in (ElasticDisplayPolicy.turnRangeM(30.0) - 0.2)..(ElasticDisplayPolicy.turnRangeM(30.0) + predSlow + 0.2))
+        assertTrue("fast=$fast", fast in (ElasticDisplayPolicy.turnRangeM(100.0) - 0.2)..(ElasticDisplayPolicy.turnRangeM(100.0) + predFast + 0.2))
         // v6.2: 최소 80m 로 인해 저속/고속 비가 3배에서 약 2.4배로 줄었다
         assertTrue("고속이 더 먼저 준비: slow=$slow fast=$fast", fast > slow * 2.0)
         // 차선 안내: 50km/h 200m 앞은 아직, 100km/h 200m 앞은 이미 표시

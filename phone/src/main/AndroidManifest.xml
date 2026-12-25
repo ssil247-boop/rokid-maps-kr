@@ -16,9 +16,6 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- v4.0: 코너 카메라 보조 AR (실험 스위치, 기본 OFF·권한 허용 시에만 사용) -->
-    <uses-permission android:name="android.permission.CAMERA" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
-    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
@@ -40,11 +37,6 @@
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
 
-        <!-- v6.5: 순정 내비 알림 연동 — 진행 중 알림을 읽을 패키지(Android 11+ 패키지 가시성) -->
-        <package android:name="com.nhn.android.nmap" />
-        <package android:name="com.skt.tmap.ku" />
-        <package android:name="com.locnall.KimGiSa" />
-        <package android:name="net.daum.android.map" />
     </queries>
 
     <application
@@ -75,7 +67,7 @@
         <service
             android:name=".HudStreamingService"
             android:exported="false"
-            android:foregroundServiceType="location|connectedDevice|microphone|camera" />
+            android:foregroundServiceType="location|connectedDevice|microphone" />
 
         <!-- v2.21: 내려받은 업데이트 APK 를 패키지 설치 화면에 넘긴다 -->
         <provider
@@ -87,14 +79,5 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
-
-        <service
-            android:name=".HudNotificationListenerService"
-            android:exported="true"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
     </application>
 </manifest>

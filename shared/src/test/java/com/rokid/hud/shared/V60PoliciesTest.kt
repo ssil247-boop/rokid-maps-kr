@@ -104,8 +104,7 @@ class V60PoliciesTest {
             speed = Float.NaN,
             accuracy = 5f,
             distToNextStep = Double.NaN,
-            walkArRelativeBearing = Float.NEGATIVE_INFINITY,
-            driveArRelativeBearing = Float.NaN
+            dynamicZoom = Float.NaN
         )
         val encoded = ProtocolCodec.encodeState(msg)
         assertTrue(encoded.isNotBlank())

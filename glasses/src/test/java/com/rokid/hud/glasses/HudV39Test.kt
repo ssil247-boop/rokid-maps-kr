@@ -127,60 +127,6 @@ class HudV39Test {
     }
 
     @Test
-    fun `도보 중앙 AR 화살표는 도보 - 스위치 ON - 실내 아님일 때만 보인다`() {
-        assertTrue(HudRenderPolicy.walkArVisible(walking = true, switchOn = true, indoorParking = false, active = true))
-        // 스위치 OFF → 미표시
-        assertFalse(HudRenderPolicy.walkArVisible(walking = true, switchOn = false, indoorParking = false, active = true))
-        // 비도보(차량·대중교통·대기) → 미표시
-        assertFalse(HudRenderPolicy.walkArVisible(walking = false, switchOn = true, indoorParking = false, active = true))
-        // 주차장·건물 내 차단 중 → 미표시
-        assertFalse(HudRenderPolicy.walkArVisible(walking = true, switchOn = true, indoorParking = true, active = true))
-        // 서비스가 활성으로 보내지 않으면(도보 안내 아님) 미표시
-        assertFalse(HudRenderPolicy.walkArVisible(walking = true, switchOn = true, indoorParking = false, active = false))
-        // 도착 화면 → 미표시
-        assertFalse(HudRenderPolicy.walkArVisible(walking = true, switchOn = true, indoorParking = false, active = true, arrived = true))
-    }
-
-    @Test
-    fun `AR 화살표는 v4_1 낮아진 y 275에서 405 이고 하단 3분할과 겹치지 않는다`() {
-        val w = 480f
-        val h = 640f
-        val r = HudRenderPolicy.walkArRect(w, h)
-        assertEquals(275f, r[1], 0.01f)
-        assertEquals(405f, r[3], 0.01f)
-        assertEquals(w / 2f, (r[0] + r[2]) / 2f, 0.01f)
-        assertTrue(HudRenderPolicy.walkArClearOfTriple(w, h))
-        // 하단 3분할 띠 시작(640의 2/3 ≈ 426.7)보다 위에 있어야 한다
-        assertTrue(r[3] < HudRenderPolicy.tripleBandTop(h))
-        // 가로 화면에서도 겹치지 않는다
-        assertTrue(HudRenderPolicy.walkArClearOfTriple(640f, 480f))
-        assertTrue(HudRenderPolicy.walkArRect(640f, 480f)[3] < HudRenderPolicy.tripleBandTop(480f))
-        // 화면 밖으로 나가지 않는다
-        for ((sw, sh) in listOf(480f to 640f, 640f to 480f, 480f to 480f)) {
-            val rr = HudRenderPolicy.walkArRect(sw, sh)
-            assertTrue(rr[0] >= 0f && rr[2] <= sw && rr[1] >= 0f && rr[3] <= sh)
-        }
-    }
-
-    @Test
-    fun `AR 화살표 회전 - 정면 15도 안 강조, 좌우 ±60도로 제한`() {
-        assertEquals(15f, HudRenderPolicy.WALK_AR_STRAIGHT_DEG, 1e-6f)
-        assertEquals(60f, HudRenderPolicy.WALK_AR_MAX_YAW_DEG, 1e-6f)
-        assertTrue(HudRenderPolicy.walkArStraight(0f))
-        assertTrue(HudRenderPolicy.walkArStraight(14f))
-        assertTrue(HudRenderPolicy.walkArStraight(-15f))
-        assertFalse(HudRenderPolicy.walkArStraight(15.1f))
-        assertFalse(HudRenderPolicy.walkArStraight(-16f))
-        assertFalse(HudRenderPolicy.walkArStraight(Float.NaN))
-        assertEquals(0f, HudRenderPolicy.walkArYawDeg(0f), 1e-6f)
-        assertEquals(-22f, HudRenderPolicy.walkArYawDeg(-22f), 1e-6f)
-        assertEquals(40f, HudRenderPolicy.walkArYawDeg(40f), 1e-6f)
-        assertEquals(60f, HudRenderPolicy.walkArYawDeg(120f), 1e-6f)
-        assertEquals(-60f, HudRenderPolicy.walkArYawDeg(-120f), 1e-6f)
-        assertEquals(0f, HudRenderPolicy.walkArYawDeg(Float.NaN), 1e-6f)
-    }
-
-    @Test
     fun `안경 1회 터치 음성 제보일 때만 제보 대기 문구를 띄운다`() {
         assertEquals("🎤 음성 제보 대기 중...", HudRenderPolicy.VOICE_FIELD_REPORT_TITLE)
         assertEquals(

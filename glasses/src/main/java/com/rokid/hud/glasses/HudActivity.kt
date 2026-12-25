@@ -59,13 +59,6 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private lateinit var btClient: BluetoothClient
     private lateinit var tileManager: TileManager
     private lateinit var wifiConnector: WifiConnector
-    /** v4.3: 안경 자체 전방 카메라 차선 추적기 — 카메라 보조 AR ON + 차량 주행 중일 때만 동작 */
-    private lateinit var laneCameraTracker: GlassesLaneCameraTracker
-    /** v4.3: 차선 추적 상태 갱신 주기(ms) — 스냅샷 자체는 정책이 1.8초 간격으로 제한한다 */
-    private val laneTickMs = 1000L
-    /** v4.4: 회전 직후 부스트(0.6초 스냅샷) 동안은 틱을 300ms 로 줄여 제때 스냅샷을 찍는다 */
-    private val laneTickBoostMs = 300L
-
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var lastSpokenInstruction = ""
@@ -134,62 +127,6 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    /**
-     * v4.3: 안경 카메라 차선 추적 상태 갱신 — 카메라 보조 AR ON + 차량 주행 중일 때만
-     * 1.8초 저주기 스냅샷으로 실제 차선을 읽어 [HudView.cameraLaneFit] 에 실어 준다.
-     * 권한 없음·카메라 미지원·주행 아님·신뢰도 낮음이면 null → 기존 폰 보정/기본 레일로 폴백.
-     */
-    private val laneTickRunnable = object : Runnable {
-        override fun run() {
-            updateGlassesLaneFit()
-            val now = System.currentTimeMillis()
-            val boost = laneTurnExitAtMs > 0L && GlassesLaneCameraPolicy.boostActive(laneTurnExitAtMs, now)
-            mainHandler.postDelayed(this, if (boost) laneTickBoostMs else laneTickMs)
-        }
-    }
-
-    /** v4.4: 회전 직후 부스트 판정용 — 직전 틱의 방향·스텝·방위와 회전 종료 시각 */
-    private var lastLaneManeuver: String = ""
-    private var lastLaneStepIndex: Int = -1
-    private var lastLaneBearing: Float = Float.NaN
-    private var laneTurnExitAtMs: Long = 0L
-
-    private fun updateGlassesLaneFit() {
-        if (!::laneCameraTracker.isInitialized) return
-        val s = hudView.state
-        val now = System.currentTimeMillis()
-        val driving = isDrivingForLane(s)
-        val should = GlassesLaneCameraPolicy.shouldScan(
-            cameraAssistOn = s.cameraAssistEnabled,
-            driving = driving,
-            indoorParking = s.indoorParking,
-            hasCameraPermission = laneCameraTracker.hasPermission(),
-            hasCamera = laneCameraTracker.hasCamera()
-        )
-        if (should) {
-            // v4.4: 좌·우회전·유턴 완료(스텝 전환·방향 변화·큰 방위각 변화) 직후 5초 부스트 0.6초 스냅샷
-            // v5.2 (#14): 차선폭 카메라 보정도 3분할 중앙·AR 화살표와 같은 방향 기준(effectiveManeuver)을 쓴다
-            val unifiedManeuver = s.effectiveManeuver()
-            if (GlassesLaneCameraPolicy.turnExitDetected(
-                    lastLaneManeuver, lastLaneStepIndex, lastLaneBearing,
-                    unifiedManeuver, s.currentStepIndex, s.bearing, s.speed
-                )
-            ) {
-                laneTurnExitAtMs = now
-            }
-            lastLaneManeuver = unifiedManeuver
-            lastLaneStepIndex = s.currentStepIndex
-            lastLaneBearing = s.bearing
-        } else {
-            lastLaneManeuver = ""
-            lastLaneStepIndex = -1
-            lastLaneBearing = Float.NaN
-            laneTurnExitAtMs = 0L
-        }
-        val fit = laneCameraTracker.update(now, should, laneTurnExitAtMs)
-        if (hudView.cameraLaneFit != fit) hudView.cameraLaneFit = fit
-    }
-
     /** v5.6: 도착 후 자동 종료 — 폰의 종료 신호(`autoExitNow`)를 받으면 HUD 앱을 깔끔히 종료한다. */
     private fun finishFromAutoExit() {
         try { hudView.touchMenu.close() } catch (_: Exception) {}
@@ -200,35 +137,100 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    /** v6.0 2단계: 적응형 밝기 프로필 — 터널 안/야간에 창 밝기를 낮춘다. */
+    /**
+     * v0.75 (v0.75-BRIGHT-SYNC-01): **안경 기본 밝기 단계 실시간 연동**.
+     *  - 내비 앱 자체 주야간 자동 커브·고정 밝기가 안경(시스템) 기본 밝기(`Settings.System.SCREEN_BRIGHTNESS`)를
+     *    덮어쓰지 않는다.
+     *  - 실행 중 기본 밝기 단계가 바뀌면([baseBrightnessObserver] 또는 상태 틱) 창 밝기를 같은 비율로 즉시 맞춘다.
+     *  - 시스템 기본 밝기를 읽지 못할 때만 종전 주야간 자동 커브로 폴백한다.
+     */
     private fun applyBrightnessProfile(structureKind: String) {
         try {
-            // v6.3 지시 4: 주야간 자동 커브(일출·일몰 + 터널 + 주변광 센서 보조) · 수동 고정 토글
             val s = hudView.state
-            if (!s.brightnessAuto) return
-            val cal = java.util.Calendar.getInstance()
-            val minuteOfDay = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
-            val ss = com.rokid.hud.shared.guide.HudBrightnessPolicy.sunriseSunsetMinutes(cal.get(java.util.Calendar.DAY_OF_YEAR))
-            val sunrise = ss?.first ?: (7 * 60)
-            val sunset = ss?.second ?: (17 * 60 + 20)
-            val b = com.rokid.hud.shared.guide.HudBrightnessPolicy.brightnessFor(
-                minuteOfDay, sunrise, sunset,
-                inTunnel = structureKind.equals("tunnel", ignoreCase = true),
-                lux = ambientLux,
-                strength = s.brightnessStrength,
-                manualFixed = false
-            )
-            if (b < 0f) return
-            val lp = window.attributes
-            if (lp.screenBrightness != b) {
-                lp.screenBrightness = b
-                window.attributes = lp
-                // v6.8 C6: 일출 전·일몰 후 최소 밝기 `4/10`(0.40) — 실제 적용값을 로그로 남긴다
-                val level = com.rokid.hud.shared.guide.HudBrightnessPolicy.brightnessLevel(b)
-                Log.i(TAG, "안경 밝기 자동: ${level}/10 (screenBrightness=${String.format(Locale.US, "%.2f", b)}) 터널=$structureKind")
+            val sysRaw = readSystemBrightness()
+            var fallback = -1f
+            if (s.brightnessAuto) {
+                val cal = java.util.Calendar.getInstance()
+                val minuteOfDay = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
+                val ss = com.rokid.hud.shared.guide.HudBrightnessPolicy.sunriseSunsetMinutes(cal.get(java.util.Calendar.DAY_OF_YEAR))
+                val sunrise = ss?.first ?: (7 * 60)
+                val sunset = ss?.second ?: (17 * 60 + 20)
+                fallback = com.rokid.hud.shared.guide.HudBrightnessPolicy.brightnessFor(
+                    minuteOfDay, sunrise, sunset,
+                    inTunnel = structureKind.equals("tunnel", ignoreCase = true),
+                    lux = ambientLux,
+                    strength = s.brightnessStrength,
+                    manualFixed = false
+                )
             }
-            hudView.textAlpha = com.rokid.hud.shared.guide.HudBrightnessPolicy.textAlphaFor(b)
+            val target = com.rokid.hud.shared.guide.BrightnessSyncPolicy.resolve(sysRaw, fallback)
+            if (target < 0f) return
+            lastSystemBrightnessRaw = sysRaw
+            val lp = window.attributes
+            if (com.rokid.hud.shared.guide.BrightnessSyncPolicy.needsApply(lp.screenBrightness, target)) {
+                lp.screenBrightness = target
+                window.attributes = lp
+                val level = com.rokid.hud.shared.guide.BrightnessSyncPolicy.levelOf(target)
+                Log.i(TAG, "안경 밝기 연동: ${level}/10 (screenBrightness=${String.format(Locale.US, "%.2f", target)}) 시스템값=$sysRaw")
+            }
+            // 기본 밝기를 그대로 따르므로 글자 알파 다운 커브는 더 이상 덧씌우지 않는다
+            if (hudView.textAlpha != 1f) hudView.textAlpha = 1f
         } catch (_: Exception) {}
+    }
+
+    // ── v0.75 (BRIGHT-SYNC-01): 안경 기본 밝기 읽기·실시간 감시 ──────────────
+    /** 마지막으로 읽은 시스템 밝기 원값(0..255, 모르면 -1) */
+    private var lastSystemBrightnessRaw: Int = -1
+    private var baseBrightnessObserver: android.database.ContentObserver? = null
+
+    /** `Settings.System.SCREEN_BRIGHTNESS` 원값(0..255). 못 읽으면 -1. */
+    private fun readSystemBrightness(): Int {
+        return try {
+            val raw = android.provider.Settings.System.getInt(
+                contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, -1
+            )
+            if (raw > 0) raw else {
+                // Android 9+ 실수 밝기(0..1) 폴백
+                val f = android.provider.Settings.System.getFloat(
+                    contentResolver, "screen_brightness_float", -1f
+                )
+                if (f > 0f) kotlin.math.round(f * 255f).toInt() else -1
+            }
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
+    private fun startBaseBrightnessSync() {
+        try {
+            // 앱 시작 즉시 현재 기본 밝기로 맞춘다
+            applyBrightnessProfile(hudView.state.structureKind)
+            if (baseBrightnessObserver == null) {
+                val obs = object : android.database.ContentObserver(mainHandler) {
+                    override fun onChange(selfChange: Boolean) {
+                        val raw = readSystemBrightness()
+                        if (com.rokid.hud.shared.guide.BrightnessSyncPolicy.changed(lastSystemBrightnessRaw, raw)) {
+                            Log.i(TAG, "안경 기본 밝기 변경 감지: $lastSystemBrightnessRaw → $raw")
+                            applyBrightnessProfile(hudView.state.structureKind)
+                        }
+                    }
+                }
+                baseBrightnessObserver = obs
+                contentResolver.registerContentObserver(
+                    android.provider.Settings.System.getUriFor(android.provider.Settings.System.SCREEN_BRIGHTNESS), true, obs
+                )
+                contentResolver.registerContentObserver(
+                    android.provider.Settings.System.getUriFor("screen_brightness_float"), true, obs
+                )
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun stopBaseBrightnessSync() {
+        try {
+            baseBrightnessObserver?.let { contentResolver.unregisterContentObserver(it) }
+        } catch (_: Exception) {}
+        baseBrightnessObserver = null
     }
 
     // ── v6.3 지시 4: 주변광 센서(TYPE_LIGHT) 보조 ─────────────────────────
@@ -308,16 +310,6 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         } catch (_: Exception) {}
     }
 
-    /** v4.3: 차량 주행 안내 중인가(도보·대중교통·도착·주차장/건물 내 제외). */
-    private fun isDrivingForLane(s: HudState): Boolean {
-        if (s.waypoints.isEmpty()) return false
-        if (s.instruction.contains("도착했습니다")) return false
-        if (s.travelMode.equals("walking", true) || s.travelMode.equals("transit", true)) return false
-        val icon = s.iconMode.lowercase()
-        if (icon.isNotEmpty() && icon != "driving") return false
-        return true
-    }
-
     /** v2.22: 배터리 부족(20% 이하) 안내 — 안경 스피커로 한 번만. */
     private fun speakBatteryLow(pct: Int) {
         if (!ttsReady) return
@@ -348,8 +340,6 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         hudView.onSwipeRight = { handleSwipe(next = false) }
 
         tts = TextToSpeech(this, this)
-        // v4.3: 안경 자체 전방 카메라 차선 추적기 — 권한·스위치·주행 조건을 만족할 때만 카메라를 연다
-        laneCameraTracker = GlassesLaneCameraTracker(applicationContext)
         wifiConnector = WifiConnector(applicationContext)
         wifiConnector.onStatusChanged = { wifiConnected ->
             Log.i(TAG, "Wi-Fi status changed: connected=$wifiConnected")
@@ -471,8 +461,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         mainHandler.postDelayed(batteryReportRunnable, 1_000L)
-        // v4.3: 안경 카메라 차선 추적 상태 갱신 시작(1초 주기 · 스냅샷은 1.8초 간격)
-        mainHandler.postDelayed(laneTickRunnable, 1_500L)
+        // v0.75 (BRIGHT-SYNC-01): 기본 안경 밝기 실시간 연동 시작
+        startBaseBrightnessSync()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(doubleBackReceiver, IntentFilter(ROKID_DOUBLE_BACK_ACTION), Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -553,7 +543,6 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         exitWhenStoppedRunnable?.let { mainHandler.removeCallbacks(it) }
-        mainHandler.removeCallbacks(laneTickRunnable)
         mainHandler.removeCallbacks(localVoiceTimeout)
         mainHandler.removeCallbacks(localVoiceRetryRunnable)
         // v0.70 (opt P1-5): 15초 배터리 보고 루프 제거 — Activity 파괴 후에도 깨어나던 배터리 누수
@@ -561,7 +550,7 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         try { localVoiceRecognizer?.destroy() } catch (_: Exception) {}
         localVoiceRecognizer = null
         stopLightSensor()
-        if (::laneCameraTracker.isInitialized) laneCameraTracker.release()
+        stopBaseBrightnessSync()
         try { unregisterReceiver(doubleBackReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) { }
         btClient.stop()
@@ -884,10 +873,6 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CHANGE_WIFI_STATE)
             != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.CHANGE_WIFI_STATE)
-        // v4.3: 안경 카메라 차선 정렬용 전방 카메라 권한(카메라 미지원 기기는 요청하지 않는다)
-        val hasCameraFeature = try { packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) } catch (_: Exception) { false }
-        if (hasCameraFeature && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
-            != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.CAMERA)
         // v6.8 (A-05): 안경 마이크 로컬 STT 용
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.RECORD_AUDIO)
@@ -903,8 +888,6 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     override fun onRequestPermissionsResult(rc: Int, perms: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(rc, perms, results)
         Log.i(TAG, "Permissions result: rc=$rc granted=${results.count { it == PackageManager.PERMISSION_GRANTED }}/${results.size}")
-        // v4.3: 카메라 권한 결과가 오면 다음 틱을 기다리지 않고 바로 차선 추적 조건을 다시 본다
-        updateGlassesLaneFit()
     }
 
     @Suppress("DEPRECATION")

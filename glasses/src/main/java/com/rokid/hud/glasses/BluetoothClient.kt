@@ -380,22 +380,6 @@ class BluetoothClient(
                     indoorParking = parsed.msg.indoorParking,
                     destName = parsed.msg.destName,
                     remainingDestDistM = parsed.msg.remainingDestDistM,
-                    walkArActive = parsed.msg.walkArActive,
-                    walkArRelativeBearing = parsed.msg.walkArRelativeBearing,
-                    // v4.0: 차량 중앙 AR 안내 — 모드·차선변경 방향·상대 각도·카메라 보조 보정
-                    driveArActive = parsed.msg.driveArActive,
-                    driveArMode = parsed.msg.driveArMode,
-                    driveArLaneDir = parsed.msg.driveArLaneDir,
-                    driveArRelativeBearing = parsed.msg.driveArRelativeBearing,
-                    cameraAssistOffsetDeg = parsed.msg.cameraAssistOffsetDeg,
-                    // v4.1: 교차로 통과 후 카메라가 추정한 차선폭 비율·차로 중심 오프셋
-                    laneWidthScale = parsed.msg.laneWidthScale,
-                    laneCenterOffset = parsed.msg.laneCenterOffset,
-                    // v4.2: AR 애니메이션(스르륵) 스위치(기본 true)
-                    arAnimationEnabled = parsed.msg.arAnimationEnabled,
-                    // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치(기본 false)
-                    arTurnOnlyEnabled = parsed.msg.arTurnOnlyEnabled,
-                    cameraAssistEnabled = parsed.msg.cameraAssistEnabled,
                     // v5.0: 실시간 신호등 · 자동 확대 강도 · 급커브/사고다발 주의 배지
                     signalState = parsed.msg.signalState,
                     signalRemainSec = parsed.msg.signalRemainSec,
@@ -409,8 +393,6 @@ class BluetoothClient(
                     stateManeuver = parsed.msg.stateManeuver,
                     // v6.1 N-03: 탄력 게이트 전 원래 방향(차선 강조·요약 전용)
                     rawManeuver = parsed.msg.rawManeuver,
-                    // v5.8: 안경 원터치+음성 AR 방향 수정값
-                    arDirectionOverride = parsed.msg.arDirectionOverride,
                     roadAlertKind = parsed.msg.roadAlertKind,
                     roadAlertText = parsed.msg.roadAlertText,
                     roadAlertDistM = parsed.msg.roadAlertDistM,
@@ -421,24 +403,6 @@ class BluetoothClient(
                     highwayGuide = parsed.msg.highwayGuide,
                     highwayGuideKind = parsed.msg.highwayGuideKind,
                     highwayGuideSide = parsed.msg.highwayGuideSide,
-                    // v5.4: 순정 내비 알림 연동 — 새 폰이 보낸 경우에만 덮어쓰고, 없으면 기본값(꺼짐)
-                    mirrorMode = parsed.msg.mirrorMode,
-                    mirrorSource = parsed.msg.mirrorSource,
-                    mirrorEtaText = parsed.msg.mirrorEtaText,
-                    mirrorRemainText = parsed.msg.mirrorRemainText,
-                    mirrorLaneHint = parsed.msg.mirrorLaneHint,
-                    mirrorLaneCodes = parsed.msg.mirrorLaneCodes,
-                    mirrorChipText = parsed.msg.mirrorChipText,
-                    mirrorChipKind = parsed.msg.mirrorChipKind,
-                    // v5.6: 연동 모드 미니맵 ON/OFF · 교차로/고속도로 분기 상세 박스
-                    mirrorMiniMap = parsed.msg.mirrorMiniMap,
-                    mirrorBoxKind = parsed.msg.mirrorBoxKind,
-                    mirrorBoxVariant = parsed.msg.mirrorBoxVariant,
-                    mirrorBoxTitle = parsed.msg.mirrorBoxTitle,
-                    mirrorBoxSubtitle = parsed.msg.mirrorBoxSubtitle,
-                    mirrorBoxLaneHint = parsed.msg.mirrorBoxLaneHint,
-                    mirrorBoxLaneCodes = parsed.msg.mirrorBoxLaneCodes,
-                    mirrorBoxDistM = parsed.msg.mirrorBoxDistM,
                     // v5.6: 도착 후 자동 종료 카운트다운 배너 · 종료 신호
                     autoExitText = parsed.msg.autoExitText,
                     autoExitNow = parsed.msg.autoExitNow,
@@ -587,11 +551,6 @@ class BluetoothClient(
                     mapStyle = HudRenderPolicy.normalizeMapStyle(parsed.msg.mapStyle),
                     overspeedToleranceKmh = parsed.msg.overspeedToleranceKmh,
                     hudOffsetX = parsed.msg.hudOffsetX,
-                    walkArArrow = parsed.msg.walkArArrow,
-                    driveArArrow = parsed.msg.driveArArrow,
-                    // v4.3: 필요할 때만 차량 AR 켜기 · 카메라 보조 AR 스위치
-                    arTurnOnlyEnabled = parsed.msg.arTurnOnlyEnabled,
-                    cameraAssistEnabled = parsed.msg.cameraAssistEnabled,
                     // v6.2 H01: 폰 TTS 발화 중 여부 — 안경 자체 TTS 이중 발화 방지
                     phoneTtsActive = parsed.msg.phoneTtsActive,
                     // v6.3: 안경 밝기 자동 커브 · 지하철 HUD 글자/음성

@@ -57,6 +57,12 @@ interface NavigationCallback {
     /** v4.5: 스트리밍 서비스가 시간 초과(onTimeout) 등으로 스스로 종료됐을 때 — 폰 화면 스트리밍 상태를 OFF 로 되돌린다. */
     fun onStreamingServiceStopped() {}
 
+    /**
+     * v0.75 (VOICE-DUCK-01): 안경 원터치 음성 제보 직전 호출 — MainActivity 의 TTS(btAudioRouter)를
+     * 즉시 중단한다. 서비스 쪽 TTS·경고음은 HudStreamingService 가 직접 멈춘다.
+     */
+    fun onVoiceReportDuck() {}
+
     /** 전방 300m 안 과속 단속 카메라에 접근할 때 1회 — TTS 안내용(v4.6: 600m 사전 예고 뒤 2차 안내) */
     fun onSpeedCameraAlert(distanceM: Int, limitKmh: Int, isMobile: Boolean = false) {}
 
@@ -240,6 +246,16 @@ class NavigationManager(
     @Volatile private var lastRerouteTime = 0L
     /** v0.71 (REROUTE-01): 연속 경로 이탈 틱 수 — GPS 튀김 가드(ReroutePolicy) */
     @Volatile private var offRouteConsecutive = 0
+    // ── v0.75 (REROUTE-HWY-01): 모든 도로 경로이탈·도로 불일치 즉시 재탐색 ──────────────
+    /** 도로 불일치 관측 연속 틱 수 */
+    @Volatile private var roadMismatchConsecutive = 0
+    /** 최근 10초 속도 표본(ms, km/h) — 속도 추세(고속도로 진입·이탈 판정) */
+    private val roadSpeedSamples = ArrayDeque<Pair<Long, Float>>()
+    /** 마지막으로 고속도로 진입 램프·진입 안내·고속 보정을 본 시각(ms) */
+    @Volatile private var rampRecentAtMs = 0L
+    /** 마지막 도로 관측(진단·테스트용) */
+    @Volatile var lastRoadObservation: com.rokid.hud.shared.guide.RoadObservation? = null
+        private set
     /** v6.0 P0-1: 도착 2중 게이트(핀+경로끝+감속/정차 확인) */
     private val arrivalGate = ArrivalGatePolicy.Tracker()
     /** v6.3: 목적지 이름(역 출입구 30m 도착 판정 등) — HudStreamingService 가 설정 */
@@ -860,6 +876,10 @@ class NavigationManager(
         arrivalGate.reset()
         lastRerouteTime = 0L
         offRouteConsecutive = 0
+        roadMismatchConsecutive = 0
+        roadSpeedSamples.clear()
+        rampRecentAtMs = 0L
+        lastRoadObservation = null
         resetGuidanceTurn()
         movementGate.reset()
         walkMovementGate.reset()
@@ -906,6 +926,10 @@ class NavigationManager(
         arrivalGate.reset()
         lastRerouteTime = 0L
         offRouteConsecutive = 0
+        roadMismatchConsecutive = 0
+        roadSpeedSamples.clear()
+        rampRecentAtMs = 0L
+        lastRoadObservation = null
         resetGuidanceTurn()
         movementGate.reset()
         walkMovementGate.reset()
@@ -967,6 +991,10 @@ class NavigationManager(
         arrivalGate.reset()
         lastRerouteTime = 0L
         offRouteConsecutive = 0
+        roadMismatchConsecutive = 0
+        roadSpeedSamples.clear()
+        rampRecentAtMs = 0L
+        lastRoadObservation = null
         resetGuidanceTurn()
         movementGate.reset()
         walkMovementGate.reset()
@@ -1113,6 +1141,17 @@ class NavigationManager(
             //   같은 도착이 다시 확정돼도 음성/배너를 반복하지 않는다.
             if (arrivalHandledForTrip) return
             arrivalHandledForTrip = true
+            // v0.75 (ROUTE-LEARN-01): **실제 주행 완료** 기록을 자주 가는 길 학습에 누적한다(차량·여정당 1회).
+            try {
+                val done = lastRouteResult
+                if (travelMode == TravelMode.DRIVING && done != null) {
+                    FrequentRoutePrefs.get(context).record(
+                        FrequentRouteStore.destKey(destLat, destLng),
+                        FrequentRoutePolicy.roadNamesOf(done),
+                        FrequentRoutePolicy.cellsOf(done.waypoints)
+                    )
+                }
+            } catch (_: Exception) {}
             // v2.24 → v3.6: 도착하면 폰이 `도착하였습니다.`(집·회사는 `집에/회사에 도착하였습니다.`)를 읽은 뒤
             //        `안내를 종료합니다.`를 이어 읽는다(사용자가 중지·취소한 경우에는 `길안내를 마칩니다.`).
             val endText = guidanceVoice.onGuidanceEnded(arrival = true)
@@ -1226,6 +1265,94 @@ class NavigationManager(
                 mainHandler.post { callback.onRerouting() }
                 calculateRoute(posLat, posLng, destLat, destLng)
             }
+        }
+    }
+
+    /**
+     * v0.75 (REROUTE-HWY-01): HudStreamingService 가 매 GPS 틱마다 넘기는 **실제 도로 관측**으로
+     * 경로이탈·도로 불일치를 판정하고 즉시 최적경로로 재탐색한다.
+     *  - 국도 안내 중 고속도로 진입(병행 도로라 경로선 50m 안) → 첫 틱에 바로 재탐색
+     *  - 경로선 50m 이탈·진행 방위 70° 이상 어긋남 → 모든 도로에서 즉시 재탐색
+     *  - 출발점은 스냅 좌표가 아닌 **폰 GPS 현위치(raw)** 이고, 고속도로 진입 불일치면 진행 방향으로 25m 민다.
+     */
+    @Synchronized
+    fun updateRoadObservation(
+        actualHighway: Boolean,
+        actualRoadName: String,
+        speedKmh: Float,
+        accuracyM: Float,
+        headingDeg: Float,
+        rampSignal: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        try {
+            if (!isNavigating) {
+                roadMismatchConsecutive = 0
+                return
+            }
+            if (travelMode == TravelMode.TRANSIT || isFerryLeg() || isWalkingGuidance) {
+                roadMismatchConsecutive = 0
+                return
+            }
+            val now = if (nowMs > 0L) nowMs else System.currentTimeMillis()
+            roadSpeedSamples.addLast(now to speedKmh)
+            while (roadSpeedSamples.isNotEmpty() && now - roadSpeedSamples.first().first > 10_000L) roadSpeedSamples.removeFirst()
+            val avgKmh = if (roadSpeedSamples.isEmpty()) speedKmh else roadSpeedSamples.map { it.second }.average().toFloat()
+            if (rampSignal) rampRecentAtMs = now
+            val rampRecent = rampRecentAtMs > 0L && now - rampRecentAtMs <= com.rokid.hud.shared.guide.RerouteRoadPolicy.RAMP_MEMORY_MS
+            val st = try { displayState() } catch (_: Exception) { null }
+            val routeHighway = st?.roadClass?.isHighway == true
+            val routeRoadName = st?.roadName.orEmpty()
+            // 경로 접선(다음 안내 지점 방향) 과 GPS 진행 방위의 차이
+            val tangentDeg: Float = try {
+                val turn = currentGuidanceTurn(lastLat, lastLng)?.step
+                val target = turn?.takeIf { it.locationLat != 0.0 || it.locationLng != 0.0 } ?: nextStep
+                if (target != null && (target.locationLat != 0.0 || target.locationLng != 0.0))
+                    bearingDeg(lastLat, lastLng, target.locationLat, target.locationLng).toFloat()
+                else Float.NaN
+            } catch (_: Exception) { Float.NaN }
+            val headingDelta = if (tangentDeg.isFinite() && headingDeg.isFinite())
+                com.rokid.hud.shared.guide.RerouteRoadPolicy.headingDelta(headingDeg, tangentDeg) else Float.NaN
+            val crossTrack = lastFix?.crossTrackM ?: -1.0
+            val obs = com.rokid.hud.shared.guide.RoadObservation(
+                actualHighway = actualHighway,
+                actualRoadName = actualRoadName,
+                routeHighway = routeHighway,
+                routeRoadName = routeRoadName,
+                speedKmh = speedKmh,
+                speedAvgKmh = avgKmh,
+                accuracyM = accuracyM,
+                headingDeltaDeg = headingDelta,
+                rampRecent = rampRecent,
+                crossTrackM = crossTrack,
+                nowMs = now
+            )
+            lastRoadObservation = obs
+            val pol = com.rokid.hud.shared.guide.RerouteRoadPolicy
+            val mismatch = pol.isMismatch(obs)
+            roadMismatchConsecutive = if (mismatch) roadMismatchConsecutive + 1 else 0
+            if (pol.shouldReroute(obs, roadMismatchConsecutive, now - lastRerouteTime)) {
+                lastRerouteTime = now
+                roadMismatchConsecutive = 0
+                // 출발점은 폰 GPS 현위치(raw) — 고속도로 진입 불일치면 진행 방향으로 조금 밀어 병행 국도 스냅을 피한다
+                var startLat = lastLat
+                var startLng = lastLng
+                if (pol.isHighwayEntryMismatch(obs) && headingDeg.isFinite()) {
+                    val (nLat, nLng) = pol.nudgeStartPoint(startLat, startLng, headingDeg)
+                    startLat = nLat; startLng = nLng
+                }
+                val why = when {
+                    pol.isHighwayEntryMismatch(obs) -> "고속도로 진입 불일치(경로=${routeRoadName.ifBlank { "일반도로" }} 실제=${actualRoadName.ifBlank { "고속도로" }} ${speedKmh.toInt()}km/h avg=${avgKmh.toInt()})"
+                    pol.isHighwayExitMismatch(obs) -> "고속도로 이탈 불일치(${speedKmh.toInt()}km/h)"
+                    pol.isHeadingMismatch(obs) -> "진행 방위 불일치(${headingDelta.toInt()}°)"
+                    else -> "경로선 이탈(${crossTrack.toInt()}m)"
+                }
+                Log.i(TAG, "Road mismatch reroute — $why acc=${accuracyM.toInt()}m")
+                mainHandler.post { callback.onRerouting() }
+                calculateRoute(startLat, startLng, destLat, destLng)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "updateRoadObservation 실패: ${e.message}")
         }
     }
 
@@ -1572,17 +1699,6 @@ class NavigationManager(
         } ?: 0.0
         steps = result.steps
         currentStepIndex = 0
-        // v3.6: 자주 가는 경로 이력에 이번 주행 경로를 기록한다(차량·세션당 1회).
-        if (travelMode == TravelMode.DRIVING && !routeRecordedThisSession) {
-            routeRecordedThisSession = true
-            try {
-                FrequentRoutePrefs.get(context).record(
-                    FrequentRouteStore.destKey(destLat, destLng),
-                    FrequentRoutePolicy.roadNamesOf(result),
-                    FrequentRoutePolicy.cellsOf(result.waypoints)
-                )
-            } catch (_: Exception) {}
-        }
         walkFetchInFlight = false
         resetTransitTracking()
         turnPoints.clear()

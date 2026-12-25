@@ -438,11 +438,12 @@ class V46TmapBenchmarkTest {
         val state = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudState.kt").readText()
         assertTrue(state.contains("val structureKind: String = \"\""))
         assertTrue(state.contains("val structureName: String = \"\""))
-        // 중앙 AR 은 건드리지 않았다 — v4.4/v4.3 핵심 심볼 그대로
+        // v0.75: 중앙 AR 은 삭제됐고 지도·화살표·배터리 심볼은 유지
         val policy = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudRenderPolicy.kt").readText()
         assertNotNull(policy)
-        for (sym in listOf("cameraRailTopY", "cameraLaneSlope", "cameraRailHalfWidthAt", "driveArVisible", "driveArRect")) {
-            assertTrue("중앙 AR 심볼 유지: $sym", policy.contains("fun $sym"))
+        for (sym in listOf("cameraRailTopY", "driveArVisible", "driveArRect")) {
+            assertFalse("중앙 AR 심볼 삭제: $sym", policy.contains("fun $sym"))
         }
+        assertTrue("핵심 심볼 유지", policy.contains("fun playerArrowAngleDeg"))
     }
 }

@@ -141,10 +141,13 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
 
     val isListening: Boolean get() = listening
 
-    /** 비프 후 듣기 시작. 사용할 수 없으면 false. */
-    fun start(): Boolean {
+    /**
+     * 비프 후 듣기 시작. 사용할 수 없으면 false.
+     * @param settleMs v0.75 (VOICE-DUCK-01): TTS·경고음을 덕킹한 뒤 정착 대기(ms) — 기본 [START_DELAY_MS] 와 큰 값 사용
+     */
+    fun start(settleMs: Long = 0L): Boolean {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            mainHandler.post { start() }
+            mainHandler.post { start(settleMs) }
             return true
         }
         // v0.71.2 (VOICE-01): 이미 듣는 중이거나 비프 뒤 시작 예약이 있으면 중복 시작하지 않는다(디바운스)
@@ -186,7 +189,7 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         sessionToken++
         pendingStart = true
         mainHandler.removeCallbacks(pendingStartRunnable)
-        mainHandler.postDelayed(pendingStartRunnable, START_DELAY_MS)
+        mainHandler.postDelayed(pendingStartRunnable, maxOf(START_DELAY_MS, settleMs))
         return true
     }
 
@@ -695,12 +698,6 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
     private fun startSco() {
         // v6.3 N-P1-02: 이미 자체 SCO 를 잡고 있으면 중복 acquire 하지 않는다
         if (ownSco) return
-        // v6.5: 순정 내비 알림 연동 ON 이면 MODE_IN_COMMUNICATION·SCO 를 잡지 않는다 — 오디오 완전 양보
-        if (MirrorNavPolicy.shouldReleaseAudioForMirror(
-                try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false })) {
-            stopSco()
-            return
-        }
         //       자체 SCO 는 OwnAudioModeGuard 로 공유하고 실제 통화·벨소리 모드는 덮지 않는다.
         val am = audioManager ?: return
         try {

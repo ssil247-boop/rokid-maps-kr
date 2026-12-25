@@ -332,18 +332,6 @@ class V61FixesTest {
 
     // ── N-16 · N-19: 음성 파서 ──────────────────────────────────────────────
     @Test
-    fun `N_16 좌회전 화살표가 안 보여 같은 불만 문장은 교정으로 오인하지 않는다`() {
-        assertTrue(VoiceFieldReportParser.parse("좌회전 화살표가 안 보여") is FieldReportCommand.Unknown)
-        assertTrue(VoiceFieldReportParser.parse("좌회전 화살표 왜 안 보여") is FieldReportCommand.Unknown)
-        assertTrue(VoiceFieldReportParser.parse("우회전 화살표 언제 나와") is FieldReportCommand.Unknown)
-        assertTrue(VoiceFieldReportParser.parse("좌회전 화살표가 없어") is FieldReportCommand.Unknown)
-        // 수정 동사가 있으면 정상 교정
-        assertEquals(FieldReportCommand.CorrectArDirection("left"), VoiceFieldReportParser.parse("좌회전 화살표가 안 보여 바꿔줘"))
-        assertEquals(FieldReportCommand.CorrectArDirection("left"), VoiceFieldReportParser.parse("화살표 안내 좌회전"))
-        assertEquals(FieldReportCommand.CorrectArDirection("right"), VoiceFieldReportParser.parse("우회전으로 수정"))
-    }
-
-    @Test
     fun `N_19 보호구역 부정어 판정 창을 문장 끝까지 확장했다`() {
         assertEquals(FieldReportCommand.SetSchoolZone(false), VoiceFieldReportParser.parse("어린이보호구역 이거는 정말로 진짜 아니야"))
         assertEquals(FieldReportCommand.SetSchoolZone(false), VoiceFieldReportParser.parse("어린이보호구역 아냐"))

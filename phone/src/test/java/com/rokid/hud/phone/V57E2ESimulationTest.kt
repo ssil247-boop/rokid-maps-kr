@@ -27,7 +27,7 @@ class V57E2ESimulationTest {
     """.trimIndent()
 
     @Test
-    fun `주행 시나리오 — 제한속도가 현재 도로 기준으로 바뀌고 알림 50km-h 를 읽는다`() {
+    fun `주행 시나리오 — 제한속도가 현재 도로 기준으로 바뀐다`() {
         val resolver = SpeedLimitResolver()
         val client = OverpassSpeedLimitClient()
         val midLat = 37.5000
@@ -49,39 +49,6 @@ class V57E2ESimulationTest {
         assertEquals(30, fallback.limitKmh)
         assertEquals(SpeedLimitSource.ROAD_CATEGORY_STANDARD, fallback.source)
 
-        // 3) 순정 알림 "단속 250m (50km/h)" → 50을 읽어 연동 HUD 제한속도 1순위
-        val parsed = ExternalNavNotificationParser.parse("com.nhn.android.nmap", "네이버지도", "단속 250m (50km/h)")
-        assertNotNull(parsed)
-        assertEquals(50, parsed!!.speedLimitKmh)
-        val overlay = MirrorNavPolicy.overlay(
-            noti = parsed.copy(maneuver = "right", distanceM = 250, roadName = "만수사거리"),
-            db = MirrorNavPolicy.DbFallback(speedLimitKmh = 70),
-            laneHintEnabled = true,
-            speedMps = 56f / 3.6f
-        )
-        assertEquals(50, overlay.speedLimitKmh)
-        assertTrue(overlay.overSpeed)
-        assertEquals("단속 250m (50km/h)", overlay.mirrorChipText)
-        assertEquals("우회전 → 우측 차선", overlay.mirrorLaneHint)
-        assertEquals("", overlay.mirrorLaneCodes)
-        assertEquals("우회전 → 우측 차선", overlay.mirrorBoxLaneHint)
-
-        // 4) 프로토콜 왕복 — 안경이 받는 상태
-        val msg = StateMessage(
-            latitude = midLat, longitude = midLng, bearing = 90f, speed = 56f / 3.6f, accuracy = 5f,
-            speedLimitKmh = overlay.speedLimitKmh, distToNextStep = 250.0, overSpeed = overlay.overSpeed,
-            stateManeuver = overlay.maneuver, roadName = overlay.roadName,
-            mirrorMode = true, mirrorSource = overlay.mirrorSource,
-            mirrorLaneHint = overlay.mirrorLaneHint, mirrorLaneCodes = overlay.mirrorLaneCodes,
-            mirrorChipText = overlay.mirrorChipText, mirrorChipKind = overlay.mirrorChipKind,
-            mirrorBoxKind = overlay.mirrorBoxKind, mirrorBoxLaneHint = overlay.mirrorBoxLaneHint,
-            mirrorBoxLaneCodes = overlay.mirrorBoxLaneCodes, mirrorBoxDistM = overlay.mirrorBoxDistM
-        )
-        val decoded = (ProtocolCodec.decode(ProtocolCodec.encodeState(msg)) as ParsedMessage.State).msg
-        assertEquals(50, decoded.speedLimitKmh)
-        assertTrue(decoded.overSpeed)
-        assertEquals("우회전 → 우측 차선", decoded.mirrorLaneHint)
-        assertEquals("", decoded.mirrorLaneCodes)
     }
 
     @Test

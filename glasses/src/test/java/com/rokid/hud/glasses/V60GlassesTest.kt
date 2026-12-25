@@ -63,10 +63,11 @@ class V60GlassesTest {
     }
 
     @Test
-    fun `2단계 AR 프레임은 적응형이고 GPS 약화 시 경로선 스타일을 바꾼다`() {
+    fun `v0_75 AR 프레임 루프는 삭제되고 GPS 약화 시 경로선 스타일을 바꾼다`() {
         val view = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudView.kt").readText()
-        assertTrue(view.contains("HudAdaptivePolicy.arFrameDelayMs("))
+        assertFalse("AR 프레임 루프 삭제", view.contains("HudAdaptivePolicy.arFrameDelayMs("))
         assertTrue(view.contains("applyGpsConfidenceStyle("))
+        // 정책 자체는 호환용으로 남아 있다
         assertTrue(HudAdaptivePolicy.arFrameDelayMs(5_000L, true) == HudAdaptivePolicy.FRAME_MS_IDLE_AR)
     }
 

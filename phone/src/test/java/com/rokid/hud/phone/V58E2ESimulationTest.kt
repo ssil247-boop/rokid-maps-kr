@@ -60,7 +60,7 @@ class V58E2ESimulationTest {
                 laneTurns = f.laneTurns, stateManeuver = if (f.mode == TravelMode.DRIVING) f.maneuver else "",
                 structureKind = f.structureKind, structureName = f.structureName,
                 cautionKind = f.cautionKind, cautionText = f.cautionText, cautionDistM = f.cautionDistM,
-                destName = "스타벅스", walkArActive = true, walkArRelativeBearing = 10f
+                destName = "스타벅스"
             )
             val out = WalkGuidanceFilter.suppressVehicleOnly(raw)
             assertEquals(-1, out.cameraDistM)
@@ -69,11 +69,9 @@ class V58E2ESimulationTest {
             assertFalse(out.inSchoolZone)
             assertEquals("", out.laneTurns)
             assertEquals("", out.stateManeuver)
-            assertFalse(out.driveArActive)
-            // 도보 안내는 그대로(안내 문구·회전 방향은 StepMessage 가 따로 나르므로 도보 AR·목적지·모드가 남는다)
+            // 도보 안내는 그대로(안내 문구·회전 방향은 StepMessage 가 따로 나르므로 목적지·모드가 남는다)
             assertEquals("walking", out.travelMode)
             assertEquals("스타벅스", out.destName)
-            assertTrue(out.walkArActive)
             // 도보 모의주행의 안내 문구 자체는 도보 안내다(차량 지시가 아니다)
             assertEquals(f.instruction, player.frameAt(t).instruction)
             // 프로토콜 왕복 후에도 차량 전용 필드가 비어 있다
@@ -84,61 +82,6 @@ class V58E2ESimulationTest {
             assertEquals("walking", decoded.travelMode)
         }
         assertTrue("경로 위 카메라·보호구역 위험요소는 데모 프레임에 실제로 들어 있었다(필터가 막는 것)", sawSchoolBeforeFilter)
-    }
-
-    // ── B. AR 화살표 임박 전환 + 음성 방향 수정 ───────────────────────────────
-
-    @Test
-    fun `B 교차로 60m 에서 좌회전 화살표로 전환되고 음성 한 마디로 우회전으로 즉시 바뀐다`() {
-        val lat = 37.5; val lng = 126.7
-        fun computeAt(dist: Double) = DriveArArrowPolicy.compute(
-            driving = true, navigating = true, switchOn = true, indoorParking = false, arrived = false, hasFix = true,
-            maneuver = "left", distToTurnM = dist, targetBearingDeg = 270f, headingDeg = 0f, speedKmh = 45f
-        )
-        // v6.2: 45km/h → 7초 리드 87.5m (+ 0.5초 전방 예측 6.25m)
-        val range = com.rokid.hud.shared.guide.ElasticDisplayPolicy.turnRangeM(45.0)
-        assertEquals(87.5, range, 1e-9)
-        val pred45 = 45.0 / 3.6 * com.rokid.hud.shared.guide.ElasticDisplayPolicy.FORWARD_PREDICT_SEC
-        // 150m → 10m 접근하며 처음 좌회전으로 바뀌는 거리 기록
-        var firstTurnDist = -1.0
-        var d = 150.0
-        while (d >= 10.0) {
-            val r = computeAt(d)
-            if (!DriveArArrowPolicy.isStraight(r.mode)) {
-                firstTurnDist = d
-                break
-            }
-            d -= 0.25
-        }
-        assertTrue("처음 좌회전 전환 거리 $firstTurnDist 가 탄력 거리 $range 근처", kotlin.math.abs(firstTurnDist - range) <= 0.35)
-        // 150m·100m·(탄력 거리+0.25m) 는 직진 화살표
-        for (far in listOf(150.0, 100.0, range + pred45 + 0.25)) assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, computeAt(far).mode)
-        // 탄력 거리 이내(50m·30m·10m) 는 좌회전
-        for (near in listOf(50.0, 30.0, 10.0)) assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, computeAt(near).mode)
-
-        // 안경 원터치 + 음성: "우회전으로 수정" — 200m 밖이어도 즉시 우회전으로
-        val cmd = VoiceFieldReportParser.parse("우회전으로 수정")
-        assertEquals(FieldReportCommand.CorrectArDirection("right"), cmd)
-        val dist = (cmd as FieldReportCommand.CorrectArDirection).direction
-        val farMsg = StateMessage(
-            latitude = lat, longitude = lng, bearing = 0f, speed = 12f, accuracy = 5f, distToNextStep = 200.0,
-            travelMode = "driving", stateManeuver = "left", driveArActive = true, driveArMode = "straight"
-        )
-        val fixed = ArDirectionCorrection.apply(farMsg, dist)
-        assertEquals("right", fixed.stateManeuver)
-        assertEquals("turn_right", fixed.driveArMode)
-        assertEquals("right", fixed.arDirectionOverride)
-        val decoded = (ProtocolCodec.decode(ProtocolCodec.encodeState(fixed)) as ParsedMessage.State).msg
-        assertEquals("right", decoded.arDirectionOverride)
-        assertEquals("turn_right", decoded.driveArMode)
-        assertEquals("right", decoded.stateManeuver)
-        // 다음 스텝으로 넘어가면 수정값 자동 해제
-        assertTrue(ArDirectionCorrection.isActive("right", 1_000L, 61_000L, "A|left", "A|left"))
-        assertFalse(ArDirectionCorrection.isActive("right", 1_000L, 61_000L, "A|left", "B|right"))
-        // 안경 HudRenderPolicy 와 같은 규칙(상수·분기)이 소스에 있다
-        val glassesPolicy = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudRenderPolicy.kt").readText()
-        assertTrue(glassesPolicy.contains("const val TURN_IMMINENT_RANGE_M = 60.0"))
-        assertTrue(glassesPolicy.contains("\"left\", \"uturn\" -> return if (mode == DriveArMode.OFF) mode else DriveArMode.TURN_LEFT"))
     }
 
     // ── C. 제한속도 정정 → GitHub 자동 적재 → 펌업 반영 ───────────────────────

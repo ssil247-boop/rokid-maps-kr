@@ -54,25 +54,20 @@ class StateBuilderGoldenTest {
     /** 위치 생성자 인자 5개는 이름 없이 넘긴다. */
     private val positional = setOf("latitude", "longitude", "bearing", "speed", "accuracy")
 
-    /** 빌더가 아니라 후처리(`applyMirrorOverlay`·`applyArDirectionOverride`·`broadcastState`)로 채워지는 필드. */
-    private val postApplied = setOf(
-        "mirrorMode", "mirrorSource", "mirrorEtaText", "mirrorRemainText", "mirrorLaneHint",
-        "mirrorLaneCodes", "mirrorChipText", "mirrorChipKind", "mirrorMiniMap", "mirrorBoxKind",
-        "mirrorBoxVariant", "mirrorBoxTitle", "mirrorBoxSubtitle", "mirrorBoxLaneHint",
-        "mirrorBoxLaneCodes", "mirrorBoxDistM", "autoExitText", "autoExitNow", "arDirectionOverride"
-    )
+    /** 빌더가 아니라 후처리(`broadcastState`)로 채워지는 필드. */
+    private val postApplied = setOf("autoExitText", "autoExitNow")
 
     private fun blockCurrent(): String {
         val start = serviceSrc.indexOf("private fun currentStateMessage()")
         assertTrue("currentStateMessage 를 찾지 못함", start >= 0)
-        val end = serviceSrc.indexOf("private fun walkArStateFor", start)
+        val end = serviceSrc.indexOf("private fun remainingDestinationDistM", start)
         return serviceSrc.substring(start, if (end > start) end else serviceSrc.length)
     }
 
     private fun blockOnLocation(): String {
         val start = serviceSrc.indexOf("StateMessage(outLat, outLng, displayBearing, speedForNav")
         assertTrue("GPS fix 인라인 StateMessage 빌더를 찾지 못함", start >= 0)
-        val end = serviceSrc.indexOf("// v5.4: 순정 내비 연동 중", start)
+        val end = serviceSrc.indexOf("fun overspeedToleranceKmh(): Int", start)
         assertTrue("GPS fix 빌더 끝 표지를 찾지 못함", end > start)
         return serviceSrc.substring(start, end)
     }
@@ -86,7 +81,7 @@ class StateBuilderGoldenTest {
 
     @Test
     fun `V070_G1 StateMessage 필드를 리플렉션으로 얻는다`() {
-        assertTrue("필드 수가 비정상: ${stateFields.size}", stateFields.size >= 105)
+        assertTrue("필드 수가 비정상: ${stateFields.size}", stateFields.size >= 85)
         assertTrue(stateFields.contains("guideSeq"))
         assertTrue(stateFields.contains("restAreaName"))
     }
@@ -136,9 +131,7 @@ class StateBuilderGoldenTest {
     }
 
     @Test
-    fun `V070_G4 후처리 필드는 applyMirrorOverlay 와 broadcastState 가 채운다`() {
-        assertTrue(serviceSrc.contains("fun applyMirrorOverlay("))
-        assertTrue(serviceSrc.contains("applyArDirectionOverride("))
+    fun `V070_G4 후처리 필드는 broadcastState 가 채운다`() {
         assertTrue(serviceSrc.contains("base.copy(autoExitText = banner, autoExitNow = autoExitNowFlag)"))
         // 후처리 목록이 실제로 StateMessage 필드인지 교차 확인
         for (f in postApplied) assertTrue("$f 는 StateMessage 필드여야 한다", stateFields.contains(f))

@@ -239,38 +239,6 @@ data class HudState(
     val highwayGuideKind: String = "",
     /** v6.8: 고속도로 출구 좌/우(`left`|`right`) — 출구 그림 방향 */
     val highwayGuideSide: String = "",
-    /** v5.4: 순정 내비 알림 연동 모드 — true 면 안경이 연동 전용 HUD(상단 배터리·단속 칩, 가운데 60% 비움/보조 차선, 하단 3분할)를 그린다 */
-    val mirrorMode: Boolean = false,
-    /** v5.4: 연동 출처 — `naver` | `tmap` | `kakao` */
-    val mirrorSource: String = "",
-    /** v5.4: 순정 알림 도착 예정 문구 (예: `도착 19:12`) */
-    val mirrorEtaText: String = "",
-    /** v5.4: 순정 알림 남은 시간·거리 (예: `남은 38분 · 24.5km`) */
-    val mirrorRemainText: String = "",
-    /** v5.4: 회전 300m 이내 보조 차선 힌트 (예: `우회전 3·4차선 (보조 참고)` / `우회전 → 우측 차선`) */
-    val mirrorLaneHint: String = "",
-    /** v5.4: 보조 차선 4칼 코드 (예: `S,S,R,R`) */
-    val mirrorLaneCodes: String = "",
-    /** v5.4: 상단 중앙 단속/공사 칩 문구 (순정 알림 1순위 → 경찰청 DB·로컬 DB 보완) */
-    val mirrorChipText: String = "",
-    /** v5.4: 상단 칩 종류 — `camera_noti` | `camera_db` | `mobile` | `construction` | `school` | `section` | `caution` */
-    val mirrorChipKind: String = "",
-    /** v5.6: 연동 모드 Heading-Up 미니맵 ON/OFF — false 면 오른쪽에 v5.4 도착 시각·남은 시간·나침반 */
-    val mirrorMiniMap: Boolean = true,
-    /** v5.6: 교차로/고속도로 분기 상세 박스 종류 — `junction` | `highway` | ""(숨김) */
-    val mirrorBoxKind: String = "",
-    /** v5.6: 분기 박스 모식도 — `left`|`right`|`uturn`|`highway_enter`|`ic_exit`|`jc`|`fork`|`toll` */
-    val mirrorBoxVariant: String = "",
-    /** v5.6: 분기 박스 제목 — `만수사거리` / `경인고속도로 진입` / `서인천IC 진출` */
-    val mirrorBoxTitle: String = "",
-    /** v5.6: 분기 박스 보조 줄 — `우회전` / `서인천IC · 서울 방면` */
-    val mirrorBoxSubtitle: String = "",
-    /** v5.6: 분기 박스 차선 안내 — `우회전 3·4차선 (보조 참고)` / `우측 차선으로 진출` */
-    val mirrorBoxLaneHint: String = "",
-    /** v5.6: 분기 박스 보조 차선 4칸 코드 — `S,S,R,R` */
-    val mirrorBoxLaneCodes: String = "",
-    /** v5.6: 분기 박스 남은 거리(m) — 없으면 -1 */
-    val mirrorBoxDistM: Int = -1,
     /** v5.6: 도착 후 자동 종료 5초 카운트다운 배너 문구 — `도착했습니다 — 5초 후 자동 종료 (취소 가능)` */
     val autoExitText: String = "",
     /** v5.6: 도착 후 자동 종료 신호 — true 면 안경 HUD 앱을 깔끔히 종료(finishAndRemoveTask) */
@@ -288,32 +256,6 @@ data class HudState(
     /** v3.9: 도보 3분할 중앙 목적지 줄 — 목적지 이름·남은 거리(m) */
     val destName: String = "",
     val remainingDestDistM: Int = -1,
-    /** v3.9: 도보 중앙 AR 화살표 설정 스위치(폰 설정, 기본 ON) */
-    val walkArArrow: Boolean = true,
-    /** v3.9: 도보 중앙 AR 화살표 표시 여부·목표 상대 각도(도, +오른쪽) */
-    val walkArActive: Boolean = false,
-    val walkArRelativeBearing: Float = 0f,
-    /** v4.0: 차량 중앙 AR 안내 스위치(폰 설정, 기본 ON) */
-    val driveArArrow: Boolean = true,
-    /** v4.0: 차량 중앙 AR 표시 여부·모드(`straight` | `lane_left` | `lane_right`) */
-    val driveArActive: Boolean = false,
-    val driveArMode: String = "",
-    /** v4.0: 차선변경 방향(-1 왼쪽 · 0 없음 · +1 오른쪽) */
-    val driveArLaneDir: Int = 0,
-    /** v4.0: 차량 AR 회전 지점까지 상대 각도(도, +오른쪽) */
-    val driveArRelativeBearing: Float = 0f,
-    /** v4.0: 코너 카메라 보조 AR 보정 각도(도, ±12) — 참고·진단용 */
-    val cameraAssistOffsetDeg: Float = 0f,
-    /** v4.1: 교차로 통과 후 카메라가 추정한 차선폭 비율(0.75~1.25, 기본 1.0) — 차량 AR 폭 보정 */
-    val laneWidthScale: Float = 1f,
-    /** v4.1: 교차로 통과 후 카메라가 추정한 차로 중심 오프셋(-1..1, 오른쪽 +, 기본 0) — 차량 AR 수평 위치 보정 */
-    val laneCenterOffset: Float = 0f,
-    /** v4.2: AR 애니메이션(스르륵) 스위치 — false 면 펄스·보간을 멈추고 정적으로 고정 표시(기본 true) */
-    val arAnimationEnabled: Boolean = true,
-    /** v4.3: 필요할 때만 차량 AR 켜기(폰 설정, 기본 OFF) — 직진 구간 숨김, 회전·차선변경·IC/JC 진입 때만 */
-    val arTurnOnlyEnabled: Boolean = false,
-    /** v4.3: 카메라 보조 AR 스위치(폰 설정, 기본 OFF) — 안경 카메라 차선 정렬 동작 조건 */
-    val cameraAssistEnabled: Boolean = false,
     /** v5.0: 실시간 신호등 — 상태(`green`|`red`|`yellow`), 남은 초, 방향/라벨(예: `직진`). 없으면 빈 문자열·-1 */
     val signalState: String = "",
     val signalRemainSec: Int = -1,
@@ -330,8 +272,6 @@ data class HudState(
     val stateManeuver: String = "",
     /** v6.1 N-03: 탄력 게이트 전 원래 안내 방향 — 차선 강조·요약 라벨 전용(없으면 stateManeuver 폴백) */
     val rawManeuver: String = "",
-    /** v5.8: 안경 원터치+음성 AR 방향 수정값(`left`|`right`|`straight`) — 있으면 즉시 이 방향으로 그린다 */
-    val arDirectionOverride: String = "",
     /** v5.2 (#13): 사용자 도로 알림(공사중·사고·정체 등) — 종류 키·문구·남은 거리(m). 없으면 빈 값·-1 */
     val roadAlertKind: String = "",
     val roadAlertText: String = "",

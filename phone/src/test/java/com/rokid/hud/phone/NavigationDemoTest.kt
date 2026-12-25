@@ -593,7 +593,9 @@ class NavigationDemoTest {
             mode = TravelMode.TRANSIT.key
         )
         val demo = NavigationDemoPlayer.fromRoute(route, TravelMode.TRANSIT, routeStartLat, routeStartLng, "남동구청")
-        assertTrue("전체 ${demo.finishMs}ms", demo.finishMs in 25_000..35_000)
+        // v0.75 (DEMO-REALSPEED-01): 도보·대중교통 모의주행은 1× 현실 속도(더 이상 30초 압축이 아니다)
+        assertTrue("현실 시간 모드", demo.isRealTime)
+        assertTrue("전체 ${demo.finishMs}ms", demo.finishMs > 35_000)
         val infos = demo.segments.map { it.transitStopInfo }.filter { it.isNotBlank() }
         assertTrue("노선 표기 $infos", infos.any { it.contains("72번 버스") })
         assertTrue("하차할 정류장 $infos", infos.any { it.contains("하차할") })
@@ -648,7 +650,9 @@ class NavigationDemoTest {
         assertTrue("정류장 이름 $infos", infos.any { it.contains("남동구청") })
         // 같은 문장이 두 번 나가지 않는다
         assertEquals("중복 발화 없음", voices.size, voices.toSet().size)
-        assertTrue("전체 ${demo.finishMs}ms", demo.finishMs in 25_000..35_000)
+        // v0.75 (DEMO-REALSPEED-01): 대중교통은 1× 현실 속도 타임라인
+        assertTrue("현실 시간 모드", demo.isRealTime)
+        assertTrue("전체 ${demo.finishMs}ms", demo.finishMs > 35_000)
     }
 
     @Test

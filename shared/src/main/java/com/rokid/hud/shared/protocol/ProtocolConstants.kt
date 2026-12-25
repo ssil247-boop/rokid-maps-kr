@@ -129,28 +129,6 @@ object ProtocolConstants {
     /** v3.9: 도보 3분할 중앙 목적지 줄 — 목적지 이름·남은 거리(m) */
     const val FIELD_DEST_NAME = "dstNm"
     const val FIELD_DEST_REM = "dstRem"
-    /** v3.9: 도보 중앙 AR 화살표 — 표시 여부·목표 상대 각도(도) */
-    const val FIELD_WALK_AR_ACTIVE = "wkArA"
-    const val FIELD_WALK_AR_REL = "wkArB"
-    /** v3.9: 도보 중앙 AR 화살표 스위치(설정) */
-    const val FIELD_WALK_AR_ARROW = "walkAr"
-    /** v4.0: 차량 중앙 AR 안내 — 표시 여부·모드·차선변경 방향·회전 상대 각도 */
-    const val FIELD_DRIVE_AR_ACTIVE = "drArA"
-    const val FIELD_DRIVE_AR_MODE = "drArM"
-    const val FIELD_DRIVE_AR_LANE_DIR = "drArL"
-    const val FIELD_DRIVE_AR_REL = "drArB"
-    /** v4.0: 코너 카메라 보조 AR 보정 각도(도, ±12) */
-    const val FIELD_CAMERA_ASSIST_OFFSET = "camArC"
-    /** v4.1: 교차로 통과 후 카메라가 추정한 차선폭 비율(0.75~1.25, 기본 1.0) */
-    const val FIELD_LANE_WIDTH_SCALE = "lnWSc"
-    /** v4.1: 교차로 통과 후 카메라가 추정한 차로 중심 오프셋(-1..1, 오른쪽 +, 기본 0) */
-    const val FIELD_LANE_CENTER_OFFSET = "lnCOff"
-    /** v4.2: AR 애니메이션(스르륵) 스위치 — false 일 때만 싣는다(기본 true 생략) */
-    const val FIELD_AR_ANIMATION = "arAnim"
-    /** v4.3: 필요할 때만 차량 AR 켜기 — true 일 때만 싣는다(StateMessage, 기본 false 생략) */
-    const val FIELD_AR_TURN_ONLY = "arTurnOnly"
-    /** v4.3: 카메라 보조 AR 스위치 상태 — 안경 카메라 차선 정렬 동작 조건(StateMessage 기본 false 생략) */
-    const val FIELD_CAMERA_ASSIST_ENABLED = "camArOn"
     /** v5.7: 안경 상시 대기 ON/OFF (SettingsMessage, 기본 true) — 안경 BootReceiver·BtStandbyService 연동 */
     const val FIELD_GLASSES_STANDBY = "gsb"
     /** v5.0: 실시간 신호등 — 상태(`green`|`red`|`yellow`)·남은 초·방향/라벨(예: `직진`). 없으면 생략 */
@@ -203,8 +181,6 @@ object ProtocolConstants {
     /** v6.3: 지하철 탑승 HUD 글자 크게(기본 false)·음성 안내(기본 true) (SettingsMessage) */
     const val FIELD_SUBWAY_TEXT_BIG = "sbBig"
     const val FIELD_SUBWAY_VOICE = "sbVoice"
-    /** v5.8: 안경 원터치 + 음성 AR 방향 수정 — `left`|`right`|`straight` (없으면 생략) */
-    const val FIELD_AR_DIRECTION_OVERRIDE = "arDir"
     /** v5.2: 도로 알림(사용자 제보/교정) — 종류(`construction`|`accident`|`congestion`|`hazard`|`closure`|`elderly_zone`|`school_zone` 등)·문구·남은 거리(m). 없으면 생략 */
     const val FIELD_ROAD_ALERT_KIND = "raK"
     const val FIELD_ROAD_ALERT_TEXT = "raT"
@@ -220,37 +196,9 @@ object ProtocolConstants {
     const val FIELD_HIGHWAY_GUIDE_KIND = "hwK"
     /** v6.8: 고속도로 출구 좌/우(출구 그림 방향) */
     const val FIELD_HIGHWAY_GUIDE_SIDE = "hwS"
-    /** v5.4: 순정 내비 알림 연동 모드 — true 일 때만 싣는다(기본 false 생략, 하위 호환) */
-    const val FIELD_MIRROR_MODE = "mirrorMode"
-    /** v5.4: 순정 내비 알림 출처 — `naver` | `tmap` | `kakao`. 없으면 생략 */
-    const val FIELD_MIRROR_SOURCE = "mirrorSource"
-    /** v5.4: 순정 알림 도착 예정 문구 (예: `도착 19:12`). 없으면 생략 */
-    const val FIELD_MIRROR_ETA_TEXT = "mirrorEtaText"
-    /** v5.4: 순정 알림 남은 시간·거리 (예: `남은 38분 · 24.5km`). 없으면 생략 */
-    const val FIELD_MIRROR_REMAIN_TEXT = "mirrorRemainText"
-    /** v5.4: 회전 300m 이내 보조 차선 힌트 문구. 없으면 생략 */
-    const val FIELD_MIRROR_LANE_HINT = "mirrorLaneHint"
-    /** v5.4: 보조 차선 4칸 코드 (예: `S,S,R,R`). 없으면 생략 */
-    const val FIELD_MIRROR_LANE_CODES = "mirrorLaneCodes"
-    /** v5.4: 상단 중앙 단속/공사 칩 문구 (알림 1순위 → 경찰청 DB·로컬 DB 보완). 없으면 생략 */
-    const val FIELD_MIRROR_CHIP_TEXT = "mirrorChipText"
-    /** v5.4: 상단 칩 종류 (`camera_noti`|`camera_db`|`mobile`|`construction`|`school`|`section`|`caution`). 없으면 생략 */
-    const val FIELD_MIRROR_CHIP_KIND = "mirrorChipKind"
-    /** v5.6: 연동 모드 미니맵 ON/OFF — false 일 때만 싣는다(기본 true 생략) */
-    const val FIELD_MIRROR_MINI_MAP = "mmap"
-    /** v5.6: 교차로·고속도로/IC/JC 분기 상세 박스 — 종류(`junction`|`highway`)·모식도·제목·보조 줄·차선 안내·4칸 코드·거리(m). 없으면 생략 */
-    const val FIELD_MIRROR_BOX_KIND = "mjK"
-    const val FIELD_MIRROR_BOX_VARIANT = "mjV"
-    const val FIELD_MIRROR_BOX_TITLE = "mjT"
-    const val FIELD_MIRROR_BOX_SUBTITLE = "mjS"
-    const val FIELD_MIRROR_BOX_LANE_HINT = "mjH"
-    const val FIELD_MIRROR_BOX_LANE_CODES = "mjC"
-    const val FIELD_MIRROR_BOX_DIST = "mjD"
     /** v5.6: 도착 후 자동 종료 — 5초 카운트다운 배너 문구(`axT`) · 종료 신호(`axX`, true 일 때만) */
     const val FIELD_AUTO_EXIT_TEXT = "axT"
     const val FIELD_AUTO_EXIT_NOW = "axX"
-    /** v4.0: 차량 중앙 AR 안내 스위치(설정) */
-    const val FIELD_DRIVE_AR_ARROW = "driveAr"
     /**
      * v3.8: 경로선 도보 구간 표시 — 웨이포인트 세그먼트 인덱스 범위 `"0-14,32-40"`.
      * 안경 미니맵이 도보 구간을 점선으로 그리는 데 쓴다. 도보 구간이 없으면 생략한다.

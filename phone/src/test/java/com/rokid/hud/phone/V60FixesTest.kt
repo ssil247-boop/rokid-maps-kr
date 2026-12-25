@@ -244,16 +244,6 @@ class V60FixesTest {
 
     // ── 사용자 지시 #1/#5 · P5-11/12: 음성 파서 ──────────────────────────────
     @Test
-    fun `사용자 지시 화살표 음성은 수정 동사 없이도 인식한다`() {
-        assertEquals(FieldReportCommand.CorrectArDirection("left"), VoiceFieldReportParser.parse("화살표 안내 좌회전"))
-        assertEquals(FieldReportCommand.CorrectArDirection("straight"), VoiceFieldReportParser.parse("증강현실 화살표 직진"))
-        assertEquals(FieldReportCommand.CorrectArDirection("right"), VoiceFieldReportParser.parse("SR 화살표 우회전"))
-        assertEquals(FieldReportCommand.CorrectArDirection("left"), VoiceFieldReportParser.parse("AR 화살표 좌회전"))
-        // 유턴은 거부
-        assertTrue(VoiceFieldReportParser.parse("유턴으로 바꿔") is FieldReportCommand.Unknown)
-    }
-
-    @Test
     fun `사용자 지시 차선별 다른 방향 화살표를 한 번에 교정한다`() {
         val cmd = VoiceFieldReportParser.parse("1,2차선 좌회전 3,4차선 우회전")
         assertTrue("cmd=$cmd", cmd is FieldReportCommand.CorrectLanePatterns)

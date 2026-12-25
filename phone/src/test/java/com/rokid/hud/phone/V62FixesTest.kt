@@ -85,9 +85,9 @@ class V62FixesTest {
     @Test
     fun `V62_1_3 라우터·차임은 연동 설정 기반 양보와 진단 로그를 남기며 실크 딩동을 SoundPool 로 재생한다`() {
         val bt = repoFile("phone/src/main/java/com/rokid/hud/phone/BluetoothAudioRouter.kt").readText()
-        // v6.5: 순정 내비 알림 연동 복원 — mirrorAudioYielded 는 연동 설정 ON 일 때만 양보(기본 OFF)
-        assertTrue(bt.contains("private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror("))
-        assertTrue(bt.contains("try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false }"))
+        // v0.75: 순정 내비 연동 삭제 — 오디오 양보 게이트는 사라지고 자체 오디오 가드만 남는다
+        assertFalse(bt.contains("mirrorAudioYielded"))
+        assertFalse(bt.contains("MirrorNavPolicy"))
         assertTrue(bt.contains("OwnAudioModeGuard.isExternalVoipTransition("))
         assertTrue(bt.contains("fun diagnosticsLine(): String"))
         assertTrue(bt.contains("fun ttsGateReason(): String"))
@@ -96,8 +96,7 @@ class V62FixesTest {
         val chime = repoFile("phone/src/main/java/com/rokid/hud/phone/SpeedAlertChime.kt").readText()
         assertTrue(chime.contains("SoundPool"))
         assertTrue(chime.contains("R.raw.speed_alert_silk"))
-        assertTrue(chime.contains("private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror("))
-        assertTrue(chime.contains("try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false }"))
+        assertFalse(chime.contains("mirrorAudioYielded"))
         // 오리지널 1-A 실크 딩동 WAV 원본이 res/raw 에 들어 있다
         val wav = repoFile("phone/src/main/res/raw/speed_alert_silk.wav")
         assertTrue(wav.length() > 100_000)
@@ -532,7 +531,7 @@ class V62FixesTest {
         assertFalse("INTERNET 는 이미 있음", manifest.contains("ACCESS_BACKGROUND_LOCATION"))
         // 버전 61/6.2
         val gradle = repoFile("phone/build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 79"))
-        assertTrue(gradle.contains("versionName = \"0.74\""))
+        assertTrue(gradle.contains("versionCode = 80"))
+        assertTrue(gradle.contains("versionName = \"0.75\""))
     }
 }

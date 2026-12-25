@@ -39,14 +39,9 @@ object WalkGuidanceFilter {
             schoolZoneDistM = -1,
             schoolZoneName = "",
             inSchoolZone = false,
-            // 차선 변경 표시·차량용 방향 지시·차량 AR
+            // 차선 변경 표시·차량용 방향 지시
             laneTurns = "",
             stateManeuver = "",
-            driveArActive = false,
-            driveArMode = "",
-            driveArLaneDir = 0,
-            driveArRelativeBearing = 0f,
-            arDirectionOverride = "",
             // 고속도로·지하차도·구조물·다다음 회전 차량 예고
             underpass = "",
             underpassName = "",

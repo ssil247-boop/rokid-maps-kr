@@ -122,7 +122,6 @@ class V52E2ESimulationTest {
     }
 
     private fun arModeFor(mode: String, maneuver: String): String {
-        // 안경 HudRenderPolicy.driveArModeAlignedToManeuver 와 같은 규칙(phone 테스트에서 복제 검증)
         if (mode == "OFF") return mode
         if (mode == "LANE_LEFT" || mode == "LANE_RIGHT") return mode
         return when (LaneGuidePolicy.directionKey(maneuver)) {

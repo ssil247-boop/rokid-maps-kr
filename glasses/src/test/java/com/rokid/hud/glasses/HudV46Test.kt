@@ -200,24 +200,27 @@ class HudV46Test {
     }
 
     @Test
-    fun `중앙 AR 정책과 렌더러 심볼이 그대로 남아 있다`() {
+    fun `v0_75 중앙 AR 정책과 렌더러는 삭제되고 핵심 HUD 심볼은 남아 있다`() {
         val policy = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudRenderPolicy.kt").readText()
-        for (sym in listOf(
+        for (removed in listOf(
             "fun cameraRailTopY", "fun cameraLaneSlope", "fun cameraRailHalfWidthAt",
             "fun driveArRect", "fun driveArVisible", "fun walkArRect", "fun walkArVisible",
-            "fun driveArTurnOnlyNeeded", "fun playerArrowAngleDeg"
+            "fun driveArTurnOnlyNeeded"
         )) {
-            assertTrue("중앙 AR 심볼 유지: $sym", policy.contains(sym))
+            assertFalse("AR 삭제: $removed", policy.contains(removed))
         }
+        assertTrue("지도·화살표 정책 유지", policy.contains("fun playerArrowAngleDeg"))
+        assertTrue("상단 배터리 유지", policy.contains("fun tripleBatteryRect"))
         val view = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudView.kt").readText()
-        for (sym in listOf(
+        for (removed in listOf(
             "private fun drawDriveArOverlay", "private fun drawWalkArOverlay",
-            "private fun drawDriveTurnChevrons",
-            "private fun drawTripleMiniMap", "private fun drawTripleCarArrow"
+            "private fun drawDriveTurnChevrons", "private fun drawMirrorLayout"
         )) {
-            assertTrue("렌더러 심볼 유지: $sym", view.contains(sym))
+            assertFalse("AR/미러 렌더러 삭제: $removed", view.contains(removed))
         }
-        // v5.8 (8): AR 차선 가이드(사다리꼴 레일) 삭제
+        for (kept in listOf("private fun drawTripleMiniMap", "private fun drawTripleCarArrow", "private fun drawTripleLayout")) {
+            assertTrue("핵심 렌더러 유지: $kept", view.contains(kept))
+        }
         assertFalse("차선 가이드 레일 삭제", view.contains("drawDriveArRail"))
     }
 

@@ -81,7 +81,6 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
     /** v6.2: 발화가 막힌 이유 — `MIRROR | TTS_NOT_READY | CALL | OK` (진단 로그용). */
     fun ttsGateReason(): String = when {
-        mirrorAudioYielded() -> "MIRROR"
         !ttsReady -> "TTS_NOT_READY"
         inCallOrRinging() -> "CALL(mode=${try { audioManager.mode } catch (_: Exception) { -1 }},voip=$externalVoipMode)"
         else -> "OK"
@@ -246,30 +245,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
             ?: emptyList()
     } catch (_: Exception) { emptyList() }
 
-    /**
-     * v5.5: **오디오 완전 양보** — 순정 내비 알림 연동 ON 이면 Balni 내비는 SCO·통화 모드를 잡지 않는다.
-     * v6.5: 순정 내비 알림 연동(v5.4~v5.7) 복원 — `MirrorNavPolicy.shouldReleaseAudioForMirror` 가 유일한 판단 기준이다.
-     */
-    private fun mirrorAudioYielded(): Boolean = MirrorNavPolicy.shouldReleaseAudioForMirror(
-        try { MirrorNavSetting.loadCached(context) } catch (_: Exception) { false }
-    )
-
-    /**
-     * v5.5: 연동 ON 전환 즉시 호출 — 읽던 TTS 를 멈추고 SCO·`MODE_IN_COMMUNICATION` 을
-     * `MODE_NORMAL` 로 되돌린다(이미 잡혀 있던 통화 모드도 반드시 해제).
-     */
-    fun releaseForMirror() {
-        stopSpeech()
-        stopSco()
-    }
-
     fun connectAudio() {
-        // v5.5: 연동 ON 이면 안경 오디오 라우팅(SCO·통화 모드)을 아예 잡지 않는다 — 순정 내비가 100% 사용
-        if (mirrorAudioYielded()) {
-            stopSco()
-            Log.i(TAG, "Mirror nav ON — Bluetooth audio routing yielded to native nav")
-            return
-        }
         resolveGlassesDevice()
         val device = glassesDevice
         if (device == null) {
@@ -298,7 +274,6 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      * 여기서 문장이 같다고 막으면 연속 두 번 같은 안내문구인 회전까지 사라지므로 막지 않는다.
      */
     fun speakDrivingAnnouncement(text: String) {
-        if (mirrorAudioYielded()) { logGateIfBlocked("speak", "MIRROR"); return }
         if (!ttsReady) { logGateIfBlocked("speak", "TTS_NOT_READY"); return }
         if (inCallOrRinging()) { logGateIfBlocked("speak", "CALL"); return } // v6.0 S6-02 + v6.2 진단 로그
         if (text.isBlank()) return
@@ -309,7 +284,6 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
     /** Speaks an alert (e.g. overspeed warning) immediately, interrupting the previous utterance. */
     fun speakAlert(text: String) {
-        if (mirrorAudioYielded()) { logGateIfBlocked("speak", "MIRROR"); return }
         if (!ttsReady) { logGateIfBlocked("speak", "TTS_NOT_READY"); return }
         if (inCallOrRinging()) { logGateIfBlocked("speak", "CALL"); return } // v6.0 S6-02 + v6.2 진단 로그
         ensureAudioRouted()
@@ -324,7 +298,6 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      * 도착 안내("목적지에 도착하였습니다.") 뒤에 오는 종료 안내는 [appendAfterCurrent] 로 이어 읽는다.
      */
     fun speakGuidanceNotice(text: String, appendAfterCurrent: Boolean = false) {
-        if (mirrorAudioYielded()) { logGateIfBlocked("speak", "MIRROR"); return }
         if (!ttsReady) { logGateIfBlocked("speak", "TTS_NOT_READY"); return }
         if (inCallOrRinging()) { logGateIfBlocked("speak", "CALL"); return } // v6.0 S6-02 + v6.2 진단 로그
         if (text.isBlank()) return
@@ -346,10 +319,14 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      */
     fun stopSpeech() {
         try { tts?.stop() } catch (_: Exception) {}
+        speaking = false
         noticePlaying = false
         noticeUntilMs = 0L
         lastSpokenInstruction = ""
     }
+
+    /** v0.75 (VOICE-DUCK-01): 지금 TTS 가 말하고 있는지 — 원터치 음성 제보 덕킹 판단용. */
+    fun isSpeakingNow(): Boolean = speaking || isGuidanceNoticePlaying()
 
     /** 안내 음성을 읽는 동안에는 앞 문장을 끊지 않고 큐에 쌓는다. */
     private fun followUpQueueMode(): Int =
@@ -365,7 +342,6 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      * [speak] 처럼 거리 문구를 뒤에 붙이지 않는다. 도보 안내는 최신 문장이 중요하므로 앞 문장을 끊고 읽는다.
      */
     fun speakWalkAnnouncement(text: String) {
-        if (mirrorAudioYielded()) { logGateIfBlocked("speak", "MIRROR"); return }
         if (!ttsReady) { logGateIfBlocked("speak", "TTS_NOT_READY"); return }
         if (inCallOrRinging()) { logGateIfBlocked("speak", "CALL"); return } // v6.0 S6-02 + v6.2 진단 로그
         if (text.isBlank()) return
@@ -378,7 +354,6 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
     /** Queues a summary announcement after the current instruction. */
     fun speakSummary(text: String) {
-        if (mirrorAudioYielded()) { logGateIfBlocked("speak", "MIRROR"); return }
         if (!ttsReady) { logGateIfBlocked("speak", "TTS_NOT_READY"); return }
         if (inCallOrRinging()) { logGateIfBlocked("speak", "CALL"); return } // v6.0 S6-02 + v6.2 진단 로그
         ensureAudioRouted()
@@ -391,7 +366,6 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      *       `GuidanceAudioPolicy.autoBoardingQueue()`(항상 `QUEUE_ADD`)로 이어 읽는다.
      */
     fun speakTransit(text: String) {
-        if (mirrorAudioYielded()) { logGateIfBlocked("speak", "MIRROR"); return }
         if (!ttsReady) { logGateIfBlocked("speak", "TTS_NOT_READY"); return }
         if (inCallOrRinging()) { logGateIfBlocked("speak", "CALL"); return } // v6.0 S6-02 + v6.2 진단 로그
         if (text.isBlank()) return
@@ -412,7 +386,6 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      * (= 항상 `QUEUE_ADD`) 로 이어 읽는다.
      */
     fun speakTransitArrival(text: String) {
-        if (mirrorAudioYielded()) { logGateIfBlocked("speak", "MIRROR"); return }
         if (!ttsReady) { logGateIfBlocked("speak", "TTS_NOT_READY"); return }
         if (inCallOrRinging()) { logGateIfBlocked("speak", "CALL"); return } // v6.0 S6-02 + v6.2 진단 로그
         if (text.isBlank()) return
@@ -569,7 +542,6 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     }
 
     private fun ensureAudioRouted() {
-        if (mirrorAudioYielded()) return
         if (a2dpConnected) {
             Log.d(TAG, "Audio via A2DP")
             return
@@ -583,7 +555,6 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
     private fun startSco() {
         // v5.5: 연동 ON 이면 MODE_IN_COMMUNICATION·SCO 를 절대 잡지 않는다
-        if (mirrorAudioYielded()) return
         // v6.1 N-18: 외부 VoIP 통화 중에는 우리가 통화 모드를 가로채지 않는다
         if (inCallOrRinging()) return
         // v6.3 N-P1-02: 이미 자체 SCO/통화 모드를 잡고 있으면 다시 acquire 하지 않는다(heldCount 누수 방지)

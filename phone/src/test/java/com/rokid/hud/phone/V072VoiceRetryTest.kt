@@ -38,7 +38,7 @@ class V072VoiceRetryTest {
         assertTrue(VoiceRetryPolicy.isRetryable(VoiceRetryPolicy.ERR_NETWORK))
         assertTrue(VoiceRetryPolicy.isRetryable(VoiceRetryPolicy.ERR_NETWORK_TIMEOUT))
         assertFalse(VoiceRetryPolicy.isRetryable(9))   // ERROR_INSUFFICIENT_PERMISSIONS
-        assertFalse(VoiceRetryPolicy.isRetryable(8))   // ERROR_RECOGNIZER_BUSY
+        assertTrue(VoiceRetryPolicy.isRetryable(8))    // v0.75 (VOICE-DUCK-01): ERROR_RECOGNIZER_BUSY 도 덕킹 후 재시도
         assertFalse(VoiceRetryPolicy.isRetryable(1))   // ERROR_NETWORK? no — 1=ERROR_NETWORK 는 아님(2)
         assertEquals(11, VoiceRetryPolicy.ERR_SERVER_DISCONNECTED)
     }
@@ -118,5 +118,20 @@ class V072VoiceRetryTest {
         assertTrue(reporter.contains("private fun listenerFor(token: Int): RecognitionListener"))
         assertTrue(reporter.contains("mic=stt_only"))
         assertTrue(service.contains("private val voiceTriggerDebounceMs: Long = 800L"))
+    }
+
+    // ── v0.75 (VOICE-DUCK-01) 영구 회귀: TTS 출력 중 원터치 케이스 ──────────────
+    @Test
+    fun `V072_VOICE02 TTS·경고음 출력 중 원터치 - ERROR_AUDIO 와 ERROR_RECOGNIZER_BUSY 도 조용히 재시도한다`() {
+        assertTrue(VoiceRetryPolicy.isRetryable(VoiceRetryPolicy.ERR_AUDIO))
+        assertTrue(VoiceRetryPolicy.isRetryable(VoiceRetryPolicy.ERR_RECOGNIZER_BUSY))
+        assertTrue(VoiceRetryPolicy.shouldRetry(VoiceRetryPolicy.ERR_AUDIO, attempt = 1, totalElapsedMs = 500L))
+        assertTrue(VoiceRetryPolicy.shouldRetry(VoiceRetryPolicy.ERR_RECOGNIZER_BUSY, attempt = 2, totalElapsedMs = 500L))
+        // VoiceFieldReporter 는 덕킹 정착 대기(settleMs)를 받아 maxOf(START_DELAY_MS, settleMs) 뒤 듣는다
+        assertTrue(reporter.contains("fun start(settleMs: Long = 0L): Boolean"))
+        assertTrue(reporter.contains("maxOf(START_DELAY_MS, settleMs)"))
+        // 서비스가 원터치 시 덕킹 → 정착 대기를 넘긴다
+        assertTrue(service.contains("val ducked = duckAudioForVoiceReport()"))
+        assertTrue(service.contains("VoiceDuckPolicy.settleDelayMs(ducked)"))
     }
 }

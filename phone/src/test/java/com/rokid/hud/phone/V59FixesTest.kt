@@ -44,30 +44,6 @@ class V59FixesTest {
     // ── 1. 속도별 탄력 화살표 ─────────────────────────────────────────────
 
     @Test
-    fun `1 방향 화살표는 속도별 탄력 거리로 전환된다`() {
-        fun computeAt(speed: Float, dist: Double) = DriveArArrowPolicy.compute(
-            driving = true, navigating = true, switchOn = true, indoorParking = false, arrived = false, hasFix = true,
-            maneuver = "left", distToTurnM = dist, targetBearingDeg = 270f, headingDeg = 0f, speedKmh = speed
-        )
-        // 100km/h → 125m : 100m 앞에서 좌회전 전환
-        assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, computeAt(100f, 100.0).mode)
-        // 30km/h → 37.5m : 100m 앞은 직진, 30m 앞은 좌회전
-        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, computeAt(30f, 100.0).mode)
-        assertEquals(DriveArArrowPolicy.MODE_TURN_LEFT, computeAt(30f, 30.0).mode)
-        // 차선변경 유도도 속도별 (30km/h → 9초×30 = 76.5m)
-        val lane = DriveArArrowPolicy.compute(
-            driving = true, navigating = true, switchOn = true, indoorParking = false, arrived = false, hasFix = true,
-            maneuver = "slight right", distToTurnM = 150.0, targetBearingDeg = 90f, headingDeg = 0f, speedKmh = 30f
-        )
-        assertEquals(DriveArArrowPolicy.MODE_STRAIGHT, lane.mode)
-        val laneNear = DriveArArrowPolicy.compute(
-            driving = true, navigating = true, switchOn = true, indoorParking = false, arrived = false, hasFix = true,
-            maneuver = "slight right", distToTurnM = 60.0, targetBearingDeg = 90f, headingDeg = 0f, speedKmh = 30f
-        )
-        assertEquals(DriveArArrowPolicy.MODE_LANE_RIGHT, laneNear.mode)
-    }
-
-    @Test
     fun `1 차선 안내는 속도별 탄력 거리 안에서만 표시하고 글래스도 같은 정책을 쓴다`() {
         val idx = nav.indexOf("private fun laneTurnsInternal(")
         val body = nav.substring(idx, minOf(nav.length, idx + 1800))
@@ -81,20 +57,6 @@ class V59FixesTest {
     }
 
     // ── 2. 음성 방향 화살표 수정 표현 확대 ────────────────────────────────
-
-    @Test
-    fun `2 현위치 방향 화살표·안내 화살표 + 바꿀것·정정해·틀렸어 표현을 인식한다`() {
-        assertEquals(FieldReportCommand.CorrectArDirection("right"), VoiceFieldReportParser.parse("현위치 방향 화살표 우회전으로 바꿀것"))
-        assertEquals(FieldReportCommand.CorrectArDirection("left"), VoiceFieldReportParser.parse("안내 화살표 좌회전으로 정정해"))
-        assertEquals(FieldReportCommand.CorrectArDirection("straight"), VoiceFieldReportParser.parse("화살표 직진으로 수정해"))
-        assertEquals(FieldReportCommand.CorrectArDirection("right"), VoiceFieldReportParser.parse("현위치 방향 화살표 우회전으로 틀렸어"))
-        assertEquals(FieldReportCommand.CorrectArDirection("left"), VoiceFieldReportParser.parse("안내 화살표 좌측으로 바꿀것"))
-        assertEquals(FieldReportCommand.CorrectArDirection("straight"), VoiceFieldReportParser.parse("방향 화살표 직선으로 변경해"))
-        // 방향이 없는 일반 말은 수정 명령이 아니다
-        assertFalse(VoiceFieldReportParser.parse("우회전입니다") is FieldReportCommand.CorrectArDirection)
-    }
-
-    // ── 3·4. 폰 지도 탄력 Heading-Up + 마커/나침반 ───────────────────────
 
     @Test
     fun `3·4 폰 지도는 탄력 Heading-Up 회전을 쓰고 마커 회전각은 지도 회전각에서 계산한다`() {

@@ -18,10 +18,17 @@
     <!-- ═══════════════════════════════════════════════════════════════ -->
     <!-- 메인 심플 화면                                                    -->
     <!-- ═══════════════════════════════════════════════════════════════ -->
+    <!-- v0.75 (TRANSIT-PICK-01): 대중교통 경로 카드가 길어져도 길안내 버튼·카드 탭이 화면 밖으로 잘리지 않게 스크롤 -->
+    <ScrollView
+        android:id="@+id/mainScroll"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:scrollbars="none">
     <LinearLayout
         android:id="@+id/mainRoot"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="wrap_content"
         android:orientation="vertical">
 
         <!-- HEADER: Balni 내비 + 📡 스트리밍 칩(v4.5) + ⚙️ 설정 -->
@@ -922,6 +929,7 @@
                 android:text="안경전송 0대 · 안경 미연결" />
         </LinearLayout>
     </LinearLayout>
+    </ScrollView>
 
     <!-- ═══════════════════════════════════════════════════════════════ -->
     <!-- 설정 패널 (⚙️ 드롭다운 → 세부 설정 · API 입력 · 펌업 · 후원하기)     -->
