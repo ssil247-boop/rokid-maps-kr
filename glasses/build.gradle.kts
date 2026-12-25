@@ -11,8 +11,8 @@ android {
         applicationId = "com.rokid.hud.glasses"
         minSdk = 28
         targetSdk = 36
-        versionCode = 82
-        versionName = "0.77"
+        versionCode = 83
+        versionName = "0.78"
     }
 
     buildFeatures {

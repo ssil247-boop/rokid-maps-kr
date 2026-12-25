@@ -48,10 +48,46 @@ object DemoTimingPolicy {
         val stopCount: Int = 0
     )
 
-    /** 이 이동 수단이 1× 현실 시간으로 진행되는가 — 도보·자전거·대중교통. */
+    /**
+     * v0.78 (v0.78-WALK-DEMO-SIMPLE-TURN-01): **도보 모의주행은 빠른 이벤트 진행** — 더 이상 4.5km/h 1× 로 기다리지 않는다.
+     * 발니님 요청(2026-12-25 16:39): `"기존껏 현실반영하니, 너무 느림"`.
+     * 도보(및 대중교통의 도보 구간)는 핵심 지점마다 [WALK_DEMO_EVENT_MIN_MS]~[WALK_DEMO_EVENT_MAX_MS] 로
+     * 짧고 빠르게 넘기고, 긴 직진 구간은 이벤트 시간 안에 압축한다.
+     */
+    const val WALK_DEMO_EVENT_MIN_MS = 1_500L
+    const val WALK_DEMO_EVENT_MAX_MS = 2_500L
+    /** 이벤트 기본 시간에 더하는 1m 당 시간(ms) — 100m 직진에서 +200ms, 500m 이상은 상한 2.5초. */
+    const val WALK_DEMO_MS_PER_M = 2.0
+
+    /** 이 이동 수단이 1× 현실 시간으로 진행되는가 — 자전거·대중교통 승차(도보는 빠른 이벤트 진행). */
     fun usesRealTime(mode: String?): Boolean = when (mode?.trim()?.lowercase()) {
-        "walking", "bicycle", "transit" -> true
+        "bicycle", "transit" -> true
         else -> false
+    }
+
+    /** 도보 구간(도보 모드 전체 + 대중교통 도보 구간)이 빠른 이벤트 진행을 쓰는가. */
+    fun usesBriskWalk(mode: String?, transitType: String = "", riding: Boolean = false): Boolean =
+        when (mode?.trim()?.lowercase()) {
+            "walking" -> true
+            "transit" -> !riding
+            else -> false
+        }
+
+    /** 도보 핵심 이벤트 하나의 시간(ms) — 1.5~2.5초, 긴 직진은 압축(상한). 배속 옵션은 곱한다. */
+    fun briskWalkEventMs(distanceM: Double, multiplier: Float = DEFAULT_SPEED_MULTIPLIER): Long {
+        val d = if (distanceM.isFinite() && distanceM > 0.0) distanceM else 0.0
+        val base = (WALK_DEMO_EVENT_MIN_MS + d * WALK_DEMO_MS_PER_M).toLong()
+            .coerceIn(WALK_DEMO_EVENT_MIN_MS, WALK_DEMO_EVENT_MAX_MS)
+        return applyMultiplier(base, multiplier)
+    }
+
+    /**
+     * v0.78: 모의주행 구간 시간 — 도보(및 대중교통 도보 구간)는 빠른 이벤트 진행,
+     * 자전거·대중교통 승차는 기존 1× 현실 시간([legDurationMs]), 차량은 다른 압축 타임라인을 쓴다.
+     */
+    fun demoLegDurationMs(leg: Leg, multiplier: Float = DEFAULT_SPEED_MULTIPLIER): Long {
+        if (usesBriskWalk(leg.mode, leg.transitType, leg.riding)) return briskWalkEventMs(leg.distanceM, multiplier)
+        return applyMultiplier(legDurationMs(leg), multiplier).coerceAtLeast(1L)
     }
 
     fun isSubwayLike(transitType: String?): Boolean {

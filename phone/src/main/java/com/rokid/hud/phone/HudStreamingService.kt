@@ -245,6 +245,10 @@ class HudStreamingService : Service() {
     private var lastAccuracy = 0f
     /** 마지막 fix 를 받은 벽시계 시각 — 오래된 fix 면 GPS 수신불량으로 표시한다. */
     @Volatile private var lastFixWallMs = 0L
+    // ── v0.78 (TUNNEL-DR-01): 터널 데드레커닝 — 마지막 유효 fix 의 남은 거리·시각·속도 앵커 ──
+    @Volatile private var tunnelDrAnchorAtMs = 0L
+    @Volatile private var tunnelDrAnchorDistM = -1.0
+    @Volatile private var tunnelDrAnchorSpeedMps = 0f
     // ── v0.71 (FB-05): 제보 좌표 0,0 폴백용 직전 유효 fix (메모리 + SharedPreferences) ──
     @Volatile private var lastValidLat = 0.0
     @Volatile private var lastValidLng = 0.0
@@ -1971,7 +1975,11 @@ class HudStreamingService : Service() {
             transitPois = com.rokid.hud.shared.guide.TransitMapIconPolicy.encode(
                 player?.transitPoisAt(frame.elapsedMs).orEmpty()
             ),
-            transitVehicle = frame.transitVehicle
+            transitVehicle = frame.transitVehicle,
+            // v0.78: 모의주행 회전교차로 출구 번호(있으면) — 출구 도식 시험용
+            roundaboutExit = if (demoDriving) com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(frame.instruction) ?: -1 else -1,
+            doubleJct = "",
+            gpsEstimate = false
         ))
     }
 
@@ -4034,6 +4042,30 @@ class HudStreamingService : Service() {
         val nextTurn = if (driving && hasFix) nav?.nextTurnPreview(lat, lng) else null
         // v0.77 (TURN-SPEED-LOOKAHEAD-01): 속도별 탄력 거리 안에서 미리 보여 줄 다가오는 회전(지금 스텝과 다를 때만)
         val turnAhead = if (driving && hasFix) nav?.turnAhead(lat, lng) else null
+        // v0.78 (ROUNDABOUT-DIAGRAM-01): 회전교차로 출구 번호 — 실제 안내문에서만 파싱(없으면 -1)
+        val roundaboutExitNow = if (driving) {
+            com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(nav?.currentInstruction) ?: -1
+        } else -1
+        // v0.78 (DOUBLE-JCT-DIAGRAM-01): 고속도로 400m 안 2연속 분기 도식 상태 — rawManeuver 를 쓴다(아래에서 계산)
+        // v0.78 (TUNNEL-DR-01): 터널 안 GPS 끊김(>5초) → 마지막 유효 속도로 남은 거리 추정 · 상태줄 `GPS 끊김 · 추정`
+        val nowForTunnel = System.currentTimeMillis()
+        val inTunnelNow = driving && com.rokid.hud.shared.guide.TunnelDeadReckoningPolicy.isInTunnel(
+            structure?.first?.key, structure?.second, nav?.currentInstruction.orEmpty()
+        )
+        val gpsAgeNow = if (lastFixWallMs > 0) nowForTunnel - lastFixWallMs else 0L
+        val tunnelEst = if (inTunnelNow) com.rokid.hud.shared.guide.TunnelDeadReckoningPolicy.estimate(
+            inTunnel = true, gpsAgeMs = gpsAgeNow,
+            anchorDistM = tunnelDrAnchorDistM, anchorAtMs = tunnelDrAnchorAtMs,
+            speedMps = tunnelDrAnchorSpeedMps, nowMs = nowForTunnel
+        ) else null
+        if (inTunnelNow && tunnelEst == null && hasFix && distToNext >= 0.0) {
+            tunnelDrAnchorAtMs = lastFixWallMs
+            tunnelDrAnchorDistM = distToNext
+            tunnelDrAnchorSpeedMps = lastSpeed
+        }
+        val tunnelEstActive = tunnelEst != null
+        val distToNextForState = if (tunnelEst != null) tunnelEst.estimatedDistM else distToNext
+        val gpsQualityForState = if (tunnelEstActive) "poor" else gpsQualityKey()
         val rawManeuver = if (driving) {
             if (turnClearedNow) com.rokid.hud.shared.guide.CenterTurnClearPolicy.effectiveNextManeuver(
                 true, turnAhead?.step?.maneuver ?: nextTurn?.maneuver,
@@ -4041,6 +4073,23 @@ class HudStreamingService : Service() {
             ) else com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction(
                 nav?.currentManeuver.orEmpty(),
                 nav?.currentInstruction.orEmpty()
+            )
+        } else ""
+        // v0.78 (DOUBLE-JCT-DIAGRAM-01): 고속도로 400m 안 2연속 분기 도식 상태
+        val doubleJctEncoded = if (driving && hasFix) {
+            val nextStep = nav?.nextTurnStep(lat, lng)
+            com.rokid.hud.shared.guide.DoubleJctPolicy.encode(
+                com.rokid.hud.shared.guide.DoubleJctPolicy.build(
+                    highway = com.rokid.hud.shared.guide.DoubleJctPolicy.isHighwayContext(
+                        roadClass.key, roadName, highwayGuide?.kind?.key.orEmpty(), highwayGuide?.kind?.key.orEmpty()
+                    ),
+                    firstManeuver = (rawManeuver + " " + highwaySideKey(highwayGuide)).trim(),
+                    firstDistM = distToNext,
+                    firstInstruction = nav?.currentInstruction.orEmpty(),
+                    secondManeuver = nextTurn?.maneuver,
+                    secondInstruction = nextStep?.instruction.orEmpty(),
+                    gapM = nextTurn?.distanceM?.toDouble() ?: -1.0
+                )
             )
         } else ""
         val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay(
@@ -4065,7 +4114,7 @@ class HudStreamingService : Service() {
         val outlinePair = outlineBudgetPair(originOutline, destOutline)
         return StateMessage(
             lat, lng, bearing, lastSpeed, lastAccuracy,
-            speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
+            speedLimitKmh = speedLimit, distToNextStep = distToNextForState, overSpeed = overSpeed,
             transitStopInfo = nav?.transitStopInfo ?: "",
             // v5.3 (#1): 대중교통 승차 안내 배너 · 고속도로·IC/JC 안내 한 줄
             transitBoardText = nav?.transitBoardText.orEmpty(),
@@ -4073,7 +4122,7 @@ class HudStreamingService : Service() {
             highwayGuideKind = highwayGuide?.kind?.key.orEmpty(),
             highwayGuideSide = highwaySideKey(highwayGuide),
             travelMode = nav?.activeModeKey ?: "",
-            gpsQuality = gpsQualityKey(),
+            gpsQuality = gpsQualityForState,
             cameraDistM = camDist,
             cameraLimitKmh = camLimit,
             cameraIsMobile = driving && cameraIsMobileFlag,
@@ -4159,7 +4208,11 @@ class HudStreamingService : Service() {
             turnAheadDistM = turnAhead?.let { com.rokid.hud.phone.NextTurnPreviewPolicy.roundMeters(it.distanceM) } ?: -1,
             turnAheadInstruction = turnAhead?.step?.instruction.orEmpty(),
             transitPois = transitPoisEncoded(lat, lng),
-            transitVehicle = nav?.currentTransitVehicle.orEmpty()
+            transitVehicle = nav?.currentTransitVehicle.orEmpty(),
+            // v0.78: 회전교차로 출구 번호 · 고속 2연속 분기 도식 · 터널 데드레커닝 추정
+            roundaboutExit = roundaboutExitNow,
+            doubleJct = doubleJctEncoded,
+            gpsEstimate = tunnelEstActive
         ).let { WalkGuidanceFilter.suppressVehicleOnly(it) }
     }
 
@@ -4432,6 +4485,44 @@ class HudStreamingService : Service() {
                 navigationManager?.currentInstruction.orEmpty()
             )
         } else ""
+        // v0.78: 회전교차로 출구 번호 · 고속 2연속 분기 도식 · 터널 데드레커닝 추정
+        val roundaboutExitNow = if (driving) {
+            com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(navigationManager?.currentInstruction) ?: -1
+        } else -1
+        val doubleJctEncoded = if (driving) {
+            val nextStep = navigationManager?.nextTurnStep(outLat, outLng)
+            com.rokid.hud.shared.guide.DoubleJctPolicy.encode(
+                com.rokid.hud.shared.guide.DoubleJctPolicy.build(
+                    highway = com.rokid.hud.shared.guide.DoubleJctPolicy.isHighwayContext(
+                        roadClass.key, roadName, highwayGuide?.kind?.key.orEmpty(), highwayGuide?.kind?.key.orEmpty()
+                    ),
+                    firstManeuver = (rawManeuver + " " + highwaySideKey(highwayGuide)).trim(),
+                    firstDistM = distToNext,
+                    firstInstruction = navigationManager?.currentInstruction.orEmpty(),
+                    secondManeuver = nextTurn?.maneuver,
+                    secondInstruction = nextStep?.instruction.orEmpty(),
+                    gapM = nextTurn?.distanceM?.toDouble() ?: -1.0
+                )
+            )
+        } else ""
+        val nowForTunnel = System.currentTimeMillis()
+        val inTunnelNow = driving && com.rokid.hud.shared.guide.TunnelDeadReckoningPolicy.isInTunnel(
+            structure?.first?.key, structure?.second, navigationManager?.currentInstruction.orEmpty()
+        )
+        val gpsAgeNow = if (lastFixWallMs > 0) nowForTunnel - lastFixWallMs else 0L
+        val tunnelEst = if (inTunnelNow) com.rokid.hud.shared.guide.TunnelDeadReckoningPolicy.estimate(
+            inTunnel = true, gpsAgeMs = gpsAgeNow,
+            anchorDistM = tunnelDrAnchorDistM, anchorAtMs = tunnelDrAnchorAtMs,
+            speedMps = tunnelDrAnchorSpeedMps, nowMs = nowForTunnel
+        ) else null
+        if (inTunnelNow && tunnelEst == null && distToNext >= 0.0) {
+            tunnelDrAnchorAtMs = lastFixWallMs
+            tunnelDrAnchorDistM = distToNext
+            tunnelDrAnchorSpeedMps = lastSpeed
+        }
+        val tunnelEstActive = tunnelEst != null
+        val distToNextForState = if (tunnelEst != null) tunnelEst.estimatedDistM else distToNext
+        val gpsQualityForState = if (tunnelEstActive) "poor" else gpsQualityKey()
         val stateManeuver = if (driving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay(
             rawManeuver,
             distToNext,
@@ -4463,7 +4554,7 @@ class HudStreamingService : Service() {
         if (clients.isNotEmpty()) {
         val stateJson = ProtocolCodec.encodeState(WalkGuidanceFilter.suppressVehicleOnly(
             StateMessage(outLat, outLng, displayBearing, speedForNav, loc.accuracy,
-                speedLimitKmh = speedLimit, distToNextStep = distToNext, overSpeed = overSpeed,
+                speedLimitKmh = speedLimit, distToNextStep = distToNextForState, overSpeed = overSpeed,
                 transitStopInfo = navigationManager?.transitStopInfo ?: "",
                 // v5.3 (#1): 대중교통 승차 안내 배너 · 고속도로·IC/JC 안내 한 줄
                 transitBoardText = navigationManager?.transitBoardText.orEmpty(),
@@ -4471,7 +4562,7 @@ class HudStreamingService : Service() {
                 highwayGuideKind = highwayGuide?.kind?.key.orEmpty(),
                 highwayGuideSide = highwaySideKey(highwayGuide),
                 travelMode = navigationManager?.activeModeKey ?: "",
-                gpsQuality = gpsQualityKey(),
+                gpsQuality = gpsQualityForState,
                 cameraDistM = if (driving) cameraDistM else -1,
                 cameraLimitKmh = if (driving) cameraLimitKmh else -1,
                 cameraIsMobile = driving && cameraIsMobileFlag,
@@ -4557,7 +4648,10 @@ class HudStreamingService : Service() {
                 turnAheadDistM = turnAhead?.let { com.rokid.hud.phone.NextTurnPreviewPolicy.roundMeters(it.distanceM) } ?: -1,
                 turnAheadInstruction = turnAhead?.step?.instruction.orEmpty(),
                 transitPois = transitPoisNow,
-                transitVehicle = transitVehicleNow
+                transitVehicle = transitVehicleNow,
+                roundaboutExit = roundaboutExitNow,
+                doubleJct = doubleJctEncoded,
+                gpsEstimate = tunnelEstActive
         )))
         // v0.70 (opt P1-4): 같은 State 는 다시 보내지 않는다
         if (stateJson != lastEncodedState) {
@@ -4790,7 +4884,11 @@ class HudStreamingService : Service() {
         tollFareWon = if (fare > 0) fare else -1
         tollFareSourceKey = if (fare > 0) fareSource.key else ""
         if (first) {
-            announceGuidance(TollFarePolicy.speechWithSource(approach.gate.name, vehicle, fare, fareSource))
+            // v0.78 (TOLLGATE-LANE-01): 하이패스 차로 확인 · 30km/h 서행 음성 큐를 통행료 안내에 붙인다
+            announceGuidance(
+                TollFarePolicy.speechWithSource(approach.gate.name, vehicle, fare, fareSource) + " " +
+                    com.rokid.hud.shared.guide.TollgateCuePolicy.speechCue()
+            )
         }
     }
 
@@ -4851,7 +4949,9 @@ class HudStreamingService : Service() {
         if (tollName.isBlank() || tollDistM < 0) return null
         val vehicle = try { VehicleClassStore.load(applicationContext) } catch (_: Exception) { VehicleClass.DEFAULT }
         val source = TollFareSource.fromKey(tollFareSourceKey)
-        return TollFarePolicy.displayTextWithSource(tollName, vehicle, tollFareWon, tollDistM, source)
+        // v0.78 (TOLLGATE-LANE-01): 폰 배너에도 하이패스 차로 확인 · 30km/h 큐를 붙인다
+        return TollFarePolicy.displayTextWithSource(tollName, vehicle, tollFareWon, tollDistM, source) +
+            com.rokid.hud.shared.guide.TollgateCuePolicy.bannerSuffix()
     }
 
     /** v3.9: 폰 상단 배너 — 전방 도로표지판/위험구간(`보행자 주의구간 180m 전`). 없으면 null. */

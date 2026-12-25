@@ -760,6 +760,28 @@ class NavigationManager(
             else haversineM(cur.step.locationLat, cur.step.locationLng, next.locationLat, next.locationLng)
         }
     }
+
+    /**
+     * v0.78 (DOUBLE-JCT-DIAGRAM-01): 400m 안의 **이어지는 회전 스텝** — 출구 번호·IC 이름 라벨을 읽기 위한 원본 스텝.
+     * [nextTurnPreview] 와 같은 판정(간격 5~400m)이며, 없으면 null.
+     */
+    fun nextTurnStep(lat: Double, lng: Double): NavigationStep? {
+        if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return null
+        val cur = currentGuidanceTurn(lat, lng) ?: return null
+        val pos = matchedLatLng() ?: Pair(lat, lng)
+        for (i in (cur.index + 1) until steps.size) {
+            val s = steps[i]
+            if (!NextTurnPreviewPolicy.isTurnStep(s)) continue
+            if (s.locationLat == 0.0 && s.locationLng == 0.0) return null
+            val straightHere = haversineM(pos.first, pos.second, s.locationLat, s.locationLng)
+            val nextFromHere = alongRouteDistanceTo(s.locationLat, s.locationLng, straightHere)
+            var gap = nextFromHere - cur.distanceM
+            if (gap < 0.0) gap = haversineM(cur.step.locationLat, cur.step.locationLng, s.locationLat, s.locationLng)
+            if (gap.isNaN() || gap < NextTurnPreviewPolicy.MIN_GAP_M || gap > NextTurnPreviewPolicy.MAX_GAP_M) return null
+            return s
+        }
+        return null
+    }
     /**
      * v2.27: 화면·안경에 보낼 매칭 위치 한 벌.
      * 스냅 좌표와 방위(경로 접선), 도로 구분을 함께 돌려줘 지도 회전·화살표·배지가 같은 값을 쓴다.

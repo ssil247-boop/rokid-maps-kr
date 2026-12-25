@@ -2466,4 +2466,87 @@ object HudRenderPolicy {
         // monospace 자폭 ≈ 0.6em
         return size * 0.6f * textLengthChars <= maxWidth + 0.01f
     }
+
+    // ── v0.78 (ROUNDABOUT-DIAGRAM-01 · DOUBLE-JCT-DIAGRAM-01 · JUNCTION-COMPARE-01 · TOLLGATE-LANE-01) ──
+
+    /** v0.78: 회전교차로 출구 도식을 그리는가 — 출구 번호(1~20)가 있을 때만(없으면 지어내지 않는다). */
+    fun tripleShowsRoundaboutDiagram(maneuver: String?, roundaboutExit: Int): Boolean =
+        roundaboutExit in 1..20 && (isRoundaboutManeuver(maneuver) || roundaboutExit > 0)
+
+    /** v0.78: 회전교차로 도식 자리 — 가운데 맨 위 그림 자리(터널 포털과 같은 영역). */
+    fun tripleRoundaboutRect(w: Float, h: Float): FloatArray = tripleTunnelPortalRect(w, h)
+
+    /** v0.78: 회전교차로 도식이 화면 안·가운데 구역 안에 들어가는가(겹침 0 검사). */
+    fun tripleRoundaboutNoOverlap(w: Float, h: Float): Boolean {
+        val r = tripleRoundaboutRect(w, h)
+        val c = tripleCenterZone(w, h)
+        if (r[0] < c[0] - 0.01f || r[2] > c[2] + 0.01f) return false
+        if (r[1] < c[1] - 0.01f || r[3] > c[3] + 0.01f) return false
+        return true
+    }
+
+    /** v0.78: 2연속 분기 도식을 그리는가 — 인코딩 문자열이 유효할 때. */
+    fun tripleShowsDoubleJct(encoded: String?): Boolean =
+        com.rokid.hud.shared.guide.DoubleJctPolicy.decode(encoded) != null
+
+    /** v0.78: 2연속 분기 도식 자리(가운데 맨 위). */
+    fun tripleDoubleJctRect(w: Float, h: Float): FloatArray = tripleTunnelPortalRect(w, h)
+
+    /** v0.78: 2연속 분기 도식 하단 거리 라벨 — `이어서 180m`. 없으면 빈 문자열. */
+    fun tripleDoubleJctLabel(encoded: String?): String {
+        val j = com.rokid.hud.shared.guide.DoubleJctPolicy.decode(encoded) ?: return ""
+        return com.rokid.hud.shared.guide.DoubleJctPolicy.gapLabel(j)
+    }
+
+    /** v0.78: 2연속 분기 도식이 화면 안에 들어가는지(겹침 0 검사). */
+    fun tripleDoubleJctNoOverlap(w: Float, h: Float): Boolean {
+        val r = tripleDoubleJctRect(w, h)
+        val c = tripleCenterZone(w, h)
+        if (r[0] < c[0] - 0.01f || r[2] > c[2] + 0.01f) return false
+        if (r[1] < c[1] - 0.01f || r[3] > c[3] + 0.01f) return false
+        return true
+    }
+
+    /** v0.78 (JUNCTION-COMPARE-01): 안경 HUD 교차로 비교 도식 종류 — 없으면 빈 문자열. */
+    fun tripleJunctionCompareKind(
+        underpass: String?,
+        structureKind: String?,
+        maneuver: String?,
+        instruction: String?,
+        highwayGuideKind: String? = null
+    ): String = com.rokid.hud.shared.guide.JunctionComparePolicy.kindOf(
+        underpass, structureKind, maneuver, instruction, highwayGuideKind
+    )
+
+    /** v0.78: 비교 도식 자리 — 가운데 맨 위(터널 포털과 같은 영역). */
+    fun tripleJunctionCompareRect(w: Float, h: Float): FloatArray = tripleTunnelPortalRect(w, h)
+
+    /** v0.78: 교차로 비교 도식이 화면 안에 들어가는지(겹침 0 검사). */
+    fun tripleJunctionCompareNoOverlap(w: Float, h: Float): Boolean {
+        val r = tripleJunctionCompareRect(w, h)
+        val c = tripleCenterZone(w, h)
+        if (r[0] < c[0] - 0.01f || r[2] > c[2] + 0.01f) return false
+        if (r[1] < c[1] - 0.01f || r[3] > c[3] + 0.01f) return false
+        return true
+    }
+
+    /** v0.78 (TOLLGATE-LANE-01): 톨게이트 하이패스·30km/h 큐 배너 자리(가운데 맨 위 그림 자리). */
+    fun tripleTollCueRect(w: Float, h: Float): FloatArray = tripleTunnelPortalRect(w, h)
+
+    /** v0.78: 톨게이트 큐 배너를 그리는가 — 이름이 있고 500m 안일 때. */
+    fun tripleShowsTollCue(tollName: String?, tollDistM: Int): Boolean =
+        com.rokid.hud.shared.guide.TollgateCuePolicy.isActive(tollName, tollDistM)
+
+    /** v0.78: 톨게이트 큐 배너 문구 — `하이패스 차로 확인 · 30km/h`. 없으면 빈 문자열. */
+    fun tripleTollCueText(tollName: String?, tollDistM: Int): String =
+        if (tripleShowsTollCue(tollName, tollDistM)) com.rokid.hud.shared.guide.TollgateCuePolicy.cueLine() else ""
+
+    /** v0.78: 톨게이트 큐 배너가 가운데 구역 안에 들어가는지(겹침 0 검사). */
+    fun tripleTollCueNoOverlap(w: Float, h: Float): Boolean {
+        val r = tripleTollCueRect(w, h)
+        val c = tripleCenterZone(w, h)
+        if (r[0] < c[0] - 0.01f || r[2] > c[2] + 0.01f) return false
+        if (r[1] < c[1] - 0.01f || r[3] > c[3] + 0.01f) return false
+        return true
+    }
 }

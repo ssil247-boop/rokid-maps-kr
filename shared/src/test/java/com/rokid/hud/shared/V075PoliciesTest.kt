@@ -61,10 +61,17 @@ class V075PoliciesTest {
         assertEquals(18f, DemoTimingPolicy.BICYCLE_KMH, 0.001f)
         assertEquals(26f, DemoTimingPolicy.BUS_KMH, 0.001f)
         assertEquals(36f, DemoTimingPolicy.SUBWAY_KMH, 0.001f)
-        assertTrue(DemoTimingPolicy.usesRealTime("walking"))
+        // v0.78 (WALK-DEMO-SIMPLE-TURN-01): 도보 모의주행은 4.5km/h 1× 대기 대신 빠른 이벤트 진행(1.5~2.5초)
+        assertFalse(DemoTimingPolicy.usesRealTime("walking"))
         assertTrue(DemoTimingPolicy.usesRealTime("bicycle"))
         assertTrue(DemoTimingPolicy.usesRealTime("transit"))
         assertFalse(DemoTimingPolicy.usesRealTime("driving"))
+        assertTrue(DemoTimingPolicy.usesBriskWalk("walking"))
+        assertFalse(DemoTimingPolicy.usesBriskWalk("transit", "BUS", riding = true))
+        assertTrue(DemoTimingPolicy.usesBriskWalk("transit", "BUS", riding = false))
+        assertTrue(DemoTimingPolicy.briskWalkEventMs(10.0) in 1_500L..2_500L)
+        assertTrue(DemoTimingPolicy.briskWalkEventMs(5000.0) in 1_500L..2_500L)
+        assertEquals(DemoTimingPolicy.WALK_DEMO_EVENT_MAX_MS, DemoTimingPolicy.briskWalkEventMs(5000.0))
 
         // 도보 450m → 4.5km/h = 1.25m/s → 360초
         val walk = DemoTimingPolicy.legDurationMs(DemoTimingPolicy.Leg(450.0, "walking"))

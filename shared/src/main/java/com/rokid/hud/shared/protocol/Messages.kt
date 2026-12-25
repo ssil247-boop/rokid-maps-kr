@@ -251,6 +251,21 @@ data class StateMessage(
     val turnAheadDistM: Int = -1,
     val turnAheadInstruction: String = "",
     /**
+     * v0.78 (ROUNDABOUT-DIAGRAM-01): 회전교차로 출구 번호(1~20) — `RoundaboutPolicy.exitNumber` 로 파싱한 값. 모르면 -1.
+     * 안경은 링 + 출구 번호 + 내 출구까지의 밝은 호 도식을 그린다(프로토콜 `rndEx`).
+     */
+    val roundaboutExit: Int = -1,
+    /**
+     * v0.78 (DOUBLE-JCT-DIAGRAM-01): 고속도로 2연속 분기(JCT/IC) 도식 상태 — `DoubleJctPolicy.encode` 문자열.
+     * 400m 안 연속 분기가 있을 때만 싣는다(프로토콜 `dblJct`).
+     */
+    val doubleJct: String = "",
+    /**
+     * v0.78 (TUNNEL-DR-01): 터널 안 GPS 끊김 → 마지막 속도로 진행을 추정 중인지. true 면 안경 상태줄이 `GPS 끊김 · 추정`.
+     * 기본 false 는 프로토콜에서 생략(프로토콜 `gpsE`).
+     */
+    val gpsEstimate: Boolean = false,
+    /**
      * v0.76 (TRANSIT-MAP-ICON-01): 대중교통 지도(안경 미니맵·폰 지도)에 아이콘으로 표시할 주변 정류장·역.
      * `TransitMapIconPolicy.encode` 형식(`bus|lat|lng|name;subway|lat|lng|name`), 실제 경로 정류장 좌표만 싣는다(프로토콜 `trPoi`).
      */

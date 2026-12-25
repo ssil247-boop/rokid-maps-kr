@@ -320,24 +320,25 @@ class V075FixesTest {
         // 정책 수치
         assertEquals(4.5f, DemoTimingPolicy.WALK_KMH, 0.001f)
         assertEquals(18f, DemoTimingPolicy.BICYCLE_KMH, 0.001f)
-        assertTrue(DemoTimingPolicy.usesRealTime("walking"))
+        // v0.78 (WALK-DEMO-SIMPLE-TURN-01): 도보는 빠른 이벤트 진행(1.5~2.5초), 자전거·대중교통 승차는 1× 현실 속도
+        assertFalse(DemoTimingPolicy.usesRealTime("walking"))
+        assertTrue(DemoTimingPolicy.usesBriskWalk("walking"))
         assertTrue(DemoTimingPolicy.usesRealTime("bicycle"))
         assertTrue(DemoTimingPolicy.usesRealTime("transit"))
         assertFalse(DemoTimingPolicy.usesRealTime("driving"))
         assertEquals(1f, DemoTimingPolicy.DEFAULT_SPEED_MULTIPLIER, 0.001f)
-        // 도보 900m → 12분(720초)
+        // 도보 900m → 12분(720초) — 현실 속도 계산 자체는 유지(모의주행은 briskWalkEventMs 사용)
         assertEquals(720_000L, DemoTimingPolicy.legDurationMs(DemoTimingPolicy.Leg(900.0, "walking")))
-        // 재생기 배선: 현실 시간 분기 · 정류장/역 정차 · 배속 옵션
-        assertTrue(demo.contains("DemoTimingPolicy.usesRealTime(mode.key)"))
-        assertTrue(demo.contains("DemoTimingPolicy.legDurationMs("))
-        assertTrue(demo.contains("DemoTimingPolicy.applyMultiplier(d, timeMultiplier)"))
+        // 재생기 배선: 현실 시간 분기 · 정류장/역 정차 · 배속 옵션 · 도보 빠른 이벤트
+        assertTrue(demo.contains("DemoTimingPolicy.usesRealTime(mode.key)") || demo.contains("usesRealTime(mode.key) || mode == TravelMode.WALKING"))
+        assertTrue(demo.contains("DemoTimingPolicy.demoLegDurationMs("))
         assertTrue(demo.contains("stopCount = leg.ride?.transitStops?.size?.coerceAtLeast(1) ?: 1"))
         assertTrue(demo.contains("val isRealTime: Boolean get() = replay == null && DemoTimingPolicy.usesRealTime(mode.key)"))
         // 차량 압축 타임라인(30초)은 그대로 남아 있다
         assertTrue(demo.contains("const val ROUTE_TOTAL_MS = 30_000"))
         // 실주행 기록 재생은 현실 시간 분기보다 먼저다(기록이 있으면 기록이 우선)
         val iReplay = demo.indexOf("if (replay != null) {")
-        val iReal = demo.indexOf("if (DemoTimingPolicy.usesRealTime(mode.key)) {")
+        val iReal = demo.indexOf("if (DemoTimingPolicy.usesRealTime(mode.key) || mode == TravelMode.WALKING) {")
         assertTrue(iReplay in 0 until iReal)
     }
 }

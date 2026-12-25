@@ -644,19 +644,21 @@ class NavigationDemoPlayer(
             }
             return timedReplay
         }
-        if (DemoTimingPolicy.usesRealTime(mode.key)) {
-            // v0.75 (DEMO-REALSPEED-01): 도보 4.5km/h · 자전거 18km/h · 버스 26km/h(+정류장 20s·신호 12s) · 지하철 36/기차 60km/h(+역 30s)
+        if (DemoTimingPolicy.usesRealTime(mode.key) || mode == TravelMode.WALKING) {
+            // v0.75 (DEMO-REALSPEED-01): 자전거 18km/h · 버스 26km/h(+정류장 20s·신호 12s) · 지하철 36/기차 60km/h(+역 30s)
+            // v0.78 (WALK-DEMO-SIMPLE-TURN-01): 도보·대중교통 도보 구간은 핵심 이벤트당 1.5~2.5초 빠른 진행(긴 직진 압축)
             val durations = legs.map { leg ->
-                val d = DemoTimingPolicy.legDurationMs(
+                val d = DemoTimingPolicy.demoLegDurationMs(
                     DemoTimingPolicy.Leg(
                         distanceM = (leg.endM - leg.startM).coerceAtLeast(0.0),
                         mode = mode.key,
                         transitType = leg.ride?.transitType.orEmpty(),
                         riding = leg.riding,
                         stopCount = leg.ride?.transitStops?.size?.coerceAtLeast(1) ?: 1
-                    )
+                    ),
+                    timeMultiplier
                 )
-                DemoTimingPolicy.applyMultiplier(d, timeMultiplier).coerceAtLeast(1L)
+                d.coerceAtLeast(1L)
             }
             var acc = 0L
             return legs.mapIndexed { i, leg ->

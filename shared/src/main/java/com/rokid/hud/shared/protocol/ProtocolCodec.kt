@@ -94,6 +94,10 @@ object ProtocolCodec {
         if (msg.turnAheadManeuver.isNotEmpty()) put(ProtocolConstants.FIELD_TURN_AHEAD_MANEUVER, msg.turnAheadManeuver)
         if (msg.turnAheadDistM >= 0) put(ProtocolConstants.FIELD_TURN_AHEAD_DIST, msg.turnAheadDistM)
         if (msg.turnAheadInstruction.isNotEmpty()) put(ProtocolConstants.FIELD_TURN_AHEAD_INSTRUCTION, msg.turnAheadInstruction)
+        // v0.78: 회전교차로 출구 번호 도식 · 고속 2연속 분기 도식 · 터널 데드레커닝 추정
+        if (msg.roundaboutExit > 0) put(ProtocolConstants.FIELD_ROUNDABOUT_EXIT, msg.roundaboutExit)
+        if (msg.doubleJct.isNotEmpty()) put(ProtocolConstants.FIELD_DOUBLE_JCT, msg.doubleJct)
+        if (msg.gpsEstimate) put(ProtocolConstants.FIELD_GPS_ESTIMATE, true)
         // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
         if (msg.iconMode.isNotEmpty()) put(ProtocolConstants.FIELD_ICON_MODE, msg.iconMode)
         if (msg.transitArrivalText.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_ARRIVAL, msg.transitArrivalText)
@@ -534,6 +538,10 @@ object ProtocolCodec {
                         turnAheadManeuver = json.optString(ProtocolConstants.FIELD_TURN_AHEAD_MANEUVER, ""),
                         turnAheadDistM = json.optInt(ProtocolConstants.FIELD_TURN_AHEAD_DIST, -1),
                         turnAheadInstruction = json.optString(ProtocolConstants.FIELD_TURN_AHEAD_INSTRUCTION, ""),
+                        // v0.78: 회전교차로 출구 번호 도식 · 고속 2연속 분기 도식 · 터널 데드레커닝 추정
+                        roundaboutExit = json.optInt(ProtocolConstants.FIELD_ROUNDABOUT_EXIT, -1),
+                        doubleJct = json.optString(ProtocolConstants.FIELD_DOUBLE_JCT, ""),
+                        gpsEstimate = json.optBoolean(ProtocolConstants.FIELD_GPS_ESTIMATE, false),
                         // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄 — 없으면 빈 문자열
                         iconMode = json.optString(ProtocolConstants.FIELD_ICON_MODE, ""),
                         transitArrivalText = json.optString(ProtocolConstants.FIELD_TRANSIT_ARRIVAL, ""),

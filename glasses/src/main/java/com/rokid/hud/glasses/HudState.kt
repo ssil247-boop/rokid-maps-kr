@@ -216,6 +216,12 @@ data class HudState(
     val turnAheadManeuver: String = "",
     val turnAheadDistM: Int = -1,
     val turnAheadInstruction: String = "",
+    /** v0.78 (ROUNDABOUT-DIAGRAM-01): 회전교차로 출구 번호(1~20, 모르면 -1) — 링 + 출구 번호 도식 */
+    val roundaboutExit: Int = -1,
+    /** v0.78 (DOUBLE-JCT-DIAGRAM-01): 고속도로 2연속 분기 도식 상태(`DoubleJctPolicy.decode` 로 읽는다) */
+    val doubleJct: String = "",
+    /** v0.78 (TUNNEL-DR-01): 터널 데드레커닝 추정 중 — 상태줄 `GPS 끊김 · 추정` */
+    val gpsEstimate: Boolean = false,
     /** v6.8: 연속 회전 주의요망 — 가운데 칸 `주의요망` 배지 + 진한 방향 표시 */
     val nextTurnCaution: Boolean = false,
     /** v0.69 (6): 현재 주행 위치/도로명 강화 표시 — 고속도로명(`경부고속도로`) 또는 `인천 서구 가정동` */

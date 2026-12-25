@@ -359,6 +359,10 @@ class BluetoothClient(
                     turnAheadManeuver = parsed.msg.turnAheadManeuver,
                     turnAheadDistM = parsed.msg.turnAheadDistM,
                     turnAheadInstruction = parsed.msg.turnAheadInstruction,
+                    // v0.78: 회전교차로 출구 번호 도식 · 고속 2연속 분기 도식 · 터널 데드레커닝 추정
+                    roundaboutExit = parsed.msg.roundaboutExit,
+                    doubleJct = parsed.msg.doubleJct,
+                    gpsEstimate = parsed.msg.gpsEstimate,
                     nextTurnCaution = parsed.msg.nextTurnCaution,
                     // v0.69 (6)(8): 현재 위치/도로명 표시 · 출발/도착 상세와 건물 외곽선
                     locationLabel = parsed.msg.locationLabel,

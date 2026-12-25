@@ -185,6 +185,12 @@ object ProtocolConstants {
     const val FIELD_TURN_AHEAD_MANEUVER = "taMv"
     const val FIELD_TURN_AHEAD_DIST = "taD"
     const val FIELD_TURN_AHEAD_INSTRUCTION = "taIn"
+    /** v0.78 (ROUNDABOUT-DIAGRAM-01): 회전교차로 출구 번호(1~20, 모르면 생략) */
+    const val FIELD_ROUNDABOUT_EXIT = "rndEx"
+    /** v0.78 (DOUBLE-JCT-DIAGRAM-01): 고속도로 2연속 분기 도식 상태 `1단계방향|2단계방향|간격m|1단계거리m|출구1|출구2` */
+    const val FIELD_DOUBLE_JCT = "dblJct"
+    /** v0.78 (TUNNEL-DR-01): 터널 데드레커닝 추정 중 — true 일 때만 싣는다(안경 `GPS 끊김 · 추정`) */
+    const val FIELD_GPS_ESTIMATE = "gpsE"
     /** v6.3: 안경 화면 밝기 자동 커브 ON/OFF·강도(SettingsMessage, 기본 ON·1.0) */
     const val FIELD_BRIGHTNESS_AUTO = "bAuto"
     const val FIELD_BRIGHTNESS_STRENGTH = "bStr"
