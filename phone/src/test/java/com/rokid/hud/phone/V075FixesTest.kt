@@ -332,7 +332,8 @@ class V075FixesTest {
         // 재생기 배선: 현실 시간 분기 · 정류장/역 정차 · 배속 옵션 · 도보 빠른 이벤트
         assertTrue(demo.contains("DemoTimingPolicy.usesRealTime(mode.key)") || demo.contains("usesRealTime(mode.key) || mode == TravelMode.WALKING"))
         assertTrue(demo.contains("DemoTimingPolicy.demoLegDurationMs("))
-        assertTrue(demo.contains("stopCount = leg.ride?.transitStops?.size?.coerceAtLeast(1) ?: 1"))
+        // v0.80 (TRANSIT-DEMO-RIDE-FLOW-01): 승차 하위 구간 정차 수는 1곳만 센다
+        assertTrue(demo.contains("if (leg.riding && (leg.transitInfo.isNotBlank() || leg.voice != null)) 1"))
         assertTrue(demo.contains("val isRealTime: Boolean get() = replay == null && DemoTimingPolicy.usesRealTime(mode.key)"))
         // 차량 압축 타임라인(30초)은 그대로 남아 있다
         assertTrue(demo.contains("const val ROUTE_TOTAL_MS = 30_000"))

@@ -83,8 +83,8 @@ class V077GlassesTest {
         assertTrue(center.contains("drawTransitVehicleGlyph(canvas, startX + iconSize / 2f, rowCy, iconSize * 1.2f, rideKind)"))
         // 미니맵 내 차 자리
         val mini = hudView.substringAfter("val rideGlyph = HudRenderPolicy.tripleTransitVehicleKind(state.transitVehicle)").substringBefore("canvas.restore()")
-        assertTrue(mini.contains("drawTransitVehicleGlyph(canvas, cx + carLaneShiftPx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE * 1.35f, rideGlyph)"))
-        assertTrue(mini.contains("drawTripleCarArrow(canvas, cx + carLaneShiftPx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE, arrowAngle.toFloat())"))
+        assertTrue(mini.contains("drawTransitVehicleGlyph(canvas, carCx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE * 1.35f, rideGlyph)"))
+        assertTrue(mini.contains("drawTripleCarArrow(canvas, carCx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE, arrowAngle.toFloat())"))
         // 승차 수단이 아니면 기존 화살표
         val glyph = hudView.substringAfter("private fun drawTransitVehicleGlyph(").substringBefore("/**")
         assertTrue(glyph.contains("drawTripleSubwayIcon"))

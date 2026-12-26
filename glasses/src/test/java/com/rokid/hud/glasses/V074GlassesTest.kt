@@ -132,7 +132,7 @@ class V074GlassesTest {
         val nextTurn = hudView.substringAfter("private fun drawTripleNextTurnPreview(").substringBefore("private fun drawTripleLaneArrows(")
         assertTrue("다다음 회전 예고 자동 축소", nextTurn.contains("val text = fitTextToWidth(base, tp, nr[2] - nr[0] - arrow - gap, 0.62f)"))
         // 거리 줄은 기존처럼 가로 배율 + 한 번 더 축소
-        assertTrue(center.contains("HudRenderPolicy.tripleCenterWidthScale(w)"))
+        assertTrue(center.contains("HudRenderPolicy.tripleCenterWidthScale(w, state.mapOnRight)"))
         // fitTextToWidth 는 최소 크기까지 줄여도 넘칠 때만 truncateText 로 마지막 말줄임
         val helper = hudView.substringAfter("private fun fitTextToWidth(").substringBefore("private fun formatDistance(")
         assertTrue(helper.contains("HudRenderPolicy.fitTextSize(baseSize, need, maxW, minScale)"))

@@ -101,13 +101,15 @@ class V079GlassesTest {
         assertTrue(hudView.contains("private fun drawTripleCenterZone(canvas: Canvas, w: Float, h: Float)"))
         val guideStart = hudView.indexOf("private fun drawTripleCenterZone(")
         assertTrue(guideStart > 0)
-        assertTrue(hudView.substring(guideStart, guideStart + 300).contains("HudRenderPolicy.tripleGuideZone(w, h)"))
+        assertTrue(hudView.substring(guideStart, guideStart + 300).contains("HudRenderPolicy.tripleGuideZone(w, h, state.mapOnRight)"))
         // 지도는 tripleMapRect(가운데 구역) 그대로
         val mapStart = hudView.indexOf("private fun drawTripleMiniMap(")
-        assertTrue(hudView.substring(mapStart, mapStart + 300).contains("HudRenderPolicy.tripleMapRect(w, h)"))
+        assertTrue(hudView.substring(mapStart, mapStart + 300).contains("HudRenderPolicy.tripleMapRect(w, h, state.mapOnRight)"))
         // 정책 함수 배치
-        assertTrue(policy.contains("fun tripleGuideZone(w: Float, h: Float): FloatArray = tripleRightZone(w, h)"))
-        assertTrue(policy.contains("fun tripleMapZone(w: Float, h: Float): FloatArray = tripleCenterZone(w, h)"))
+        assertTrue(policy.contains("fun tripleGuideZone(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray ="))
+        assertTrue(policy.contains("if (mapOnRight) tripleCenterZone(w, h) else tripleRightZone(w, h)"))
+        assertTrue(policy.contains("fun tripleMapZone(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray ="))
+        assertTrue(policy.contains("if (mapOnRight) tripleRightZone(w, h) else tripleCenterZone(w, h)"))
     }
 
     // ── 2. JUNCTION-AUTO-ZOOM-01 ────────────────────────────────────────────

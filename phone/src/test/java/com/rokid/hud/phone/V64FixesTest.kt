@@ -139,7 +139,7 @@ class V64FixesTest {
         assertTrue(svc.contains("fun scheduleEndAutoExit("))
         assertTrue(svc.contains("endAutoExitRunnable"))
         assertTrue(svc.contains("FeedbackUploadScheduler.enqueue(applicationContext)"))
-        assertTrue(svc.contains("executeArrivalImmediateExit(session)"))
+        assertTrue(svc.contains("executeArrivalImmediateExit(navSession)"))
         assertTrue(svc.contains("if (announce) scheduleEndAutoExit(\"stopped\""))
         // 토큰 하드코딩 0
         assertFalse(Regex("ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]").containsMatchIn(svc))
@@ -175,10 +175,10 @@ class V64FixesTest {
 
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         assertTrue(phoneGradle.contains("androidx.work:work-runtime-ktx"))
-        assertTrue(phoneGradle.contains("versionCode = 84"))
-        assertTrue(phoneGradle.contains("versionName = \"0.79\""))
+        assertTrue(phoneGradle.contains("versionCode = 85"))
+        assertTrue(phoneGradle.contains("versionName = \"0.80\""))
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(glassesGradle.contains("versionCode = 84"))
-        assertTrue(glassesGradle.contains("versionName = \"0.79\""))
+        assertTrue(glassesGradle.contains("versionCode = 85"))
+        assertTrue(glassesGradle.contains("versionName = \"0.80\""))
     }
 }

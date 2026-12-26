@@ -125,7 +125,8 @@ class V56UiWiringTest {
         assertFalse(hudPolicy.contains("MIRROR_TURN_BOX_RANGE_M = 300"))
         assertTrue(hudView.contains("private fun drawTripleMiniMap("))
         // v0.76 (MYCAR-ARROW-HEADING-01): 내 차 화살표가 길안내 방향·차선 위치에 맞춰 회전·이동한다
-        assertTrue(hudView.contains("drawTripleCarArrow(canvas, cx + carLaneShiftPx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE, arrowAngle.toFloat())"))
+        // v0.80 (MAP-CENTER-ON-CAR-01): 내 차 화살표는 미니맵 정중앙(carCx)에 고정한다
+        assertTrue(hudView.contains("drawTripleCarArrow(canvas, carCx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE, arrowAngle.toFloat())"))
     }
 
     // ── 3. 프로토콜 왕복 ────────────────────────────────────────────────────
@@ -172,10 +173,10 @@ class V56UiWiringTest {
 
     @Test
     fun `버전이 6_0_1 versionCode 59 이고 v5_7 보존 항목이 남아 있다`() {
-        assertTrue(phoneGradle.contains("versionCode = 84"))
-        assertTrue(phoneGradle.contains("versionName = \"0.79\""))
-        assertTrue(glassesGradle.contains("versionCode = 84"))
-        assertTrue(glassesGradle.contains("versionName = \"0.79\""))
+        assertTrue(phoneGradle.contains("versionCode = 85"))
+        assertTrue(phoneGradle.contains("versionName = \"0.80\""))
+        assertTrue(glassesGradle.contains("versionCode = 85"))
+        assertTrue(glassesGradle.contains("versionName = \"0.80\""))
         // v5.7 안경 상시 대기·v5.5 자동 연결·Wake-on-Connect 그대로
         assertTrue(main.contains("maybeAutoConnectGlassesOnStart("))
         assertTrue(svc.contains("onTimeout("))

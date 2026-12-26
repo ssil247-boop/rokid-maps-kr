@@ -643,6 +643,8 @@ object HudRenderPolicy {
         val cameraLimitKmh: Int = -1,
         /** v3.6: 전방 카메라가 사용자 제보 이동식 단속 카메라인지 */
         val cameraIsMobile: Boolean = false,
+        /** v0.80 (SIGNAL-SPEED-CAM-ICON-01): 전방 카메라 종류 `speed`|`signal_speed`|`signal_only`|`section`|`mobile` — 없으면 빈 문자열 */
+        val cameraKind: String = "",
         /** v2.28: 경로는 일반도로인데 옆에 고속도로 진입 램프·IC가 있다 */
         val highwayEntryCaution: Boolean = false,
         /** v3.9: 전방 톨게이트 — 이름·차종별 예상 통행료(원)·남은 거리(m) */
@@ -675,7 +677,13 @@ object HudRenderPolicy {
             val limit = limitMatch.groupValues[1]
             val distMatch = Regex("(\\d+m)").find(t)
             val dist = distMatch?.groupValues?.get(1) ?: ""
-            val what = if (t.contains("이동식")) "이동식 카메라" else "과속카메라"
+            // v0.80: 신호위반·신호과속 등 종류별 짧은 이름
+            val what = when {
+                t.contains("이동식") -> "이동식 카메라"
+                t.contains("신호·과속") -> "신호과속카메라"
+                t.contains("신호위반") -> "신호위반카메라"
+                else -> "과속카메라"
+            }
             return "! $limit · $dist $what".replace("  ", " ").trim()
         }
         // 구간단속: `! 구간단속 1.2km 남음 · 평균 78km/h` → `! 평균 78km/h · 1.2km 남음`
@@ -743,7 +751,12 @@ object HudRenderPolicy {
         if (input.cameraDistM in 1..com.rokid.hud.shared.guide.SpeedCameraRangePolicy.MAX_DISPLAY_M) {
             val limit = if (input.cameraLimitKmh > 0) " · 제한 ${input.cameraLimitKmh}km/h" else ""
             // v3.6: 사용자가 제보한 이동식 단속 카메라는 문구를 구분한다.
-            val what = if (input.cameraIsMobile) "이동식 단속카메라" else "과속카메라"
+            // v0.80 (SIGNAL-SPEED-CAM-ICON-01): 신호위반·신호과속·구간단속 카메라도 종류별 이름으로 안내한다
+            val what = when {
+                input.cameraIsMobile -> "이동식 단속카메라"
+                input.cameraKind.isNotBlank() -> com.rokid.hud.shared.guide.CameraKindPolicy.label(input.cameraKind)
+                else -> "과속카메라"
+            }
             return HudWarning(
                 "! ${warningDistance(input.cameraDistM)} 전방 $what$limit",
                 blinking = false,
@@ -1057,17 +1070,20 @@ object HudRenderPolicy {
         floatArrayOf(w * TRIPLE_LEFT_FRACTION, tripleBandTop(h), w * (1f - TRIPLE_RIGHT_FRACTION), tripleBandBottom(h))
 
     /** v0.79: 미니맵 구역 — 가운데(40%). [tripleCenterZone] 과 같은 사각형. */
-    fun tripleMapZone(w: Float, h: Float): FloatArray = tripleCenterZone(w, h)
+    fun tripleMapZone(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray =
+        if (mapOnRight) tripleRightZone(w, h) else tripleCenterZone(w, h)
 
     /** v0.79: 차선안내·회전·도식 구역 — 우측(32%, 기존 가운데 안내와 위치 교환). [tripleRightZone] 과 같은 사각형. */
-    fun tripleGuideZone(w: Float, h: Float): FloatArray = tripleRightZone(w, h)
+    fun tripleGuideZone(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray =
+        if (mapOnRight) tripleCenterZone(w, h) else tripleRightZone(w, h)
 
     /** v0.79: 안내 구역 폭(px) — 우측 32% 칸(480px에서 154px). 차선·거리 글자 배율 계산에 쓴다. */
-    fun tripleCenterWidth(w: Float): Float = w * TRIPLE_RIGHT_FRACTION
+    fun tripleCenterWidth(w: Float, mapOnRight: Boolean = false): Float =
+        w * (if (mapOnRight) TRIPLE_CENTER_FRACTION else TRIPLE_RIGHT_FRACTION)
 
     /** v0.79: 안내 구역 가로 배율 — 480px(154px)에서 1.0, 320px(102px)에서는 약 0.67 로 줄인다. */
-    fun tripleCenterWidthScale(w: Float): Float =
-        (tripleCenterWidth(w) / (480f * TRIPLE_RIGHT_FRACTION)).coerceIn(0.60f, 1f)
+    fun tripleCenterWidthScale(w: Float, mapOnRight: Boolean = false): Float =
+        (tripleCenterWidth(w, mapOnRight) / (480f * (if (mapOnRight) TRIPLE_CENTER_FRACTION else TRIPLE_RIGHT_FRACTION))).coerceIn(0.60f, 1f)
 
     /** 우측 구역 (left, top, right, bottom) — v0.79: **차선안내·방향·회전교차로/2중분기/비교 도식 등** (32%) */
     fun tripleRightZone(w: Float, h: Float): FloatArray =
@@ -1090,13 +1106,13 @@ object HudRenderPolicy {
     }
 
     /** v6.4: BT 배지가 3분할 요소·상단 우측 배터리·AR 영역과 겹치지 않는지(0px 검증). */
-    fun tripleLinkBadgeNoOverlap(w: Float, h: Float, laneCount: Int = 4): Boolean {
+    fun tripleLinkBadgeNoOverlap(w: Float, h: Float, laneCount: Int = 4, mapOnRight: Boolean = false): Boolean {
         val badge = tripleLinkBadgeRect(w, h)
         if (badge[0] < -0.01f || badge[2] > w + 0.01f || badge[1] < -0.01f || badge[3] > h + 0.01f) return false
         val status = tripleStatusRect(w, h)
         // 상태줄 밖으로 나가지 않고 상태줄 안에만 있어야 한다
         if (badge[1] < status[1] - 0.01f || badge[3] > status[3] + 0.01f) return false
-        val others = tripleElementRects(w, h, laneCount).filter { it.first != "status" }.map { it.second } +
+        val others = tripleElementRects(w, h, laneCount, mapOnRight).filter { it.first != "status" }.map { it.second } +
             listOf(tripleBatteryRect(w, h))
         return others.none { rectsIntersect(badge, it) }
     }
@@ -1231,6 +1247,29 @@ object HudRenderPolicy {
         return floatArrayOf(left, top, z[2] - 4f * ls, top + TRIPLE_ETA_DURATION_H * es)
     }
 
+    // ── v0.80 (REMAINING-KM-DISPLAY-01): 목적지까지 남은 거리 상시 표시(왼쪽 칸, 소요시간 아래) ──
+    /** 소요시간 줄 아래 남은 거리 줄 오프셋(px, 480×640 기준) */
+    const val TRIPLE_REMAIN_TOP = 156f
+    const val TRIPLE_REMAIN_H = 22f
+    const val TRIPLE_REMAIN_TEXT_SIZE = 15f
+
+    /** v0.80: 남은 거리 줄 사각형 (left, top, right, bottom) — 왼쪽 구역, 소요시간 줄 바로 아래. */
+    fun tripleRemainRect(w: Float, h: Float): FloatArray {
+        val z = tripleLeftZone(w, h)
+        val ls = tripleLeftScale(w)
+        val es = tripleLeftVScale(w, h)
+        val left = z[0] + 6f * ls
+        val top = z[1] + TRIPLE_REMAIN_TOP * es
+        return floatArrayOf(left, top, z[2] - 4f * ls, top + TRIPLE_REMAIN_H * es)
+    }
+
+    /** v0.80: 남은 거리 문구 — `남은 3.2km` · `남은 850m`. 모르면 빈 문자열(표시하지 않는다). */
+    fun tripleRemainingLabel(distM: Int): String {
+        if (distM < 0) return ""
+        return if (distM >= 1000) String.format(java.util.Locale.US, "남은 %.1fkm", distM / 1000.0)
+        else "남은 ${distM}m"
+    }
+
     /**
      * v0.74 (CENTERFIT-01 · LEFT-ETA-01): **글자 크기 자동 축소** — [measuredWidth] 가 [maxWidth] 를 넘으면
      * 들어오도록 [baseSize] 를 최대 [minScale] 배까지 줄인다. 말줄임(잘림) 대신 글자를 줄이는 데 쓴다.
@@ -1280,8 +1319,8 @@ object HudRenderPolicy {
     const val TRIPLE_TRANSIT_ARRIVAL_H = 18f
     const val TRIPLE_TRANSIT_ARRIVAL_TEXT_SIZE = 13f
 
-    fun tripleTransitArrivalRect(w: Float, h: Float): FloatArray {
-        val z = tripleGuideZone(w, h)
+    fun tripleTransitArrivalRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
         val s = tripleCenterScale(h)
         val top = z[1] + TRIPLE_TRANSIT_ARRIVAL_TOP * s
         return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_TRANSIT_ARRIVAL_H * s)
@@ -1524,8 +1563,8 @@ object HudRenderPolicy {
      * v5.0: 터널 아치 포털 그래픽 자리 — 차선 라벨·차선 화살표 줄과 같은 높이(가운데 구역 맨 위).
      * 터널 진입 중에는 차선 화살표 대신 이 그래픽을 그린다.
      */
-    fun tripleTunnelPortalRect(w: Float, h: Float): FloatArray {
-        val z = tripleGuideZone(w, h)
+    fun tripleTunnelPortalRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
         val s = tripleCenterScale(h)
         val top = z[1] + TRIPLE_LANE_LABEL_TOP * s
         return floatArrayOf(z[0] + 4f, top, z[2] - 4f, z[1] + (TRIPLE_LANE_TOP + TRIPLE_LANE_ROW_H) * s)
@@ -1571,8 +1610,8 @@ object HudRenderPolicy {
     }
 
     /** v3.2: 차선 요약 라벨 줄의 사각형 (left, top, right, bottom) — 가운데 구역 맨 위. */
-    fun tripleLaneLabelRect(w: Float, h: Float): FloatArray {
-        val z = tripleGuideZone(w, h)
+    fun tripleLaneLabelRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
         val s = tripleCenterScale(h)
         val top = z[1] + TRIPLE_LANE_LABEL_TOP * s
         return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_LANE_LABEL_H * s)
@@ -1596,9 +1635,9 @@ object HudRenderPolicy {
      * v3.2: 권장 차선 아래 **굵은 밑줄 바**의 사각형 목록 — 이어진 권장 차선은 하나로 이은 바, 띄엄띄엄이면 따로.
      * 차선 화살표 줄(row) 맨 아래 3px 안에 놓인다(화살표와 겹치지 않고 다음 회전 줄 위에 머문다).
      */
-    fun tripleLaneUnderlineRects(w: Float, h: Float, codes: List<String>): List<FloatArray> {
+    fun tripleLaneUnderlineRects(w: Float, h: Float, codes: List<String>, mapOnRight: Boolean = false): List<FloatArray> {
         if (codes.isEmpty()) return emptyList()
-        val row = tripleLaneRowRect(w, h, codes.size)
+        val row = tripleLaneRowRect(w, h, codes.size, mapOnRight)
         val bottom = row[3] - TRIPLE_LANE_UNDERLINE_GAP
         val top = bottom - TRIPLE_LANE_UNDERLINE_H
         return tripleLaneUnderlineRuns(codes).map { run ->
@@ -1609,14 +1648,14 @@ object HudRenderPolicy {
     }
 
     /** v0.73: 가운데 구역(32%) 폭 안에 차선 5칸이 들어가도록 칸 폭을 줄인다 — 480px에서는 26px 그대로. */
-    fun tripleLaneCellWidth(w: Float): Float =
-        minOf(TRIPLE_LANE_CELL_W, ((tripleCenterWidth(w) - 8f) / TRIPLE_LANE_MAX).coerceAtLeast(8f))
+    fun tripleLaneCellWidth(w: Float, mapOnRight: Boolean = false): Float =
+        minOf(TRIPLE_LANE_CELL_W, ((tripleCenterWidth(w, mapOnRight) - 8f) / TRIPLE_LANE_MAX).coerceAtLeast(8f))
 
     /** 차선 화살표 줄의 사각형 (left, top, right, bottom) — 가운데 구역 안 가로 가운데 정렬. */
-    fun tripleLaneRowRect(w: Float, h: Float, count: Int): FloatArray {
-        val z = tripleGuideZone(w, h)
+    fun tripleLaneRowRect(w: Float, h: Float, count: Int, mapOnRight: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
         val n = count.coerceIn(0, TRIPLE_LANE_MAX)
-        val rowW = n * tripleLaneCellWidth(w)
+        val rowW = n * tripleLaneCellWidth(w, mapOnRight)
         val cx = (z[0] + z[2]) / 2f
         val s = tripleCenterScale(h)
         val top = z[1] + TRIPLE_LANE_TOP * s
@@ -1659,8 +1698,8 @@ object HudRenderPolicy {
     const val TRIPLE_TRANSIT_VEHICLE_H = 44f
     /** 아이콘 크기(px, 480 기준) */
     const val TRIPLE_TRANSIT_VEHICLE_SIZE = 30f
-    fun tripleTransitVehicleRect(w: Float, h: Float): FloatArray {
-        val z = tripleGuideZone(w, h)
+    fun tripleTransitVehicleRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
         val s = tripleCenterScale(h)
         val cx = (z[0] + z[2]) / 2f
         val half = 26f * tripleCenterWidthScale(w)
@@ -1677,17 +1716,17 @@ object HudRenderPolicy {
     }
 
     /** v0.76: 승차 수단 아이콘 영역이 가운데 구역 안에 있고 다른 요소(아래 줄·지도·상태줄)와 겹치지 않는가. */
-    fun tripleTransitVehicleNoOverlap(w: Float, h: Float): Boolean {
-        val r = tripleTransitVehicleRect(w, h)
-        val z = tripleGuideZone(w, h)
+    fun tripleTransitVehicleNoOverlap(w: Float, h: Float, mapOnRight: Boolean = false): Boolean {
+        val r = tripleTransitVehicleRect(w, h, mapOnRight)
+        val z = tripleGuideZone(w, h, mapOnRight)
         if (r[0] < z[0] - 0.01f || r[2] > z[2] + 0.01f || r[1] < z[1] - 0.01f || r[3] > z[3] + 0.01f) return false
         val others = listOf(
-            "maneuver" to tripleManeuverRect(w, h),
-            "road" to tripleRoadRect(w, h),
-            "badge" to tripleBadgeRect(w, h),
-            "nextTurn" to tripleNextTurnRect(w, h),
-            "transitArrival" to tripleTransitArrivalRect(w, h),
-            "map" to tripleMapRect(w, h),
+            "maneuver" to tripleManeuverRect(w, h, mapOnRight),
+            "road" to tripleRoadRect(w, h, mapOnRight),
+            "badge" to tripleBadgeRect(w, h, mapOnRight),
+            "nextTurn" to tripleNextTurnRect(w, h, mapOnRight),
+            "transitArrival" to tripleTransitArrivalRect(w, h, mapOnRight),
+            "map" to tripleMapRect(w, h, mapOnRight),
             "status" to tripleStatusRect(w, h)
         )
         return others.none { rectsIntersect(r, it.second) }
@@ -1698,8 +1737,8 @@ object HudRenderPolicy {
     const val TRIPLE_MANEUVER_H = 50f
     const val TRIPLE_MANEUVER_ICON = 46f
     const val TRIPLE_DIST_TEXT_SIZE = 32f
-    fun tripleManeuverRect(w: Float, h: Float): FloatArray {
-        val z = tripleGuideZone(w, h)
+    fun tripleManeuverRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
         val s = tripleCenterScale(h)
         val top = z[1] + TRIPLE_MANEUVER_TOP * s
         return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_MANEUVER_H * s)
@@ -1709,8 +1748,8 @@ object HudRenderPolicy {
     const val TRIPLE_ROAD_TOP = 108f
     const val TRIPLE_ROAD_H = 24f
     const val TRIPLE_ROAD_TEXT_SIZE = 20f
-    fun tripleRoadRect(w: Float, h: Float): FloatArray {
-        val z = tripleGuideZone(w, h)
+    fun tripleRoadRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
         val s = tripleCenterScale(h)
         val top = z[1] + TRIPLE_ROAD_TOP * s
         return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_ROAD_H * s)
@@ -1721,8 +1760,8 @@ object HudRenderPolicy {
     const val TRIPLE_BADGE_H = 18f
     const val TRIPLE_BADGE_TEXT_SIZE = 12f
     const val TRIPLE_BADGE_PAD_X = 5f
-    fun tripleBadgeRect(w: Float, h: Float): FloatArray {
-        val z = tripleGuideZone(w, h)
+    fun tripleBadgeRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
         val s = tripleCenterScale(h)
         val top = z[1] + TRIPLE_BADGE_TOP * s
         return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_BADGE_H * s)
@@ -1742,8 +1781,8 @@ object HudRenderPolicy {
     const val TRIPLE_NEXT_TURN_MAX_M = 400
 
     /** v3.2: 다다음 회전 예고 줄의 사각형 (left, top, right, bottom). */
-    fun tripleNextTurnRect(w: Float, h: Float): FloatArray {
-        val z = tripleGuideZone(w, h)
+    fun tripleNextTurnRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
         val s = tripleCenterScale(h)
         val top = z[1] + TRIPLE_NEXT_TURN_TOP * s
         return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_NEXT_TURN_H * s)
@@ -1837,8 +1876,8 @@ object HudRenderPolicy {
         if (text.isBlank()) 0f else text.length * textSize + TRIPLE_BADGE_PAD_X * 2
 
     /** 배지 줄 왼쪽부터 차례로 놓았을 때의 사각형 목록 — 줄 폭을 넘는 배지는 그리지 않는다(겹침 0). */
-    fun tripleBadgeRects(w: Float, h: Float, badges: List<String>): List<FloatArray> {
-        val row = tripleBadgeRect(w, h)
+    fun tripleBadgeRects(w: Float, h: Float, badges: List<String>, mapOnRight: Boolean = false): List<FloatArray> {
+        val row = tripleBadgeRect(w, h, mapOnRight)
         val out = ArrayList<FloatArray>(badges.size)
         var x = row[0]
         for (badge in badges) {
@@ -1859,9 +1898,9 @@ object HudRenderPolicy {
     const val TRIPLE_MAP_MARGIN = 4f
     /** v5.9 (5): 오른쪽 구역 안에서 좌우 대칭 여백(2px) — 지도 중심을 오른쪽 구역 중심에 정확히 맞춘다. */
     const val TRIPLE_MAP_SIDE_MARGIN = 2f
-    fun tripleMapRect(w: Float, h: Float): FloatArray {
-        // v0.79 (TRIPLE-SWAP-MAP-GUIDE-01): 미니맵은 가운데 구역(40%)에 그린다
-        val z = tripleMapZone(w, h)
+    fun tripleMapRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+        // v0.79 (TRIPLE-SWAP-MAP-GUIDE-01): 미니맵은 가운데 구역(40%) · v0.80 토글이면 오른쪽(32%, v0.78)
+        val z = tripleMapZone(w, h, mapOnRight)
         return floatArrayOf(z[0] + TRIPLE_MAP_SIDE_MARGIN, z[1] + TRIPLE_MAP_MARGIN, z[2] - TRIPLE_MAP_SIDE_MARGIN, z[3] - TRIPLE_MAP_MARGIN)
     }
 
@@ -2239,26 +2278,28 @@ object HudRenderPolicy {
      * 하단 3분할의 모든 요소 사각형 — 겹침 0건·상단 2/3 비움 검사용.
      * 이름과 사각형을 함께 돌려준다(호출부는 영역별로 검사).
      */
-    fun tripleElementRects(w: Float, h: Float, laneCount: Int = 4): List<Pair<String, FloatArray>> {
+    fun tripleElementRects(w: Float, h: Float, laneCount: Int = 4, mapOnRight: Boolean = false): List<Pair<String, FloatArray>> {
         val out = ArrayList<Pair<String, FloatArray>>(14)
         out.add("gauge" to tripleGaugeRect(w, h))
         out.add("limit" to tripleLimitRect(w, h))
         out.add("eta" to tripleEtaRect(w, h))
         // v0.74 (LEFT-ETA-01): 도착 시각 아래 남은 소요시간 줄
         out.add("etaDuration" to tripleEtaDurationRect(w, h))
-        out.add("laneLabel" to tripleLaneLabelRect(w, h))
+        // v0.80 (REMAINING-KM-DISPLAY-01): 목적지까지 남은 거리 줄(상시 표시)
+        out.add("remain" to tripleRemainRect(w, h))
+        out.add("laneLabel" to tripleLaneLabelRect(w, h, mapOnRight))
         if (laneCount > 0) {
-            val row = tripleLaneRowRect(w, h, laneCount)
+            val row = tripleLaneRowRect(w, h, laneCount, mapOnRight)
             val n = laneCount.coerceIn(0, TRIPLE_LANE_MAX)
             for (i in 0 until n) out.add("lane$i" to tripleLaneCellRect(row, i, n))
         }
-        out.add("maneuver" to tripleManeuverRect(w, h))
-        out.add("road" to tripleRoadRect(w, h))
-        out.add("badge" to tripleBadgeRect(w, h))
-        out.add("nextTurn" to tripleNextTurnRect(w, h))
+        out.add("maneuver" to tripleManeuverRect(w, h, mapOnRight))
+        out.add("road" to tripleRoadRect(w, h, mapOnRight))
+        out.add("badge" to tripleBadgeRect(w, h, mapOnRight))
+        out.add("nextTurn" to tripleNextTurnRect(w, h, mapOnRight))
         // v3.5: 대중교통 실시간 도착 한 줄 (가운데 구역 맨 아래 — 다다음 회전 예고 아래)
-        out.add("transitArrival" to tripleTransitArrivalRect(w, h))
-        out.add("map" to tripleMapRect(w, h))
+        out.add("transitArrival" to tripleTransitArrivalRect(w, h, mapOnRight))
+        out.add("map" to tripleMapRect(w, h, mapOnRight))
         out.add("status" to tripleStatusRect(w, h))
         return out
     }
@@ -2268,14 +2309,14 @@ object HudRenderPolicy {
     fun tripleViaLabel(via: String?): String = via?.trim().orEmpty()
 
     /** 하단 3분할 요소가 모두 상단 2/3 아래(하단 1/3)에 있는가 — 위 2/3 완전 비움 검증. */
-    fun tripleKeepsTopTwoThirdsEmpty(w: Float, h: Float, laneCount: Int = 4): Boolean {
+    fun tripleKeepsTopTwoThirdsEmpty(w: Float, h: Float, laneCount: Int = 4, mapOnRight: Boolean = false): Boolean {
         val top = tripleBandTop(h)
-        return tripleElementRects(w, h, laneCount).all { (_, r) -> r[1] >= top - 0.01f }
+        return tripleElementRects(w, h, laneCount, mapOnRight).all { (_, r) -> r[1] >= top - 0.01f }
     }
 
     /** 하단 3분할 요소끼리 겹치는 쌍이 하나도 없는가(요소는 모두 화면 안). */
-    fun tripleHasNoOverlap(w: Float, h: Float, laneCount: Int = 4): Boolean {
-        val rects = tripleElementRects(w, h, laneCount)
+    fun tripleHasNoOverlap(w: Float, h: Float, laneCount: Int = 4, mapOnRight: Boolean = false): Boolean {
+        val rects = tripleElementRects(w, h, laneCount, mapOnRight)
         for (i in rects.indices) {
             val a = rects[i].second
             if (a[0] < -0.01f || a[2] > w + 0.01f || a[1] < -0.01f || a[3] > h + 0.01f) return false
@@ -2410,10 +2451,10 @@ object HudRenderPolicy {
         level !in 0..100 || (updatedAtMs > 0L && nowMs - updatedAtMs > 300_000L)
 
     /** v6.2: 상단 배터리 영역이 3분할 요소와 겹치지 않는지(480×640 등 대형 시뮬용 검사). */
-    fun tripleBatteryNoOverlap(w: Float, h: Float, laneCount: Int = 4): Boolean {
+    fun tripleBatteryNoOverlap(w: Float, h: Float, laneCount: Int = 4, mapOnRight: Boolean = false): Boolean {
         val bat = tripleBatteryRect(w, h)
         if (bat[0] < -0.01f || bat[2] > w + 0.01f || bat[1] < -0.01f || bat[3] > h + 0.01f) return false
-        val others = tripleElementRects(w, h, laneCount).map { it.second }
+        val others = tripleElementRects(w, h, laneCount, mapOnRight).map { it.second }
         return others.none { rectsIntersect(bat, it) }
     }
 
@@ -2489,17 +2530,29 @@ object HudRenderPolicy {
 
     // ── v0.78 (ROUNDABOUT-DIAGRAM-01 · DOUBLE-JCT-DIAGRAM-01 · JUNCTION-COMPARE-01 · TOLLGATE-LANE-01) ──
 
+    /**
+     * v0.80 (ROAD-STRUCTURE-ICONS-01): 다리(교량) 구간인가 — 안내문·도로명·구조물 종류에서 판정한다.
+     * 지하차도·터널·고가·고속도로 진입 상황에는 다리 그림을 우선하지 않는다.
+     */
+    fun tripleShowsBridge(structureKind: String?, underpass: String?, instruction: String?, roadName: String? = null): Boolean {
+        if (!underpass.isNullOrBlank() && underpass.trim().lowercase() != "none") return false
+        if (!structureKind.isNullOrBlank()) return false
+        return com.rokid.hud.shared.guide.RoadStructureIconPolicy.kindOf(
+            structureKind = structureKind, underpass = underpass, instruction = instruction, roadName = roadName
+        ) == com.rokid.hud.shared.guide.RoadStructureIconPolicy.BRIDGE
+    }
+
     /** v0.78: 회전교차로 출구 도식을 그리는가 — 출구 번호(1~20)가 있을 때만(없으면 지어내지 않는다). */
     fun tripleShowsRoundaboutDiagram(maneuver: String?, roundaboutExit: Int): Boolean =
         roundaboutExit in 1..20 && (isRoundaboutManeuver(maneuver) || roundaboutExit > 0)
 
     /** v0.78: 회전교차로 도식 자리 — 가운데 맨 위 그림 자리(터널 포털과 같은 영역). */
-    fun tripleRoundaboutRect(w: Float, h: Float): FloatArray = tripleTunnelPortalRect(w, h)
+    fun tripleRoundaboutRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray = tripleTunnelPortalRect(w, h, mapOnRight)
 
     /** v0.78: 회전교차로 도식이 화면 안·가운데 구역 안에 들어가는가(겹침 0 검사). */
-    fun tripleRoundaboutNoOverlap(w: Float, h: Float): Boolean {
-        val r = tripleRoundaboutRect(w, h)
-        val c = tripleGuideZone(w, h)
+    fun tripleRoundaboutNoOverlap(w: Float, h: Float, mapOnRight: Boolean = false): Boolean {
+        val r = tripleRoundaboutRect(w, h, mapOnRight)
+        val c = tripleGuideZone(w, h, mapOnRight)
         if (r[0] < c[0] - 0.01f || r[2] > c[2] + 0.01f) return false
         if (r[1] < c[1] - 0.01f || r[3] > c[3] + 0.01f) return false
         return true
@@ -2510,7 +2563,7 @@ object HudRenderPolicy {
         com.rokid.hud.shared.guide.DoubleJctPolicy.decode(encoded) != null
 
     /** v0.78: 2연속 분기 도식 자리(가운데 맨 위). */
-    fun tripleDoubleJctRect(w: Float, h: Float): FloatArray = tripleTunnelPortalRect(w, h)
+    fun tripleDoubleJctRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray = tripleTunnelPortalRect(w, h, mapOnRight)
 
     /** v0.78: 2연속 분기 도식 하단 거리 라벨 — `이어서 180m`. 없으면 빈 문자열. */
     fun tripleDoubleJctLabel(encoded: String?): String {
@@ -2519,9 +2572,9 @@ object HudRenderPolicy {
     }
 
     /** v0.78: 2연속 분기 도식이 화면 안에 들어가는지(겹침 0 검사). */
-    fun tripleDoubleJctNoOverlap(w: Float, h: Float): Boolean {
-        val r = tripleDoubleJctRect(w, h)
-        val c = tripleGuideZone(w, h)
+    fun tripleDoubleJctNoOverlap(w: Float, h: Float, mapOnRight: Boolean = false): Boolean {
+        val r = tripleDoubleJctRect(w, h, mapOnRight)
+        val c = tripleGuideZone(w, h, mapOnRight)
         if (r[0] < c[0] - 0.01f || r[2] > c[2] + 0.01f) return false
         if (r[1] < c[1] - 0.01f || r[3] > c[3] + 0.01f) return false
         return true
@@ -2539,19 +2592,19 @@ object HudRenderPolicy {
     )
 
     /** v0.78: 비교 도식 자리 — 가운데 맨 위(터널 포털과 같은 영역). */
-    fun tripleJunctionCompareRect(w: Float, h: Float): FloatArray = tripleTunnelPortalRect(w, h)
+    fun tripleJunctionCompareRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray = tripleTunnelPortalRect(w, h, mapOnRight)
 
     /** v0.78: 교차로 비교 도식이 화면 안에 들어가는지(겹침 0 검사). */
-    fun tripleJunctionCompareNoOverlap(w: Float, h: Float): Boolean {
-        val r = tripleJunctionCompareRect(w, h)
-        val c = tripleGuideZone(w, h)
+    fun tripleJunctionCompareNoOverlap(w: Float, h: Float, mapOnRight: Boolean = false): Boolean {
+        val r = tripleJunctionCompareRect(w, h, mapOnRight)
+        val c = tripleGuideZone(w, h, mapOnRight)
         if (r[0] < c[0] - 0.01f || r[2] > c[2] + 0.01f) return false
         if (r[1] < c[1] - 0.01f || r[3] > c[3] + 0.01f) return false
         return true
     }
 
     /** v0.78 (TOLLGATE-LANE-01): 톨게이트 하이패스·30km/h 큐 배너 자리(가운데 맨 위 그림 자리). */
-    fun tripleTollCueRect(w: Float, h: Float): FloatArray = tripleTunnelPortalRect(w, h)
+    fun tripleTollCueRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray = tripleTunnelPortalRect(w, h, mapOnRight)
 
     /** v0.78: 톨게이트 큐 배너를 그리는가 — 이름이 있고 500m 안일 때. */
     fun tripleShowsTollCue(tollName: String?, tollDistM: Int): Boolean =
@@ -2562,9 +2615,9 @@ object HudRenderPolicy {
         if (tripleShowsTollCue(tollName, tollDistM)) com.rokid.hud.shared.guide.TollgateCuePolicy.cueLine() else ""
 
     /** v0.78: 톨게이트 큐 배너가 가운데 구역 안에 들어가는지(겹침 0 검사). */
-    fun tripleTollCueNoOverlap(w: Float, h: Float): Boolean {
-        val r = tripleTollCueRect(w, h)
-        val c = tripleGuideZone(w, h)
+    fun tripleTollCueNoOverlap(w: Float, h: Float, mapOnRight: Boolean = false): Boolean {
+        val r = tripleTollCueRect(w, h, mapOnRight)
+        val c = tripleGuideZone(w, h, mapOnRight)
         if (r[0] < c[0] - 0.01f || r[2] > c[2] + 0.01f) return false
         if (r[1] < c[1] - 0.01f || r[3] > c[3] + 0.01f) return false
         return true

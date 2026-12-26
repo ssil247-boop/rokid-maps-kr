@@ -39,9 +39,11 @@ class V68GlassesTest {
     @Test
     fun `V68_2 지하차도 포털 화살표는 위 방향으로 통일했다`() {
         val under = hudView.substringAfter("private fun drawTripleUnderpassPortal").substringBefore("private fun drawTripleMobileCameraNotice")
-        assertTrue(under.contains("v6.8 (A-04 / H-06)"))
-        assertTrue(under.contains("moveTo(cx, ay - s * 0.62f)"))
-        assertTrue(under.contains("lineTo(cx - s * 0.52f, ay + s * 0.16f)"))
+        // v0.80 (ROAD-STRUCTURE-ICONS-01): 지하차도 포털은 둥근 아치(∩)형으로 다시 그렸고 화살표는 위(▲) 방향 그대로다
+        assertTrue(hudView.contains("v0.80 (ROAD-STRUCTURE-ICONS-01): **지하차도 진입 그림**"))
+        assertTrue(under.contains("moveTo(cx, ay - sz * 0.70f)"))
+        assertTrue(under.contains("lineTo(cx - sz * 0.56f, ay + sz * 0.42f)"))
+        assertTrue(under.contains("arcTo(RectF(cx - outerR, archTop, cx + outerR, archTop + 2f * outerR), 180f, 180f, false)"))
         // 예전 아래 방향 화살표 제거
         assertFalse(under.contains("moveTo(cx, ay + s * 0.62f)"))
     }

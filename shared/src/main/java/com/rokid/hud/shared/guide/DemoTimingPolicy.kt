@@ -59,11 +59,58 @@ object DemoTimingPolicy {
     /** 이벤트 기본 시간에 더하는 1m 당 시간(ms) — 100m 직진에서 +200ms, 500m 이상은 상한 2.5초. */
     const val WALK_DEMO_MS_PER_M = 2.0
 
-    /** 이 이동 수단이 1× 현실 시간으로 진행되는가 — 자전거·대중교통 승차(도보는 빠른 이벤트 진행). */
+    /** 이 이동 수단이 1× 현실 시간으로 진행되는가 — 자전거·대중교통 승차(도보는 빠른 이벤트 진행, v0.80 승차는 빠른 정류장 단위 진행). */
     fun usesRealTime(mode: String?): Boolean = when (mode?.trim()?.lowercase()) {
         "bicycle", "transit" -> true
         else -> false
     }
+
+    // ── v0.80 (TRANSIT-DEMO-RIDE-FLOW-01): 대중교통 승차 모의주행은 **정류장/역 단위로 시원하게** ────────
+    /**
+     * 발니님 실기기 제보(2026-12-26 10:31): *"모의주행시 대중교통 버스가 속도가 느린건지 거의 안움직였어"*.
+     *
+     * 원인: 승차 구간이 정류장 단위로 쪼개진 **하위 구간마다 정차·신호 대기(20초+12초)를 노선 전체 정류장 수만큼**
+     * 더해(예: 5정류장 → 8하위구간 × 160초 = 21분) 1× 현실 시간에선 버스가 멈춘 것처럼 보였다.
+     *
+     * v0.80: 이동 시간은 일반 버스·지하철 속도(26/36km/h) 기준을 유지하되 [TRANSIT_RIDE_DEMO_MULTIPLIER] 배속으로
+     * 빠르게 진행하고, 하위 구간당 정차 시간은 [TRANSIT_STOP_DWELL_DEMO_BUS_MS]·[TRANSIT_STOP_DWELL_DEMO_SUBWAY_MS] 로 줄인다.
+     * 하위 구간 하나의 시간은 [TRANSIT_RIDE_LEG_MIN_MS]~[TRANSIT_RIDE_LEG_MAX_MS] 로 제한해 다음 정류장/역마다
+     * 짧고 분명하게 넘어간다.
+     */
+    const val TRANSIT_RIDE_DEMO_MULTIPLIER = 4f
+    /** 승차 하위 구간 최소 시간(ms) — 너무 빨라 안내를 놓치지 않게 */
+    const val TRANSIT_RIDE_LEG_MIN_MS = 1_200L
+    /** 승차 하위 구간 최대 시간(ms) — 긴 구간도 5초 안에 넘어간다 */
+    const val TRANSIT_RIDE_LEG_MAX_MS = 4_500L
+    const val TRANSIT_STOP_DWELL_DEMO_BUS_MS = 900L
+    const val TRANSIT_STOP_DWELL_DEMO_SUBWAY_MS = 700L
+
+    /**
+     * v0.80: 대중교통 승차 하위 구간 하나(정류장/역 1곳 단위)의 모의주행 시간(ms).
+     * @param distanceM 이 하위 구간의 거리(m)
+     * @param transitType `BUS`·`SUBWAY`·`TRAIN` 등
+     * @param stopCount 이 하위 구간에 포함된 정차 수(기본 1 — 쪼개진 구간당 한 곳)
+     */
+    fun transitRideLegMs(
+        distanceM: Double,
+        transitType: String?,
+        stopCount: Int = 1,
+        multiplier: Float = DEFAULT_SPEED_MULTIPLIER
+    ): Long {
+        val cruise = cruiseKmh("transit", transitType, riding = true)
+        val travel = travelMs(distanceM, cruise)
+        val m = if (multiplier.isFinite() && multiplier > 0f) multiplier.coerceIn(MIN_SPEED_MULTIPLIER, MAX_SPEED_MULTIPLIER) else DEFAULT_SPEED_MULTIPLIER
+        val speedup = (TRANSIT_RIDE_DEMO_MULTIPLIER * m).coerceAtLeast(1f)
+        val moving = (travel / speedup).toLong().coerceIn(TRANSIT_RIDE_LEG_MIN_MS, TRANSIT_RIDE_LEG_MAX_MS)
+        val stops = stopCount.coerceAtLeast(1)
+        val dwellPerStop = if (isSubwayLike(transitType)) TRANSIT_STOP_DWELL_DEMO_SUBWAY_MS else TRANSIT_STOP_DWELL_DEMO_BUS_MS
+        val dwell = (stops * dwellPerStop / m).toLong().coerceAtLeast(1L)
+        return (moving + dwell).coerceAtLeast(1L)
+    }
+
+    /** v0.80: 승차 구간인가 — 대중교통 모드에서 타고 있는 중. */
+    fun isTransitRide(mode: String?, riding: Boolean): Boolean =
+        mode?.trim()?.lowercase() == "transit" && riding
 
     /** 도보 구간(도보 모드 전체 + 대중교통 도보 구간)이 빠른 이벤트 진행을 쓰는가. */
     fun usesBriskWalk(mode: String?, transitType: String = "", riding: Boolean = false): Boolean =
@@ -87,6 +134,8 @@ object DemoTimingPolicy {
      */
     fun demoLegDurationMs(leg: Leg, multiplier: Float = DEFAULT_SPEED_MULTIPLIER): Long {
         if (usesBriskWalk(leg.mode, leg.transitType, leg.riding)) return briskWalkEventMs(leg.distanceM, multiplier)
+        // v0.80 (TRANSIT-DEMO-RIDE-FLOW-01): 승차 구간은 정류장/역 단위로 시원하게(4× · 하위 구간당 정차 1곳)
+        if (isTransitRide(leg.mode, leg.riding)) return transitRideLegMs(leg.distanceM, leg.transitType, leg.stopCount, multiplier)
         return applyMultiplier(legDurationMs(leg), multiplier).coerceAtLeast(1L)
     }
 

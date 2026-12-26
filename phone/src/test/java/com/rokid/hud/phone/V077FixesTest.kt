@@ -80,8 +80,9 @@ class V077FixesTest {
         // 공공 DB 카메라 목록에서 억제분을 거른다
         assertTrue(svc.contains("!suppressedCameraStore.isSuppressed(cam)"))
         // 음성 등록 과속 카메라를 실제 카메라 목록에 넣어 경고가 동작한다
-        assertTrue(svc.contains("if (a.kind != \"fixed_camera\") continue"))
-        assertTrue(svc.contains("add(SpeedCamera(lat = a.lat, lng = a.lng, maxspeedKmh = 0, typeMask = SpeedCamera.TYPE_SPEED))"))
+        // v0.80 (VOICE-SIGNAL-CAM-CRUD-01): 과속·신호위반·신호과속 카메라를 제 종류 비트로 카메라 목록에 넣는다
+        assertTrue(svc.contains("\"fixed_camera\" -> SpeedCamera.TYPE_SPEED"))
+        assertTrue(svc.contains("add(SpeedCamera(lat = a.lat, lng = a.lng, maxspeedKmh = 0, typeMask = mask))"))
         // 삭제 시 없으면 조용히 실패하지 않고 알린다
         assertTrue(svc.contains("근처에 삭제할 과속 카메라가 없습니다."))
         assertTrue(svc.contains("근처에 삭제할 이동식 카메라가 없습니다."))
@@ -312,7 +313,7 @@ class V077FixesTest {
     fun `V077_6b v0_79 도착하면 즉시 안내 종료·피드백 업로드·자동 종료가 이어진다`() {
         // v0.79 (ARRIVAL-IMMEDIATE-EXIT-01): 도착 확정 즉시 executeArrivalImmediateExit 로 직행한다
         assertTrue(svc.contains("override fun onArrived() {"))
-        assertTrue(svc.contains("executeArrivalImmediateExit(session)"))
+        assertTrue(svc.contains("executeArrivalImmediateExit(navSession)"))
         assertTrue(svc.contains("private fun executeArrivalImmediateExit(session: Int)"))
         assertTrue(svc.contains("if (!autoExitSettingOn()) {"))
         // 자동 종료 실행: autoExitNow 전송 → 종료

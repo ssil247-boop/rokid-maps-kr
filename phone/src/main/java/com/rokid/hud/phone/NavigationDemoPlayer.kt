@@ -269,6 +269,8 @@ class NavigationDemoPlayer(
         const val TURN_DISTANCE_M = 450.0
         /** v2.26: 진행 방위를 잡을 때 보는 앞쪽 시간(ms) — 경로선 1.5초 앞 점과의 방위 */
         const val HEADING_LOOKAHEAD_MS = 1_500
+        /** v0.80 (TRANSIT-DEMO-RIDE-FLOW-01): 하차 후 도보 구간이 빠진 대중교통 경로에서 떼어 낼 마지막 승차 구간의 도보 비율 */
+        const val ALIGHT_WALK_FRACTION = 0.15
         private const val METERS_PER_DEG_LAT = 111_320.0
 
         /**
@@ -623,6 +625,8 @@ class NavigationDemoPlayer(
 
         // v3.1: 승차 구간은 **정류장 단위**로 나누어 전·후 안내를 넣는다(합치기 뒤에 해야 합쳐지지 않는다).
         legs = ArrayList(splitTransitLegs(legs))
+        // v0.80 (TRANSIT-DEMO-RIDE-FLOW-01): 하차 후 도보 구간이 빠진 경로라도 예정역 하차 → 도보 → 목적지 도착으로 마무리한다
+        legs = ArrayList(appendAlightWalkLeg(legs))
 
         // v0.77 (WALK-TRANSIT-DEMO-ICON-01 ①): 도보 모의주행·대중교통의 도보 구간은 핵심 지점(방향 전환·횡단보도·승하차·도착)
         //   중심으로 축약한다 — 직진 구간은 뒤의 핵심 구간으로 합쳐 거리·시간 흐름은 그대로 둔다.
@@ -648,13 +652,17 @@ class NavigationDemoPlayer(
             // v0.75 (DEMO-REALSPEED-01): 자전거 18km/h · 버스 26km/h(+정류장 20s·신호 12s) · 지하철 36/기차 60km/h(+역 30s)
             // v0.78 (WALK-DEMO-SIMPLE-TURN-01): 도보·대중교통 도보 구간은 핵심 이벤트당 1.5~2.5초 빠른 진행(긴 직진 압축)
             val durations = legs.map { leg ->
+                // v0.80 (TRANSIT-DEMO-RIDE-FLOW-01): 정류장 단위로 쪼개진 승차 하위 구간은 **정차 1곳**만 센다
+                //   (예전엔 하위 구간마다 노선 전체 정류장 수만큼 정차 시간이 붙어 버스가 거의 안 움직였다)
+                val stopCountForLeg = if (leg.riding && (leg.transitInfo.isNotBlank() || leg.voice != null)) 1
+                    else leg.ride?.transitStops?.size?.coerceAtLeast(1) ?: 1
                 val d = DemoTimingPolicy.demoLegDurationMs(
                     DemoTimingPolicy.Leg(
                         distanceM = (leg.endM - leg.startM).coerceAtLeast(0.0),
                         mode = mode.key,
                         transitType = leg.ride?.transitType.orEmpty(),
                         riding = leg.riding,
-                        stopCount = leg.ride?.transitStops?.size?.coerceAtLeast(1) ?: 1
+                        stopCount = stopCountForLeg
                     ),
                     timeMultiplier
                 )
@@ -728,6 +736,27 @@ class NavigationDemoPlayer(
             out.addAll(pruneWalkKeyLegs(legs.subList(i, j)))
             i = j
         }
+        return out
+    }
+
+    /**
+     * v0.80 (TRANSIT-DEMO-RIDE-FLOW-01): 예정 정류장/역에서 하차한 뒤 **다시 도보로 목적지까지** 이동하는 구간을 보장한다.
+     * ODsay·TMAP 대중교통 경로에 하차 후 도보 구간이 빠져 있으면(마지막 승차 구간의 다음 스텝이 곧 도착),
+     * 마지막 승차 구간의 끝 15%(최소 20m)를 도보 구간으로 떼어 `하차 → 도보 → 도착` 흐름을 만든다.
+     */
+    private fun appendAlightWalkLeg(legs: List<RouteLeg>): List<RouteLeg> {
+        if (mode != TravelMode.TRANSIT) return legs
+        val last = legs.lastOrNull() ?: return legs
+        if (!last.riding) return legs
+        val span = last.endM - last.startM
+        if (span < 40.0) return legs
+        val walkSpan = (span * ALIGHT_WALK_FRACTION).coerceAtLeast(20.0)
+        val rideEnd = last.endM - walkSpan
+        if (rideEnd <= last.startM) return legs
+        val out = ArrayList<RouteLeg>(legs.size + 1)
+        out.addAll(legs.dropLast(1))
+        out.add(last.copy(endM = rideEnd))
+        out.add(RouteLeg(rideEnd, last.endM, last.next, riding = false, roadClass = "", roadName = ""))
         return out
     }
 

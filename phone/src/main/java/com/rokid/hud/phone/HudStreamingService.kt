@@ -409,6 +409,8 @@ class HudStreamingService : Service() {
     @Volatile private var tmapRoadName: String = ""
     /** v3.6: 지금 안내 중인 전방 카메라가 사용자 제보 이동식 단속 카메라인지 */
     @Volatile private var cameraIsMobileFlag: Boolean = false
+    /** v0.80 (SIGNAL-SPEED-CAM-ICON-01): 전방 카메라 종류 `speed`|`signal_speed`|`signal_only`|`section`|`mobile` (없으면 빈 문자열) */
+    @Volatile private var cameraKindAhead: String = ""
     /** v3.6: 마지막으로 유효했던 진행 방위 — 정지·데드밴드 중에도 지도가 0° 로 튀지 않게 유지한다. */
     @Volatile private var lastValidHeadingDeg: Float = -1f
     /** v3.6: 실제 길안내 ↔ 가상 테스트 상호 배제 상태 */
@@ -624,6 +626,15 @@ class HudStreamingService : Service() {
      * 자동 종료 설정이 OFF 면 기존처럼 안내만 조용히 종료하고 앱은 열어 둔다.
      */
     private fun executeArrivalImmediateExit(session: Int) {
+        // v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 같은 세션은 정확히 한 번만 — 도착 화면 표출 직후 항상 확실히 실행된다
+        if (!com.rokid.hud.shared.guide.ArrivalNoReroutePolicy.shouldRunImmediateExit(arrivalExitDoneSession, session)) return
+        arrivalExitDoneSession = session
+        arrivalExitInProgress = true
+        arrivalShownSession = session
+        // 재탐색·경로 재시도 타이머를 최우선 취소하고 내비 재탐색을 잠근다
+        try { mainHandler.removeCallbacks(routeRetryRunnable) } catch (_: Exception) {}
+        try { mainHandler.removeCallbacks(stepRetryRunnable) } catch (_: Exception) {}
+        try { navigationManager?.lockArrivalForExit() } catch (_: Exception) {}
         mainHandler.removeCallbacks(autoExitRunnable)
         mainHandler.removeCallbacks(endAutoExitRunnable)
         endAutoExitScheduled = false
@@ -704,6 +715,13 @@ class HudStreamingService : Service() {
     private val arrivalUiLatch = ArrivalAnnounceLatch()
     /** 안내 세션 번호 — 도착 정리가 새 안내를 지우지 않도록 구분한다. */
     private var navSession = 0
+    // ── v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 도착 화면 표출 뒤 재탐색·경로 갱신 최우선 차단 ──
+    /** 도착 화면을 띄웠고 즉시 종료가 진행 중인지 — 참이면 위치 틱·재탐색·경로 갱신 콜백을 모두 무시한다. */
+    @Volatile private var arrivalExitInProgress = false
+    /** 즉시 종료를 이미 실행한 세션 번호(같은 세션은 한 번만). */
+    @Volatile private var arrivalExitDoneSession = -1
+    /** 도착 화면을 띄운 세션 번호(늦게 온 콜백 차단용, -1 = 없음). */
+    @Volatile private var arrivalShownSession = -1
     private val mainHandler = Handler(Looper.getMainLooper())
 
     var navigationManager: NavigationManager? = null
@@ -994,6 +1012,14 @@ class HudStreamingService : Service() {
     private fun initNavigation() {
         navigationManager = NavigationManager(this, object : NavigationCallback {
             override fun onRouteCalculated(result: RouteResult) {
+                // v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 도착 화면을 띄운 뒤 늦게 도착한 경로 결과는 안경·폰에 반영하지 않는다
+                if (com.rokid.hud.shared.guide.ArrivalNoReroutePolicy.shouldIgnoreCallback(
+                        arrivalExitInProgress, navSession, arrivalShownSession
+                    )
+                ) {
+                    Log.i(TAG, "도착 확정 뒤 경로 결과 도착 — 무시(재탐색·경로 갱신 차단)")
+                    return
+                }
                 // v6.0 R5-07: 첫 경로가 아니라 재탐색·경유지 변경으로 경로가 바뀐 것이면 트래커를 리셋한다
                 val reroute = currentRouteResultForToll != null
                 // v3.9: 톨게이트 요금·차종 안내에 쓸 경로 결과(TMAP totalFare·고속도로 거리)
@@ -1048,6 +1074,12 @@ class HudStreamingService : Service() {
             override fun onArrived() {
                 // v0.72 (V072-ARRIVE-01): 같은 여정의 도착 화면·요약·음성은 한 번만 — 중복 콜백은 통째로 무시
                 if (!arrivalUiLatch.allow(navSession)) return
+                // v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 도착 화면을 띄우는 순간 재탐색·경로 갱신을 최우선 차단하고 잠근다
+                arrivalExitInProgress = true
+                arrivalShownSession = navSession
+                try { navigationManager?.lockArrivalForExit() } catch (_: Exception) {}
+                try { mainHandler.removeCallbacks(routeRetryRunnable) } catch (_: Exception) {}
+                try { mainHandler.removeCallbacks(stepRetryRunnable) } catch (_: Exception) {}
                 // v0.75 (DEMO-REPLAY-01): 주행 완료 — 실주행 기록을 저장한다(모의주행 재현용)
                 try {
                     val saved = driveRecordingStore.finishSession(destinationName, lastLat, lastLng)
@@ -1060,15 +1092,18 @@ class HudStreamingService : Service() {
                 // v6.3 지시 3 보너스: 도보 도착 화면은 30초 유지, 그 외 4초.
                 val now = System.currentTimeMillis()
                 val plan = arrivalPolicy.onArrived(navSession, now)
-                if (plan != null) {
-                    val session = navSession
-                    // v0.79 (ARRIVAL-IMMEDIATE-EXIT-01): 도착 확정 즉시 — 도착화면 4초/30초 대기·카운트다운 없이
-                    //   ① 길안내 종료 ② 안경 앱 즉시 종료(autoExitNow) ③ 폰 앱 즉시 종료(finishAndRemoveTask)
-                    executeArrivalImmediateExit(session)
-                }
+                // v0.79 (ARRIVAL-IMMEDIATE-EXIT-01): 도착 확정 즉시 — 도착화면 4초/30초 대기·카운트다운 없이
+                //   ① 길안내 종료 ② 안경 앱 즉시 종료(autoExitNow) ③ 폰 앱 즉시 종료(finishAndRemoveTask)
+                // v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 도착 화면을 띄운 경우 plan 유무와 무관하게 반드시 즉시 종료(1회)
+                if (plan != null || arrivalShownSession == navSession) executeArrivalImmediateExit(navSession)
                 uiCallback?.onArrived()
             }
             override fun onRerouting() {
+                // v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 도착 화면을 띄운 뒤 늦게 도착한 재탐색 콜백은 무시한다
+                if (com.rokid.hud.shared.guide.ArrivalNoReroutePolicy.shouldIgnoreCallback(
+                        arrivalExitInProgress, navSession, arrivalShownSession
+                    )
+                ) return
                 uiCallback?.onRerouting()
             }
             override fun onTransitProgress(info: String, announcement: String?) {
@@ -1362,6 +1397,10 @@ class HudStreamingService : Service() {
             .append("routeSentAt=$lastRouteSentAtMs pts=$lastRoutePoints bytes=$lastRouteBytes ")
             .append("stepSentAt=$lastStepSentAtMs instrLen=$lastStepInstrLen resyncAt=$lastResyncAtMs resyncCount=$resyncCount ")
             .append("nav=${navigationManager?.isNavigating == true}")
+        // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 음성 파이프라인 진단(TTS 준비·통화 래치·볼륨 0·발화 멈춤)
+        sb.append("\n[voice] ").append(BluetoothAudioRouter.lastHealthLine)
+        // v0.80 (MAP-DATA-PRECISION-01): 정밀 지도·도로 데이터 출처(라이선스 점검 포함)
+        sb.append("\n[data] ").append(com.rokid.hud.shared.guide.PublicMapDataRegistry.provenanceLine())
         return sb.toString()
     }
 
@@ -1478,6 +1517,9 @@ class HudStreamingService : Service() {
         sectionTracker.clear()
         navSession++
         arrivalPolicy.onNavigationStarted(navSession)
+        // v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 새 안내 시작 — 도착 잠금·재탐색 차단 상태를 푼다
+        arrivalExitInProgress = false
+        arrivalShownSession = -1
         // v0.79 (SNAPSHOT-DEDUPE-01): 새 안내(세션) 시작 — 종료 스냅샷 dedupe 기록을 지운다(새 여정은 같은 내용도 1회 적재)
         try { LocalStateSnapshotPolicy.resetDedupe(applicationContext) } catch (_: Exception) {}
         // v5.6: 새 안내를 시작하면 도착 후 자동 종료 카운트다운을 초기화한다
@@ -1515,6 +1557,9 @@ class HudStreamingService : Service() {
         voiceNavigator?.cancelSilent()
         navSession++
         arrivalPolicy.onNavigationStarted(navSession)
+        // v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 새 안내 시작 — 도착 잠금·재탐색 차단 상태를 푼다
+        arrivalExitInProgress = false
+        arrivalShownSession = -1
         // v0.79 (SNAPSHOT-DEDUPE-01): 새 안내(세션) 시작 — 종료 스냅샷 dedupe 기록을 지운다
         try { LocalStateSnapshotPolicy.resetDedupe(applicationContext) } catch (_: Exception) {}
         autoExitSequencer.reset()
@@ -2003,9 +2048,30 @@ class HudStreamingService : Service() {
             // v0.78: 모의주행 회전교차로 출구 번호(있으면) — 출구 도식 시험용
             roundaboutExit = if (demoDriving) com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(frame.instruction) ?: -1 else -1,
             doubleJct = "",
-            gpsEstimate = false
+            gpsEstimate = false,
+            // v0.80 (REMAINING-KM-DISPLAY-01): 모의주행도 목적지까지 남은 거리를 상시 표시
+            destName = destinationName,
+            remainingDestDistM = demoRemainingDestDistM(frame),
+            // v0.80: 전방 카메라 종류(그림 아이콘) · 하단 3분할 지도 위치
+            cameraKind = "",
+            mapOnRight = mapOnRightNow()
         ))
     }
+
+    /** v0.80 (REMAINING-KM-DISPLAY-01): 모의주행 중 목적지까지 남은 거리(m) — 경로 끝점 기준. 모르면 -1. */
+    private fun demoRemainingDestDistM(frame: DemoFrame): Int {
+        val player = demoPlayer ?: return -1
+        if (frame.arrived) return 0
+        val pos = try { player.positionAt(frame.elapsedMs) } catch (_: Exception) { return -1 }
+        val dest = try { player.routeResult().waypoints.lastOrNull() } catch (_: Exception) { null } ?: return -1
+        if (pos.latitude == 0.0 && pos.longitude == 0.0) return -1
+        return haversineM(pos.latitude, pos.longitude, dest.latitude, dest.longitude).roundToInt().coerceAtLeast(0)
+    }
+
+    /** v0.80 (TRIPLE-MAP-POS-TOGGLE-01): 하단 3분할 지도 위치 설정(가운데=false · 오른쪽=true) — 짧은 캐시로 틱마다 읽는다. */
+    private fun mapOnRightNow(): Boolean = try {
+        TripleMapPosSetting.loadCached(applicationContext)
+    } catch (_: Exception) { TripleMapPosSetting.DEFAULT_ON_RIGHT }
 
     /** v0.76 (TRANSIT-MAP-ICON-01): 지도(안경·폰)에 표시할 주변 정류장·역 — 모의주행이면 재생기 정류장. */
     fun transitMapPoisNow(): List<com.rokid.hud.shared.guide.TransitMapPoi> {
@@ -2883,6 +2949,9 @@ class HudStreamingService : Service() {
     /** 현재 위치·안내 모드를 지금 바로 한 번 보낸다(스텝 변경·경로 갱신 직후 안경 표시를 동기화). */
     private fun broadcastStateNow() = broadcastState(force = true)
 
+    /** v0.80 (TRIPLE-MAP-POS-TOGGLE-01): 설정 변경(3분할 지도 위치 등)을 안경에 즉시 반영하도록 밀어 보낸다. */
+    fun pushStateNow() = broadcastStateNow()
+
     /**
      * State 메시지를 보내고, 실제로 1대 이상의 안경에 전달됐으면 마지막 전송 시각을 기록한다.
      * (v2.11 진단: 폰 화면에서 "안경전송 N대"와 갱신 지연을 함께 볼 수 있다.)
@@ -3651,7 +3720,8 @@ class HudStreamingService : Service() {
         //    v3.4: 도보 안내 중에는 600ms · GRANULARITY_FINE · WaitForAccurateLocation 로 더 촘촘하고 정확하게 받는다.
         val walking = isWalkingGuidance
         val fineGranularity = if (fine) Granularity.GRANULARITY_FINE else Granularity.GRANULARITY_PERMISSION_LEVEL
-        val highInterval = if (walking) LOCATION_WALK_INTERVAL_MS else LOCATION_HIGH_ACCURACY_INTERVAL_MS
+        // v0.80 (GPS-MAP-PRECISION-01): 주행 중 고정밀 위치 요청 500ms(도보 600ms) — GpsPrecisionPolicy 가 정한다
+        val highInterval = com.rokid.hud.shared.guide.GpsPrecisionPolicy.updateIntervalMs(walking)
         // v6.2 A3: 최소 간격 500ms · 지연 0ms(2Hz 가능 기기에서 양자화 절반) · 첫 fix 지연 방지(wait=false)
         val highAccuracy = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, highInterval)
             .setMinUpdateIntervalMillis(500L)
@@ -3731,7 +3801,7 @@ class HudStreamingService : Service() {
                 override fun onProviderDisabled(provider: String) {}
             }
             systemLocationListener = listener
-            val gpsInterval = if (isWalkingGuidance) LOCATION_WALK_INTERVAL_MS else LOCATION_HIGH_ACCURACY_INTERVAL_MS
+            val gpsInterval = com.rokid.hud.shared.guide.GpsPrecisionPolicy.updateIntervalMs(isWalkingGuidance)
             if (fine) {
                 try {
                     lm.requestLocationUpdates(
@@ -4219,6 +4289,9 @@ class HudStreamingService : Service() {
             signalSource = v5.signalSource,
             dynamicZoom = v5.dynamicZoom,
             junctionZoom = junctionZoomNow,
+            // v0.80: 전방 카메라 종류(그림 아이콘) · 하단 3분할 지도 위치(가운데/오른쪽)
+            cameraKind = if (driving) cameraKindAhead else "",
+            mapOnRight = mapOnRightNow(),
             cautionKind = v5.cautionKind,
             cautionText = v5.cautionText,
             cautionDistM = v5.cautionDistM,
@@ -4302,6 +4375,8 @@ class HudStreamingService : Service() {
     }
 
     private fun onLocationUpdateInternal(loc: Location) {
+        // v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 도착 화면을 띄운 뒤 들어오는 위치 틱은 안내·재탐색을 다시 켜지 않는다
+        if (com.rokid.hud.shared.guide.ArrivalNoReroutePolicy.shouldSkipLocationTick(arrivalExitInProgress)) return
         // v2.25: 가상 체험 중에는 실제 GPS 를 쓰지 않는다 — 체험 위치·속도가 실제 값으로 덮이지 않게.
         if (isDemoRunning()) return
         // v5.9 (6): 기지국·Wi-Fi(NETWORK) 위치와 너무 부정확한 fix 는 아예 반영하지 않는다.
@@ -4668,6 +4743,9 @@ class HudStreamingService : Service() {
                 signalSource = v5.signalSource,
                 dynamicZoom = v5.dynamicZoom,
                 junctionZoom = junctionZoomNow,
+                // v0.80: 전방 카메라 종류(그림 아이콘) · 하단 3분할 지도 위치(가운데/오른쪽)
+                cameraKind = if (driving) cameraKindAhead else "",
+                mapOnRight = mapOnRightNow(),
                 cautionKind = v5.cautionKind,
                 cautionText = v5.cautionText,
                 cautionDistM = v5.cautionDistM,
@@ -5441,6 +5519,15 @@ class HudStreamingService : Service() {
                 }
                 if (limit > 0) "현재 제한속도는 ${limit}킬로입니다." else "현재 제한속도를 확인 중입니다."
             }
+            is FieldReportCommand.QueryRemainingDistance -> {
+                // v0.80 (REMAINING-KM-DISPLAY-01): 목적지까지 남은 거리 음성 안내 — 안경 하단 왼쪽에도 항상 표시된다
+                val (lat, lng) = currentPos() ?: Pair(0.0, 0.0)
+                val remain = if (lat != 0.0 || lng != 0.0) remainingDestinationDistM(lat, lng) else -1
+                if (remain >= 0) {
+                    val spoken = if (remain >= 1000) String.format(java.util.Locale.US, "%.1f킬로미터", remain / 1000.0) else "${remain}미터"
+                    "목적지까지 남은 거리는 $spoken 입니다."
+                } else "목적지까지 남은 거리를 확인하지 못했습니다."
+            }
             is FieldReportCommand.ReportMobileCamera -> {
                 if (reportMobileCameraHere()) {
                     currentPos()?.let { p ->
@@ -5473,6 +5560,37 @@ class HudStreamingService : Service() {
                         val extra = if (suppressed > 0) " 인근 공공 카메라 ${suppressed}대도 더 이상 안내하지 않습니다." else ""
                         "과속 카메라를 삭제했습니다.$extra"
                     } else "근처에 삭제할 과속 카메라가 없습니다."
+                }
+            }
+            is FieldReportCommand.ReportSignalCamera -> {
+                // v0.80 (VOICE-SIGNAL-CAM-CRUD-01): 신호 단속 카메라 등록·삭제 —
+                //   signal_speed → 신호·과속 동시단속카메라 / signal_only → 신호위반 단속카메라
+                val p = currentPos()
+                val kind = com.rokid.hud.shared.guide.CameraKindPolicy.normalize(cmd.kind)
+                val label = com.rokid.hud.shared.guide.CameraKindPolicy.label(kind)
+                val feedbackKind = com.rokid.hud.shared.guide.CameraKindPolicy.feedbackKind(kind)
+                if (p == null) {
+                    "현재 위치를 확인하지 못해 $label 반영하지 못했습니다."
+                } else if (cmd.add) {
+                    val storeKind = if (kind == com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_SPEED) "signal_speed_camera" else "signal_camera"
+                    val saved = roadAlertStore.add(storeKind, p.first, p.second, text = label)
+                    if (saved != null) {
+                        submitRoadReport(storeKind, "add", p.first, p.second)
+                        queueCameraCrudFeedback(feedbackKind, "add", p.first, p.second, true, "roadAlertStore.add kind=$storeKind")
+                        broadcastStateNow()
+                        "현재 위치에 $label 등록했습니다."
+                    } else "$label 저장하지 못했습니다."
+                } else {
+                    val (removedUser, suppressed) = deleteSignalCameraAt(p.first, p.second, kind)
+                    val ok = removedUser > 0 || suppressed > 0
+                    val storeKind = if (kind == com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_SPEED) "signal_speed_camera" else "signal_camera"
+                    submitRoadReport(storeKind, "remove", p.first, p.second)
+                    queueCameraCrudFeedback(feedbackKind, "remove", p.first, p.second, ok, "removedUser=$removedUser suppressed=$suppressed")
+                    broadcastStateNow()
+                    if (ok) {
+                        val extra = if (suppressed > 0) " 인근 공공 카메라 ${suppressed}대도 더 이상 안내하지 않습니다." else ""
+                        "${label} 삭제했습니다.$extra"
+                    } else "근처에 삭제할 $label 없습니다."
                 }
             }
             is FieldReportCommand.SetSchoolZone -> {
@@ -5717,10 +5835,52 @@ class HudStreamingService : Service() {
         return Pair(removedUser, suppressed)
     }
 
+    /**
+     * v0.80 (VOICE-SIGNAL-CAM-CRUD-01): 신호 단속 카메라 삭제 — ① 내가 등록한 신호 카메라(같은 종류)를 지우고
+     * ② 인근 공공 DB 카메라 중 **같은 종류**(신호위반 → 신호 단속, 신호·과속 → 신호+과속)만 억제 블랙리스트에 넣는다.
+     * @return (지운 내 카메라 수, 억제한 공공 카메라 수)
+     */
+    private fun deleteSignalCameraAt(lat: Double, lng: Double, kind: String): Pair<Int, Int> {
+        val now = System.currentTimeMillis()
+        val signalSpeed = kind == com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_SPEED
+        val storeKind = if (signalSpeed) "signal_speed_camera" else "signal_camera"
+        val removedUser = try { roadAlertStore.removeNear(storeKind, lat, lng) } catch (_: Exception) { 0 }
+        var suppressed = 0
+        try {
+            val near = cameraDb.getCamerasNear(lat, lng, SuppressedCameraStore.DELETE_RADIUS_M)
+                .sortedBy { haversineM(lat, lng, it.lat, it.lng) }
+                .filter { cam ->
+                    val camKind = com.rokid.hud.shared.guide.CameraKindPolicy.of(cam.typeMask, cam.sectionPos, cam.isMobile)
+                    if (signalSpeed) camKind == com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_SPEED
+                    else camKind == com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_ONLY
+                }
+                .take(SuppressedCameraStore.MAX_SUPPRESS_PER_DELETE)
+            for (cam in near) {
+                if (suppressedCameraStore.isSuppressed(cam, now)) continue
+                suppressedCameraStore.add(
+                    cam.lat, cam.lng, key = cam.key,
+                    note = if (signalSpeed) "voice signal_speed camera delete" else "voice signal camera delete",
+                    nowMs = now
+                )
+                suppressed++
+            }
+        } catch (_: Exception) {}
+        try { nearestCameraKey = "" } catch (_: Exception) {}
+        return Pair(removedUser, suppressed)
+    }
+
     /** v0.77 (VOICE-CAMERA-CRUD-01): 카메라 등록·삭제 이벤트를 비공개 피드백 큐(`feedback/`)에 적재한다. */
     private fun queueCameraCrudFeedback(kind: String, action: String, lat: Double, lng: Double, applied: Boolean, detail: String) {
         try {
-            val label = (if (kind == "mobile") "이동식" else "과속") + " 카메라 " + (if (action == "add") "등록" else "삭제")
+            // v0.80 (VOICE-SIGNAL-CAM-CRUD-01): 신호과속·신호위반 종류도 같은 `camera_crud` 기록으로 남긴다
+            val name = when (kind) {
+                "mobile" -> "이동식"
+                "signal_speed" -> "신호·과속 동시단속"
+                "signal_only" -> "신호위반"
+                "section" -> "구간단속"
+                else -> "과속"
+            }
+            val label = "$name 카메라 " + (if (action == "add") "등록" else "삭제")
             queuePhoneReportFeedback(
                 reportType = "camera_crud",
                 summary = "$label · $detail",
@@ -6124,6 +6284,7 @@ class HudStreamingService : Service() {
         tmapRoadName = ""
         tmapLimitAtMs = 0L
         cameraIsMobileFlag = false
+        cameraKindAhead = ""
         lastCameraChimeMs = 0L
         prevFixLat = 0.0
         prevFixLng = 0.0
@@ -6287,11 +6448,17 @@ class HudStreamingService : Service() {
             addAll(cameras)
             addAll(reportedCameras)
             // v0.77 (VOICE-CAMERA-CRUD-01): 음성으로 등록한 과속(고정) 카메라를 실제 카메라 목록에 넣어 HUD 배지·경고음까지 동작시킨다
+            // v0.80 (VOICE-SIGNAL-CAM-CRUD-01): 신호위반·신호과속 단속 카메라도 같은 목록에 제 종류 비트로 넣는다
             try {
                 for (a in roadAlertStore.active(now)) {
-                    if (a.kind != "fixed_camera") continue
+                    val mask = when (a.kind) {
+                        "fixed_camera" -> SpeedCamera.TYPE_SPEED
+                        "signal_camera" -> SpeedCamera.TYPE_SIGNAL
+                        "signal_speed_camera" -> SpeedCamera.TYPE_SPEED or SpeedCamera.TYPE_SIGNAL
+                        else -> continue
+                    }
                     if (haversineM(lat, lng, a.lat, a.lng) > CAMERA_LOOKAHEAD_M + 100.0) continue
-                    add(SpeedCamera(lat = a.lat, lng = a.lng, maxspeedKmh = 0, typeMask = SpeedCamera.TYPE_SPEED))
+                    add(SpeedCamera(lat = a.lat, lng = a.lng, maxspeedKmh = 0, typeMask = mask))
                 }
             } catch (_: Exception) {}
         }
@@ -6410,6 +6577,8 @@ class HudStreamingService : Service() {
             sectionTracker.isActive && sectionLimitKmh > 0 -> sectionLimitKmh
             else -> effectiveSpeedLimitKmh(lat, lng)
         }
+        // v0.80 (SIGNAL-SPEED-CAM-ICON-01): 전방 카메라 종류 — 안경이 종류별 그림 아이콘(과속/신호위반 카메라)을 그린다
+        cameraKindAhead = com.rokid.hud.shared.guide.CameraKindPolicy.of(best.typeMask, best.sectionPos, best.isMobile)
         nearestCameraKey = best.key
         cameraIsMobileFlag = best.isMobile
         // v6.7 (1): 화면 남은 거리 표시는 주행 속도에 맞는 탄력 범위 안일 때만 보낸다(저속 400 · 중속 600 · 고속 1,000m)
@@ -6471,6 +6640,7 @@ class HudStreamingService : Service() {
         cameraLimitKmh = -1
         cameraAheadLimitKmh = -1
         cameraIsMobileFlag = false
+        cameraKindAhead = ""
         lastCameraChimeMs = 0L
         cameraZoneSpeeding = false
         cameraAheadActive = false

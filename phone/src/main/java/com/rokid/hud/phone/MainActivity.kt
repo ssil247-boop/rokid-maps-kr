@@ -400,6 +400,8 @@ class MainActivity : AppCompatActivity() {
     /** v5.0: 신호등 정보 표시 · v5.0 확장 안내(2.5D 분기·자동 확대·터널 아치) 스위치 */
     private lateinit var switchSignalDisplay: android.widget.Switch
     private lateinit var switchV5Extras: android.widget.Switch
+    /** v0.80 (TRIPLE-MAP-POS-TOGGLE-01): 하단 3분할 지도 위치(가운데↔오른쪽) 토글 */
+    private lateinit var switchTripleMapRight: android.widget.Switch
     /** v5.6: 도착 시 자동 종료 ON/OFF 스위치(기본 ON) */
     private lateinit var switchAutoExitOnArrival: Switch
     /** v0.71 (EYE-01): 배터리 절약 + 눈 피로 방지 모드 ON/OFF 스위치(기본 ON) */
@@ -1574,8 +1576,13 @@ class MainActivity : AppCompatActivity() {
         override fun onStepVoiceAnnouncement(text: String) {
             runOnUiThread {
                 if (text.isBlank()) return@runOnUiThread
-                if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
+                if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) {
+                    Log.i(TAG, "voice step skipped — PREF_TTS OFF")
+                    return@runOnUiThread
+                }
                 btAudioRouter.speakDrivingAnnouncement(text)
+                // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 발화 직후 음성 파이프라인 상태를 남긴다(무음 원인 추적)
+                Log.i(TAG, "voice step -> ${btAudioRouter.voiceHealthLine()}")
             }
         }
         /**
@@ -1599,6 +1606,8 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 // v3.6: 실제 길안내 음성·큐를 완전히 멈춘 뒤 가상 테스트만 재생한다(겹침 금지).
                 btAudioRouter.stopSpeech()
+                // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 모의주행도 새 음성 세션으로 초기화
+                try { btAudioRouter.onNavigationSessionStart() } catch (_: Exception) {}
                 demoRunning = true
                 updateDemoButton()
                 btnOverlayDemoStop?.visibility = View.VISIBLE
@@ -2106,6 +2115,15 @@ class MainActivity : AppCompatActivity() {
         switchV5Extras.isChecked = try { V5ExtrasSetting.load(this) } catch (_: Exception) { V5ExtrasSetting.DEFAULT_ON }
         switchV5Extras.setOnCheckedChangeListener { _, checked ->
             try { V5ExtrasSetting.save(this, checked) } catch (_: Exception) {}
+            sendCurrentSettings()
+        }
+        // v0.80 (TRIPLE-MAP-POS-TOGGLE-01): 하단 3분할 지도 위치 토글(기본 OFF=가운데 지도) — 다음 State 부터 안경에 반영
+        switchTripleMapRight = findViewById(R.id.switchTripleMapRight)
+        switchTripleMapRight.isChecked = try { TripleMapPosSetting.load(this) } catch (_: Exception) { TripleMapPosSetting.DEFAULT_ON_RIGHT }
+        switchTripleMapRight.setOnCheckedChangeListener { _, checked ->
+            try { TripleMapPosSetting.save(this, checked) } catch (_: Exception) {}
+            try { TripleMapPosSetting.invalidateCache() } catch (_: Exception) {}
+            try { service?.pushStateNow() } catch (_: Exception) {}
             sendCurrentSettings()
         }
         // v5.5 (#15629): 앱 시작 시 안경 자동 연결 ON/OFF(기본 ON)
@@ -4842,6 +4860,8 @@ class MainActivity : AppCompatActivity() {
         }
         // v3.6: 가상 테스트 음성이 남아 있으면 멈추고 실제 길안내만 시작한다(상호 배제).
         btAudioRouter.stopSpeech()
+        // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 새 길안내 세션 시작 — 굳은 VoIP 래치·발화 플래그 초기화, TTS·볼륨 점검
+        try { btAudioRouter.onNavigationSessionStart() } catch (_: Exception) {}
         // v0.75 (ROUTE-LEARN-01): 자주 가는 길 학습이 ON 이면 같은 목적지에서 학습 경로를 최우선 후보로 안내한다
         val frequentMode = travelMode == TravelMode.DRIVING &&
             (routePreference == ROUTE_PREF_FREQUENT || FrequentRouteSetting.isEnabled(this))

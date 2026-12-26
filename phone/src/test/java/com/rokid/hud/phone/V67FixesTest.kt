@@ -242,10 +242,10 @@ class V67FixesTest {
     fun `V67_9 버전 70 과 6_7 그리고 기존 보존 사항`() {
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phoneGradle.contains("versionCode = 84"))
-        assertTrue(phoneGradle.contains("versionName = \"0.79\""))
-        assertTrue(glassesGradle.contains("versionCode = 84"))
-        assertTrue(glassesGradle.contains("versionName = \"0.79\""))
+        assertTrue(phoneGradle.contains("versionCode = 85"))
+        assertTrue(phoneGradle.contains("versionName = \"0.80\""))
+        assertTrue(glassesGradle.contains("versionCode = 85"))
+        assertTrue(glassesGradle.contains("versionName = \"0.80\""))
         // 보존: v6.4.2 전용 BT SPP UUID · v6.5~6.6.2 순정 연동·원문 박스 · 비공개 저장소 기본값
         assertTrue(repoFile("shared/src/main/java/com/rokid/hud/shared/protocol/ProtocolConstants.kt").readText().contains("e7a1c4f0-4b2e-4f8a-9c1d-b0a1714a7101"))
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/VoiceFeedback.kt").readText().contains("ssil247-boop/Balni-navi-feedback-"))

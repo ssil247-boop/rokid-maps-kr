@@ -60,7 +60,7 @@ class V072ArrivalAndManeuverTest {
         assertTrue("래치가 sendStep 보다 먼저", latchAt in 0 until sendStepAt)
         assertTrue("래치가 uiCallback?.onArrived() 보다 먼저", latchAt in 0 until uiAt)
         // v0.79 (ARRIVAL-IMMEDIATE-EXIT-01): 도착 확정 즉시 안내 종료·안경/폰 종료
-        assertTrue(arrived.contains("executeArrivalImmediateExit(session)"))
+        assertTrue(arrived.contains("executeArrivalImmediateExit(navSession)"))
         // 안내 종료 시 래치 초기화
         val stop = service.substringAfter("fun stopNavigation(announce: Boolean = true) {").substringBefore("private fun refreshLocationTuningIfNeeded()")
         assertTrue(stop.contains("arrivalSpeechLatch.reset()"))
@@ -84,7 +84,7 @@ class V072ArrivalAndManeuverTest {
         // 도착(안내 종료) 뒤 늦게 온 재탐색 응답이 새 경로를 덮어쓰지 않는다
         val apply = nav.substringAfter("private fun applyRouteCalculationResult(result0: RouteResult, gen: Int, fromLat: Double, fromLng: Double) {").substringBefore("routeWaypoints = result.waypoints")
         assertTrue(apply.contains("if (gen != routeGen) return"))
-        assertTrue(apply.contains("if (!isNavigating) return"))
+        assertTrue(apply.contains("ArrivalNoReroutePolicy.allowRouteResult(arrivalLocked, isNavigating)"))
     }
 
     // ── 2. 경로선 기하 기준 대각선 → 직진 정규화 ─────────────────────────

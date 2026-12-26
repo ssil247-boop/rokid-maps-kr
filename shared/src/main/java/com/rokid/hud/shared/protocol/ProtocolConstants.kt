@@ -193,6 +193,10 @@ object ProtocolConstants {
     const val FIELD_DOUBLE_JCT = "dblJct"
     /** v0.78 (TUNNEL-DR-01): 터널 데드레커닝 추정 중 — true 일 때만 싣는다(안경 `GPS 끊김 · 추정`) */
     const val FIELD_GPS_ESTIMATE = "gpsE"
+    /** v0.80 (SIGNAL-SPEED-CAM-ICON-01): 전방 카메라 종류 `speed`|`signal_speed`|`signal_only`|`section`|`mobile` (없으면 생략) */
+    const val FIELD_CAMERA_KIND = "camK"
+    /** v0.80 (TRIPLE-MAP-POS-TOGGLE-01): 하단 3분할 지도 오른쪽 배치(true 일 때만 싣는다 — 기본 가운데) */
+    const val FIELD_MAP_ON_RIGHT = "mapR"
     /** v6.3: 안경 화면 밝기 자동 커브 ON/OFF·강도(SettingsMessage, 기본 ON·1.0) */
     const val FIELD_BRIGHTNESS_AUTO = "bAuto"
     const val FIELD_BRIGHTNESS_STRENGTH = "bStr"

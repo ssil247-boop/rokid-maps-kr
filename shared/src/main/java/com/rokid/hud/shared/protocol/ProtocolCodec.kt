@@ -126,6 +126,10 @@ object ProtocolCodec {
         if (msg.junctionZoom > 0.001f && msg.junctionZoom.isFinite()) {
             put(ProtocolConstants.FIELD_JUNCTION_ZOOM, msg.junctionZoom.toDouble())
         }
+        // v0.80 (SIGNAL-SPEED-CAM-ICON-01): 전방 카메라 종류 — 없으면 생략
+        if (msg.cameraKind.isNotEmpty()) put(ProtocolConstants.FIELD_CAMERA_KIND, msg.cameraKind)
+        // v0.80 (TRIPLE-MAP-POS-TOGGLE-01): 하단 3분할 지도 오른쪽 배치 — true 일 때만
+        if (msg.mapOnRight) put(ProtocolConstants.FIELD_MAP_ON_RIGHT, true)
         // v5.0: 급커브·사고다발 주의 배지 — 없으면 생략
         if (msg.cautionKind.isNotEmpty()) put(ProtocolConstants.FIELD_CAUTION_KIND, msg.cautionKind)
         if (msg.cautionText.isNotEmpty()) put(ProtocolConstants.FIELD_CAUTION_TEXT, msg.cautionText)
@@ -567,6 +571,9 @@ object ProtocolCodec {
                         signalLabel = json.optString(ProtocolConstants.FIELD_SIGNAL_LABEL, ""),
                         dynamicZoom = json.optDouble(ProtocolConstants.FIELD_DYNAMIC_ZOOM, 0.0).toFloat(),
                         junctionZoom = json.optDouble(ProtocolConstants.FIELD_JUNCTION_ZOOM, 0.0).toFloat(),
+                        // v0.80: 전방 카메라 종류 · 하단 3분할 지도 위치(기본 가운데)
+                        cameraKind = json.optString(ProtocolConstants.FIELD_CAMERA_KIND, ""),
+                        mapOnRight = json.optBoolean(ProtocolConstants.FIELD_MAP_ON_RIGHT, false),
                         cautionKind = json.optString(ProtocolConstants.FIELD_CAUTION_KIND, ""),
                         cautionText = json.optString(ProtocolConstants.FIELD_CAUTION_TEXT, ""),
                         cautionDistM = json.optInt(ProtocolConstants.FIELD_CAUTION_DIST, -1),

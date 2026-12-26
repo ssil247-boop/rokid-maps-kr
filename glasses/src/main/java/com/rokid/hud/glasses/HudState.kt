@@ -282,6 +282,10 @@ data class HudState(
     val dynamicZoom: Float = 0f,
     /** v0.79 (JUNCTION-AUTO-ZOOM-01): 좌회전·우회전 교차로 진입 전 자동 확대 강도(0..1) — 통과하면 0(원래 축척) */
     val junctionZoom: Float = 0f,
+    /** v0.80 (SIGNAL-SPEED-CAM-ICON-01): 전방 카메라 종류 — `speed`|`signal_speed`|`signal_only`|`section`|`mobile` */
+    val cameraKind: String = "",
+    /** v0.80 (TRIPLE-MAP-POS-TOGGLE-01): true 면 하단 3분할 지도를 오른쪽에(좌 속도|중 안내 40%|우 지도 32%) */
+    val mapOnRight: Boolean = false,
     /** v5.0: 급커브·사고다발 주의 배지 — 종류 키·문구·남은 거리(m). 없으면 빈 문자열·-1 */
     val cautionKind: String = "",
     val cautionText: String = "",

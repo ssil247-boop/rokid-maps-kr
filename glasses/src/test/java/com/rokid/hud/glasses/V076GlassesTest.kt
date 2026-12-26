@@ -118,7 +118,7 @@ class V076GlassesTest {
         assertTrue(hudView.contains("MyCarArrowPolicy.arrowAngleDeg("))
         assertTrue(hudView.contains("MyCarArrowPolicy.laneShiftPx("))
         assertTrue(hudView.contains("MyCarArrowPolicy.fadeByTurnDistance("))
-        assertTrue(hudView.contains("drawTripleCarArrow(canvas, cx + carLaneShiftPx, cy,"))
+        assertTrue(hudView.contains("drawTripleCarArrow(canvas, carCx, cy,"))
         // 전 경로 화살표(전체 화면 등)도 경로 접선 우선 + 정차 유지
         val start = hudView.indexOf("private fun playerArrowAngleDeg(): Float {")
         assertTrue(start > 0)
@@ -161,7 +161,7 @@ class V076GlassesTest {
         val mapStart = hudView.indexOf("private fun drawTripleMiniMap(")
         val tileCall = hudView.indexOf("drawTiles(canvas, cx, cy, gpxX, gpxY, mw, mh, n, zoom, majorOnly = !pedestrian, scale = scale)", mapStart)
         val lmCall = hudView.indexOf("if (walking) drawTripleWalkLandmarks(", mapStart)
-        val carCall = hudView.indexOf("drawTripleCarArrow(canvas, cx + carLaneShiftPx, cy,", mapStart)
+        val carCall = hudView.indexOf("drawTripleCarArrow(canvas, carCx, cy,", mapStart)
         assertTrue(tileCall in mapStart until lmCall && lmCall < carCall)
         // v0.74 WALKMAP-01 안전선 유지
         val tm = repoFile("glasses/src/main/java/com/rokid/hud/glasses/TileManager.kt").readText()

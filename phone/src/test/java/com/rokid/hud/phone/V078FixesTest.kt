@@ -105,8 +105,9 @@ class V078FixesTest {
         val rideSegs = demo.segments.filter { it.transitType.isNotBlank() || it.transitStopInfo.contains("이동 중") }
         assertTrue("도보 구간 ${walkSegs.size}", walkSegs.isNotEmpty())
         assertTrue("승차 구간 ${rideSegs.size}", rideSegs.isNotEmpty())
-        // 승차 구간은 1× 현실 속도(2km 버스 → 수십 초 이상)
-        assertTrue("승차 구간 길이", rideSegs.any { it.endMs - it.startMs > 60_000 })
+        // v0.80 (TRANSIT-DEMO-RIDE-FLOW-01): 승차 구간은 정류장 단위로 시원하게 진행(하위 구간 최대 4.5초 + 정차)
+        assertTrue("승차 구간 길이 ${rideSegs.map { it.endMs - it.startMs }}", rideSegs.all { it.endMs - it.startMs <= 6_000 })
+        assertTrue("승차 구간 합", rideSegs.sumOf { it.endMs - it.startMs } < 20_000)
         // 첫 도보 구간(200m)은 빠른 이벤트 진행(2.5초 이하)
         val firstWalk = demo.segments.first()
         assertTrue("첫 도보 ${firstWalk.endMs - firstWalk.startMs}ms", firstWalk.endMs - firstWalk.startMs in 1_500..2_500)
@@ -116,7 +117,8 @@ class V078FixesTest {
     fun `V078_3 재생기는 도보·대중교통 도보 구간에 demoLegDurationMs 를 쓴다`() {
         assertTrue(demo.contains("DemoTimingPolicy.demoLegDurationMs("))
         assertTrue(demo.contains("DemoTimingPolicy.usesRealTime(mode.key) || mode == TravelMode.WALKING"))
-        assertTrue(demo.contains("stopCount = leg.ride?.transitStops?.size?.coerceAtLeast(1) ?: 1"))
+        // v0.80 (TRANSIT-DEMO-RIDE-FLOW-01): 쪼개진 승차 하위 구간은 정차 1곳만 센다
+        assertTrue(demo.contains("if (leg.riding && (leg.transitInfo.isNotBlank() || leg.voice != null)) 1"))
     }
 
     // ── 2. 회전교차로·2연속 분기·터널·요금소 폰 배선 ────────────────────────

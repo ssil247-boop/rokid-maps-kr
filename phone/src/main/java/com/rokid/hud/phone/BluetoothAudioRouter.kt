@@ -25,6 +25,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         private const val PREFS_GLASSES = "rokid_glasses"
         /** v2.23: 안내 시작·종료 음성의 utterance id 접두사 — 끝났는지 알아내는 데 쓴다. */
         private const val NOTICE_ID_PREFIX = "guidance_notice_"
+        /** v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 마지막 음성 진단 한 줄 — HudStreamingService 스냅샷·로그가 읽는다. */
+        @Volatile var lastHealthLine: String = ""
     }
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -51,6 +53,50 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     @Volatile private var externalVoipMode = false
     @Volatile private var applyingOwnMode = false
 
+    // ── v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 간헐 무음 자가진단·복구 상태 ──
+    /** TTS 엔진 오류 연속 횟수 — [com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.ERROR_REINIT_THRESHOLD] 에 닿으면 엔진 재초기화 */
+    @Volatile private var ttsErrorStreak = 0
+    @Volatile private var lastTtsReinitMs = 0L
+    /** speaking=true 가 시작된 시각(ms, elapsedRealtime) — 멈춤 판정용 */
+    @Volatile private var speakingSinceMs = 0L
+    /** 볼륨 0 을 감지해 자동으로 올렸을 때의 원래 볼륨(복원용, -1 이면 올린 적 없음) */
+    @Volatile private var volumeBoostedFrom = -1
+    /** 마지막 발화 차단 이유 */
+    @Volatile private var lastGateReason = "OK"
+    @Volatile private var lastGateWhere = ""
+
+    /** v0.80: 지금 음성 파이프라인 상태 한 줄 — 로그·진단용(개인정보 없음). */
+    fun voiceHealthLine(): String {
+        val max = try { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) } catch (_: Exception) { -1 }
+        val cur = try { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) } catch (_: Exception) { -1 }
+        val reason = try {
+            com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.silentReason(ttsReady, inCallOrRinging(), cur, max)
+        } catch (_: Exception) { "OK" }
+        val line = com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.summary(
+            reason, cur, max, ttsReady, speaking, isGuidanceNoticePlaying(), ttsErrorStreak, externalVoipMode
+        )
+        lastHealthLine = line
+        return line
+    }
+
+    /**
+     * v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 새 길안내(또는 모의주행) 시작 직전에 부른다 —
+     * 이전 세션에서 굳은 VoIP 래치·발화 플래그·오류 누적을 초기화하고, TTS·볼륨이 살아 있는지 확인한다.
+     * "내비 재작동 시 음성안내가 정상" 이던 간헐 무음을 세션 시작 시점마다 스스로 회복시킨다.
+     */
+    fun onNavigationSessionStart() {
+        clearStaleVoipLatch()
+        noticePlaying = false
+        noticeUntilMs = 0L
+        speaking = false
+        speakingSinceMs = 0L
+        ttsErrorStreak = 0
+        lastSpokenInstruction = ""
+        ensureTtsAlive()
+        ensureAudibleVolume()
+        Log.i(TAG, "voice session start (${voiceHealthLine()} | ${diagnosticsLine()})")
+    }
+
     /** API 31+: 통화 모드 변화를 관찰해 외부 VoIP 통화(카카오톡·텔레그램 등)와 자체 라우팅을 구분한다. */
     private val modeChangedListener: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         AudioManager.OnModeChangedListener { mode ->
@@ -76,14 +122,110 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         val music = try { audioManager.isMusicActive } catch (_: Exception) { false }
         return "mode=$m scoOn=$sco scoConnected=$scoConnected a2dp=$a2dpConnected music=$music " +
             "ownCommunication=$ownCommunicationMode voip=$externalVoipMode ownGuard=${OwnAudioModeGuard.heldCount()} " +
-            "mirrorYield=false ttsReady=$ttsReady"
+            "mirrorYield=false ttsReady=$ttsReady voiceGate=$lastGateReason@$lastGateWhere"
     }
 
-    /** v6.2: 발화가 막힌 이유 — `MIRROR | TTS_NOT_READY | CALL | OK` (진단 로그용). */
-    fun ttsGateReason(): String = when {
-        !ttsReady -> "TTS_NOT_READY"
-        inCallOrRinging() -> "CALL(mode=${try { audioManager.mode } catch (_: Exception) { -1 }},voip=$externalVoipMode)"
-        else -> "OK"
+    /** v6.2 → v0.80: 발화가 막힌 이유 — `TTS_NOT_READY | CALL | VOLUME_ZERO | OK` (진단 로그용). */
+    fun ttsGateReason(): String {
+        val m = try { audioManager.mode } catch (_: Exception) { -1 }
+        val cur = try { audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) } catch (_: Exception) { -1 }
+        val max = try { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC) } catch (_: Exception) { -1 }
+        return when (com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.silentReason(ttsReady, inCallOrRinging(), cur, max)) {
+            com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.TTS_NOT_READY -> "TTS_NOT_READY"
+            com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.IN_CALL -> "CALL(mode=$m,voip=$externalVoipMode)"
+            com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.VOLUME_ZERO -> "VOLUME_ZERO(cur=$cur,max=$max)"
+            else -> "OK"
+        }
+    }
+
+    // ── v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 발화 전 자가진단·복구 ──────────────────────────
+
+    /** 굳은 VoIP 래치 해제 — NORMAL 인데 래치만 남았거나, 자체 SCO 가 아닌 스테일 통화모드가 남은 경우. */
+    private fun clearStaleVoipLatch() {
+        val m = try { audioManager.mode } catch (_: Exception) { AudioManager.MODE_NORMAL }
+        val sco = try { audioManager.isBluetoothScoOn } catch (_: Exception) { false }
+        if (com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.shouldClearVoipLatch(
+                externalVoipMode, m, ownCommunicationMode, sco
+            )
+        ) {
+            externalVoipMode = false
+            Log.i(TAG, "stale VoIP latch cleared (mode=$m sco=$sco own=$ownCommunicationMode)")
+        }
+    }
+
+    /** TTS 엔진이 죽었으면 다시 만든다 — 오류 누적·미준비 상태에서 쿨다운 간격으로 1회. */
+    private fun ensureTtsAlive() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val since = if (lastTtsReinitMs > 0L) now - lastTtsReinitMs else Long.MAX_VALUE
+        val need = !ttsReady || com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.needsReinit(ttsErrorStreak, since)
+        if (!need) return
+        if (since < com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.REINIT_COOLDOWN_MS && lastTtsReinitMs > 0L) return
+        lastTtsReinitMs = now
+        ttsErrorStreak = 0
+        try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
+        ttsReady = false
+        speaking = false
+        try {
+            tts = TextToSpeech(context, this)
+            Log.i(TAG, "TTS engine re-init (attempt)")
+        } catch (e: Exception) {
+            Log.w(TAG, "TTS engine re-init failed: ${e.message}")
+        }
+    }
+
+    /** 미디어(안내) 볼륨이 0이면 들리게 올리고, 원래 값을 기억한다. */
+    private fun ensureAudibleVolume() {
+        try {
+            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.needsVolumeFix(cur, max)) {
+                val target = com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.boostedVolume(cur, max)
+                if (volumeBoostedFrom < 0) volumeBoostedFrom = cur
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                Log.i(TAG, "guidance volume 0 detected — boosted to $target/$max")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "guidance volume check failed: ${e.message}")
+        }
+    }
+
+    /** v0.80: 자동으로 올린 볼륨을 원래(0)로 돌려놓는다 — 안내 종료·연결 해제 때. */
+    fun restoreGuidanceVolume() {
+        if (volumeBoostedFrom < 0) return
+        try { audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volumeBoostedFrom, 0) } catch (_: Exception) {}
+        Log.i(TAG, "guidance volume restored to $volumeBoostedFrom")
+        volumeBoostedFrom = -1
+    }
+
+    /**
+     * v0.80: 발화 직전 공통 관문 — ① 굳은 VoIP 래치 해제 ② TTS 엔진 살아 있는지 확인(필요 시 재초기화)
+     * ③ 통화 중이면 차단 ④ 볼륨 0 이면 올림. @return 발화해도 되면 true
+     */
+    private fun prepareSpeech(where: String): Boolean {
+        clearStaleVoipLatch()
+        // v0.80: speaking=true 가 25초 넘게 안 풀리면 엔진 멈춤으로 보고 재초기화 대상으로 표시
+        val nowEl = android.os.SystemClock.elapsedRealtime()
+        if (com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.speakingStuck(speaking, speakingSinceMs, nowEl)) {
+            Log.w(TAG, "TTS speaking stuck >25s — forcing engine re-init at $where")
+            ttsErrorStreak = com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.ERROR_REINIT_THRESHOLD
+            ttsReady = false
+            speaking = false
+            speakingSinceMs = 0L
+        }
+        ensureTtsAlive()
+        if (inCallOrRinging()) {
+            lastGateReason = "CALL"; lastGateWhere = where
+            logGateIfBlocked(where, "CALL")
+            return false
+        }
+        ensureAudibleVolume()
+        if (!ttsReady) {
+            lastGateReason = "TTS_NOT_READY"; lastGateWhere = where
+            logGateIfBlocked(where, "TTS_NOT_READY")
+            return false
+        }
+        lastGateReason = "OK"; lastGateWhere = where
+        return true
     }
 
     private var lastGateLogMs = 0L
@@ -184,22 +326,36 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
             // v2.23: 안내 시작·종료 음성이 끝난 시점을 알아 "길안내를 시작하겠습니다"가 첫 안내에 끊기지 않게 한다.
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) { speaking = true }
+                override fun onStart(utteranceId: String?) {
+                    speaking = true
+                    speakingSinceMs = android.os.SystemClock.elapsedRealtime()
+                }
 
                 override fun onDone(utteranceId: String?) {
                     if (utteranceId?.startsWith(NOTICE_ID_PREFIX) == true) noticePlaying = false
                     speaking = false
+                    speakingSinceMs = 0L
+                    if (ttsErrorStreak > 0) ttsErrorStreak = 0
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     if (utteranceId?.startsWith(NOTICE_ID_PREFIX) == true) noticePlaying = false
                     speaking = false
+                    speakingSinceMs = 0L
+                    // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 오류 누적 → 일정 횟수 넘으면 엔진 재초기화
+                    ttsErrorStreak++
+                    Log.w(TAG, "TTS utterance error (streak=$ttsErrorStreak id=$utteranceId)")
+                    if (com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.needsReinit(ttsErrorStreak, Long.MAX_VALUE)) {
+                        ttsReady = false
+                        ensureTtsAlive()
+                    }
                 }
 
                 override fun onStop(utteranceId: String?, interrupted: Boolean) {
                     if (utteranceId?.startsWith(NOTICE_ID_PREFIX) == true) noticePlaying = false
                     speaking = false
+                    speakingSinceMs = 0L
                 }
             })
         } else {
@@ -274,8 +430,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      * 여기서 문장이 같다고 막으면 연속 두 번 같은 안내문구인 회전까지 사라지므로 막지 않는다.
      */
     fun speakDrivingAnnouncement(text: String) {
-        if (!ttsReady) { logGateIfBlocked("speak", "TTS_NOT_READY"); return }
-        if (inCallOrRinging()) { logGateIfBlocked("speak", "CALL"); return } // v6.0 S6-02 + v6.2 진단 로그
+        // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
+        if (!prepareSpeech("speak")) return
         if (text.isBlank()) return
         lastSpokenInstruction = text
         ensureAudioRouted()
@@ -284,8 +440,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
     /** Speaks an alert (e.g. overspeed warning) immediately, interrupting the previous utterance. */
     fun speakAlert(text: String) {
-        if (!ttsReady) { logGateIfBlocked("speak", "TTS_NOT_READY"); return }
-        if (inCallOrRinging()) { logGateIfBlocked("speak", "CALL"); return } // v6.0 S6-02 + v6.2 진단 로그
+        // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
+        if (!prepareSpeech("speak")) return
         ensureAudioRouted()
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "overspeed_alert")
     }
@@ -298,8 +454,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      * 도착 안내("목적지에 도착하였습니다.") 뒤에 오는 종료 안내는 [appendAfterCurrent] 로 이어 읽는다.
      */
     fun speakGuidanceNotice(text: String, appendAfterCurrent: Boolean = false) {
-        if (!ttsReady) { logGateIfBlocked("speak", "TTS_NOT_READY"); return }
-        if (inCallOrRinging()) { logGateIfBlocked("speak", "CALL"); return } // v6.0 S6-02 + v6.2 진단 로그
+        // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
+        if (!prepareSpeech("speak")) return
         if (text.isBlank()) return
         ensureAudioRouted()
         noticePlaying = true
@@ -318,11 +474,20 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      * 섞인 음성이 겹치지 않게 한다.
      */
     fun stopSpeech() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val stuck = com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.speakingStuck(speaking, speakingSinceMs, now)
         try { tts?.stop() } catch (_: Exception) {}
         speaking = false
+        speakingSinceMs = 0L
         noticePlaying = false
         noticeUntilMs = 0L
         lastSpokenInstruction = ""
+        // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 발화가 비정상적으로 오래(≥25초) 멈춰 있었다면 다음 발화 전에 엔진을 재초기화한다
+        if (stuck) {
+            Log.w(TAG, "TTS speaking stuck >25s — scheduling engine re-init")
+            ttsErrorStreak = com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.ERROR_REINIT_THRESHOLD
+            ttsReady = false
+        }
     }
 
     /** v0.75 (VOICE-DUCK-01): 지금 TTS 가 말하고 있는지 — 원터치 음성 제보 덕킹 판단용. */
@@ -342,8 +507,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      * [speak] 처럼 거리 문구를 뒤에 붙이지 않는다. 도보 안내는 최신 문장이 중요하므로 앞 문장을 끊고 읽는다.
      */
     fun speakWalkAnnouncement(text: String) {
-        if (!ttsReady) { logGateIfBlocked("speak", "TTS_NOT_READY"); return }
-        if (inCallOrRinging()) { logGateIfBlocked("speak", "CALL"); return } // v6.0 S6-02 + v6.2 진단 로그
+        // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
+        if (!prepareSpeech("speak")) return
         if (text.isBlank()) return
         // 중복 방지는 문장을 만든 쪽(WalkVoiceAnnouncer)이 스텝·단계별로 한다 —
         // 여기서 문장이 같다고 막으면 연속 두 번 우회전 같은 정당한 안내까지 사라진다.
@@ -354,8 +519,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
     /** Queues a summary announcement after the current instruction. */
     fun speakSummary(text: String) {
-        if (!ttsReady) { logGateIfBlocked("speak", "TTS_NOT_READY"); return }
-        if (inCallOrRinging()) { logGateIfBlocked("speak", "CALL"); return } // v6.0 S6-02 + v6.2 진단 로그
+        // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
+        if (!prepareSpeech("speak")) return
         ensureAudioRouted()
         tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "route_summary")
     }
@@ -366,8 +531,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      *       `GuidanceAudioPolicy.autoBoardingQueue()`(항상 `QUEUE_ADD`)로 이어 읽는다.
      */
     fun speakTransit(text: String) {
-        if (!ttsReady) { logGateIfBlocked("speak", "TTS_NOT_READY"); return }
-        if (inCallOrRinging()) { logGateIfBlocked("speak", "CALL"); return } // v6.0 S6-02 + v6.2 진단 로그
+        // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
+        if (!prepareSpeech("speak")) return
         if (text.isBlank()) return
         ensureAudioRouted()
         val queue = if (GuidanceAudioPolicy.isAutoBoardingVoice(text) &&
@@ -386,8 +551,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      * (= 항상 `QUEUE_ADD`) 로 이어 읽는다.
      */
     fun speakTransitArrival(text: String) {
-        if (!ttsReady) { logGateIfBlocked("speak", "TTS_NOT_READY"); return }
-        if (inCallOrRinging()) { logGateIfBlocked("speak", "CALL"); return } // v6.0 S6-02 + v6.2 진단 로그
+        // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
+        if (!prepareSpeech("speak")) return
         if (text.isBlank()) return
         ensureAudioRouted()
         val queue = if (GuidanceAudioPolicy.transitArrivalQueue() == GuidanceAudioPolicy.Queue.ADD) {
@@ -403,6 +568,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      * TTS·브로드캐스트 수신기는 그대로 두어 '스트리밍 시작'으로 다시 연결할 수 있게 한다(release()와 다름).
      */
     fun disconnectAudio() {
+        try { restoreGuidanceVolume() } catch (_: Exception) {}
         stopSco()
         val device = glassesDevice
         if (device == null) {
@@ -428,6 +594,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     }
 
     fun release() {
+        // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 자동으로 올린 볼륨을 원래대로 돌려놓는다
+        try { restoreGuidanceVolume() } catch (_: Exception) {}
         try { context.unregisterReceiver(scoReceiver) } catch (_: Exception) {}
         try { context.unregisterReceiver(a2dpReceiver) } catch (_: Exception) {}
         // v6.1 N-18: 모드 리스너 해지

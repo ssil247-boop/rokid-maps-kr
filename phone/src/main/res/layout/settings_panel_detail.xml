@@ -683,6 +683,44 @@
         android:background="#2A2A2A"
         android:layout_marginVertical="4dp" />
 
+    <LinearLayout style="@style/ToggleRow">
+
+    <LinearLayout
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical">
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="안경 하단 3분할 지도를 오른쪽으로"
+    android:textColor="#E0E0E0"
+    android:textSize="15sp" />
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="끄면(기본) v0.79 배치 그대로 `좌 속도 | 가운데 지도 | 오른쪽 차선안내·도식`, 켜면 v0.78 배치 `좌 속도 | 가운데 차선안내·도식 | 오른쪽 지도`로 안경 HUD에 즉시 반영합니다 (기본 OFF)"
+    android:textColor="#757575"
+    android:textSize="12sp"
+    android:layout_marginTop="2dp" />
+    </LinearLayout>
+
+    <Switch
+    android:id="@+id/switchTripleMapRight"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:thumbTint="@color/switch_thumb_tint"
+    android:trackTint="@color/switch_track_tint" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A"
+        android:layout_marginVertical="4dp" />
+
     <LinearLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"

@@ -209,6 +209,20 @@ class NavigationManager(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile var isNavigating = false; private set
+    /**
+     * v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 도착 확정 잠금 — 한 번 참이 되면 재탐색·경로 계산·경로 결과 반영을 모두 막는다.
+     * 새 길안내(`startNavigation`/`startNavigationWithResult`) 또는 `stopNavigation` 때 풀린다.
+     */
+    @Volatile var arrivalLocked: Boolean = false; private set
+
+    /** v0.80: 도착 확정 즉시 잠근다 — 서비스가 도착 화면·즉시 종료를 처리하는 동안 재탐색을 막는다. */
+    fun lockArrivalForExit() {
+        arrivalLocked = true
+        isNavigating = false
+        offRouteConsecutive = 0
+        roadMismatchConsecutive = 0
+        routeGen++
+    }
 
     /**
      * v2.23: "길안내를 시작하겠습니다." · "길안내를 마칩니다."를 정확히 한 번씩만 내보내는 상태 기계.
@@ -922,6 +936,7 @@ class NavigationManager(
             return
         }
         isPaused = false
+        arrivalLocked = false   // v0.80: 새 안내 시작 — 도착 잠금 해제
         this.destLat = destLat
         this.destLng = destLng
         this.travelMode = mode
@@ -977,6 +992,7 @@ class NavigationManager(
         this.travelMode = mode
         this.frequentMode = frequentMode
         this.routeRecordedThisSession = false
+        arrivalLocked = false   // v0.80: 새 안내 시작 — 도착 잠금 해제
         isNavigating = true
         walkingSubNav = false
         walkFetchInFlight = false
@@ -1037,6 +1053,7 @@ class NavigationManager(
         // v2.23: 안내가 진행 중이었을 때만 종료 안내를 한 번 읽는다(미시작 상태·연속 두 번 정지는 말하지 않는다).
         val endText = guidanceVoice.onGuidanceEnded()
         isNavigating = false
+        arrivalLocked = false   // v0.80: 안내 종료 — 도착 잠금 해제(다음 안내 준비)
         isPaused = false
         walkingSubNav = false
         walkFetchInFlight = false
@@ -1122,6 +1139,8 @@ class NavigationManager(
         val walkMaxAcc = if (travelMode == TravelMode.WALKING || isWalkingGuidance) GpsFixFilter.MAX_ACCURACY_WALK_M else GpsFixFilter.MAX_ACCURACY_M
         val fix = matcher.onFix(sample, maxAccuracyM = walkMaxAcc, ferryMode = isFerryLeg())
         if (fix != null) lastFix = fix
+        // v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 도착 확정 뒤에는 스텝 전진·음성·재탐색을 하지 않는다
+        if (arrivalLocked) return
         if (!isNavigating || steps.isEmpty()) return
         // v6.2: 일시정지 중엔 스텝 전진·음성·재탐색을 하지 않는다(위치·화면만 갱신).
         if (isPaused) return
@@ -1200,7 +1219,11 @@ class NavigationManager(
             isStation = ArrivalGatePolicy.looksLikeStation(destinationName)
         )
         if (arrivalConfirmed) {
+            // v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 도착 확정 즉시 잠금 — 이후 어떤 위치 틱·경로 결과도 재탐색하지 않는다
+            arrivalLocked = true
             isNavigating = false
+            offRouteConsecutive = 0
+            roadMismatchConsecutive = 0
             walkingSubNav = false
             resetTransitTracking()
             // v0.72 (V072-ARRIVE-01): 도착 안내는 여정당 정확히 한 번 — 위치 콜백 중복·정지 중 흔들림으로
@@ -1323,12 +1346,12 @@ class NavigationManager(
             val now = System.currentTimeMillis()
             if (com.rokid.hud.shared.guide.ReroutePolicy.shouldReroute(
                     offRoute, offRouteConsecutive, lastAccuracy, speedMpsNow, now - lastRerouteTime
-                )
+                ) && com.rokid.hud.shared.guide.ArrivalNoReroutePolicy.allowReroute(arrivalLocked, isNavigating)
             ) {
                 lastRerouteTime = now
                 offRouteConsecutive = 0
                 Log.i(TAG, "Off route (${(fixNow?.crossTrackM ?: nearestRouteDistance(posLat, posLng)).toInt()}m, acc=${lastAccuracy.toInt()}m), rerouting immediately...")
-                mainHandler.post { callback.onRerouting() }
+                mainHandler.post { if (!arrivalLocked) callback.onRerouting() }
                 calculateRoute(posLat, posLng, destLat, destLng)
             }
         }
@@ -1352,7 +1375,8 @@ class NavigationManager(
         nowMs: Long = System.currentTimeMillis()
     ) {
         try {
-            if (!isNavigating) {
+            // v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 도착 잠금·안내 중 아님 → 재탐색 금지
+            if (!com.rokid.hud.shared.guide.ArrivalNoReroutePolicy.allowReroute(arrivalLocked, isNavigating)) {
                 roadMismatchConsecutive = 0
                 return
             }
@@ -1397,7 +1421,9 @@ class NavigationManager(
             val pol = com.rokid.hud.shared.guide.RerouteRoadPolicy
             val mismatch = pol.isMismatch(obs)
             roadMismatchConsecutive = if (mismatch) roadMismatchConsecutive + 1 else 0
-            if (pol.shouldReroute(obs, roadMismatchConsecutive, now - lastRerouteTime)) {
+            if (pol.shouldReroute(obs, roadMismatchConsecutive, now - lastRerouteTime) &&
+                com.rokid.hud.shared.guide.ArrivalNoReroutePolicy.allowReroute(arrivalLocked, isNavigating)
+            ) {
                 lastRerouteTime = now
                 roadMismatchConsecutive = 0
                 // 출발점은 폰 GPS 현위치(raw) — 고속도로 진입 불일치면 진행 방향으로 조금 밀어 병행 국도 스냅을 피한다
@@ -1695,6 +1721,8 @@ class NavigationManager(
     }
 
     private fun calculateRoute(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double) {
+        // v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 도착 잠금·안내 중 아님 → 경로 계산 자체를 하지 않는다
+        if (!com.rokid.hud.shared.guide.ArrivalNoReroutePolicy.allowReroute(arrivalLocked, isNavigating)) return
         routeGen++
         val gen = routeGen
         val via = viaWaypoints
@@ -1732,6 +1760,7 @@ class NavigationManager(
             if (valid.any { haversineM(it.latitude, it.longitude, w.latitude, w.longitude) <= 40.0 }) return false
             valid.add(w)
         }
+        if (arrivalLocked) return false   // v0.80: 도착 확정 뒤 경유지 변경·재탐색 금지
         if (!isNavigating) { viaWaypoints = valid; return true }
         if (travelMode != TravelMode.DRIVING) return false
         viaWaypoints = valid
@@ -1747,7 +1776,8 @@ class NavigationManager(
     private fun applyRouteCalculationResult(result0: RouteResult, gen: Int, fromLat: Double, fromLng: Double) {
         if (gen != routeGen) return
         // v0.72 (V072-ARRIVE-01): 도착으로 안내가 끝난 뒤(재탐색 응답이 늦게 도착) 새 경로를 덮어쓰지 않는다
-        if (!isNavigating) return
+        // v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 도착 잠금이 걸렸으면 늦게 온 경로 결과도 버린다
+        if (!com.rokid.hud.shared.guide.ArrivalNoReroutePolicy.allowRouteResult(arrivalLocked, isNavigating)) return
         var result = result0
         // 대중교통 경로의 맨 앞에 도보 구간이 없어도 첫 승차 정류장/역이 30m 넘게 떨어져 있으면
         // 현재 위치 → 첫 승차 정류장 도보 구간을 끼워 넣어 출발부터 자동 도보 안내가 돌게 한다.

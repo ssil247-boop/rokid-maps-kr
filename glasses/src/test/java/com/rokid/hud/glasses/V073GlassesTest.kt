@@ -122,14 +122,14 @@ class V073GlassesTest {
         assertTrue(map.contains("HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach, state.junctionZoom)"))
         val via = hudView.substringAfter("private fun drawTripleViaPoints(").substringBefore("private fun drawTripleTransitArrival(")
         assertTrue(via.contains("HudRenderPolicy.tripleViaLabel(state.viaPoints)"))
-        assertTrue(via.contains("HudRenderPolicy.tripleTransitArrivalRect(w, h)"))
+        assertTrue(via.contains("HudRenderPolicy.tripleTransitArrivalRect(w, h, state.mapOnRight)"))
         assertTrue(via.contains("fitTextToWidth(text, p, r[2] - r[0]"))
         assertTrue(hudView.contains("else if (!eyeMinimal) drawTripleViaPoints(canvas, w, h)"))
         // 차선 화살표는 검증된 공개 자료(lanePublic)일 때만 그린다
         val lanes = hudView.substringAfter("private fun drawTripleLaneArrows(").substringBefore("private fun drawTripleLaneShape(")
         assertTrue(lanes.contains("if (!state.lanePublic) return"))
         // 가운데 32% 폭에서도 거리 글자가 넘치지 않게 가로 배율 적용
-        assertTrue(hudView.contains("HudRenderPolicy.tripleCenterWidthScale(w)"))
+        assertTrue(hudView.contains("HudRenderPolicy.tripleCenterWidthScale(w, state.mapOnRight)"))
         assertEquals("", HudRenderPolicy.tripleViaLabel("  "))
         assertEquals("가정교차로 · 계산역", HudRenderPolicy.tripleViaLabel(" 가정교차로 · 계산역 "))
     }

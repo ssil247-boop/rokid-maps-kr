@@ -139,6 +139,17 @@ data class StateMessage(
      */
     val junctionZoom: Float = 0f,
     /**
+     * v0.80 (SIGNAL-SPEED-CAM-ICON-01): 전방 카메라 종류 — `speed`(과속) | `signal_speed`(신호·과속 동시) |
+     * `signal_only`(신호위반) | `section`(구간단속) | `mobile`(이동식). 없으면 빈 문자열(프로토콜 `camK`).
+     * 안경이 종류별 그림 아이콘(과속/신호위반 카메라)을 그리는 데 쓴다.
+     */
+    val cameraKind: String = "",
+    /**
+     * v0.80 (TRIPLE-MAP-POS-TOGGLE-01): 하단 3분할 지도 위치 — false(기본) 면 가운데(v0.79: 중 지도 40% | 우 안내 32%),
+     * true 면 오른쪽(v0.78: 중 안내 40% | 우 지도 32%). 프로토콜 `mapR`(true 일 때만 싣는다).
+     */
+    val mapOnRight: Boolean = false,
+    /**
      * v5.0: 급커브·사고다발 주의 배지 — 종류 키(`sharp_curve` | `accident`), 표시 문구, 남은 거리(m).
      * 없으면 빈 문자열·-1(프로토콜 `czK`/`czT`/`czD`).
      */

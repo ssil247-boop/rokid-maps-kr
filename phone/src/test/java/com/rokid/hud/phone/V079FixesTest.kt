@@ -86,7 +86,7 @@ class V079FixesTest {
     @Test
     fun `V079_3 목적지 도착 확정 즉시 안내 종료·안경·폰 종료를 실행하고 업로드를 먼저 예약한다`() {
         val arrived = svc.substringAfter("override fun onArrived() {").substringBefore("override fun onRerouting()")
-        assertTrue(arrived.contains("executeArrivalImmediateExit(session)"))
+        assertTrue(arrived.contains("executeArrivalImmediateExit(navSession)"))
         // 도착화면 유지 대기(4초/30초) · 카운트다운 없이 즉시
         assertFalse(arrived.contains("arrivalKeepMs"))
         assertFalse(arrived.contains("postDelayed"))

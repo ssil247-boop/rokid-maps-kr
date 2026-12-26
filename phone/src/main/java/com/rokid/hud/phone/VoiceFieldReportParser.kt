@@ -20,6 +20,11 @@ sealed class FieldReportCommand {
     data class SetSpeedLimit(val kmh: Int) : FieldReportCommand()
     /** 제한속도 질의 — `"제한속도 얼마야"`, `"여기 몇키로야"` */
     data object QuerySpeedLimit : FieldReportCommand()
+    /**
+     * v0.80 (REMAINING-KM-DISPLAY-01): 목적지까지 남은 거리 질의 — `"남은 킬로수"` · `"남은 거리"` · `"얼마 남았어"`.
+     * `feedback_1798249054618.json`(봉수대로): `"남은 킬로수 표시할 것"` 이 제한속도 질의로 오분류되던 것을 바로잡는다.
+     */
+    data object QueryRemainingDistance : FieldReportCommand()
     /** 이동식 단속 카메라 제보 — `"이동식 카메라 있어"` */
     data object ReportMobileCamera : FieldReportCommand()
     /** 어린이보호구역 등록([add]=true) / 해제([add]=false) */
@@ -49,6 +54,11 @@ sealed class FieldReportCommand {
     data class SetRoadAlert(val kind: String, val add: Boolean) : FieldReportCommand()
     /** v5.2 (#13): 고정 단속 카메라 등록/해제 */
     data class ReportFixedCamera(val add: Boolean) : FieldReportCommand()
+    /**
+     * v0.80 (VOICE-SIGNAL-CAM-CRUD-01): 신호 단속 카메라 등록/해제 —
+     * [kind] = `signal_speed`("신호과속카메라" → 신호·과속 동시단속카메라) | `signal_only`("신호위반카메라"·"신호"·"신호카메라" → 신호위반 단속카메라).
+     */
+    data class ReportSignalCamera(val kind: String, val add: Boolean) : FieldReportCommand()
     /** 안내 취소 — 기존 1터치 음성 `"안내취소"` 호환 */
     data object CancelNavigation : FieldReportCommand()
     /**
@@ -102,7 +112,8 @@ object VoiceFieldReportParser {
         // 1.5) v5.2 (#13): 도로 알림 전 카테고리 — 공사중 · 사고 · 정체 · 위험물 · 차단
         roadAlertKindOf(text)?.let { kind -> return FieldReportCommand.SetRoadAlert(kind, isAffirmative(text)) }
 
-        // 2) 단속 카메라 — 고정식 / 이동식
+        // 2) 단속 카메라 — v0.80 신호 단속 카메라(신호·과속 동시 / 신호위반)를 먼저, 그 다음 고정식 / 이동식
+        signalCameraKindOf(text)?.let { kind -> return FieldReportCommand.ReportSignalCamera(kind, isAffirmative(text)) }
         if (isFixedCameraMention(text)) return FieldReportCommand.ReportFixedCamera(isAffirmative(text))
         if (isMobileCameraReport(text)) {
             // "이동식 카메라 없어졌어" → 해제로 본다
@@ -116,6 +127,9 @@ object VoiceFieldReportParser {
 
         // 2.7) v0.71 (FB-03): "50km" · "60킬로" 단축 제한속도 제보
         parseBareSpeedKmh(text)?.let { return FieldReportCommand.SetSpeedLimit(it) }
+
+        // 2.8) v0.80 (REMAINING-KM-DISPLAY-01): "남은 킬로수" · "남은 거리" — 제한속도 질의보다 먼저 구분한다
+        if (isRemainingDistanceQuery(text)) return FieldReportCommand.QueryRemainingDistance
 
         // 3) 제한속도 질의 (수정보다 먼저 — "제한속도 얼마야"가 숫자 없이도 질의로)
         if (isSpeedQuery(text)) return FieldReportCommand.QuerySpeedLimit
@@ -233,6 +247,19 @@ object VoiceFieldReportParser {
         val question = listOf("얼마", "몇", "뭐", "뭔", "알려", "어때", "어떻", "확인").any { t.contains(it) }
         val speedWord = listOf("제한속도", "속도", "키로", "킬로", "km").any { t.contains(it) }
         return question && speedWord
+    }
+
+    /**
+     * v0.80 (REMAINING-KM-DISPLAY-01): 남은 거리 질의인가 — `남은 킬로수` · `남은 거리` · `남은거리 표시` · `얼마 남았어`.
+     * `제한속도 얼마야` 처럼 제한속도를 묻는 발화와 구분한다(제한속도/속도제한 이 들어 있으면 제외).
+     */
+    fun isRemainingDistanceQuery(t: String): Boolean {
+        if (t.contains("제한속도") || t.contains("속도제한")) return false
+        val keys = listOf("남은거리", "남은킬로", "남은키로", "남은km", "남은주행", "남은미터", "남은마일", "남거리", "남은정거장")
+        if (keys.any { t.contains(it) }) return true
+        val remain = t.contains("남았") || t.contains("남은") || t.contains("남어")
+        val dist = t.contains("거리") || t.contains("킬로") || t.contains("키로") || t.contains("km")
+        return remain && dist
     }
 
     /** 문장에서 제한속도(km/h)를 뽑는다 — 숫자(`50`) 또는 한국어 수(`오십`, `팔십`, `백`). */
@@ -354,6 +381,31 @@ object VoiceFieldReportParser {
 
     private fun isElderlyZoneMention(t: String): Boolean =
         listOf("노인보호구역", "노인보호", "노인구역", "실버존", "실버구역", "노인보호구역").any { t.contains(it) }
+
+    /**
+     * v0.80 (VOICE-SIGNAL-CAM-CRUD-01): 신호 단속 카메라 발화 판정 —
+     *  - `"신호과속카메라"`(유사 띄어쓰기·오인식 포함, `신호`와 `과속`이 함께) → `signal_speed`(신호·과속 동시단속카메라)
+     *  - `"신호위반카메라"` · `"신호"` · `"신호카메라"` → `signal_only`(신호위반 단속카메라)
+     * @return [com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_SPEED] / [com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_ONLY], 아니면 null
+     */
+    fun signalCameraKindOf(t: String): String? {
+        if (!t.contains("신호")) return null
+        if (t.contains("신호과속") || (t.contains("신호") && t.contains("과속"))) {
+            return com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_SPEED
+        }
+        if (t.contains("신호위반")) return com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_ONLY
+        // 오인식 허용: 신호카메라·신호카몌라·신호캠 등
+        val cameraWord = t.contains("카메라") || t.contains("카몌라") || t.contains("캠") || t.contains("단속")
+        if (cameraWord) return com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_ONLY
+        // "신호" 한 마디(등록·삭제 동사·조사 포함) — 예: "신호", "신호 있어", "신호 등록", "신호 지워"
+        if (t.contains("신호등") || t.contains("신호대기") || t.contains("신호대")) return null
+        val trimVerb = Regex("""(등록|등록해|추가|있어|있음|이야|이에요|야|요|해|해줘|좀|표시|해제|삭제|지워|지워줘|없애|빼)$""")
+        val trimPlace = Regex("""^(여기|현지점|이곳|현위치|여기에|현지점에)""")
+        var rest = t
+        repeat(3) { rest = rest.replace(trimPlace, "").replace(trimVerb, "") }
+        rest = rest.replace("신호", "")
+        return if (rest.isEmpty()) com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_ONLY else null
+    }
 
     private fun isFixedCameraMention(t: String): Boolean {
         val camera = t.contains("카메라") || t.contains("단속")

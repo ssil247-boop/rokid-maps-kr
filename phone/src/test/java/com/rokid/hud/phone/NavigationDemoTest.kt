@@ -593,9 +593,10 @@ class NavigationDemoTest {
             mode = TravelMode.TRANSIT.key
         )
         val demo = NavigationDemoPlayer.fromRoute(route, TravelMode.TRANSIT, routeStartLat, routeStartLng, "남동구청")
-        // v0.75 (DEMO-REALSPEED-01): 도보·대중교통 모의주행은 1× 현실 속도(더 이상 30초 압축이 아니다)
+        // v0.75 (DEMO-REALSPEED-01): 도보·대중교통 모의주행은 현실 속도 모드(30초 압축 아님)
         assertTrue("현실 시간 모드", demo.isRealTime)
-        assertTrue("전체 ${demo.finishMs}ms", demo.finishMs > 35_000)
+        // v0.80 (TRANSIT-DEMO-RIDE-FLOW-01): 승차 구간은 정류장 단위로 시원하게 진행 — 예전 1× 대기(수십 분)보다 짧다
+        assertTrue("전체 ${demo.finishMs}ms", demo.finishMs in 5_000..60_000)
         val infos = demo.segments.map { it.transitStopInfo }.filter { it.isNotBlank() }
         assertTrue("노선 표기 $infos", infos.any { it.contains("72번 버스") })
         assertTrue("하차할 정류장 $infos", infos.any { it.contains("하차할") })

@@ -66,6 +66,9 @@ class RoadAlertStore(
                 k.contains("school") || k.contains("어린이") || k.contains("스쿨") -> "school_zone"
                 k.contains("fixed") && k.contains("cam") -> "fixed_camera"
                 k.contains("mobile") && k.contains("cam") -> "mobile_camera"
+                // v0.80 (VOICE-SIGNAL-CAM-CRUD-01): 신호 단속 카메라 — 신호·과속 동시 / 신호위반
+                k.contains("signal") && k.contains("speed") -> "signal_speed_camera"
+                k.contains("signal") -> "signal_camera"
                 k.contains("accident") || k.contains("사고") -> "accident"
                 k.contains("congestion") || k.contains("정체") || k.contains("막힘") -> "congestion"
                 k.contains("hazard") || k.contains("위험물") || k.contains("장애물") || k.contains("낙하") -> "hazard"
@@ -84,6 +87,8 @@ class RoadAlertStore(
             "school_zone" -> "어린이보호구역"
             "fixed_camera" -> "고정 단속 카메라"
             "mobile_camera" -> "이동식 단속 카메라"
+            "signal_camera" -> "신호위반 단속카메라"
+            "signal_speed_camera" -> "신호·과속 동시단속카메라"
             else -> kind
         }
     }
@@ -200,6 +205,7 @@ class RoadAlertStore(
         "accident" -> 2
         "elderly_zone", "school_zone" -> 3
         "fixed_camera", "mobile_camera" -> 4
+        "signal_camera", "signal_speed_camera" -> 4
         "congestion" -> 5
         else -> 6
     }

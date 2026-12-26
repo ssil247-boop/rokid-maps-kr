@@ -259,7 +259,8 @@ class HudV46Test {
         assertTrue(view.contains("tripleChevronNotchPaint"))
         // 자차는 Heading-Up 유지(지도 회전 기준 플레이어 각도)
         // v0.76 (MYCAR-ARROW-HEADING-01): 길안내 방향·차선 위치에 맞춰 회전·이동한다
-        assertTrue(fn.contains("drawTripleCarArrow(canvas, cx + carLaneShiftPx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE, arrowAngle.toFloat())"))
+        // v0.80 (MAP-CENTER-ON-CAR-01): 내 차 화살표는 미니맵 정중앙(carCx)에 고정
+        assertTrue(fn.contains("drawTripleCarArrow(canvas, carCx, cy, HudRenderPolicy.TRIPLE_MAP_CAR_SIZE, arrowAngle.toFloat())"))
         assertTrue(fn.contains("MyCarArrowPolicy.travelHeadingDeg("))
         assertTrue(fn.contains("MyCarArrowPolicy.arrowAngleDeg("))
     }
