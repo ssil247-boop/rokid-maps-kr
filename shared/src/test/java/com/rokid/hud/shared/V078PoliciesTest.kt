@@ -68,10 +68,10 @@ class V078PoliciesTest {
         val walkLeg = DemoTimingPolicy.demoLegDurationMs(DemoTimingPolicy.Leg(900.0, "walking"))
         assertEquals(2_500L, walkLeg)
         val busLeg = DemoTimingPolicy.demoLegDurationMs(DemoTimingPolicy.Leg(2000.0, "transit", "BUS", riding = true, stopCount = 3))
-        // v0.80 (TRANSIT-DEMO-RIDE-FLOW-01): 승차 구간은 정류장 단위로 시원하게(4× · 하위 구간 4.5초 상한 + 정차 0.9초×3)
-        assertEquals(7_200L, busLeg)
-        assertEquals(1_200L + 900L, DemoTimingPolicy.transitRideLegMs(0.0, "BUS", 1))
-        assertEquals(4_500L + 700L, DemoTimingPolicy.transitRideLegMs(9_000.0, "SUBWAY", 1))
+        // v0.80 (TRANSIT-DEMO-RIDE-FLOW-01) → v0.81 (TRANSIT-DEMO-2X-FASTER-01): 8× 배속 · 하위 구간 2.25초 상한 + 정차 0.45초×3
+        assertEquals(3_600L, busLeg)
+        assertEquals(600L + 450L, DemoTimingPolicy.transitRideLegMs(0.0, "BUS", 1))
+        assertEquals(2_250L + 350L, DemoTimingPolicy.transitRideLegMs(9_000.0, "SUBWAY", 1))
         // 배속 옵션은 그대로 적용
         assertEquals(1_250L, DemoTimingPolicy.demoLegDurationMs(DemoTimingPolicy.Leg(900.0, "walking"), 2f))
     }

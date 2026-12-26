@@ -94,13 +94,14 @@ class V074GlassesTest {
     fun `V074_g3 HudView 왼쪽 칸은 도착 시각과 소요시간을 자동 축소해 그린다`() {
         val left = hudView.substringAfter("private fun drawTripleLeftZone(").substringBefore("private fun drawTripleCarIcon(")
         assertTrue(left.contains("HudRenderPolicy.tripleArrivalClock(now, state.etaMinutes)"))
-        assertTrue(left.contains("HudRenderPolicy.tripleDurationText(state.etaMinutes)"))
-        assertTrue(left.contains("HudRenderPolicy.tripleEtaDurationRect(w, h)"))
+        // v0.81 (REMAINING-TIME-DIST-SINGLE-LINE-01): 소요시간·남은 거리 줄을 한 줄로 합쳤다 — `18분 · 3.2km`
+        assertTrue(left.contains("HudRenderPolicy.tripleRemainingTimeDistLabel(state.etaMinutes, state.remainingDestDistM)"))
+        assertTrue(left.contains("HudRenderPolicy.tripleRemainRect(w, h)"))
         assertTrue(left.contains("HudRenderPolicy.tripleLeftVScale(w, h)"))
         assertTrue("도착 시각 자동 축소", left.contains("fitTextToWidth(etaText, etaPaint"))
-        assertTrue("소요시간 자동 축소", left.contains("fitTextToWidth(durText, durPaint"))
-        assertTrue(policy.contains("fun tripleEtaDurationRect("))
-        assertTrue(policy.contains("fun tripleDurationText("))
+        assertTrue("남은 시간·거리 자동 축소", left.contains("HudRenderPolicy.fitTextSize("))
+        assertTrue(policy.contains("fun tripleRemainRect("))
+        assertTrue(policy.contains("fun tripleRemainingTimeDistLabel("))
     }
 
     // ── CENTERFIT-01: 가운데 32% 자동 글자 크기 ─────────────────────────────

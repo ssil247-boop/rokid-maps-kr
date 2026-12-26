@@ -167,14 +167,14 @@ class RoadAlertStore(
      * 해제 — 120m 안 같은 종류(종류가 비면 모든 종류) 알림을 지운다.
      * @return 지운 개수
      */
-    fun removeNear(kind: String, lat: Double, lng: Double): Int {
+    fun removeNear(kind: String, lat: Double, lng: Double, radiusM: Double = REMOVE_RADIUS_M): Int {
         if (lat == 0.0 && lng == 0.0) return 0
         val k = normalizeKind(kind)
         val list = all().toMutableList()
         val before = list.size
         list.removeAll {
             (k.isEmpty() || it.kind == k) &&
-                RoadReportPrivacyFilter.distanceM(lat, lng, it.lat, it.lng) <= REMOVE_RADIUS_M
+                RoadReportPrivacyFilter.distanceM(lat, lng, it.lat, it.lng) <= radiusM
         }
         if (list.size == before) return 0
         persist(list)

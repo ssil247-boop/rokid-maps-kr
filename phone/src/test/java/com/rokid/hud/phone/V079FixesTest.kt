@@ -156,7 +156,7 @@ class V079FixesTest {
         assertTrue(svc.contains("JunctionAutoZoomPolicy.zoomLevel(\n            distToNext, rawManeuver, nav?.currentInstruction.orEmpty(), speedKmh"))
         assertTrue(svc.contains("fun junctionZoomLevel(): Float"))
         // 폰 지도 목표 줌에 교차로 확대 반영
-        assertTrue(main.contains("DynamicZoomPolicy.phoneTargetZoom(walking, service?.dynamicZoomBoost() ?: 0f, service?.junctionZoomLevel() ?: 0f)"))
+        assertTrue(main.contains("DynamicZoomPolicy.phoneTargetZoom(walking, service?.dynamicZoomBoost() ?: 0f, service?.junctionZoomLevel() ?: 0f, service?.speedZoomFactor() ?: 1f)"))
         assertTrue(dzoom.contains("PHONE_JUNCTION_GAIN"))
         assertTrue(dzoom.contains("PHONE_JUNCTION_ZOOM_MAX"))
         assertEquals(minOf(16.5 + DynamicZoomPolicy.PHONE_ZOOM_GAIN + DynamicZoomPolicy.PHONE_JUNCTION_GAIN, DynamicZoomPolicy.PHONE_JUNCTION_ZOOM_MAX),

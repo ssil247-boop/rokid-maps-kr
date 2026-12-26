@@ -219,10 +219,10 @@ class V68FixesTest {
     fun `V68_9 버전 71 과 6_8 그리고 보존 항목이 남아 있다`() {
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phoneGradle.contains("versionCode = 85"))
-        assertTrue(phoneGradle.contains("versionName = \"0.80\""))
-        assertTrue(glassesGradle.contains("versionCode = 85"))
-        assertTrue(glassesGradle.contains("versionName = \"0.80\""))
+        assertTrue(phoneGradle.contains("versionCode = 86"))
+        assertTrue(phoneGradle.contains("versionName = \"0.81\""))
+        assertTrue(glassesGradle.contains("versionCode = 86"))
+        assertTrue(glassesGradle.contains("versionName = \"0.81\""))
         // 절대 보존: BT SPP UUID · 원문 박스 · 비공개 저장소 · 서명 해시 0
         assertTrue(repoFile("shared/src/main/java/com/rokid/hud/shared/protocol/ProtocolConstants.kt").readText().contains("e7a1c4f0-4b2e-4f8a-9c1d-b0a1714a7101"))
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/VoiceFeedback.kt").readText().contains("ssil247-boop/Balni-navi-feedback-"))

@@ -1271,6 +1271,13 @@ object HudRenderPolicy {
     }
 
     /**
+     * v0.81 (REMAINING-TIME-DIST-SINGLE-LINE-01): 남은 시간과 남은 거리 **한 줄** 문구 — `18분 · 3.2km`.
+     * 양쪽 다 모르면 빈 문자열, 한쪽만 알면 그 값만. [com.rokid.hud.shared.guide.RemainingTimeDistPolicy] 공용.
+     */
+    fun tripleRemainingTimeDistLabel(etaMinutes: Int, distM: Int): String =
+        com.rokid.hud.shared.guide.RemainingTimeDistPolicy.singleLine(etaMinutes, distM)
+
+    /**
      * v0.74 (CENTERFIT-01 · LEFT-ETA-01): **글자 크기 자동 축소** — [measuredWidth] 가 [maxWidth] 를 넘으면
      * 들어오도록 [baseSize] 를 최대 [minScale] 배까지 줄인다. 말줄임(잘림) 대신 글자를 줄이는 데 쓴다.
      */
@@ -2016,7 +2023,8 @@ object HudRenderPolicy {
         walking: Boolean,
         dynamicZoom: Float = 0f,
         approach: Boolean = false,
-        junctionZoom: Float = 0f
+        junctionZoom: Float = 0f,
+        speedZoomFactor: Float = 1f
     ): Float {
         val base = if (walking) TRIPLE_WALK_MAP_SCALE else TRIPLE_MAP_SCALE
         val dz = if (dynamicZoom.isFinite()) dynamicZoom.coerceIn(0f, 1f) else 0f
@@ -2024,8 +2032,12 @@ object HudRenderPolicy {
         val withApproach = if (approach && !walking) zoomed * TRIPLE_APPROACH_ZOOM else zoomed
         if (walking) return withApproach
         // v0.79 (JUNCTION-AUTO-ZOOM-01): 좌회전·우회전 교차로 진입 전 자동 확대(최대 1.85배) — 통과하면 0 → 원래 축척
-        val jz = if (junctionZoom.isFinite()) junctionZoom.coerceIn(0f, 1f) else 0f
-        return withApproach * com.rokid.hud.shared.guide.JunctionAutoZoomPolicy.zoomFactor(jz)
+        // v0.81 (MAP-SPEED-AUTO-ZOOM-01): 차량 속도 자동 확대·축소(저속 ×1.22 · 중속 ×1 · 고속 ×0.86)와
+        //   **교차로 확대 우선**으로 결합한다(곱하지 않고 큰 쪽 — [SpeedAutoZoomPolicy.combineWithJunction]).
+        val combined = com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.combineWithJunction(
+            if (speedZoomFactor.isFinite()) speedZoomFactor else 1f, junctionZoom
+        )
+        return withApproach * combined
     }
 
     /**
@@ -2065,10 +2077,60 @@ object HudRenderPolicy {
     const val TRIPLE_TURN_MARKER_RADIUS = 5.4f
     /** 다음 회전 강조 원 중심 점 반지름(px) */
     const val TRIPLE_TURN_MARKER_DOT = 1.8f
-    /** 단속카메라 링 반지름(px) */
-    const val TRIPLE_CAMERA_MARKER_RADIUS = 7.4f
-    /** 단속카메라 링 안 속도 숫자 글자 크기(px) */
-    const val TRIPLE_CAMERA_TEXT_SIZE = 7.5f
+    /** 단속카메라 링 반지름(px) — v0.81 (CAM-ICON-VISIBLE-BANNER-01): 시인성 보강 7.4 → 9.6 */
+    const val TRIPLE_CAMERA_MARKER_RADIUS = 9.6f
+    /** 단속카메라 링 안 속도 숫자 글자 크기(px) — v0.81: 7.5 → 8.5 */
+    const val TRIPLE_CAMERA_TEXT_SIZE = 8.5f
+
+    // ── v0.81 (CAM-ICON-VISIBLE-BANNER-01): 화면 하단 우측 카메라 경고 칩 ──────────────────
+    //  기존 상단·긴 문구(`! 200m 전방 과속단속 · 제한 60`)를 삭제하고, 전방 카메라가 있으면
+    //  **크고 선명한 카메라 그림 아이콘 + 작은 `(신호)`/`(과속)`/`(신호·과속)` 글자 + `N m` 거리**만 띄운다.
+    /** 카메라 경고 칩이 대체하는 3분할 안내 구역 아래쪽 두 줄(다다음 예고·대중교통 도착) 시작 오프셋 */
+    const val TRIPLE_CAMERA_CHIP_TOP = 158f
+    const val TRIPLE_CAMERA_CHIP_H = 38f
+    /** 차량용 모서리 칩 크기(px) — 480×640 기준 */
+    const val CAMERA_CHIP_W = 104f
+    const val CAMERA_CHIP_H = 40f
+    const val CAMERA_CHIP_MARGIN = 6f
+
+    /** 전방 카메라 경고 칩을 띄우는가 — 1..CAMERA 표시 범위(1,000m). */
+    fun cameraChipActive(cameraDistM: Int, alertRangeM: Int = com.rokid.hud.shared.guide.SpeedCameraRangePolicy.MAX_DISPLAY_M): Boolean =
+        cameraDistM in 1..alertRangeM
+
+    /** 카메라 경고 칩의 작은 종류 글자 — `(신호)` · `(과속)` · `(신호·과속)` · `(구간)` · `(이동식)`. */
+    fun cameraChipKindLabel(cameraKind: String?, isMobile: Boolean): String {
+        if (isMobile) return "(이동식)"
+        return when (com.rokid.hud.shared.guide.CameraKindPolicy.normalize(cameraKind)) {
+            com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_ONLY -> "(신호)"
+            com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_SPEED -> "(신호·과속)"
+            com.rokid.hud.shared.guide.CameraKindPolicy.SECTION -> "(구간)"
+            else -> "(과속)"
+        }
+    }
+
+    /** 카메라 경고 칩의 거리 글자 — `200m` · `1.0km` */
+    fun cameraChipDistanceLabel(distM: Int): String =
+        if (distM >= 1000) String.format(java.util.Locale.US, "%.1fkm", distM / 1000.0) else "${distM}m"
+
+    /**
+     * 3분할 안내 구역 맨 아래(다다음 회전 예고·대중교통 도착 줄 자리)의 카메라 경고 칩 사각형.
+     * 이 칩이 뜨면 그 두 줄은 그리지 않는다 — 3분할 요소와 겹침 0.
+     */
+    fun tripleCameraChipRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
+        val s = tripleCenterScale(h)
+        val top = z[1] + TRIPLE_CAMERA_CHIP_TOP * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_CAMERA_CHIP_H * s)
+    }
+
+    /** 3분할 외 레이아웃(전체화면·미니 등)의 화면 하단 우측 모서리 칩 사각형. */
+    fun cornerCameraChipRect(w: Float, h: Float, bottomInset: Float = 0f, scale: Float = 1f): FloatArray {
+        val cw = CAMERA_CHIP_W * scale
+        val ch = CAMERA_CHIP_H * scale
+        val right = w - CAMERA_CHIP_MARGIN
+        val bottom = h - CAMERA_CHIP_MARGIN - bottomInset
+        return floatArrayOf(right - cw, bottom - ch, right, bottom)
+    }
     /** 지하차도 양옆 벽 가이드 — 경로선에서 좌우로 띄우는 거리(px) */
     const val TRIPLE_UNDERPASS_WALL_OFFSET = 8.0f
     /** 지하차도 벽 점선 선 굵기(px) */
@@ -2278,8 +2340,14 @@ object HudRenderPolicy {
      * 하단 3분할의 모든 요소 사각형 — 겹침 0건·상단 2/3 비움 검사용.
      * 이름과 사각형을 함께 돌려준다(호출부는 영역별로 검사).
      */
-    fun tripleElementRects(w: Float, h: Float, laneCount: Int = 4, mapOnRight: Boolean = false): List<Pair<String, FloatArray>> {
-        val out = ArrayList<Pair<String, FloatArray>>(14)
+    fun tripleElementRects(
+        w: Float,
+        h: Float,
+        laneCount: Int = 4,
+        mapOnRight: Boolean = false,
+        cameraAlert: Boolean = false
+    ): List<Pair<String, FloatArray>> {
+        val out = ArrayList<Pair<String, FloatArray>>(15)
         out.add("gauge" to tripleGaugeRect(w, h))
         out.add("limit" to tripleLimitRect(w, h))
         out.add("eta" to tripleEtaRect(w, h))
@@ -2296,9 +2364,14 @@ object HudRenderPolicy {
         out.add("maneuver" to tripleManeuverRect(w, h, mapOnRight))
         out.add("road" to tripleRoadRect(w, h, mapOnRight))
         out.add("badge" to tripleBadgeRect(w, h, mapOnRight))
-        out.add("nextTurn" to tripleNextTurnRect(w, h, mapOnRight))
-        // v3.5: 대중교통 실시간 도착 한 줄 (가운데 구역 맨 아래 — 다다음 회전 예고 아래)
-        out.add("transitArrival" to tripleTransitArrivalRect(w, h, mapOnRight))
+        if (cameraAlert) {
+            // v0.81 (CAM-ICON-VISIBLE-BANNER-01): 카메라 경고 칩이 다다음 예고·대중교통 도착 줄 자리를 대체한다
+            out.add("cameraChip" to tripleCameraChipRect(w, h, mapOnRight))
+        } else {
+            out.add("nextTurn" to tripleNextTurnRect(w, h, mapOnRight))
+            // v3.5: 대중교통 실시간 도착 한 줄 (가운데 구역 맨 아래 — 다다음 회전 예고 아래)
+            out.add("transitArrival" to tripleTransitArrivalRect(w, h, mapOnRight))
+        }
         out.add("map" to tripleMapRect(w, h, mapOnRight))
         out.add("status" to tripleStatusRect(w, h))
         return out
@@ -2315,8 +2388,14 @@ object HudRenderPolicy {
     }
 
     /** 하단 3분할 요소끼리 겹치는 쌍이 하나도 없는가(요소는 모두 화면 안). */
-    fun tripleHasNoOverlap(w: Float, h: Float, laneCount: Int = 4, mapOnRight: Boolean = false): Boolean {
-        val rects = tripleElementRects(w, h, laneCount, mapOnRight)
+    fun tripleHasNoOverlap(
+        w: Float,
+        h: Float,
+        laneCount: Int = 4,
+        mapOnRight: Boolean = false,
+        cameraAlert: Boolean = false
+    ): Boolean {
+        val rects = tripleElementRects(w, h, laneCount, mapOnRight, cameraAlert)
         for (i in rects.indices) {
             val a = rects[i].second
             if (a[0] < -0.01f || a[2] > w + 0.01f || a[1] < -0.01f || a[3] > h + 0.01f) return false

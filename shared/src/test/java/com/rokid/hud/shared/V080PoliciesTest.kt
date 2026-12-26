@@ -30,13 +30,13 @@ class V080PoliciesTest {
 
     @Test
     fun `V080_1 대중교통 승차 모의주행은 정류장 단위로 시원하게 진행한다`() {
-        // 하위 구간 최소 1.2초 + 정차(버스 0.9초 / 지하철 0.7초)
-        assertEquals(2_100L, DemoTimingPolicy.transitRideLegMs(0.0, "BUS", 1))
-        assertEquals(4_500L + 900L, DemoTimingPolicy.transitRideLegMs(9_000.0, "BUS", 1))
-        assertEquals(4_500L + 700L, DemoTimingPolicy.transitRideLegMs(9_000.0, "SUBWAY", 1))
-        // 지하철은 36km/h 기준 4× 배속 → 600m 는 min 상한에 안 닿고 1.2초 이상
+        // v0.81 (TRANSIT-DEMO-2X-FASTER-01): 8× 배속 — 하위 구간 최소 0.6초 + 정차(버스 0.45초 / 지하철 0.35초)
+        assertEquals(1_050L, DemoTimingPolicy.transitRideLegMs(0.0, "BUS", 1))
+        assertEquals(2_250L + 450L, DemoTimingPolicy.transitRideLegMs(9_000.0, "BUS", 1))
+        assertEquals(2_250L + 350L, DemoTimingPolicy.transitRideLegMs(9_000.0, "SUBWAY", 1))
+        // 지하철은 36km/h 기준 8× 배속 → 600m 는 min 상한에 안 닿고 0.6초 이상
         val subway = DemoTimingPolicy.transitRideLegMs(600.0, "SUBWAY", 1)
-        assertTrue("지하철 600m ${subway}ms", subway in 1_900L..5_200L)
+        assertTrue("지하철 600m ${subway}ms", subway in 1_900L..3_000L)
         assertTrue(DemoTimingPolicy.isTransitRide("transit", true))
         assertFalse(DemoTimingPolicy.isTransitRide("transit", false))
         assertFalse(DemoTimingPolicy.isTransitRide("driving", true))

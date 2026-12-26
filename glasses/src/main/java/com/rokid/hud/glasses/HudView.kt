@@ -125,6 +125,13 @@ class HudView @JvmOverloads constructor(
     /** v0.80 (MAP-CENTER-ON-CAR-01): 이번 프레임에 계산한 화살표 회전 dt(ms) */
     private var arrowDtMsForCenter: Long = 0L
     private var playerHeadingHoldDeg: Double = Double.NaN
+    /** v0.81 (MAP-SPEED-AUTO-ZOOM-01): 차량 속도 자동 확대·축소 — 직전 속도 구간(히스테리시스 ±5km/h)과 보간 배율 */
+    private var speedZoomTier: com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.Tier? = null
+    private var speedZoomFactorNow: Float = 1f
+    /** v0.81 (TURN-ARROW-SPEED-ADAPTIVE-DIST-01): 방향 화살표 탄력 거리 — 직전 속도 구간(히스테리시스) */
+    private var turnLookTier: com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.Tier? = null
+    /** v0.81 (TURN-ARROW-DIRECTION-LABEL-01): 이번 프레임 회전 화살표에 함께 띄우는 방면 라벨 */
+    private var turnDirectionLabelNow: String = ""
     private val routePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 7f
         strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
@@ -461,6 +468,10 @@ class HudView @JvmOverloads constructor(
             ).toFloat()
         }
         canvas.drawRect(0f, 0f, w, h, bgPaint)
+        // v0.81 (TURN-ARROW-SPEED-ADAPTIVE-DIST-01): 속도 3구간(저속<40 · 중속<80 · 고속≥80)을 히스테리시스로 — 프레임마다 한 번만 갱신
+        turnLookTier = com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.nextTier(
+            (state.speed * 3.6f).toDouble(), turnLookTier
+        )
         // v6.3 지시 2: 도착 완료 화면 리디자인 — 체크→도착했습니다→목적지명→요약 줄→친환경 한 줄(전용 화면, 겹침 0)
         if (state.instruction.isNotBlank() && isArrivedScreen()) {
             drawArrivalScreen(canvas, w, h)
@@ -485,6 +496,8 @@ class HudView @JvmOverloads constructor(
             // v3.0: 하단 3분할 HUD — 상단 2/3 는 완전히 비우고 하단 1/3 만 3열로 (v0.75: AR 오버레이 삭제)
             MapLayoutMode.BOTTOM_TRIPLE -> drawTripleLayout(canvas, w, h)
         }
+        // v0.81 (CAM-ICON-VISIBLE-BANNER-01): 전방 단속카메라 — 화면 하단 우측에 큰 카메라 그림 + 작은 종류 글자 + `N m` 거리
+        drawCameraAlertChip(canvas, w, h, mode)
         // v2.20: 차량 내비 — 안내 교차로 300m 안에서만 화면 하단에 작은 테두리 박스로 회전 화살표만.
         drawBottomIntersectionArrowIfNeeded(canvas, w, h, mode)
         // v2.21: 도보 내비 — 화면 하단 가운데에 큰 회전 화살표 상자를 늘 띄운다(걷는 길은 비워 둔다).
@@ -793,7 +806,8 @@ class HudView @JvmOverloads constructor(
                     state.effectiveManeuver(), state.instruction
                 ),
                 state.distToNextStep, (state.speed * 3.6f).toDouble()
-            )
+            ),
+            tier = turnLookTier
         )
 
     /**
@@ -814,7 +828,8 @@ class HudView @JvmOverloads constructor(
         if (state.turnCleared) return activeManeuver()
         // v0.77: 직진·출발 스텝에서도 탄력 거리 안이면 다가오는 회전 화살표로 전환(글씨와 동시)
         if (com.rokid.hud.shared.guide.TurnLookaheadPolicy.aheadVisible(
-                (state.speed * 3.6f).toDouble(), state.turnAheadDistM, state.turnAheadManeuver
+                (state.speed * 3.6f).toDouble(), state.turnAheadDistM, state.turnAheadManeuver,
+                tier = turnLookTier
             )
         ) return state.turnAheadManeuver.trim()
         // v0.70 (화살표-01): 폰이 게이트를 덮어 보낸 stateManeuver 대신 **게이트 전 rawManeuver** 를 기준으로 본다 —
@@ -872,7 +887,7 @@ class HudView @JvmOverloads constructor(
         else com.rokid.hud.shared.guide.TurnLookaheadPolicy.decideInstruction(
             state.instruction, state.maneuver, state.turnCleared,
             state.turnAheadManeuver, state.turnAheadInstruction, state.turnAheadDistM,
-            (state.speed * 3.6f).toDouble()
+            (state.speed * 3.6f).toDouble(), tier = turnLookTier
         )
 
     /** 도착 화면인가(도착 안내 + 남은 거리 0). */
@@ -1026,23 +1041,14 @@ class HudView @JvmOverloads constructor(
             val secText = "! 구간단속 " + formatDistance(state.sectionRemainingM.toDouble()) + " 남음" +
                 (if (state.sectionAvgKmh > 0f) " · 평균 ${state.sectionAvgKmh.roundToInt()}km/h" else "") + lim
             canvas.drawText(truncateText(secText, camPaint, w), left, noteY, camPaint)
-        } else if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) {
-            // v0.80 (SIGNAL-SPEED-CAM-ICON-01): 카메라 종류별 이름(과속 / 신호위반 / 신호·과속 / 구간단속)
-            val what = when {
-                state.cameraIsMobile -> "이동식 단속카메라"
-                state.cameraKind.isNotBlank() -> com.rokid.hud.shared.guide.CameraKindPolicy.label(state.cameraKind)
-                else -> "과속카메라"
-            }
-            val camText = if (state.cameraLimitKmh > 0) {
-                "! ${state.cameraDistM}m 전방 $what · 제한 ${state.cameraLimitKmh}"
-            } else "! ${state.cameraDistM}m 전방 $what"
-            canvas.drawText(truncateText(camText, camPaint, w), left, noteY, camPaint)
         } else if (!hasFix) {
             val waitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = hudDimGreen; typeface = Typeface.MONOSPACE; textSize = 13f
             }
             canvas.drawText("GPS 신호 대기 중", left, noteY, waitPaint)
         }
+        // v0.81 (CAM-ICON-VISIBLE-BANNER-01): 전방 카메라의 긴 글자 줄(`! 200m 전방 과속단속 · 제한 60`)은 삭제 —
+        //   화면 하단 우측 카메라 그림 칩([drawCameraAlertChip])이 대신한다.
     }
 
     // ── Voice destination flow panel ─────────────────────────────────────
@@ -1552,13 +1558,13 @@ class HudView @JvmOverloads constructor(
                 canvas.drawText(instrTrunc, textLeft, centerY + 16f, instrPaint)
 
                 // v2.13: 교차로 차선은 아래 작은 상자로 따로 띄운다(줄 안에 섞지 않는다).
+                // v0.81 (CAM-ICON-VISIBLE-BANNER-01): 긴 카메라 글자(`카메라 300m`) 삭제 — 하단 우측 카메라 그림 칩이 대신한다
                 val extra = listOfNotNull(
                     state.landmark.takeIf { it.isNotBlank() }?.let { "$it 앞" },
                     state.transitStopInfo.takeIf { it.isNotBlank() },
                     if (state.sectionRemainingM >= 0) "구간단속 ${formatDistance(state.sectionRemainingM.toDouble())}" +
                         (if (state.sectionAvgKmh > 0f) " 평균${state.sectionAvgKmh.roundToInt()}" else "")
-                    else if (state.cameraDistM in 1..CAMERA_ALERT_RANGE_M)
-                        (if (state.cameraIsMobile) "이동식 카메라 " else "카메라 ") + "${state.cameraDistM}m" else null
+                    else null
                 ).joinToString(" · ")
                 if (extra.isNotBlank()) {
                     val extraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1931,7 +1937,9 @@ class HudView @JvmOverloads constructor(
                 schoolZoneName = if (driving) state.schoolZoneName else "",
                 sectionRemainingM = if (driving) state.sectionRemainingM else -1,
                 sectionAvgKmh = if (driving) state.sectionAvgKmh else -1f,
-                cameraDistM = if (driving) state.cameraDistM else -1,
+                // v0.81 (CAM-ICON-VISIBLE-BANNER-01): 전방 카메라의 긴 경고 문구(`! 200m 전방 과속단속 · 제한 60`)를 HUD 에서 삭제 —
+                //   카메라는 화면 하단 우측 카메라 그림 칩([drawCameraAlertChip])이 그림+작은 종류 글자+거리로만 보여 준다.
+                cameraDistM = -1,
                 cameraLimitKmh = if (driving) state.cameraLimitKmh else -1,
                 cameraIsMobile = driving && state.cameraIsMobile,
                 // v0.80 (SIGNAL-SPEED-CAM-ICON-01): 전방 카메라 종류 — 종류별 이름으로 안내
@@ -2519,7 +2527,7 @@ class HudView @JvmOverloads constructor(
         // v5.3: 대중교통 승차 안내(`🚏 시청앞 정류장 · 72번 버스 탑승`)가 있으면 맨 앞에
         if (state.transitBoardText.isNotBlank()) parts.add(state.transitBoardText)
         if (includeStopInfo && state.transitStopInfo.isNotBlank()) parts.add(state.transitStopInfo)
-        if (includeStopInfo && state.cameraDistM in 1..CAMERA_ALERT_RANGE_M) parts.add("카메라 ${state.cameraDistM}m")
+        // v0.81 (CAM-ICON-VISIBLE-BANNER-01): 상태줄의 `카메라 N m` 글자 삭제 — 하단 우측 카메라 그림 칩이 대신한다
         if (state.departTime.isNotBlank() || state.arriveTime.isNotBlank()) {
             parts.add("${state.departTime} → ${state.arriveTime}".trim(' ', '→'))
         }
@@ -3251,20 +3259,9 @@ class HudView @JvmOverloads constructor(
             etaFit, etaLeft,
             rowCy - (etaPaint.descent() + etaPaint.ascent()) / 2f, etaPaint
         )
-        // v0.74 (LEFT-ETA-01): 남은 소요시간(`19분` · `1시간 23분`) — 도착 시각 바로 아래 줄, 자동 축소
-        val durText = HudRenderPolicy.tripleDurationText(state.etaMinutes)
-        val dr = HudRenderPolicy.tripleEtaDurationRect(w, h)
-        val durPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = hudGreen
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textSize = HudRenderPolicy.TRIPLE_ETA_DURATION_TEXT_SIZE * es
-            textAlign = Paint.Align.LEFT
-        }
-        val durFit = fitTextToWidth(durText, durPaint, (dr[2] - dr[0]).coerceAtLeast(1f), 0.62f)
-        val durCy = (dr[1] + dr[3]) / 2f
-        canvas.drawText(durFit, dr[0], durCy - (durPaint.descent() + durPaint.ascent()) / 2f, durPaint)
-        // v0.80 (REMAINING-KM-DISPLAY-01): 목적지까지 남은 거리 상시 표시 — `남은 3.2km` / `남은 850m`
-        val remText = HudRenderPolicy.tripleRemainingLabel(state.remainingDestDistM)
+        // v0.81 (REMAINING-TIME-DIST-SINGLE-LINE-01): 남은 시간과 남은 거리 **한 줄** — `18분 · 3.2km`.
+        //   v0.80 의 소요시간 줄 + 남은 거리 줄 두 줄을 한 줄로 합쳤다(공간 부족 시 글자 크기 자동 축소 → 말줄임).
+        val remText = HudRenderPolicy.tripleRemainingTimeDistLabel(state.etaMinutes, state.remainingDestDistM)
         if (remText.isNotBlank()) {
             val rr = HudRenderPolicy.tripleRemainRect(w, h)
             val remPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -3273,7 +3270,15 @@ class HudView @JvmOverloads constructor(
                 textSize = HudRenderPolicy.TRIPLE_REMAIN_TEXT_SIZE * es
                 textAlign = Paint.Align.LEFT
             }
-            val remFit = fitTextToWidth(remText, remPaint, (rr[2] - rr[0]).coerceAtLeast(1f), 0.62f)
+            val remFit = truncateText(
+                remText,
+                remPaint.apply {
+                    textSize = HudRenderPolicy.fitTextSize(
+                        textSize, measureText(remText), (rr[2] - rr[0]).coerceAtLeast(1f), 0.62f
+                    )
+                },
+                (rr[2] - rr[0]).coerceAtLeast(1f)
+            )
             val remCy = (rr[1] + rr[3]) / 2f
             canvas.drawText(remFit, rr[0], remCy - (remPaint.descent() + remPaint.ascent()) / 2f, remPaint)
         }
@@ -3523,16 +3528,20 @@ class HudView @JvmOverloads constructor(
         // v3.5: 대중교통 실시간 도착 한 줄(`72번 · 3분 후 도착`) — 가운데 구역 맨 아래
         // v5.0: 신호등 배지(`[▲ 진행 12s]` / `[■ 정지 25s]` / `[● 황색]`)가 있으면 같은 자리에 그린다
         // v6.7 (5): 톨게이트 500m 안이면 같은 자리에 차종별 예상 통행료 한 줄을 그린다.
+        // v0.81 (CAM-ICON-VISIBLE-BANNER-01): 전방 카메라가 있으면 안내 구역 맨 아래 자리를 카메라 경고 칩이 대신 쓴다(겹침 0).
+        val camChip = cameraAlertChipActive()
         val tollLine = if (isDriving() && !HudRenderPolicy.tripleShowsSignalBadge(state.signalState) &&
             HudRenderPolicy.tripleTransitBannerText(state.transitBoardText, state.transitArrivalText).isBlank()
         ) HudRenderPolicy.tripleTollLine(state.tollName, state.tollFareWon, state.tollFareSource, state.tollDistM) else ""
-        if (HudRenderPolicy.tripleShowsSignalBadge(state.signalState)) {
-            drawTripleSignalBadge(canvas, w, h)
-        } else {
-            val transitBanner = HudRenderPolicy.tripleTransitBannerText(state.transitBoardText, state.transitArrivalText)
-            if (tollLine.isNotBlank()) drawTripleTollLine(canvas, w, h, tollLine)
-            else if (transitBanner.isNotBlank()) drawTripleTransitArrival(canvas, w, h)
-            else if (!eyeMinimal) drawTripleViaPoints(canvas, w, h)
+        if (!camChip) {
+            if (HudRenderPolicy.tripleShowsSignalBadge(state.signalState)) {
+                drawTripleSignalBadge(canvas, w, h)
+            } else {
+                val transitBanner = HudRenderPolicy.tripleTransitBannerText(state.transitBoardText, state.transitArrivalText)
+                if (tollLine.isNotBlank()) drawTripleTollLine(canvas, w, h, tollLine)
+                else if (transitBanner.isNotBlank()) drawTripleTransitArrival(canvas, w, h)
+                else if (!eyeMinimal) drawTripleViaPoints(canvas, w, h)
+            }
         }
 
         val row = HudRenderPolicy.tripleManeuverRect(w, h, state.mapOnRight)
@@ -3659,6 +3668,15 @@ class HudView @JvmOverloads constructor(
         // v0.69 (8): 도착 화면에서는 도착지 상세 명칭(건물명·관공서명·주차장명 + 행정동)을 보여 준다
         val arrivedDetail = if (arrived && state.destDetail.isNotBlank()) state.destDetail else ""
         val structureLabel = HudRenderPolicy.tripleStructureLabel(state.structureKind, state.structureName)
+        // v0.81 (TURN-ARROW-DIRECTION-LABEL-01): 화살표로 방향 안내 중이면 어느 방향인지 방면 글자를 함께 — `가정역 사거리 방면`·`봉오대로`
+        //   (안내문 → 교차로명 → 랜드마크 → 도로명 → 목적지 순 폴백, 없으면 지어내지 않는다).
+        val dirLabel = if (isDriving()) com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.label(
+            activeInstruction(), state.roadName,
+            state.landmark.ifBlank { state.nextLandmark }, state.destName
+        ) else ""
+        turnDirectionLabelNow = dirLabel
+        val isTurnArrow = centerManeuver.isNotBlank() &&
+            !com.rokid.hud.shared.guide.CenterManeuverPolicy.key(centerManeuver).equals("straight", true)
         val roadText = if (eyeMinimal) "" else when {
             arrivedDetail.isNotBlank() -> arrivedDetail
             walkingCross.isNotBlank() -> walkingCross
@@ -3671,6 +3689,8 @@ class HudView @JvmOverloads constructor(
                 HudRenderPolicy.tripleHighwayGuideLabel(state.highwayGuide)
             // v0.69 (4): 고가도로 진입 / 고가도로 옆길 문구
             structureLabel.isNotBlank() -> structureLabel
+            // v0.81 (TURN-ARROW-DIRECTION-LABEL-01): 회전 화살표와 한 쌍으로 방면 글자
+            isTurnArrow && dirLabel.isNotBlank() -> dirLabel
             else -> HudRenderPolicy.tripleRoadLabel(
                 activeInstruction(), state.roadName, state.underpass, state.underpassName, state.highwayEntry,
                 state.structureKind, state.structureName, state.locationLabel
@@ -3754,7 +3774,7 @@ class HudView @JvmOverloads constructor(
         // v0.76 (CENTER-CLEAR-TURN-01): 회전을 마친 직후에는 다음 회전이 이미 중앙 화살표다 — 예고를 숨긴다.
         if (!arrived && com.rokid.hud.shared.guide.CenterTurnClearPolicy.shouldShowNextTurnPreview(
                 state.turnCleared, state.nextTurnManeuver, state.nextTurnDistM
-            ) && !HudRenderPolicy.tripleShowsDoubleJct(state.doubleJct)
+            ) && !HudRenderPolicy.tripleShowsDoubleJct(state.doubleJct) && !camChip
         ) {
             drawTripleNextTurnPreview(canvas, w, h)
         }
@@ -4025,6 +4045,68 @@ class HudView @JvmOverloads constructor(
             canvas.drawLine(left + size * 0.02f, cy - size * 0.08f, left + size * 0.22f, cy - size * 0.08f, stroke)
             canvas.drawLine(left + size * 0.08f, cy + size * 0.14f, left + size * 0.22f, cy + size * 0.14f, stroke)
         }
+    }
+
+    /** v0.81 (CAM-ICON-VISIBLE-BANNER-01): 전방 단속카메라 경고 칩을 띄우는가 — 차량(또는 안전운전) 중 1..CAMERA_ALERT_RANGE_M. */
+    private fun cameraAlertChipActive(): Boolean =
+        isDriving() && !state.indoorParking &&
+            HudRenderPolicy.cameraChipActive(state.cameraDistM, CAMERA_ALERT_RANGE_M)
+
+    /**
+     * v0.81 (CAM-ICON-VISIBLE-BANNER-01): **화면 하단 우측 카메라 경고 칩**.
+     *
+     * 발니님 요청(2026-12-26 14:38·14:43): `"과속카메라 경고를 상단이 아닌 화면 하단 우선으로 옮겨줘. 카메라그림만 표시해.(신호.과속) 글자 작게하구 알림과함께 몇m거리와.
+     * -기존 길게쓴 단속 글자표시는 삭제하구"`.
+     *
+     * 기존의 긴 문구(`! 200m 전방 과속단속 · 제한 60`)를 없애고 **큼직한 카메라 그림 아이콘 + 작은 `(신호)`/`(과속)`/`(신호·과속)` 글자 + `N m` 거리**만 띄운다.
+     * 3분할에서는 안내 구역 맨 아래(다다음 예고·대중교통 도착 줄 자리)에, 다른 레이아웃에서는 화면 오른쪽 아래 모서리에 그린다.
+     * `tripleCameraPoint` null 여부(경로선 없음·카메라 좌표 모름)와 무관하게 표시되고, `cameraDistM=-1`(통과)이면 즉시 사라진다.
+     */
+    private fun drawCameraAlertChip(canvas: Canvas, w: Float, h: Float, mode: MapLayoutMode) {
+        if (!cameraAlertChipActive()) return
+        val triple = mode == MapLayoutMode.BOTTOM_TRIPLE
+        val r = if (triple) HudRenderPolicy.tripleCameraChipRect(w, h, state.mapOnRight)
+        else HudRenderPolicy.cornerCameraChipRect(w, h)
+        val ch = r[3] - r[1]
+        // 바탕 — 지도·글자 위에 겹쳐도 읽히게 검정 + 밝은 테두리
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 242 }
+        canvas.drawRoundRect(r[0], r[1], r[2], r[3], 5f, 5f, bg)
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.8f; color = hudBrightGreen
+        }
+        canvas.drawRoundRect(r[0], r[1], r[2], r[3], 5f, 5f, border)
+        // ① 큼직한 카메라 그림 아이콘 — 칩 높이를 거의 채운다(종류별: 신호위반 카메라 / 과속 카메라)
+        val iconSize = ch * 0.84f
+        val iconCx = r[0] + 3f + iconSize / 2f
+        val iconCy = (r[1] + r[3]) / 2f
+        val iconKind = com.rokid.hud.shared.guide.CameraKindPolicy.iconKind(
+            if (state.cameraIsMobile) com.rokid.hud.shared.guide.CameraKindPolicy.MOBILE else state.cameraKind
+        )
+        drawCameraKindGlyph(canvas, iconCx, iconCy, iconSize, iconKind)
+        // ② 오른쪽: 작은 종류 글자 `(신호)`/`(과속)`/`(신호·과속)` + 큰 거리 `N m`
+        val textLeft = iconCx + iconSize / 2f + 4f
+        val textMaxW = (r[2] - 3f - textLeft).coerceAtLeast(1f)
+        val k = (ch / HudRenderPolicy.CAMERA_CHIP_H).coerceIn(0.78f, 1.2f)
+        val kindText = HudRenderPolicy.cameraChipKindLabel(state.cameraKind, state.cameraIsMobile)
+        val kindPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudGreen
+            typeface = Typeface.MONOSPACE
+            textSize = 11f * k
+            textAlign = Paint.Align.LEFT
+        }
+        val kindFit = truncateText(kindText, kindPaint, textMaxW)
+        val distText = HudRenderPolicy.cameraChipDistanceLabel(state.cameraDistM)
+        val distPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 20f * k
+            textAlign = Paint.Align.LEFT
+        }
+        distPaint.textSize = HudRenderPolicy.fitTextSize(distPaint.textSize, distPaint.measureText(distText), textMaxW, 0.6f)
+        val line1Y = r[1] + ch * 0.34f
+        val line2Y = r[1] + ch * 0.78f
+        canvas.drawText(kindFit, textLeft, line1Y - (kindPaint.descent() + kindPaint.ascent()) / 2f, kindPaint)
+        canvas.drawText(distText, textLeft, line2Y - (distPaint.descent() + distPaint.ascent()) / 2f, distPaint)
     }
 
     /** v6.7 (2): 음성 제보한 **이동식 카메라 그림** + `이동식 카메라 제보됨` 한 줄 — 가운데 구역 맨 위. */
@@ -4914,7 +4996,15 @@ class HudView @JvmOverloads constructor(
         val approach = if (state.v5ExtrasEnabled) HudRenderPolicy.tripleApproachZoomActive(
             state.dynamicZoom, state.underpass, state.structureKind, state.highwayEntry, state.highwayGuideKind
         ) else false
-        val scale = HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach, state.junctionZoom)
+        // v0.81 (MAP-SPEED-AUTO-ZOOM-01): 차량 속도 3구간 자동 확대·축소 — 저속 확대(×1.22) · 중속 기준 · 고속 축소(×0.86).
+        //   속도 구간은 히스테리시스(±5km/h), 배율은 부드럽게 보간 — 교차로 확대(JunctionAutoZoomPolicy)와는 우선순위 결합(큰 쪽).
+        if (!pedestrian) {
+            val st = com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.nextTier((state.speed * 3.6f).toDouble(), speedZoomTier)
+            speedZoomTier = st
+            val target = com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.zoomFactor(st)
+            speedZoomFactorNow += (target - speedZoomFactorNow) * 0.18f
+        }
+        val scale = HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach, state.junctionZoom, speedZoomFactorNow)
         // v0.80 (MAP-CENTER-ON-CAR-01): 카메라 중심을 내 차 위치에 고정 — 권장 차선 이동분(carLaneShiftPx)만큼
         //   내 차 화살표를 옮기는 대신 **지도를 반대로 옮겨** 미니맵 정중앙이 항상 내 차가 되게 한다.
         val arrowNowMs0 = android.os.SystemClock.elapsedRealtime()
@@ -4971,41 +5061,54 @@ class HudView @JvmOverloads constructor(
                 // v4.6: 이중 리본 — 낮은 알파 케이싱 + 밝은 코어
                 canvas.drawPath(path, tripleRouteCasingPaint)
                 canvas.drawPath(path, tripleRouteCorePaint)
-                // v5.9 (8): 실시간 교통 혼잡 구간 — 단색(#00FF66) HUD 에서는 색 대신 굵기·명암·줄무늬로 구분한다.
-                //   서행 = 굵은 반투명 헤일로, 지체 = 성긴 줄무늬, 정체 = 촘촘한 줄무늬.
+                // v5.9 (8) → v0.81 (MINIMAP-CONGESTION-LINE-CUT-01): 실시간 교통 혼잡 구간 — 단색 HUD 에서는 **경로선(#00FF66)을 지우지 않는**
+                //   방식으로 구분한다. 예전처럼 검정(#001809) 점선을 더 굵게 덮어 안내선이 중간에 끊겨 사라져 보이던 문제 수정.
+                //   서행=넓은 반투명 헤일로 · 지체/정체=바깥 이중 옥곽선 + 경로선 위 **밝은 점선 헤일로**(색은 항상 #00FF66 계열).
                 if (state.travelMode != "walking" && state.trafficRanges.isNotBlank()) {
                     val levels = com.rokid.hud.shared.guide.TrafficInfoPolicy.decodeRanges(state.trafficRanges, wps.size - 1)
                     val congestedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.STROKE
                         strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
                     }
+                    val coreStroke = HudRenderPolicy.TRIPLE_MAP_ROUTE_CORE_STROKE
+                    val haloRgb = com.rokid.hud.shared.guide.MinimapCongestionStylePolicy.haloRgb()
+                    val rCh = (haloRgb shr 16) and 0xFF
+                    val gCh = (haloRgb shr 8) and 0xFF
+                    val bCh = haloRgb and 0xFF
                     var si = 0
                     while (si < levels.size) {
                         val lv = levels[si]
-                        if (!com.rokid.hud.shared.guide.TrafficInfoPolicy.isCongested(lv)) { si++; continue }
+                        if (!com.rokid.hud.shared.guide.MinimapCongestionStylePolicy.isCongested(lv)) { si++; continue }
                         var sj = si
                         while (sj + 1 < levels.size && levels[sj + 1] == lv) sj++
                         val segPath = Path()
                         segPath.moveTo(xs[si], ys[si])
                         for (k in si + 1..sj + 1) segPath.lineTo(xs[k], ys[k])
-                        when (lv) {
-                            2 -> { // 서행 — 경로 위에 반투명한 굵은 헤일로
-                                congestedPaint.color = Color.argb(com.rokid.hud.shared.guide.TrafficInfoPolicy.hudAlpha(lv), 0x00, 0xFF, 0x66)
-                                congestedPaint.strokeWidth = HudRenderPolicy.TRIPLE_MAP_ROUTE_CORE_STROKE + 5.5f
-                                congestedPaint.pathEffect = null
-                            }
-                            3 -> { // 지체 — 진한 어두운 초록 가로줄무늬(성김)
-                                congestedPaint.color = Color.rgb(0x00, 0x18, 0x09)
-                                congestedPaint.strokeWidth = HudRenderPolicy.TRIPLE_MAP_ROUTE_CORE_STROKE + 3.0f
-                                congestedPaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(2.8f, 3.4f), 0f)
-                            }
-                            else -> { // 정체 — 더 굵고 촘촘한 가로줄무늬
-                                congestedPaint.color = Color.rgb(0x00, 0x18, 0x09)
-                                congestedPaint.strokeWidth = HudRenderPolicy.TRIPLE_MAP_ROUTE_CORE_STROKE + 5.0f
-                                congestedPaint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(1.5f, 2.2f), 0f)
-                            }
-                        }
+                        // 1) 바깥 옥곽선(헤일로) — 경로선 바깥으로 넓게 깔아 굵기로 혼잡을 보여 준다(경로선을 덮지 않는다)
+                        val outerStroke = com.rokid.hud.shared.guide.MinimapCongestionStylePolicy.outerHaloStroke(lv, coreStroke)
+                        congestedPaint.pathEffect = null
+                        congestedPaint.color = Color.argb(
+                            com.rokid.hud.shared.guide.MinimapCongestionStylePolicy.outerHaloAlpha(lv), rCh, gCh, bCh
+                        )
+                        congestedPaint.strokeWidth = outerStroke
                         canvas.drawPath(segPath, congestedPaint)
+                        // 2) 지체·정체는 바깥 옥곽선을 한 겹 더 그린다(이중 옥곽선)
+                        if (com.rokid.hud.shared.guide.MinimapCongestionStylePolicy.doubleOutline(lv)) {
+                            congestedPaint.color = Color.argb(90, rCh, gCh, bCh)
+                            congestedPaint.strokeWidth = outerStroke +
+                                2f * com.rokid.hud.shared.guide.MinimapCongestionStylePolicy.secondOutlineExtra(lv)
+                            canvas.drawPath(segPath, congestedPaint)
+                        }
+                        // 3) 밝은 점선 헤일로 — 경로선 위에 가늘게 얹는 #00FF66 점선(경로선 자체는 그대로 보인다)
+                        com.rokid.hud.shared.guide.MinimapCongestionStylePolicy.dottedDashIntervals(lv)?.let { dash ->
+                            congestedPaint.color = Color.argb(
+                                com.rokid.hud.shared.guide.MinimapCongestionStylePolicy.dottedHaloAlpha(lv), rCh, gCh, bCh
+                            )
+                            congestedPaint.strokeWidth =
+                                com.rokid.hud.shared.guide.MinimapCongestionStylePolicy.dottedHaloStroke(lv, coreStroke)
+                            congestedPaint.pathEffect = android.graphics.DashPathEffect(dash, 0f)
+                            canvas.drawPath(segPath, congestedPaint)
+                        }
                         si = sj + 1
                     }
                 }

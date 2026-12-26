@@ -289,6 +289,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var navChainText: TextView
     private lateinit var navInstructionText: TextView
     private lateinit var navDistanceText: TextView
+    /** v0.81 (REMAINING-TIME-DIST-SINGLE-LINE-01): 남은 시간 · 남은 거리 한 줄 — `18분 · 3.2km` (안경과 같은 정책) */
+    private lateinit var navRemainEtaText: TextView
     /** v2.27: `고속도로` 배지 (고속도로·자동차전용도로 구간에서만 보인다) */
     private lateinit var navRoadClassText: TextView
     /** v3.6: 현재 제한속도 상태 한 줄 + 제한속도 제보 버튼 */
@@ -489,7 +491,7 @@ class MainActivity : AppCompatActivity() {
                 // v5.0: 교차로·지하차도·IC/JC 300m 안에서는 다이내믹 줌 — 자동 확대·복귀
                 val walking = isWalkingGuidanceNow()
                 // v0.79 (JUNCTION-AUTO-ZOOM-01): 좌회전·우회전 교차로 진입 전에는 지도를 한층 더 당겨 보여 준다(통과 후 원래 축척 복귀)
-                val zoomTarget = DynamicZoomPolicy.phoneTargetZoom(walking, service?.dynamicZoomBoost() ?: 0f, service?.junctionZoomLevel() ?: 0f)
+                val zoomTarget = DynamicZoomPolicy.phoneTargetZoom(walking, service?.dynamicZoomBoost() ?: 0f, service?.junctionZoomLevel() ?: 0f, service?.speedZoomFactor() ?: 1f)
                 navMapZoom = PhoneNavMapPolicy.stepZoom(navMapZoom, zoomTarget)
                 navMapView.controller.setZoom(navMapZoom)
                 // v0.71 (WALK-01): 도보 안내 중 폰 지도 2배 확대(차량·자전거는 1.0 유지)
@@ -583,6 +585,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 // v2.27: 안경 HUD와 같은 `고속도로` 배지를 폰 화면에도 1초마다 맞춘다.
                 updateRoadClassBadge()
+                // v0.81 (REMAINING-TIME-DIST-SINGLE-LINE-01): 남은 시간·남은 거리 한 줄 — 안경 3분할 왼쪽 칸과 같은 문구
+                updateNavRemainEtaText()
                 // v3.8: 하단 콤팩트 진행 바도 1초마다 진행률을 맞춘다.
                 updateNavProgressBar()
                 // v3.9: 상단 배너(구간단속 남은 거리·톨게이트 요금·도로표지판·주차장/건물 내)도 1초마다 맞춘다.
@@ -1790,7 +1794,8 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (text.isBlank()) return@runOnUiThread
                 if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
-                btAudioRouter.speakAlert(text)
+                // v0.81 (CAM-PASS-STOP-ALL-ALERT-01): 카메라 경고 전용 발화로 읽는다 — 통과 시 이것만 즉시 중단
+                btAudioRouter.speakCameraAlert(text)
             }
         }
 
@@ -1807,8 +1812,16 @@ class MainActivity : AppCompatActivity() {
                         else append("전방 ${rounded}미터 과속 단속 카메라가 있습니다.")
                         if (limitKmh > 0) append(" 제한속도 ${limitKmh}킬로미터입니다.")
                     }
-                    btAudioRouter.speakAlert(speech)
+                    // v0.81 (CAM-PASS-STOP-ALL-ALERT-01): 카메라 경고 전용 발화 — 통과하면 재생 중이어도 즉시 중단한다
+                    btAudioRouter.speakCameraAlert(speech)
                 }
+            }
+        }
+
+        /** v0.81 (CAM-PASS-STOP-ALL-ALERT-01): 단속카메라 통과 — 재생·대기 중인 카메라 경고 TTS 즉시 중단 */
+        override fun onCameraAlertCleared() {
+            runOnUiThread {
+                try { btAudioRouter.stopCameraAlertSpeech() } catch (_: Exception) {}
             }
         }
 
@@ -1988,6 +2001,7 @@ class MainActivity : AppCompatActivity() {
         btnSaveWork = findViewById(R.id.btnSaveWork)
 
         navStatus = findViewById(R.id.navStatus)
+        navRemainEtaText = findViewById(R.id.navRemainEtaText)
         navMapView = findViewById(R.id.navMapView)
         // v6.0 R7-05: 앱 내 지도에 OSM(ODbL)·CARTO(CC BY-SA) 출처 표기
         try { navMapView.overlays.add(org.osmdroid.views.overlay.CopyrightOverlay(this)) } catch (_: Exception) {}
@@ -5700,6 +5714,24 @@ class MainActivity : AppCompatActivity() {
      * v3.9: 전면 지도 상단 배너 — 지금 가장 급한 한 줄을 띄운다.
      * 우선순위: 주차장/건물 내(턴바이턴 차단) > 구간단속 남은 거리 > 전방 톨게이트 예상 통행료 > 도로표지판 주의.
      */
+    /**
+     * v0.81 (REMAINING-TIME-DIST-SINGLE-LINE-01): 폰 안내 화면의 **남은 시간 · 남은 거리 한 줄** — 예: `18분 · 3.2km`.
+     * 안경 3분할 왼쪽 칸([com.rokid.hud.phone.HudStreamingService] 의 State)과 같은 [com.rokid.hud.shared.guide.RemainingTimeDistPolicy] 를 쓴다.
+     */
+    private fun updateNavRemainEtaText() {
+        if (!::navRemainEtaText.isInitialized) return
+        val svc = service ?: return
+        val eta = try { svc.navigationManager?.remainingEtaMinutes() ?: -1 } catch (_: Exception) { -1 }
+        val remain = try { svc.remainingDestDistanceM() } catch (_: Exception) { -1 }
+        val line = com.rokid.hud.shared.guide.RemainingTimeDistPolicy.singleLine(eta, remain)
+        if (line.isBlank()) {
+            if (navRemainEtaText.visibility != View.GONE) navRemainEtaText.visibility = View.GONE
+        } else {
+            navRemainEtaText.text = line
+            if (navRemainEtaText.visibility != View.VISIBLE) navRemainEtaText.visibility = View.VISIBLE
+        }
+    }
+
     private fun updateNavGuidanceBanner() {
         if (!::navGuidanceBanner.isInitialized) return
         val svc = service

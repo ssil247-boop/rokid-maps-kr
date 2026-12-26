@@ -73,6 +73,12 @@ interface NavigationCallback {
     fun onSpeedCameraAdvance(text: String) {}
 
     /**
+     * v0.81 (CAM-PASS-STOP-ALL-ALERT-01): 단속카메라를 통과해 카메라 경고를 모두 지웠을 때 —
+     * 재생 중인 카메라 경고 TTS([com.rokid.hud.phone.BluetoothAudioRouter.stopCameraAlertSpeech])를 즉시 중단한다.
+     */
+    fun onCameraAlertCleared() {}
+
+    /**
      * v2.22: 어린이보호구역 경고 — 구역에 처음 들어오기 전 1회, 또는 구역 안으로 들어설 때.
      * @param inZone 지금 구역 안인지
      */
@@ -459,9 +465,17 @@ class NavigationManager(
             underpass = RoadFeatureClient.underpassSide(feature, bearing)
         }
         // 문구에 지하차도가 없더라도 경로는 지상인데 바로 옆(150m)에 지하차도가 있으면 옆길로 본다.
+        // v0.81 (UNDERPASS-DIRECTION-GUARD-01): 단, 진행 방향에서 실제 진입로일 때만 — 구간 한가운데 옆·반대편 진입로·먼 포털은 안내하지 않는다
+        //   (장제로 feedback_1798261712798: "지하차도는 반대편에서 진입로임 현 위치에는 들어가는 위치 없음").
         if (!underpass.isActive && feature != null && feature.hasUnderpass &&
             feature.underpassDistM <= 150.0 && distM >= 0.0 && distM <= 200.0 &&
-            step.facilityKind != "underpass"
+            step.facilityKind != "underpass" &&
+            com.rokid.hud.shared.guide.UnderpassDirectionGuardPolicy.shouldGuide(
+                lat, lng, bearing,
+                feature.underpassPortal1Lat, feature.underpassPortal1Lng,
+                feature.underpassPortal2Lat, feature.underpassPortal2Lng,
+                feature.underpassOneway
+            )
         ) {
             underpass = RoadFeatureClient.underpassSide(feature, bearing)
         }

@@ -130,8 +130,8 @@ class V080GlassesTest {
         assertTrue(rr[3] <= HudRenderPolicy.tripleStatusRect(w, h)[1] + 0.01f)
         // 겹침 검사 목록에 포함된다
         assertTrue(HudRenderPolicy.tripleElementRects(w, h, 4).any { it.first == "remain" })
-        // HudView 가 남은 거리를 그린다
-        assertTrue(hudView.contains("HudRenderPolicy.tripleRemainingLabel(state.remainingDestDistM)"))
+        // HudView 가 남은 시간·거리 한 줄을 그린다(v0.81: 한 줄로 통합)
+        assertTrue(hudView.contains("HudRenderPolicy.tripleRemainingTimeDistLabel(state.etaMinutes, state.remainingDestDistM)"))
         assertTrue(hudView.contains("HudRenderPolicy.tripleRemainRect(w, h)"))
     }
 
@@ -167,7 +167,8 @@ class V080GlassesTest {
         assertTrue(hudView.contains("private fun drawCameraKindGlyph("))
         assertTrue(hudView.contains("drawCameraKindGlyph(canvas, s[0], s[1], HudRenderPolicy.TRIPLE_CAMERA_MARKER_RADIUS * 1.42f, camKind)"))
         assertTrue(hudView.contains("cameraKind = if (driving) state.cameraKind else \"\""))
-        assertTrue(hudView.contains("CameraKindPolicy.label(state.cameraKind)"))
+        // v0.81 (CAM-ICON-VISIBLE-BANNER-01): 긴 카메라 글자 줄은 삭제 — 하단 우측 카메라 그림 칩이 종류 글자를 작게 쓴다
+        assertTrue(hudView.contains("HudRenderPolicy.cameraChipKindLabel(state.cameraKind, state.cameraIsMobile)"))
         assertTrue(policy.contains("val cameraKind: String = \"\""))
     }
 

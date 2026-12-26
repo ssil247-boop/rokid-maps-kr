@@ -135,7 +135,7 @@ class V079GlassesTest {
     fun `V079_g2 안경은 junctionZoom 상태를 받아 미니맵 배율에 넘긴다`() {
         assertTrue(hudState.contains("val junctionZoom: Float = 0f"))
         assertTrue(btClient.contains("junctionZoom = parsed.msg.junctionZoom"))
-        assertTrue(hudView.contains("HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach, state.junctionZoom)"))
+        assertTrue(hudView.contains("HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach, state.junctionZoom, speedZoomFactorNow)"))
     }
 
     // ── 3. CAMERA-PASS-CLEAR-01 (HUD 표지 잔류 0) ──────────────────────────

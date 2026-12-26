@@ -653,7 +653,8 @@ class NavigationDemoTest {
         assertEquals("중복 발화 없음", voices.size, voices.toSet().size)
         // v0.75 (DEMO-REALSPEED-01): 대중교통은 1× 현실 속도 타임라인
         assertTrue("현실 시간 모드", demo.isRealTime)
-        assertTrue("전체 ${demo.finishMs}ms", demo.finishMs > 35_000)
+        // v0.81 (TRANSIT-DEMO-2X-FASTER-01): 승차 구간 8× 배속 — 전체 길이도 v0.80(>35초)보다 짧아졌다(약 32초)
+        assertTrue("전체 ${demo.finishMs}ms", demo.finishMs in 20_000..35_000)
     }
 
     @Test

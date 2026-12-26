@@ -333,6 +333,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
                 override fun onDone(utteranceId: String?) {
                     if (utteranceId?.startsWith(NOTICE_ID_PREFIX) == true) noticePlaying = false
+                    if (utteranceId == CAMERA_ALERT_ID) cameraAlertSpeaking = false
                     speaking = false
                     speakingSinceMs = 0L
                     if (ttsErrorStreak > 0) ttsErrorStreak = 0
@@ -341,6 +342,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     if (utteranceId?.startsWith(NOTICE_ID_PREFIX) == true) noticePlaying = false
+                    if (utteranceId == CAMERA_ALERT_ID) cameraAlertSpeaking = false
                     speaking = false
                     speakingSinceMs = 0L
                     // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 오류 누적 → 일정 횟수 넘으면 엔진 재초기화
@@ -354,6 +356,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
                 override fun onStop(utteranceId: String?, interrupted: Boolean) {
                     if (utteranceId?.startsWith(NOTICE_ID_PREFIX) == true) noticePlaying = false
+                    if (utteranceId == CAMERA_ALERT_ID) cameraAlertSpeaking = false
                     speaking = false
                     speakingSinceMs = 0L
                 }
@@ -443,7 +446,32 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
         if (!prepareSpeech("speak")) return
         ensureAudioRouted()
+        cameraAlertSpeaking = false
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "overspeed_alert")
+    }
+
+    /** v0.81: 카메라 경고 전용 발화 id — 통과 시 이 발화만 골라 중단한다 */
+    val CAMERA_ALERT_ID = "camera_alert"
+    /** v0.81: 카메라 경고 TTS 가 지금 재생 중인지 */
+    @Volatile var cameraAlertSpeaking: Boolean = false
+        private set
+
+    /**
+     * v0.81 (CAM-PASS-STOP-ALL-ALERT-01): **단속카메라 경고 전용 발화** — 지금 발화 중인 카메라 경고만 골라 끊을 수 있게
+     * 별도 utterance id([CAMERA_ALERT_ID])로 읽는다. 카메라를 통과하면 [stopCameraAlertSpeech] 가 이 발화만 멈춘다.
+     */
+    fun speakCameraAlert(text: String) {
+        if (!prepareSpeech("speak")) return
+        ensureAudioRouted()
+        cameraAlertSpeaking = true
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, CAMERA_ALERT_ID)
+    }
+
+    /** 지금 재생 중인 것이 카메라 경고 TTS 이면 즉시 멈춘다 — 다른 길안내 발화는 건드리지 않는다. */
+    fun stopCameraAlertSpeech() {
+        if (!cameraAlertSpeaking) return
+        try { tts?.stop() } catch (_: Exception) {}
+        cameraAlertSpeaking = false
     }
 
     /**
@@ -482,6 +510,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         noticePlaying = false
         noticeUntilMs = 0L
         lastSpokenInstruction = ""
+        cameraAlertSpeaking = false
         // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 발화가 비정상적으로 오래(≥25초) 멈춰 있었다면 다음 발화 전에 엔진을 재초기화한다
         if (stuck) {
             Log.w(TAG, "TTS speaking stuck >25s — scheduling engine re-init")

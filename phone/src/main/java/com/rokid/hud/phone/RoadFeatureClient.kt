@@ -37,6 +37,16 @@ data class RoadFeature(
     /** 가장 가까운 지하차도 지점 좌표 — 없으면 0 */
     val underpassLat: Double = 0.0,
     val underpassLng: Double = 0.0,
+    /**
+     * v0.81 (UNDERPASS-DIRECTION-GUARD-01): 지하차도 way 의 두 끝 포털 좌표(진입로)와 oneway 여부.
+     *  차량이 구간 가운데 옆에 있거나 반대편 진입로일 때 오안내하지 않게 [com.rokid.hud.shared.guide.UnderpassDirectionGuardPolicy] 가 쓴다.
+     *  포털을 모르면(형상 없음) 0 — 기존 동작 폴백.
+     */
+    val underpassPortal1Lat: Double = 0.0,
+    val underpassPortal1Lng: Double = 0.0,
+    val underpassPortal2Lat: Double = 0.0,
+    val underpassPortal2Lng: Double = 0.0,
+    val underpassOneway: Boolean = false,
     /** 주변 고속도로 진입 램프(`highway=motorway_link`)까지 거리(m) — 없으면 -1 */
     val rampDistM: Double = -1.0,
     /** 주변 고속도로 이름(예: `경인고속도로`) — 모르면 빈 문자열 */
@@ -127,11 +137,12 @@ object RoadFeatureClient {
 
     private fun fetch(lat: Double, lng: Double): RoadFeature? {
         val r = SEARCH_RADIUS_M
+        // v0.81 (UNDERPASS-DIRECTION-GUARD-01): `center` 대신 `geom` — 지하차도 way 의 포털(양 끝)과 형상으로 방향을 판정한다
         val query = "[out:json][timeout:8];(" +
             "way(around:$r,$lat,$lng)[\"tunnel\"];" +
             "way(around:$r,$lat,$lng)[\"layer\"~\"^-\"];" +
             "way(around:$r,$lat,$lng)[\"highway\"~\"^(motorway_link|motorway)$\"];" +
-            ");out tags center 60;"
+            ");out tags geom 60;"
         for (endpoint in ENDPOINTS) {
             val body = post(endpoint, query) ?: continue
             return parse(body, lat, lng)
@@ -175,13 +186,20 @@ object RoadFeatureClient {
         var bestUnderName = ""
         var bestUnderLat = 0.0
         var bestUnderLng = 0.0
+        var bestP1Lat = 0.0
+        var bestP1Lng = 0.0
+        var bestP2Lat = 0.0
+        var bestP2Lng = 0.0
+        var bestOneway = false
         var bestRampDist = Double.MAX_VALUE
         var motorwayName = ""
         for (i in 0 until elements.length()) {
             val el = elements.optJSONObject(i) ?: continue
             val tags = el.optJSONObject("tags") ?: continue
-            val (elLat, elLng) = centerOf(el) ?: continue
-            val d = haversineM(lat, lng, elLat, elLng)
+            val bulk = tunnelShape(el, lat, lng)
+            val elLat = bulk?.nearLat ?: centerOf(el)?.first ?: continue
+            val elLng = bulk?.nearLng ?: centerOf(el)?.second ?: continue
+            val d = if (bulk != null) bulk.nearDistM else haversineM(lat, lng, elLat, elLng)
             val name = tags.optString("name", "").trim()
             val isTunnel = tags.has("tunnel") || tags.optString("layer", "").startsWith("-")
             val highway = tags.optString("highway", "").lowercase()
@@ -192,6 +210,18 @@ object RoadFeatureClient {
                     bestUnderName = name
                     bestUnderLat = elLat
                     bestUnderLng = elLng
+                    if (bulk != null && bulk.spanM >= 5.0) {
+                        var aLat = bulk.p1Lat; var aLng = bulk.p1Lng
+                        var bLat = bulk.p2Lat; var bLng = bulk.p2Lng
+                        val owRaw = tags.optString("oneway", "").trim().lowercase()
+                        val ow = owRaw == "yes" || owRaw == "true" || owRaw == "1"
+                        // oneway=-1 은 way 진행 방향이 반대 — 두 끝을 바꿔 방향을 맞춘다
+                        if (owRaw == "-1") { val t = aLat; aLat = bLat; bLat = t; val t2 = aLng; aLng = bLng; bLng = t2 }
+                        bestP1Lat = aLat; bestP1Lng = aLng; bestP2Lat = bLat; bestP2Lng = bLng
+                        bestOneway = ow || owRaw == "-1"
+                    } else {
+                        bestP1Lat = 0.0; bestP1Lng = 0.0; bestP2Lat = 0.0; bestP2Lng = 0.0; bestOneway = false
+                    }
                 }
             }
             if (highway == "motorway_link" && d < bestRampDist) bestRampDist = d
@@ -200,16 +230,67 @@ object RoadFeatureClient {
             }
         }
         val hasUnder = bestUnderDist != Double.MAX_VALUE
+        // v0.81: 지하차도 쪽 방위는 중심이 아니라 **가장 가까운 형상 지점** 기준 — 차 운전석 기준 좌/우가 더 정확하다
         return RoadFeature(
             underpassDistM = if (hasUnder) bestUnderDist else -1.0,
             underpassName = if (hasUnder) bestUnderName else "",
             underpassBearingDeg = if (hasUnder) bearingDeg(lat, lng, bestUnderLat, bestUnderLng) else -1.0,
             underpassLat = bestUnderLat,
             underpassLng = bestUnderLng,
+            underpassPortal1Lat = bestP1Lat,
+            underpassPortal1Lng = bestP1Lng,
+            underpassPortal2Lat = bestP2Lat,
+            underpassPortal2Lng = bestP2Lng,
+            underpassOneway = bestOneway,
             rampDistM = if (bestRampDist != Double.MAX_VALUE) bestRampDist else -1.0,
             motorwayName = motorwayName,
             fetchedAtMs = System.currentTimeMillis()
         )
+    }
+
+    /** 지하차도 way 형상 — 가장 가까운 지점·거리·양 끝 포털·길이(m). 형상이 없으면 null. */
+    private data class TunnelShape(
+        val nearLat: Double, val nearLng: Double, val nearDistM: Double,
+        val p1Lat: Double, val p1Lng: Double, val p2Lat: Double, val p2Lng: Double,
+        val spanM: Double
+    )
+
+    private fun tunnelShape(el: JSONObject, lat: Double, lng: Double): TunnelShape? {
+        val geom = el.optJSONArray("geometry") ?: return null
+        if (geom.length() < 2) return null
+        val cosLat = Math.cos(Math.toRadians(lat))
+        val pts = ArrayList<DoubleArray>(geom.length())
+        for (i in 0 until geom.length()) {
+            val o = geom.optJSONObject(i) ?: continue
+            val la = o.optDouble("lat", Double.NaN)
+            val lo = o.optDouble("lon", Double.NaN)
+            if (la.isNaN() || lo.isNaN()) continue
+            pts.add(doubleArrayOf(la, lo))
+        }
+        if (pts.size < 2) return null
+        var bestD = Double.MAX_VALUE
+        var bestLat = pts[0][0]
+        var bestLng = pts[0][1]
+        for (i in 0 until pts.size - 1) {
+            val aLat = pts[i][0]; val aLng = pts[i][1]
+            val bLat = pts[i + 1][0]; val bLng = pts[i + 1][1]
+            // 로컬 미터 좌표로 점-선분 최단점
+            val ax = (aLng - lng) * 111_320.0 * cosLat; val ay = (aLat - lat) * 111_320.0
+            val bx = (bLng - lng) * 111_320.0 * cosLat; val by = (bLat - lat) * 111_320.0
+            val dx = bx - ax; val dy = by - ay
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 <= 1e-9) 0.0 else ((-ax * dx - ay * dy) / len2).coerceIn(0.0, 1.0)
+            val px = ax + dx * t; val py = ay + dy * t
+            val d = Math.sqrt(px * px + py * py)
+            if (d < bestD) {
+                bestD = d
+                bestLat = aLat + (bLat - aLat) * t
+                bestLng = aLng + (bLng - aLng) * t
+            }
+        }
+        val p1 = pts.first(); val p2 = pts.last()
+        val span = haversineM(p1[0], p1[1], p2[0], p2[1])
+        return TunnelShape(bestLat, bestLng, bestD, p1[0], p1[1], p2[0], p2[1], span)
     }
 
     private fun centerOf(el: JSONObject): Pair<Double, Double>? {

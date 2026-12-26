@@ -67,6 +67,29 @@ object CameraPassClearPolicy {
     fun stillSuppressed(passedAtMs: Long, nowMs: Long): Boolean =
         passedAtMs > 0L && nowMs - passedAtMs in 0 until PASS_RETENTION_MS
 
+    // ── v0.81 (CAM-PASS-STOP-ALL-ALERT-01): 통과 카메라 기억(passedCameraIds) ──────────────
+    //  통과한 카메라를 통과 시각과 함께 기억해 **5분 동안 재안내를 차단**한다.
+    //  · GPS 가 잠시 튀어 같은 카메라가 다시 전방(300m 안)으로 잡혀도 제외한다.
+    //  · 신호위반·신호과속 카메라(v0.80 추가)도 같은 기억을 쓴다(종류 무관).
+    //  · 카메라 목록에서 잠시 사라졌다가 다시 들어와도 기억은 유지한다 — 시간 경과로만 만료.
+
+    /** 통과한 카메라를 기억에 적는다 — 같은 키는 최신 시각으로 갱신. */
+    fun recordPass(passedAt: MutableMap<String, Long>, key: String, nowMs: Long) {
+        if (key.isBlank()) return
+        passedAt[key] = nowMs
+    }
+
+    /** 이 카메라가 최근 5분 안에 통과한 카메라인가 — 아직 안내·경고하지 않는다. */
+    fun isPassed(passedAt: Map<String, Long>, key: String, nowMs: Long): Boolean {
+        val at = passedAt[key] ?: return false
+        return stillSuppressed(at, nowMs)
+    }
+
+    /** 만료(5분 경과)한 통과 기록만 지운다 — 카메라 목록 변경과 무관하게 유지. */
+    fun prunePassed(passedAt: MutableMap<String, Long>, nowMs: Long) {
+        passedAt.entries.removeIf { nowMs - it.value >= PASS_RETENTION_MS || it.value <= 0L }
+    }
+
     /**
      * 통과·전방 카메라 없음 뒤 표시 상태가 **완전히 비워졌는지**(잔류 0 검증).
      *  - 전방 카메라 활성 false · 표시 거리 -1 · 카메라존 과속 false · 카메라 제한 -1.

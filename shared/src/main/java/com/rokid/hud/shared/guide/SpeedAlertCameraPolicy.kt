@@ -24,6 +24,11 @@ object SpeedAlertCameraPolicy {
     /** v0.79: 이 아래(1~29km/h)는 주차장·단지·이면도로 저속값으로 보고 본선 카메라 제한을 덮지 않는다. */
     const val LOW_SPEED_FLOOR_KMH = 30
 
+    /** v0.81 (LIMIT-VS-CAM-LIMIT-CHIME-FIX-01): 표시 반올림으로 30.4km/h 가 "30" 으로 보여도 정속 30 구간의 경고음은 울리지 않는다. */
+    const val CHIME_MIN_OVER_KMH = 3
+    /** v0.81: 같은 카메라에 대해 울리는 경고음 최대 횟수 — 연속 3회 이상 반복 차임 억제 */
+    const val MAX_CHIMES_PER_CAMERA = 2
+
     /** 전방에 유효한 단속 카메라가 경고 범위 안에 있는가. */
     fun cameraInAlertRange(cameraAhead: Boolean, cameraDistM: Double): Boolean =
         cameraAhead && !cameraDistM.isNaN() && cameraDistM >= 0.0 && cameraDistM <= ALERT_RANGE_M
@@ -49,9 +54,55 @@ object SpeedAlertCameraPolicy {
         overSpeed: Boolean,
         cameraZoneSpeeding: Boolean,
         cameraAhead: Boolean,
+        cameraDistM: Double,
+        speedKmh: Double = -1.0,
+        limitKmh: Int = -1
+    ): Boolean {
+        if (!cameraInAlertRange(cameraAhead, cameraDistM)) return false
+        if (!(cameraZoneSpeeding || overSpeed)) return false
+        // v0.81 (LIMIT-VS-CAM-LIMIT-CHIME-FIX-01): 비과속(제한속도+3km/h 이하) 구간에서는 차임을 울리지 않는다.
+        //  스냅샷: speedKmh=30 · limitKmh=30 에서 chime 발화(반올림 30.4km/h) → 억제.
+        if (!cameraZoneSpeeding && overSpeed && limitKmh > 0 && speedKmh.isFinite() &&
+            speedKmh <= limitKmh + CHIME_MIN_OVER_KMH
+        ) return false
+        return true
+    }
+
+    /** v0.81: 같은 카메라에 대한 누적 차임 횟수가 상한([MAX_CHIMES_PER_CAMERA]) 미만인가. */
+    fun allowCameraChime(priorChimesSameCamera: Int): Boolean =
+        priorChimesSameCamera < MAX_CHIMES_PER_CAMERA
+
+    /**
+     * v0.81: 카메라존 과속인가 — 허용 마진 + [CHIME_MIN_OVER_KMH](3km/h)를 넘어야 한다.
+     * GPS 반올림으로 `30 == 30` 처럼 보이는 미세 초과(30.4)에 차임이 울리지 않게.
+     */
+    fun speedingInCameraZone(speedKmh: Double, zoneLimitKmh: Int, toleranceKmh: Int): Boolean =
+        zoneLimitKmh > 0 && speedKmh.isFinite() &&
+            speedKmh > zoneLimitKmh + toleranceKmh.coerceAtLeast(0) + CHIME_MIN_OVER_KMH
+
+    /**
+     * v0.81: **제한속도(도로) vs 단속카메라 제한속도** 정합 — 둘 다 알면 더 낮은(엄격한) 값을 쓴다.
+     *  - 도로 제한이 1~29(주차장·이면도로 저속값)이고 300m 안 카메라 제한이 ≥30 이면 카메라 제한을 쓴다([guardLowSpeedLimit]).
+     *  - 도로 제한(예: 어린이보호구역 30)이 카메라 DB 제한(예: 신호 카메라 50)보다 낮으면 **도로 제한을 유지**한다
+     *    — `limit=30` 구간에 `cameraLimit=50` 이 혼입되던 문제([feedback_1798261786190]) 수정.
+     *  - 카메라 제한이 없으면(−1) 도로 제한을 그대로 쓴다.
+     */
+    fun reconcileCameraLimit(
+        roadLimitKmh: Int,
+        cameraLimitKmh: Int,
+        cameraAhead: Boolean,
         cameraDistM: Double
-    ): Boolean = cameraInAlertRange(cameraAhead, cameraDistM) &&
-        (cameraZoneSpeeding || overSpeed)
+    ): Int {
+        if (!cameraInAlertRange(cameraAhead, cameraDistM)) {
+            return if (roadLimitKmh > 0) roadLimitKmh else cameraLimitKmh
+        }
+        if (cameraLimitKmh < LOW_SPEED_FLOOR_KMH) {
+            return if (roadLimitKmh > 0) roadLimitKmh else cameraLimitKmh
+        }
+        if (roadLimitKmh in 1 until LOW_SPEED_FLOOR_KMH) return cameraLimitKmh
+        if (roadLimitKmh >= LOW_SPEED_FLOOR_KMH) return minOf(roadLimitKmh, cameraLimitKmh)
+        return cameraLimitKmh
+    }
 
     /**
      * v0.79: 도로 제한속도에 **전방 카메라 본선 제한 보정**을 적용한다.

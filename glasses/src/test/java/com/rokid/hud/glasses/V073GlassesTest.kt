@@ -119,7 +119,7 @@ class V073GlassesTest {
     fun `V073_g4 HudView 는 접근 확대·경유 지점·차선 검증 게이트를 배선했다`() {
         val map = hudView.substringAfter("private fun drawTripleMiniMap(").substringBefore("private fun drawTriplePlaceOutline")
         assertTrue(map.contains("HudRenderPolicy.tripleApproachZoomActive("))
-        assertTrue(map.contains("HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach, state.junctionZoom)"))
+        assertTrue(map.contains("HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach, state.junctionZoom, speedZoomFactorNow)"))
         val via = hudView.substringAfter("private fun drawTripleViaPoints(").substringBefore("private fun drawTripleTransitArrival(")
         assertTrue(via.contains("HudRenderPolicy.tripleViaLabel(state.viaPoints)"))
         assertTrue(via.contains("HudRenderPolicy.tripleTransitArrivalRect(w, h, state.mapOnRight)"))

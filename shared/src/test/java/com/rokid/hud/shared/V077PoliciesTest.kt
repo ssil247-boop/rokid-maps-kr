@@ -24,24 +24,26 @@ class V077PoliciesTest {
 
     @Test
     fun `V077_1 속도 구간별 다음 회전 표시 거리가 도보-저속-시내-고속-고속도로 순으로 커진다`() {
-        // 도보 40m · 저속 200m · 시내 500m · 고속 800m · 고속도로 1,000m
+        // v0.81 (TURN-ARROW-SPEED-ADAPTIVE-DIST-01): 지도 자동 확대와 같은 3개 속도 구간 — 저속 200m · 중속 500m · 고속 800m
+        // 도보 40m · 저속(<40) 200m · 중속(40~79) 500m · 고속(≥80) 800m
         assertEquals(40.0, TurnLookaheadPolicy.lookaheadM(4.5, walking = true), 0.001)
         assertEquals(200.0, TurnLookaheadPolicy.lookaheadM(4.5, walking = false), 0.001) // 차량 저속 구간은 200m
         assertEquals(200.0, TurnLookaheadPolicy.lookaheadM(20.0), 0.001)
+        assertEquals(200.0, TurnLookaheadPolicy.lookaheadM(39.9), 0.001)
+        assertEquals(500.0, TurnLookaheadPolicy.lookaheadM(40.0), 0.001)
         assertEquals(500.0, TurnLookaheadPolicy.lookaheadM(50.0), 0.001)
         assertEquals(500.0, TurnLookaheadPolicy.lookaheadM(79.0), 0.001)
         assertEquals(800.0, TurnLookaheadPolicy.lookaheadM(80.0), 0.001)
-        assertEquals(1000.0, TurnLookaheadPolicy.lookaheadM(110.0), 0.001)
-        assertEquals(1000.0, TurnLookaheadPolicy.lookaheadM(140.0), 0.001)
+        assertEquals(800.0, TurnLookaheadPolicy.lookaheadM(110.0), 0.001)
+        assertEquals(800.0, TurnLookaheadPolicy.lookaheadM(140.0), 0.001)
         // 단조 증가
         assertTrue(TurnLookaheadPolicy.lookaheadM(4.5, true) < TurnLookaheadPolicy.lookaheadM(20.0))
         assertTrue(TurnLookaheadPolicy.lookaheadM(20.0) < TurnLookaheadPolicy.lookaheadM(50.0))
         assertTrue(TurnLookaheadPolicy.lookaheadM(50.0) < TurnLookaheadPolicy.lookaheadM(80.0))
-        assertTrue(TurnLookaheadPolicy.lookaheadM(80.0) < TurnLookaheadPolicy.lookaheadM(110.0))
         assertEquals("walk", TurnLookaheadPolicy.tierName(4.5, true))
         assertEquals("low", TurnLookaheadPolicy.tierName(20.0))
         assertEquals("city", TurnLookaheadPolicy.tierName(50.0))
-        assertEquals("fast", TurnLookaheadPolicy.tierName(90.0))
+        assertEquals("highway", TurnLookaheadPolicy.tierName(90.0))
         assertEquals("highway", TurnLookaheadPolicy.tierName(120.0))
     }
 
@@ -53,10 +55,11 @@ class V077PoliciesTest {
         // 시내 50km/h: 500m 밖은 false, 450m 면 true
         assertFalse(TurnLookaheadPolicy.aheadVisible(50.0, 550, "right"))
         assertTrue(TurnLookaheadPolicy.aheadVisible(50.0, 450, "right"))
-        // 고속 100km/h: 800m 는 보이고 50km/h 에서는 같은 800m 가 안 보인다 / 110km/h 이상은 1,000m
+        // 고속 100km/h: 800m 는 보이고 50km/h 에서는 같은 800m 가 안 보인다 / 고속 상한은 800m (v0.81 3구간 통일)
         assertTrue(TurnLookaheadPolicy.aheadVisible(100.0, 800, "exit"))
         assertFalse(TurnLookaheadPolicy.aheadVisible(50.0, 800, "exit"))
-        assertTrue(TurnLookaheadPolicy.aheadVisible(120.0, 900, "exit"))
+        assertTrue(TurnLookaheadPolicy.aheadVisible(120.0, 750, "exit"))
+        assertFalse(TurnLookaheadPolicy.aheadVisible(120.0, 900, "exit"))
         // 직진·출발·도착 maneuver 는 ahead 로 쓰지 않는다
         assertFalse(TurnLookaheadPolicy.isTurnLikeManeuver("straight"))
         assertFalse(TurnLookaheadPolicy.isTurnLikeManeuver("depart"))

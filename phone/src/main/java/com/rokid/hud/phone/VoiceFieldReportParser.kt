@@ -131,28 +131,36 @@ object VoiceFieldReportParser {
         // 2.8) v0.80 (REMAINING-KM-DISPLAY-01): "남은 킬로수" · "남은 거리" — 제한속도 질의보다 먼저 구분한다
         if (isRemainingDistanceQuery(text)) return FieldReportCommand.QueryRemainingDistance
 
-        // 3) 제한속도 질의 (수정보다 먼저 — "제한속도 얼마야"가 숫자 없이도 질의로)
-        if (isSpeedQuery(text)) return FieldReportCommand.QuerySpeedLimit
-
-        // 4) 제한속도 수정·제보
+        // 3) v0.81 (VOICE-SPEED-LIMIT-VARIANTS-01): 제한속도 수정·제보 — **숫자가 분명하면 질의보다 먼저** 반영한다.
+        //    `"제한속도 50"` · `"제한속도 50km"` · `"제한속도 80km로 정정/수정/변경/바꿔/고쳐"` · `"제한속도 50 확인"`
+        //    (예전에는 isSpeedQuery 의 `확인` 같은 단어가 숫자가 있어도 질의로 빠뜨렸다.)
         if (isSpeedMention(text)) {
             val kmh = extractSpeedKmh(text)
-            if (kmh != null && SpeedLimitOverrideStore.isValidKmh(kmh)) {
+            val asking = listOf("얼마", "몇", "뭐", "뭔", "알려", "어때", "어떻", "무슨").any { text.contains(it) }
+            if (kmh != null && SpeedLimitOverrideStore.isValidKmh(kmh) && !asking) {
                 return FieldReportCommand.SetSpeedLimit(kmh)
-            }
-            // 숫자가 없으면 질의로 본다("여기 제한속도" 같은 짧은 말)
-            // v6.0 P5-11: 범위 밖 숫자(예: 170·5)는 질의가 아니라 "알아듣지 못함"으로 본다
-            if (kmh == null) {
-                if (Regex("""(\d{1,3}|[영공일이삼사오육육칠팔구십백]{2,6})""").containsMatchIn(text)) {
-                    return FieldReportCommand.Unknown(raw.trim())
-                }
-                return FieldReportCommand.QuerySpeedLimit
             }
         }
 
-        // v6.7 (2): "제한속도"라는 말 없이 "팔십으로 변경"·"80으로 수정"처럼 숫자+변경 동사만 말해도 제한속도 제보로 본다
+        // 3.5) 제한속도 질의 (수정보다 먼저 — "제한속도 얼마야"가 숫자 없이도 질의로)
+        if (isSpeedQuery(text)) return FieldReportCommand.QuerySpeedLimit
+
+        // 4) 제한속도 수정·제보(숫자 없음)
+        if (isSpeedMention(text)) {
+            // 숫자가 없으면 질의로 본다("여기 제한속도" 같은 짧은 말)
+            // v6.0 P5-11: 범위 밖 숫자(예: 170·5)는 질의가 아니라 "알아듣지 못함"으로 본다
+            if (Regex("""(\d{1,3}|[영공일이삼사오육육칠팔구십백]{2,6})""").containsMatchIn(text)) {
+                return FieldReportCommand.Unknown(raw.trim())
+            }
+            return FieldReportCommand.QuerySpeedLimit
+        }
+
+        // v6.7 (2) → v0.81: "제한속도"라는 말 없이 "팔십으로 변경"·"80으로 수정/정정/고쳐"처럼 숫자+변경 동사만 말해도 제한속도 제보로 본다
         //   (차선·보호구역·카메라 문장은 위에서 이미 처리됨)
-        val changeVerb = listOf("으로변경", "로변경", "으로수정", "로수정", "으로바꿔", "로바꿔", "변경해", "수정해", "바꿔줘", "바꿔").any { text.contains(it) }
+        val changeVerb = listOf(
+            "으로변경", "로변경", "으로수정", "로수정", "으로바꿔", "로바꿔", "변경해", "수정해", "바꿔줘", "바꿔",
+            "정정", "고쳐", "고치", "낮춰", "올려", "높여", "내려", "조정", "설정해"
+        ).any { text.contains(it) }
         if (changeVerb) {
             val kmh = extractSpeedKmh(text)
             if (kmh != null && SpeedLimitOverrideStore.isValidKmh(kmh)) {
@@ -373,7 +381,9 @@ object VoiceFieldReportParser {
     private val NEGATIVE_WORDS = listOf(
         "아냐", "아니", "아닌", "아님", "아닌데", "해제", "빼", "없어", "없음", "없어졌", "지워", "취소", "말고", "아니야",
         // v0.77 (VOICE-CAMERA-CRUD-01): 삭제 계열도 해제(부정)로 본다 — "과속 카메라 삭제"·"이동식 카메라 지워"
-        "삭제", "제거", "없애", "치워", "오탐"
+        "삭제", "제거", "없애", "치워", "오탐",
+        // v0.81 (VOICE-SPEED-CAM-KEYWORD-01): 철거·지우·없어짐 등 삭제 표현 확장
+        "철거", "지우", "없어짐", "없어져", "가짜", "꺼줘"
     )
 
     /** 부정 표현이 없으면 등록(true), 있으면 해제(false). */
@@ -408,13 +418,22 @@ object VoiceFieldReportParser {
     }
 
     private fun isFixedCameraMention(t: String): Boolean {
-        val camera = t.contains("카메라") || t.contains("단속")
-        val fixed = t.contains("고정식") || t.contains("고정카메라") || t.contains("고정단속") || t.contains("고정형") ||
-            t.contains("과속카메라") || t.contains("단속카메라") ||
-            // v0.77 (VOICE-CAMERA-CRUD-01): "과속 카메라 등록/삭제"·"고정 카메라 추가" 변이 허용
-            (t.contains("과속") && camera) || (t.contains("고정") && camera)
-        val mobile = t.contains("이동식") || t.contains("이동카메라") || t.contains("이동단속")
-        return fixed && camera && !mobile
+        // v0.81 (VOICE-SPEED-CAM-KEYWORD-01): 기존 키워드·규칙은 유지하고 인식 폭을 넓힌다 —
+        //  `"카메라 삭제"` · `"과속카메라 지워/없애/삭제/철거"` · `"속도단속 카메라 추가/있어/등록"` · `"과속 카메라 있어"`
+        val camera = t.contains("카메라") || t.contains("카몌라") || t.contains("캠") || t.contains("단속기") || t.contains("단속카")
+        val mobile = t.contains("이동식") || t.contains("이동카메라") || t.contains("이동단속") || t.contains("이동카몌라")
+        val speedWord = t.contains("고정식") || t.contains("고정카메라") || t.contains("고정단속") || t.contains("고정형") ||
+            t.contains("과속카메라") || t.contains("과속카몌라") || t.contains("단속카메라") || t.contains("단속카몌라") ||
+            t.contains("과속") || t.contains("속도단속") || t.contains("속도위반") || t.contains("고정") ||
+            t.contains("단속기") || t.contains("단속카")
+        if (!camera || mobile) return false
+        if (speedWord) return true
+        // 일반 `카메라` + 삭제/추가 표현 (예: "카메라 삭제", "카메라 지워", "카메라 추가", "카메라 있어", "카메라 등록")
+        val verbWord = listOf(
+            "삭제", "지워", "지우", "없애", "없어", "없음", "철거", "제거", "치워", "아냐", "아니", "오탐", "빼",
+            "추가", "있어", "있음", "등록", "생겼", "설치", "넣어"
+        ).any { t.contains(it) }
+        return verbWord
     }
 
     /** 문장에서 도로 알림 종류 키를 찾는다 — 공사중·사고·정체·위험물·차단. 없으면 null. */

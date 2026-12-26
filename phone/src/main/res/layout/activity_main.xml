@@ -1281,6 +1281,19 @@
         android:textColor="#A5D6A7"
         android:textSize="15sp" />
 
+    <!-- v0.81 (REMAINING-TIME-DIST-SINGLE-LINE-01): 남은 시간 · 남은 거리 한 줄 — 예: `18분 · 3.2km` -->
+    <TextView
+        android:id="@+id/navRemainEtaText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="1dp"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:textColor="#00E676"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <!-- v3.9: 상단 배너 — 구간단속 남은 거리·톨게이트 예상 요금·도로표지판 주의·주차장/건물 내 상태 -->
     <TextView
         android:id="@+id/navGuidanceBanner"

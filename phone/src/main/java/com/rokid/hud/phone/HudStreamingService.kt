@@ -680,6 +680,11 @@ class HudStreamingService : Service() {
     private var activeSectionStartLat: Double = 0.0
     private var activeSectionStartLng: Double = 0.0
     private val cameraPassedAt = HashMap<String, Long>()
+    /** v0.81 (LIMIT-VS-CAM-LIMIT-CHIME-FIX-01): 같은 카메라에 대한 누적 차임 횟수 — 연속 3회 이상 반복 억제 */
+    private val cameraChimeCount = HashMap<String, Int>()
+    /** v0.81 (VOICE-SPEED-CAM-KEYWORD-01): 방금 안내·통과한 카메라 키(5분 기억) — 음성 "카메라 삭제" 가 방금 지나온 카메라도 지우게 */
+    @Volatile private var recentCameraKey: String = ""
+    @Volatile private var recentCameraAtMs: Long = 0L
     private var lastCameraChimeMs: Long = 0L
     /** v2.24: 티맵 스타일 과속 경고음(AudioTrack PCM 합성, 실패 시 ToneGenerator 대체) */
     private val warningChime by lazy { TmapWarningChime(applicationContext) }
@@ -2289,6 +2294,13 @@ class HudStreamingService : Service() {
         return nav.getDisplayDistanceToNextStep(pos.lat, pos.lng)
     }
 
+    /** v0.81 (REMAINING-TIME-DIST-SINGLE-LINE-01): 목적지까지 남은 거리(m) — 폰 안내 화면 한 줄 표시용. 모르면 -1. */
+    fun remainingDestDistanceM(): Int {
+        val (lat, lng) = getLastLocation()
+        if (lat == 0.0 && lng == 0.0) return -1
+        return remainingDestinationDistM(lat, lng)
+    }
+
     /**
      * v2.27: 폰 화면 `고속도로` 배지용 — 지금 주행 중인 도로 구분과 도로명.
      * 안경 HUD 와 같은 값([NavigationManager.currentRoadClass])을 쓴다.
@@ -3881,6 +3893,17 @@ class HudStreamingService : Service() {
     /** v5.0: 자동 확대 강도(0..1) — 폰 지도가 목표 줌을 정할 때 읽는다. */
     fun dynamicZoomBoost(): Float = if (v5ExtrasOn()) dynamicZoomTracker.boost else 0f
 
+    /** v0.81 (MAP-SPEED-AUTO-ZOOM-01): 차량 속도 자동 확대·축소 배율 — 저속 ×1.22 · 중속 ×1 · 고속 ×0.86(히스테리시스 ±5km/h) */
+    @Volatile private var speedZoomTier: com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.Tier? = null
+    fun speedZoomFactor(): Float {
+        if (!v5ExtrasOn()) return 1f
+        val tier = com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.nextTier(
+            lastSpeed.toDouble() * 3.6, speedZoomTier
+        )
+        speedZoomTier = tier
+        return com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.zoomFactor(tier)
+    }
+
     /**
      * v0.79 (JUNCTION-AUTO-ZOOM-01): 좌회전·우회전 등 교차로 진입 자동 확대 강도(0..1) — 폰 지도가 읽는다.
      * 회전을 통과하면(다음 스텝이 직진이거나 거리가 멀어) 0 → 원래 축척으로 돌아온다.
@@ -4533,11 +4556,20 @@ class HudStreamingService : Service() {
         val camDistNow = cameraAheadDistM
         val warnNow = com.rokid.hud.shared.guide.SpeedAlertCameraPolicy.shouldWarn(
             overSpeed = overSpeed, cameraZoneSpeeding = cameraZoneSpeeding,
-            cameraAhead = camAheadNow, cameraDistM = camDistNow
+            cameraAhead = camAheadNow, cameraDistM = camDistNow,
+            speedKmh = speedKmh.toDouble(), limitKmh = speedLimit
         )
         if (driving) {
-            if (isOverspeedChimeEnabled() && speedAlertGate.onTick(overNowMs, warnNow)) {
+            // v0.81 (LIMIT-VS-CAM-LIMIT-CHIME-FIX-01): 같은 카메라에 대한 차임은 최대 2회까지만(연속 3회 반복 억제)
+            val camKeyForChime = nearestCameraKey
+            val chimeAllowed = camKeyForChime.isBlank() ||
+                com.rokid.hud.shared.guide.SpeedAlertCameraPolicy.allowCameraChime(cameraChimeCount[camKeyForChime] ?: 0)
+            val chimeGateOpen = isOverspeedChimeEnabled() && speedAlertGate.onTick(overNowMs, warnNow)
+            if (chimeGateOpen && chimeAllowed) {
                 playSpeedAlertChime()
+                if (camKeyForChime.isNotBlank()) {
+                    cameraChimeCount[camKeyForChime] = (cameraChimeCount[camKeyForChime] ?: 0) + 1
+                }
                 speedAlertSilentLogged = false
                 try {
                     speedAlertDiagStore.add(
@@ -5808,16 +5840,20 @@ class HudStreamingService : Service() {
                 try { mobileCameraStore.remove(nearest) } catch (_: Exception) {}
                 1
             } else 0
-            n + try { roadAlertStore.removeNear("mobile_camera", lat, lng) } catch (_: Exception) { 0 }
+            n + try { roadAlertStore.removeNear("mobile_camera", lat, lng, CameraDeleteTargetPolicy.SEARCH_RADIUS_M) } catch (_: Exception) { 0 }
         } else {
-            try { roadAlertStore.removeNear("fixed_camera", lat, lng) } catch (_: Exception) { 0 }
+            try { roadAlertStore.removeNear("fixed_camera", lat, lng, CameraDeleteTargetPolicy.SEARCH_RADIUS_M) } catch (_: Exception) { 0 }
         }
         var suppressed = 0
         try {
-            val near = cameraDb.getCamerasNear(lat, lng, SuppressedCameraStore.DELETE_RADIUS_M)
-                .sortedBy { haversineM(lat, lng, it.lat, it.lng) }
-                .take(SuppressedCameraStore.MAX_SUPPRESS_PER_DELETE)
-            for (cam in near) {
+            // v0.81 (VOICE-SPEED-CAM-KEYWORD-01): 현위치 120m 만 보던 것을 — 지금 안내 중이거나 방금 통과한 카메라(5분 기억)
+            //   우선 + 진행 방향 전방 300m(알림 범위) · 없으면 현위치 120m 폴백.
+            //   실주행 실패(feedback_1798262160552 removedUser=0 suppressed=0: 가장 가까운 카메라가 401m 뒤) 수정.
+            val alertedKey = alertedCameraKeyForDelete(now)
+            val heading = lastHeadingDeg ?: lastValidHeadingDeg?.takeIf { it >= 0f }
+            val candidates = cameraDb.getCamerasNear(lat, lng, CameraDeleteTargetPolicy.ALERTED_LOOKAHEAD_M)
+            val targets = CameraDeleteTargetPolicy.select(candidates, lat, lng, heading, alertedKey)
+            for (cam in targets) {
                 if (suppressedCameraStore.isSuppressed(cam, now)) continue
                 suppressedCameraStore.add(
                     cam.lat, cam.lng, key = cam.key,
@@ -5835,6 +5871,12 @@ class HudStreamingService : Service() {
         return Pair(removedUser, suppressed)
     }
 
+    /** v0.81: 음성 삭제가 노릴 카메라 — 지금 안내 중인 카메라, 없으면 5분 안에 안내·통과한 카메라. */
+    private fun alertedCameraKeyForDelete(nowMs: Long): String {
+        if (nearestCameraKey.isNotBlank()) return nearestCameraKey
+        return if (recentCameraKey.isNotBlank() && nowMs - recentCameraAtMs in 0..(5 * 60 * 1000L)) recentCameraKey else ""
+    }
+
     /**
      * v0.80 (VOICE-SIGNAL-CAM-CRUD-01): 신호 단속 카메라 삭제 — ① 내가 등록한 신호 카메라(같은 종류)를 지우고
      * ② 인근 공공 DB 카메라 중 **같은 종류**(신호위반 → 신호 단속, 신호·과속 → 신호+과속)만 억제 블랙리스트에 넣는다.
@@ -5844,17 +5886,20 @@ class HudStreamingService : Service() {
         val now = System.currentTimeMillis()
         val signalSpeed = kind == com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_SPEED
         val storeKind = if (signalSpeed) "signal_speed_camera" else "signal_camera"
-        val removedUser = try { roadAlertStore.removeNear(storeKind, lat, lng) } catch (_: Exception) { 0 }
+        val removedUser = try { roadAlertStore.removeNear(storeKind, lat, lng, CameraDeleteTargetPolicy.SEARCH_RADIUS_M) } catch (_: Exception) { 0 }
         var suppressed = 0
         try {
-            val near = cameraDb.getCamerasNear(lat, lng, SuppressedCameraStore.DELETE_RADIUS_M)
-                .sortedBy { haversineM(lat, lng, it.lat, it.lng) }
+            // v0.81 (VOICE-SPEED-CAM-KEYWORD-01): 신호 카메라 삭제도 안내 중·방금 통과한 카메라 우선 + 전방 300m
+            val alertedKey = alertedCameraKeyForDelete(now)
+            val heading = lastHeadingDeg ?: lastValidHeadingDeg?.takeIf { it >= 0f }
+            val candidates = cameraDb.getCamerasNear(lat, lng, CameraDeleteTargetPolicy.ALERTED_LOOKAHEAD_M)
+            val near = CameraDeleteTargetPolicy.select(candidates, lat, lng, heading, alertedKey)
                 .filter { cam ->
                     val camKind = com.rokid.hud.shared.guide.CameraKindPolicy.of(cam.typeMask, cam.sectionPos, cam.isMobile)
                     if (signalSpeed) camKind == com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_SPEED
                     else camKind == com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_ONLY
                 }
-                .take(SuppressedCameraStore.MAX_SUPPRESS_PER_DELETE)
+                .take(CameraDeleteTargetPolicy.MAX_TARGETS)
             for (cam in near) {
                 if (suppressedCameraStore.isSuppressed(cam, now)) continue
                 suppressedCameraStore.add(
@@ -6286,6 +6331,9 @@ class HudStreamingService : Service() {
         cameraIsMobileFlag = false
         cameraKindAhead = ""
         lastCameraChimeMs = 0L
+        cameraChimeCount.clear()
+        recentCameraKey = ""
+        recentCameraAtMs = 0L
         prevFixLat = 0.0
         prevFixLng = 0.0
         lastHeadingDeg = null
@@ -6463,19 +6511,25 @@ class HudStreamingService : Service() {
             } catch (_: Exception) {}
         }
         updateActiveSection(lat, lng, now)
-        if (allCameras.isNotEmpty()) {
-            val keys = allCameras.map { it.key }.toHashSet()
-            // 2km 밖으로 멀어진 카메라의 1회 안내 기록은 지워 재접근 시 다시 안내한다.
-            cameraSpoken.removeAll { it !in keys }
-        }
         cameraPassedAt.entries.removeIf { now - it.value > 5 * 60 * 1000L }
+        // v0.81 (CAM-PASS-STOP-ALL-ALERT-01): 통과 카메라 기억은 **시간(5분) 경과로만** 만료한다 —
+        //   카메라 목록에서 잠시 빠졌다가 GPS 가 튀어 다시 들어와도 같은 카메라를 재안내하지 않는다.
+        com.rokid.hud.shared.guide.CameraPassClearPolicy.prunePassed(cameraPassedAt, now)
         // 목록이 바뀌면(오래된 카메라 셀 만료 등) 지나간 표시·직전 거리도 정리
         val validKeys = allCameras.map { it.key }.toHashSet()
         cameraLastDist.keys.removeAll { it !in validKeys }
         cameraLastForward.keys.removeAll { it !in validKeys }
-        if (validKeys.isNotEmpty()) cameraPassedAt.keys.removeAll { it !in validKeys }
-        // v4.6: 반경 밖으로 멀어진 카메라의 600m 예고 기록을 지운다 → 다시 접근하면 또 안내.
-        cameraAdvanceTracker.retain(validKeys)
+        // v0.81: 통과 기억(cameraPassedAt)은 validKeys 로 지우지 않는다(재포착 차단).
+        val passedKeysNow = cameraPassedAt.keys.filter {
+            com.rokid.hud.shared.guide.CameraPassClearPolicy.isPassed(cameraPassedAt, it, now)
+        }.toSet()
+        if (allCameras.isNotEmpty()) {
+            val keys = allCameras.map { it.key }.toHashSet()
+            // 2km 밖으로 멀어진 카메라의 1회 안내 기록은 지워 재접근 시 다시 안내한다 — 단, 통과(5분) 기억은 유지
+            cameraSpoken.removeAll { it !in keys && it !in passedKeysNow }
+        }
+        // v4.6: 반경 밖으로 멀어진 카메라의 600m 예고 기록을 지운다 → 다시 접근하면 또 안내(통과 기억은 유지).
+        cameraAdvanceTracker.retain(validKeys + passedKeysNow)
 
         var best: SpeedCamera? = null
         var bestDist = Double.MAX_VALUE
@@ -6489,6 +6543,7 @@ class HudStreamingService : Service() {
                 continue
             }
             if (cameraPassedAt.containsKey(key)) continue
+            if (com.rokid.hud.shared.guide.CameraPassClearPolicy.isPassed(cameraPassedAt, key, now)) continue
             val prevAhead = cameraLastAhead[key] == true
             val prevD = cameraLastDist[key]
             // v6.0 H1-08: 진행 방위 기준 전방 부호 거리 — 4초 간격(약 66m)에서도 전방(+)→후방(−) 전환으로 통과 감지
@@ -6505,7 +6560,10 @@ class HudStreamingService : Service() {
             val passedByDistance = prevAhead && !mobileSelfReport && com.rokid.hud.shared.guide.CameraPassClearPolicy.passedByDistance(prevD, d)
             val passedBySign = prevAhead && !mobileSelfReport && com.rokid.hud.shared.guide.CameraPassClearPolicy.passedBySign(prevFwd, fwdNow)
             if (passedByDistance || passedBySign) {
-                cameraPassedAt[key] = now
+                // v0.79 (CAMERAPASS-CLEAR-01) → v0.81 (CAM-PASS-STOP-ALL-ALERT-01): 통과한 카메라는 5분 기억해 재안내 금지(신호 카메라 포함)
+                com.rokid.hud.shared.guide.CameraPassClearPolicy.recordPass(cameraPassedAt, key, now)
+                recentCameraKey = key
+                recentCameraAtMs = now
                 cameraLastDist.remove(key)
                 cameraLastForward.remove(key)
                 cameraLastAhead.remove(key)
@@ -6571,15 +6629,30 @@ class HudStreamingService : Service() {
         val camSpeedPlausible = best.maxspeedKmh > 0 && best.hasSpeedEnforcement &&
             (RoadCategory.isPlausible(best.maxspeedKmh, effCategory) ||
                 (best.protectedZone != 0 && best.maxspeedKmh in 20..30 && bestDist <= 150.0))
-        val limit = when {
+        // v0.81 (LIMIT-VS-CAM-LIMIT-CHIME-FIX-01): 도로 제한(보호구역 30 포함)과 카메라 제한을 정합한다 —
+        //   `limit=30` 구간에 `cameraLimit=50` 이 혼입되던 문제(feedback_1798261786190, "또 50") 수정.
+        //   · 둘 다 알면 더 낮은(엄격한) 값 · 도로 제한 1~29 저속값은 카메라 제한으로 보정(guardLowSpeedLimit)
+        //   · 신호 전용 카메라(typeMask 신호만)의 DB 제한값은 도로 제한으로 쓰지 않는다.
+        val roadLimitNow = effectiveSpeedLimitKmh(lat, lng)
+        val camLimitRaw = when {
             camSpeedPlausible -> best.maxspeedKmh
-            best.maxspeedKmh > 0 && best.isSignalOnly && RoadCategory.isPlausible(best.maxspeedKmh, effCategory) -> best.maxspeedKmh  // 표시용 도로 제한으로만
+            cameraAhead > 0 -> cameraAhead
             sectionTracker.isActive && sectionLimitKmh > 0 -> sectionLimitKmh
-            else -> effectiveSpeedLimitKmh(lat, lng)
+            else -> roadLimitNow
         }
+        val limit = com.rokid.hud.shared.guide.SpeedAlertCameraPolicy.reconcileCameraLimit(
+            roadLimitKmh = roadLimitNow,
+            cameraLimitKmh = camLimitRaw,
+            cameraAhead = true,
+            cameraDistM = bestDist
+        )
         // v0.80 (SIGNAL-SPEED-CAM-ICON-01): 전방 카메라 종류 — 안경이 종류별 그림 아이콘(과속/신호위반 카메라)을 그린다
         cameraKindAhead = com.rokid.hud.shared.guide.CameraKindPolicy.of(best.typeMask, best.sectionPos, best.isMobile)
+        // v0.81: 다른 카메라로 바뀌면 그 카메라의 누적 차임 횟수를 새로 센다
+        if (nearestCameraKey != best.key) cameraChimeCount.clear()
         nearestCameraKey = best.key
+        recentCameraKey = best.key
+        recentCameraAtMs = now
         cameraIsMobileFlag = best.isMobile
         // v6.7 (1): 화면 남은 거리 표시는 주행 속도에 맞는 탄력 범위 안일 때만 보낸다(저속 400 · 중속 600 · 고속 1,000m)
         val speedKmhForCamera = if (loc.hasSpeed()) speedMps * 3.6f else -1f
@@ -6624,7 +6697,10 @@ class HudStreamingService : Service() {
         val zoneLimit = com.rokid.hud.shared.guide.SpeedAlertCameraPolicy.guardLowSpeedLimit(
             limit, cameraAhead = true, cameraDistM = bestDist, cameraLimitKmh = cameraAheadLimitKmh
         )
-        val speeding = best.hasSpeedEnforcement && zoneLimit > 0 && speedKmh > zoneLimit + overspeedToleranceKmh() &&
+        val speeding = best.hasSpeedEnforcement &&
+            com.rokid.hud.shared.guide.SpeedAlertCameraPolicy.speedingInCameraZone(
+                speedKmh.toDouble(), zoneLimit, overspeedToleranceKmh()
+            ) &&
             com.rokid.hud.shared.guide.SpeedAlertCameraPolicy.cameraInAlertRange(true, bestDist)
         cameraZoneSpeeding = speeding
         if (!speeding) lastCameraChimeMs = 0L
@@ -6645,9 +6721,12 @@ class HudStreamingService : Service() {
         cameraZoneSpeeding = false
         cameraAheadActive = false
         cameraAheadDistM = -1.0
+        cameraChimeCount.clear()
         try { speedAlertChime.stopNow() } catch (_: Exception) {}
         speedAlertGate.reset()
         speedAlertSilentLogged = false
+        // v0.81 (CAM-PASS-STOP-ALL-ALERT-01): 재생 중·대기 중인 **카메라 경고 TTS**까지 즉시 중단(다른 길안내는 건드리지 않는다)
+        try { uiCallback?.onCameraAlertCleared() } catch (_: Exception) {}
     }
 
     /**

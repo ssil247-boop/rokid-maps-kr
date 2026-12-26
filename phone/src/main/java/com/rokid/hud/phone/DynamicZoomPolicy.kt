@@ -76,13 +76,23 @@ object DynamicZoomPolicy {
      * 폰 전면 지도 목표 줌 — 도보 근접 줌은 그대로 두고 주행/승차에만 자동 확대를 더한다.
      * v0.79 (JUNCTION-AUTO-ZOOM-01): 좌회전·우회전 교차로 진입 [junctionZoom](0..1) 만큼 추가 확대한다.
      */
-    fun phoneTargetZoom(walking: Boolean, boost: Float, junctionZoom: Float = 0f): Double {
+    fun phoneTargetZoom(walking: Boolean, boost: Float, junctionZoom: Float = 0f, speedZoomFactor: Float = 1f): Double {
         val base = PhoneNavMapPolicy.targetZoom(walking)
         if (walking) return base
         val b = if (boost.isFinite()) boost.coerceIn(0f, 1f) else 0f
         val j = if (junctionZoom.isFinite()) junctionZoom.coerceIn(0f, 1f) else 0f
+        // v0.81 (MAP-SPEED-AUTO-ZOOM-01): 차량 속도 3구간 자동 확대·축소 — 저속 +0.30 · 고속 −0.25.
+        //   교차로 자동 확대·다이내믹 줌이 걸려 있으면 그쪽을 우선한다(가산하지 않음).
+        val sp = if (speedZoomFactor.isFinite()) speedZoomFactor.coerceIn(0.8f, 1.3f) else 1f
+        val speedDelta = when {
+            b > 0f || j > 0f -> 0.0
+            sp > 1.05f -> com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.LOW_PHONE_ZOOM_DELTA
+            sp < 0.95f -> com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.HIGH_PHONE_ZOOM_DELTA
+            else -> 0.0
+        }
         val cap = if (j > 0f) PHONE_JUNCTION_ZOOM_MAX else PHONE_ZOOM_MAX
-        return (base + PHONE_ZOOM_GAIN * b + PHONE_JUNCTION_GAIN * j).coerceAtMost(cap)
+        return (base + PHONE_ZOOM_GAIN * b + PHONE_JUNCTION_GAIN * j + speedDelta)
+            .coerceAtMost(cap + if (speedDelta > 0.0) speedDelta else 0.0)
     }
 
     /**

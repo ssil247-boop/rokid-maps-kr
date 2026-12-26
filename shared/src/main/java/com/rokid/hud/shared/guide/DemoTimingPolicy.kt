@@ -77,13 +77,15 @@ object DemoTimingPolicy {
      * 하위 구간 하나의 시간은 [TRANSIT_RIDE_LEG_MIN_MS]~[TRANSIT_RIDE_LEG_MAX_MS] 로 제한해 다음 정류장/역마다
      * 짧고 분명하게 넘어간다.
      */
-    const val TRANSIT_RIDE_DEMO_MULTIPLIER = 4f
+    // v0.81 (TRANSIT-DEMO-2X-FASTER-01): 발니님 요청(2026-12-26 12:08) "대중교통 모의주행시 안내 지금속도 2배 더 빠르게"
+    //   → v0.80(4× 배속 · 하위 구간 1.2~4.5초 · 정차 0.9/0.7초)을 **2배 더 빠르게(8× 배속)**.
+    const val TRANSIT_RIDE_DEMO_MULTIPLIER = 8f
     /** 승차 하위 구간 최소 시간(ms) — 너무 빨라 안내를 놓치지 않게 */
-    const val TRANSIT_RIDE_LEG_MIN_MS = 1_200L
-    /** 승차 하위 구간 최대 시간(ms) — 긴 구간도 5초 안에 넘어간다 */
-    const val TRANSIT_RIDE_LEG_MAX_MS = 4_500L
-    const val TRANSIT_STOP_DWELL_DEMO_BUS_MS = 900L
-    const val TRANSIT_STOP_DWELL_DEMO_SUBWAY_MS = 700L
+    const val TRANSIT_RIDE_LEG_MIN_MS = 600L
+    /** 승차 하위 구간 최대 시간(ms) — 긴 구간도 2.25초 안에 넘어간다 */
+    const val TRANSIT_RIDE_LEG_MAX_MS = 2_250L
+    const val TRANSIT_STOP_DWELL_DEMO_BUS_MS = 450L
+    const val TRANSIT_STOP_DWELL_DEMO_SUBWAY_MS = 350L
 
     /**
      * v0.80: 대중교통 승차 하위 구간 하나(정류장/역 1곳 단위)의 모의주행 시간(ms).
