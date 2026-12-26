@@ -470,7 +470,7 @@ class V62FixesTest {
         }
         // 업로더: 비공개 확인(private==true) 없이는 올리지 않는 구조
         val src = repoFile("phone/src/main/java/com/rokid/hud/phone/VoiceFeedback.kt").readText()
-        assertTrue(src.contains("isPrivateRepo("))
+        assertTrue(src.contains("checkRepo("))
         assertTrue(src.contains("\"private\""))
         assertFalse(src.contains("ghp_"))
         // M4a 인코더 존재
@@ -531,7 +531,7 @@ class V62FixesTest {
         assertFalse("INTERNET 는 이미 있음", manifest.contains("ACCESS_BACKGROUND_LOCATION"))
         // 버전 61/6.2
         val gradle = repoFile("phone/build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 86"))
-        assertTrue(gradle.contains("versionName = \"0.81\""))
+        assertTrue(gradle.contains("versionCode = 87"))
+        assertTrue(gradle.contains("versionName = \"0.82\""))
     }
 }

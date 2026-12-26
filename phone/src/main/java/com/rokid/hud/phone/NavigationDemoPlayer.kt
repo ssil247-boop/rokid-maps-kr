@@ -2,6 +2,7 @@ package com.rokid.hud.phone
 
 import com.rokid.hud.shared.guide.DemoSpeedPolicy
 import com.rokid.hud.shared.guide.DemoTimingPolicy
+import com.rokid.hud.shared.guide.LaneGuidePolicy
 import com.rokid.hud.shared.guide.LaneVoiceGuidancePolicy
 import com.rokid.hud.shared.guide.ReplayTimeline
 import com.rokid.hud.shared.guide.TransitMapIconPolicy
@@ -123,7 +124,17 @@ data class DemoSegment(
     val cautionDistEndM: Int = -1,
     /** 차선 칸 코드(`L,L,-,-`) — 폰 2.5D 분기 그림용 */
     val laneTurns: String = "",
-    val roadName: String = ""
+    val roadName: String = "",
+    // ── v0.82 (#3 DEMO-REAL-GUIDE-PARITY-01): 실제 길안내와 같은 구조물·고속 진입·고속도로 안내·카메라 종류 ──
+    val underpass: String = "",
+    val underpassName: String = "",
+    val highwayEntry: String = "",
+    val highwayGuide: String = "",
+    val highwayGuideKind: String = "",
+    val highwayGuideSide: String = "",
+    /** 전방 카메라 종류(`speed`·`signal_only`·`signal_speed`·`section`·`mobile`) — 없으면 빈 문자열 */
+    val cameraKind: String = "",
+    val cameraIsMobile: Boolean = false
 ) {
     /** 구간 안 진행률 0.0~1.0 (시각이 구간 밖이면 0 또는 1). */
     fun progress(elapsedMs: Int): Float {
@@ -202,7 +213,16 @@ data class DemoFrame(
     /** v0.76 (CENTER-CLEAR-TURN-01): 직전 구간이 방향 전환이었고 지금은 직진 구간 — 지난 회전 문구를 지운다 */
     val turnCleared: Boolean = false,
     /** v0.76 (TRANSIT-BOARD-ICON-01): 승차 중 대중교통 수단 — `bus` | `subway` | `train` (아니면 빈 문자열) */
-    val transitVehicle: String = ""
+    val transitVehicle: String = "",
+    /** v0.82 (#3): 지하차도·고속 진입·고속도로 안내·카메라 종류 — 실제 길안내와 같은 필드 */
+    val underpass: String = "",
+    val underpassName: String = "",
+    val highwayEntry: String = "",
+    val highwayGuide: String = "",
+    val highwayGuideKind: String = "",
+    val highwayGuideSide: String = "",
+    val cameraKind: String = "",
+    val cameraIsMobile: Boolean = false
 ) {
     /** 폰·안경 과속 판정과 같은 식(제한속도 + 허용). */
     fun overSpeed(toleranceKmh: Int = 3): Boolean =
@@ -341,13 +361,48 @@ class NavigationDemoPlayer(
     /** 그 시각의 화면·음성 상태. 재생이 끝난 뒤에는 마지막(도착) 상태를 유지한다. */
     /**
      * v3.0: 가상 체험의 도착까지 남은 예상 시간(분) — 안경 하단 3분할 HUD `🚗 HH:MM` 도착 예정 시각.
-     * 타임라인 끝(도착 구간 끝)까지 남은 시간을 분 단위 올림. 끝났으면 0, 구간이 없으면 -1.
+     *
+     * v0.82 (#2 DEMO-REALISTIC-ETA-01): 예전에는 모의주행 **재생 남은 시간(약 30초)** 을 분으로 올림해
+     * 내내 `1분`으로 고정됐다(`"모의주행 차량 안내시 남은시간이 왜 계속 1분이지?"`).
+     * 이제 **경로 전체 예상 시간 × 남은 진행 비율**(실제 주행에 맞는 분)을 올림으로 계산해
+     * 거리가 줄면서 2분 → 1분 → 0분으로 자연스럽게 줄어든다.
      */
     fun remainingEtaMinutes(elapsedMs: Int): Int {
         val last = segments.lastOrNull() ?: return -1
-        val remainMs = last.endMs - elapsedMs
-        if (remainMs <= 0) return 0
-        return ((remainMs + 59_999) / 60_000).coerceAtLeast(1)
+        val endMs = last.endMs
+        if (elapsedMs >= endMs) return 0
+        val totalSec = try { routeResult().totalDuration } catch (_: Exception) { 0.0 }
+        val remainSec: Double = if (totalSec.isFinite() && totalSec > 0.0) {
+            val frac = ((endMs - elapsedMs).toDouble() / endMs.coerceAtLeast(1)).coerceIn(0.0, 1.0)
+            totalSec * frac
+        } else {
+            // 경로 예상 시간을 모르면 타임라인 남은 시간을 최소로만 쓴다(기존 동작)
+            (endMs - elapsedMs).toDouble() / 1000.0
+        }
+        return kotlin.math.ceil(remainSec / 60.0).toInt().coerceAtLeast(1)
+    }
+
+    /**
+     * v0.82 (#3): 모의주행 **다다음 회전 예고** — 지금 구간 뒤에 다른 회전(좌/우/유턴/회전교차로)이 이어지면
+     * 그 방향과 지금 회전 지점부터의 간격(m)을 돌려준다. 없으면 `"" to -1`.
+     */
+    fun nextTurnPreview(elapsedMs: Int): Pair<String, Int> {
+        val i = segmentIndexAt(elapsedMs)
+        val cur = segments.getOrNull(i) ?: return "" to -1
+        val curM = cur.maneuver.trim().lowercase()
+        for (j in (i + 1) until segments.size) {
+            val s = segments[j]
+            if (s.arrived) return "" to -1
+            val m = s.maneuver.trim().lowercase()
+            val isTurn = m.contains("left") || m.contains("right") || m.contains("uturn") || m.contains("roundabout")
+            if (!isTurn) continue
+            if (m == curM) return "" to -1
+            // 이어지는 회전까지 간격 = 다음 구간 시작 시점의 다음 회전까지 거리
+            val gap = segments.getOrNull(i + 1)?.distStartM ?: return "" to -1
+            if (gap < 5.0 || gap > 400.0) return "" to -1
+            return s.maneuver to gap.roundToInt()
+        }
+        return "" to -1
     }
 
     fun frameAt(elapsedMs: Int): DemoFrame {
@@ -404,7 +459,15 @@ class NavigationDemoPlayer(
             laneTurns = if (finished) "" else seg.laneTurns,
             roadName = if (finished) "" else seg.roadName,
             turnCleared = clearedNow,
-            transitVehicle = vehicleNow
+            transitVehicle = vehicleNow,
+            underpass = if (finished) "" else seg.underpass,
+            underpassName = if (finished) "" else seg.underpassName,
+            highwayEntry = if (finished) "" else seg.highwayEntry,
+            highwayGuide = if (finished) "" else seg.highwayGuide,
+            highwayGuideKind = if (finished) "" else seg.highwayGuideKind,
+            highwayGuideSide = if (finished) "" else seg.highwayGuideSide,
+            cameraKind = if (finished) "" else seg.cameraKind,
+            cameraIsMobile = seg.cameraIsMobile && !finished
         )
     }
 
@@ -981,7 +1044,28 @@ class NavigationDemoPlayer(
                     chime = if (!chimeUsed && hazard.overSpeed) {
                         chimeUsed = true
                         DemoChime.OVERSPEED_WARNING
-                    } else DemoChime.NONE
+                    } else DemoChime.NONE,
+                    // v0.82 (#3 DEMO-REAL-GUIDE-PARITY-01): 실제 길안내와 같은 구조물·고속 진입·차선·고속도로 안내를 모의주행에도 싣는다.
+                    laneTurns = if (mode == TravelMode.DRIVING && leg.next.lanes.isNotEmpty())
+                        LaneGuidePolicy.encode(LaneGuidePolicy.laneCells(leg.next.maneuver, leg.next.lanes)) else "",
+                    structureKind = if (mode != TravelMode.DRIVING) "" else when (leg.next.facilityKind) {
+                        "tunnel" -> "tunnel"
+                        "overpass" -> if (UnderpassClassifier.classifyStep(leg.next).isSide) "overpass_side" else "overpass"
+                        else -> ""
+                    },
+                    structureName = if (mode == TravelMode.DRIVING) leg.next.facilityName else "",
+                    underpass = if (mode == TravelMode.DRIVING) UnderpassClassifier.classifyStep(leg.next).key else "",
+                    underpassName = if (mode == TravelMode.DRIVING) UnderpassClassifier.underpassName(leg.next) else "",
+                    highwayEntry = if (mode == TravelMode.DRIVING)
+                        HighwayEntryPolicy.classifyStep(leg.next, RoadClass.fromKey(leg.next.roadClass) ?: RoadClass.GENERAL, legs.getOrNull(i + 1)?.next).key else "",
+                    highwayGuide = if (mode == TravelMode.DRIVING) {
+                        val hg = V53HighwayGuidancePolicy.guideFor(leg.next, legs.getOrNull(i + 1)?.next, legs.getOrNull(i - 1)?.next)
+                        if (hg != null) V53HighwayGuidancePolicy.hudText(hg) else ""
+                    } else "",
+                    highwayGuideKind = if (mode == TravelMode.DRIVING) {
+                        V53HighwayGuidancePolicy.guideFor(leg.next, legs.getOrNull(i + 1)?.next, legs.getOrNull(i - 1)?.next)?.kind?.key.orEmpty()
+                    } else "",
+                    cameraKind = if (hazard.cameraStartM >= 0 || hazard.cameraEndM >= 0) com.rokid.hud.shared.guide.CameraKindPolicy.SPEED else ""
                 )
             )
         }

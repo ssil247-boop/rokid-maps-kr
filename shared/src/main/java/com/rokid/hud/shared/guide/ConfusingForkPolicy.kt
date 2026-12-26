@@ -1,0 +1,121 @@
+package com.rokid.hud.shared.guide
+
+/**
+ * v0.82 (CONFUSING-FORK-NATIONWIDE-DIAGRAM-01): **헷갈리는 연속 진입로·고위험 분기 감지** — 순수 Kotlin.
+ *
+ * 발니님 요청(2026-12-26 17:48): `"길안내시 헷갈릴수 있는도로 올림픽대로 진입과 연이은 자동차전용도로가
+ * 1m남짓 연속 진입로가 있어 헷갈리는 도로는 그림으로 명확히 표시하여 헷갈리지 않게 하는 등 전국에 이런식 도로...
+ * 지하차도 진입로, 대교진입로, 고가차도 등 명확히 그림으로 안내 및 주의표시할것"`.
+ *
+ * 합법 공개 데이터(경로 스텝·OSM `motorway_link`·`bridge`·`tunnel`·`layer`·`oneway`)로만 판단하는
+ * **일반화된 기하학 탐지 규칙**이다 — 특정 지명 하드코딩 없음.
+ *
+ * 감지 조건:
+ *  - 400m 안 이어지는 회전이 [MAX_GAP_M](150m) 안으로 **연달아** 있거나(연속 진입·분기),
+ *  - 고속도로·자동차전용도로·지하차도·고가·대교 진입 구간에 150m 안 분기가 겹칠 때.
+ *  ⇒ 종류([ConfusingFork.kind])로 나눠 단색 `#00FF66` 전용 비교 도식(`첫째 통과 → 둘째 우측 진입` + `잘못 진입 주의`)을 띄운다.
+ */
+object ConfusingForkPolicy {
+
+    const val KIND_HIGHWAY_CHAIN = "HIGHWAY_CHAIN"
+    const val KIND_UNDERPASS = "UNDERPASS"
+    const val KIND_OVERPASS = "OVERPASS"
+    const val KIND_BRIDGE = "BRIDGE"
+    const val KIND_CONSECUTIVE = "CONSECUTIVE"
+
+    /** 연속 분기로 보는 최대 간격(m) */
+    const val MAX_GAP_M = 150.0
+    const val MIN_GAP_M = 5.0
+    /** 주의 문구 */
+    const val CAUTION_TEXT = "잘못 진입 주의"
+
+    data class ConfusingFork(
+        val kind: String,
+        /** 지금 진출 방향 — `left` | `right` | `""`(직진·구조물 진입) */
+        val firstSide: String,
+        /** 이어지는 분기 방향 — `left` | `right` */
+        val secondSide: String,
+        /** 이어지는 분기까지 간격(m) */
+        val gapM: Int
+    ) {
+        /** 도식 표시 문구 — 예: `첫째 통과 → 둘째 우측 진입`. */
+        val label: String get() = ConfusingForkPolicy.label(firstSide, secondSide)
+    }
+
+    /** maneuver 문자열 → `left` | `right` (알 수 없으면 빈 문자열). */
+    fun sideOf(maneuver: String?): String {
+        val m = maneuver?.trim()?.lowercase().orEmpty()
+        return when {
+            m.contains("left") || m.contains("좌회전") || m.contains("좌측") -> "left"
+            m.contains("right") || m.contains("우회전") || m.contains("우측") -> "right"
+            else -> ""
+        }
+    }
+
+    fun sideWord(side: String): String = when (side) {
+        "left" -> "좌측"
+        "right" -> "우측"
+        else -> "직진"
+    }
+
+    /** 도식 문구 — `첫째 통과 → 둘째 우측 진입` / `첫째 좌측 → 둘째 우측`. */
+    fun label(firstSide: String, secondSide: String): String =
+        if (firstSide.isEmpty()) "첫째 통과 → 둘째 ${sideWord(secondSide)} 진입"
+        else "첫째 ${sideWord(firstSide)} → 둘째 ${sideWord(secondSide)}"
+
+    /**
+     * 헷갈리는 연속 분기를 감지한다. 해당 없으면 null.
+     *
+     * @param highway 고속도로·자동차전용도로 문맥인가
+     * @param structureKind 구조물 종류(`overpass`·`overpass_side`·`bridge`·`tunnel`·`exit`·`merge`)
+     * @param underpass 지하차도 상태(`enter`·`side`·`side_left`)
+     * @param highwayEntry 고속도로 진입 상태(`enter`·`caution`)
+     * @param instruction 지금 안내문
+     * @param firstManeuver 지금 안내 방향(회전)
+     * @param secondManeuver 이어지는 회전 방향
+     * @param gapM 이어지는 회전까지 간격(m) — 모르면 -1
+     */
+    fun detect(
+        highway: Boolean,
+        structureKind: String?,
+        underpass: String?,
+        highwayEntry: String?,
+        instruction: String?,
+        firstManeuver: String?,
+        secondManeuver: String?,
+        gapM: Double
+    ): ConfusingFork? {
+        if (!gapM.isFinite() || gapM < MIN_GAP_M || gapM > MAX_GAP_M) return null
+        val m2 = secondManeuver?.trim().orEmpty().lowercase()
+        if (m2.isEmpty()) return null
+        if (m2.contains("arrive") || m2.contains("depart") || m2.contains("start") ||
+            m2 == "straight" || m2 == "continue" || m2.contains("continue")
+        ) return null
+        val second = sideOf(m2)
+        if (second.isEmpty()) return null
+        val st = structureKind?.trim()?.lowercase().orEmpty()
+        val under = underpass?.trim()?.lowercase().orEmpty()
+        val entry = highwayEntry?.trim()?.lowercase().orEmpty()
+        val first = sideOf(firstManeuver)
+        val bridgeWord = RoadStructureIconPolicy.kindOf(structureKind, underpass, instruction, null) == RoadStructureIconPolicy.BRIDGE
+        val kind = when {
+            under == "enter" || under == "side" || under == "side_left" -> KIND_UNDERPASS
+            st == "overpass" || st == "overpass_side" -> KIND_OVERPASS
+            bridgeWord -> KIND_BRIDGE
+            highway || entry == "enter" || entry == "caution" || st == "exit" || st == "merge" || st == "tunnel" -> KIND_HIGHWAY_CHAIN
+            // 완전한 연속 회전(두 번 다 좌우 회전)만 — 직진 뒤 회전은 일반 교차로다
+            first.isNotEmpty() -> KIND_CONSECUTIVE
+            else -> return null
+        }
+        return ConfusingFork(kind = kind, firstSide = first, secondSide = second, gapM = kotlin.math.round(gapM).toInt().coerceAtLeast(0))
+    }
+
+    /** 도식 종류 라벨 — `지하차도 분기` · `고가 분기` · `대교 진입` · `고속 연속 분기` · `연속 분기`. */
+    fun kindLabel(kind: String): String = when (kind) {
+        KIND_HIGHWAY_CHAIN -> "고속 연속 분기"
+        KIND_UNDERPASS -> "지하차도 분기"
+        KIND_OVERPASS -> "고가 분기"
+        KIND_BRIDGE -> "대교 진입"
+        else -> "연속 분기"
+    }
+}

@@ -124,7 +124,7 @@ class V073GlassesTest {
         assertTrue(via.contains("HudRenderPolicy.tripleViaLabel(state.viaPoints)"))
         assertTrue(via.contains("HudRenderPolicy.tripleTransitArrivalRect(w, h, state.mapOnRight)"))
         assertTrue(via.contains("fitTextToWidth(text, p, r[2] - r[0]"))
-        assertTrue(hudView.contains("else if (!eyeMinimal) drawTripleViaPoints(canvas, w, h)"))
+        assertTrue(hudView.contains("else if (!eyeMinimal && !HudRenderPolicy.tripleShowsSignalBadge(state.signalState)) drawTripleViaPoints(canvas, w, h)"))
         // 차선 화살표는 검증된 공개 자료(lanePublic)일 때만 그린다
         val lanes = hudView.substringAfter("private fun drawTripleLaneArrows(").substringBefore("private fun drawTripleLaneShape(")
         assertTrue(lanes.contains("if (!state.lanePublic) return"))

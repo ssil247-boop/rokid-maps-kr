@@ -356,7 +356,7 @@ class DrivingSimulationV228Test {
         val body = """
             {"elements":[
               {"type":"way","center":{"lat":$lat,"lon":$underLng},
-               "tags":{"tunnel":"yes","layer":"-1","name":"문학지하차도"}},
+               "tags":{"highway":"secondary","tunnel":"yes","layer":"-1","name":"문학지하차도"}},
               {"type":"way","center":{"lat":$lat,"lon":$rampLng},
                "tags":{"highway":"motorway_link"}},
               {"type":"way","center":{"lat":$lat,"lon":$rampLng},

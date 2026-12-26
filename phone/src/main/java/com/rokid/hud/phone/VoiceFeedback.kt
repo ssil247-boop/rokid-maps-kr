@@ -216,17 +216,17 @@ class VoiceFeedbackUploader(private val context: Context) {
         }
         executor.execute {
             try {
-                if (!isPrivateRepo(repo, token)) {
+                if (checkRepo(repo, token) != RepoCheck.PRIVATE) {
                     lastStatus = "공개 저장소는 업로드 금지 — 로컬 보관만"
                     Log.w(TAG, "feedback upload skipped: repo not private")
                     return@execute
                 }
                 val base = VoiceFeedbackPolicy.fileNameOf(epochMs, "json")
-                putContents(repo, token, "feedback/$base", json.toByteArray(Charsets.UTF_8), "Add voice feedback $base")
                 if (audioFile != null && audioFile.exists()) {
                     val aName = VoiceFeedbackPolicy.fileNameOf(epochMs, "m4a")
-                    putContents(repo, token, "feedback/$aName", audioFile.readBytes(), "Add voice feedback audio $aName")
+                    putContentsIdempotent(repo, token, "feedback/$aName", audioFile.readBytes(), "Add voice feedback audio $aName")
                 }
+                putContentsIdempotent(repo, token, "feedback/$base", json.toByteArray(Charsets.UTF_8), "Add voice feedback $base")
                 lastStatus = "업로드 완료"
                 Log.i(TAG, "feedback uploaded to private repo feedback/")
             } catch (e: Exception) {
@@ -240,11 +240,18 @@ class VoiceFeedbackUploader(private val context: Context) {
         try { executor.shutdown() } catch (_: Exception) {}
     }
 
+    /** v0.82 (#20): 업로드 1회 결과 분류 — 영구 실패(401/403/404/422)와 일시 실패(네트워크·5xx)를 나눈다. */
+    private enum class PutResult { OK, ALREADY, AUTH_FAIL, TRANSIENT_FAIL }
+    private enum class RepoCheck { PRIVATE, PUBLIC, AUTH_FAIL, TRANSIENT_FAIL }
+
     /**
      * v6.4 지시 3: **로컬 대기 피드백 일괄 업로드**(동기, WorkManager 작업자에서 호출).
      *  - `filesDir/fieldreports/feedback_*.json` 을 오래된 것부터 올린다(같은 epoch 의 `.m4a` 가 있으면 함께).
      *  - 저장소가 비공개(`private=true`)인지 한 번 확인한다 — 공개 저장소면 아무 것도 올리지 않고 되돌린다.
-     *  - 항목 하나가 성공하면 로컬 json(+m4a)을 지워 다시 올리지 않는다. 실패는 로컬에 보존한다.
+     *  - v0.82 (#20 FEEDBACK-UPLOAD-RETRY-FIX-01): ① 오디오(.m4a)를 먼저 올리고 그다음 JSON — JSON 만 올라간 뒤 audio 가 실패해
+     *    로컬 JSON 을 다시 PUT 하다 GitHub `422 sha wasn't supplied` 로 영구 고착되던 문제를 없앴다.
+     *    ② PUT 이 422 면 기존 파일 `sha` 를 조회해 같으면 이미 올라간 것으로 보고 로컬을 정리, 다르면 sha 를 붙여 다시 PUT.
+     *    ③ 401/403/404 같은 인증·권한 실패는 영구 실패로 표시해 재시도를 멈춘다(네트워크·5xx 는 일시 실패로 재시도).
      *  - 토큰은 로그·파일 어디에도 남기지 않는다.
      */
     fun uploadPendingBatch(repo: String, token: String): FeedbackBatchPolicy.BatchResult {
@@ -255,57 +262,137 @@ class VoiceFeedbackUploader(private val context: Context) {
             lastStatus = "올릴 피드백 없음"
             return FeedbackBatchPolicy.BatchResult(0, 0, 0, retry = false)
         }
-        if (!isPrivateRepo(repo, token)) {
-            lastStatus = "공개 저장소는 업로드 금지 — 로컬 보관만"
-            Log.w(TAG, "feedback batch skipped: repo not private")
-            return FeedbackBatchPolicy.BatchResult(0, 0, pending.size, retry = false)
+        when (checkRepo(repo, token)) {
+            RepoCheck.PUBLIC -> {
+                lastStatus = "공개 저장소는 업로드 금지 — 로컬 보관만"
+                Log.w(TAG, "feedback batch skipped: repo not private")
+                return FeedbackBatchPolicy.BatchResult(0, 0, pending.size, retry = false)
+            }
+            RepoCheck.AUTH_FAIL -> {
+                lastStatus = "저장소 인증 실패(401/403) — 재시도 중단"
+                Log.w(TAG, "feedback batch stopped: repo auth failed")
+                return FeedbackBatchPolicy.BatchResult(0, 0, pending.size, retry = false, permanent = true)
+            }
+            RepoCheck.TRANSIENT_FAIL -> {
+                lastStatus = "저장소 확인 실패(네트워크) — 다음에 재시도"
+                return FeedbackBatchPolicy.BatchResult(0, 0, pending.size, retry = true)
+            }
+            RepoCheck.PRIVATE -> {}
         }
         var uploaded = 0
         var failed = 0
+        var permanent = false
         for (name in pending) {
             val jsonFile = File(dir, name)
             try {
                 val json = jsonFile.readText(Charsets.UTF_8)
                 val hasAudio = try { JSONObject(json).optBoolean("hasAudio", false) } catch (_: Exception) { false }
-                putContents(repo, token, "${VoiceFeedbackPolicy.FEEDBACK_FOLDER}/$name", json.toByteArray(Charsets.UTF_8), "Add voice feedback $name")
+                // ① 오디오 먼저 — 실패하면 JSON 을 지우지 않고 남겨 둔다(재시도 때 다시 함께 올린다)
                 val audioName = FeedbackBatchPolicy.audioNameFor(name, hasAudio)
                 val audioFile = audioName?.let { File(dir, it) }
                 if (audioName != null && audioFile != null && audioFile.exists()) {
-                    putContents(repo, token, "${VoiceFeedbackPolicy.FEEDBACK_FOLDER}/$audioName", audioFile.readBytes(), "Add voice feedback audio $audioName")
+                    when (putContentsIdempotent(repo, token, "${VoiceFeedbackPolicy.FEEDBACK_FOLDER}/$audioName", audioFile.readBytes(), "Add voice feedback audio $audioName")) {
+                        PutResult.OK, PutResult.ALREADY -> { try { audioFile.delete() } catch (_: Exception) {} }
+                        PutResult.AUTH_FAIL -> {
+                            permanent = true
+                            failed++
+                            break
+                        }
+                        PutResult.TRANSIENT_FAIL -> { failed++; continue }
+                    }
                 }
-                // 업로드 성공 — 로컬에서 지운다(실패하면 남아서 다음 실행에 재시도)
-                try { jsonFile.delete() } catch (_: Exception) {}
-                try { if (audioFile != null && audioFile.exists()) audioFile.delete() } catch (_: Exception) {}
-                uploaded++
+                // ② JSON — 성공(또는 이미 올라감)하면 로컬 JSON 정리
+                when (putContentsIdempotent(repo, token, "${VoiceFeedbackPolicy.FEEDBACK_FOLDER}/$name", json.toByteArray(Charsets.UTF_8), "Add voice feedback $name")) {
+                    PutResult.OK, PutResult.ALREADY -> {
+                        try { jsonFile.delete() } catch (_: Exception) {}
+                        uploaded++
+                    }
+                    PutResult.AUTH_FAIL -> { permanent = true; failed++; break }
+                    PutResult.TRANSIENT_FAIL -> failed++
+                }
             } catch (e: Exception) {
                 failed++
                 Log.w(TAG, "feedback batch item failed: ${e.javaClass.simpleName}")
             }
         }
         val remaining = pending.size - uploaded
-        lastStatus = if (failed == 0) "업로드 완료 ${uploaded}건" else "업로드 실패 ${failed}건 — 로컬 보존"
-        return FeedbackBatchPolicy.BatchResult(uploaded = uploaded, failed = failed, remaining = remaining)
+        lastStatus = when {
+            permanent -> "업로드 중단 — 인증 실패 ${failed}건"
+            failed == 0 -> "업로드 완료 ${uploaded}건"
+            else -> "업로드 실패 ${failed}건 — 로컬 보존"
+        }
+        return FeedbackBatchPolicy.BatchResult(uploaded = uploaded, failed = failed, remaining = remaining, retry = !permanent && (failed > 0 || remaining > 0), permanent = permanent)
     }
 
-    private fun isPrivateRepo(repo: String, token: String): Boolean {
-        val conn = (URL("https://api.github.com/repos/$repo").openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 8_000
-            readTimeout = 8_000
-            setRequestProperty("Authorization", "Bearer $token")
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "BalniNavi")
-        }
-        try {
-            if (conn.responseCode !in 200..299) return false
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            return JSONObject(body).optBoolean("private", false)
-        } finally {
-            conn.disconnect()
+    private fun checkRepo(repo: String, token: String): RepoCheck {
+        return try {
+            val conn = (URL("https://api.github.com/repos/$repo").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "BalniNavi")
+            }
+            try {
+                when (val code = conn.responseCode) {
+                    200 -> if (JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optBoolean("private", false)) RepoCheck.PRIVATE else RepoCheck.PUBLIC
+                    401, 403, 404 -> RepoCheck.AUTH_FAIL
+                    else -> if (code in 400..499) RepoCheck.AUTH_FAIL else RepoCheck.TRANSIENT_FAIL
+                }
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            RepoCheck.TRANSIENT_FAIL
         }
     }
 
-    private fun putContents(repo: String, token: String, path: String, bytes: ByteArray, message: String) {
+    /** GitHub Contents API 로 올리되 422(이미 있음·sha 필요)면 원격 sha 를 확인해 멱등 처리한다. */
+    private fun putContentsIdempotent(repo: String, token: String, path: String, bytes: ByteArray, message: String): PutResult {
+        val first = putContents(repo, token, path, bytes, message, sha = null)
+        if (first == 200 || first == 201) return PutResult.OK
+        if (first == 401 || first == 403 || first == 404) return PutResult.AUTH_FAIL
+        if (first == 422 || first == 409) {
+            // 원격에 이미 있는지 sha·크기 확인 — 같으면 이미 올라간 것(ALREADY), 다르면 sha 를 붙여 갱신 PUT
+            val remote = remoteContent(repo, token, path)
+            if (remote != null) {
+                if (remote.second == bytes.size.toLong()) return PutResult.ALREADY
+                val retry = putContents(repo, token, path, bytes, message, sha = remote.first)
+                return if (retry == 200 || retry == 201) PutResult.OK else if (retry in 400..499) PutResult.AUTH_FAIL else PutResult.TRANSIENT_FAIL
+            }
+            return PutResult.TRANSIENT_FAIL
+        }
+        return PutResult.TRANSIENT_FAIL
+    }
+
+    /** 원격 파일의 (sha, size) — 없거나 실패하면 null. */
+    private fun remoteContent(repo: String, token: String, path: String): Pair<String, Long>? {
+        return try {
+            val conn = (URL("https://api.github.com/repos/$repo/contents/$path").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "BalniNavi")
+            }
+            try {
+                if (conn.responseCode != 200) null
+                else {
+                    val o = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    val sha = o.optString("sha", "")
+                    if (sha.isBlank()) null else Pair(sha, o.optLong("size", -1L))
+                }
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun putContents(repo: String, token: String, path: String, bytes: ByteArray, message: String, sha: String?): Int {
         val conn = (URL("https://api.github.com/repos/$repo/contents/$path").openConnection() as HttpURLConnection).apply {
             requestMethod = "PUT"
             doOutput = true
@@ -320,10 +407,12 @@ class VoiceFeedbackUploader(private val context: Context) {
             val payload = JSONObject().apply {
                 put("message", message)
                 put("content", Base64.getEncoder().encodeToString(bytes))
+                if (!sha.isNullOrBlank()) put("sha", sha)
             }
             conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            if (code !in 200..299) throw IllegalStateException("GitHub contents upload HTTP $code")
+            return conn.responseCode
+        } catch (_: Exception) {
+            return -1
         } finally {
             conn.disconnect()
         }

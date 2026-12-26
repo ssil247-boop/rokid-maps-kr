@@ -717,9 +717,16 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
     }
 
     /** v5.5: 오디오 완전 양호 — 잡혀 있던 SCO·통화 모드를 즉시 `MODE_NORMAL` 로 해제한다. */
-    fun yieldAudio() = stopSco()
+    // v0.82 (#17 VOICE-REPORT-SCO-OWNERSHIP-01): 우리가 잡은 SCO(ownSco)일 때만 해제한다 —
+    //   BluetoothAudioRouter·TTS 라우터가 잡은 SCO/통화모드를 제보 1회에 날려 안내 음성이 폰 스피커로 새던 버그 수정.
+    fun yieldAudio() { if (ownSco) stopSco() }
+
+    /** v0.82 (#17): 지금 이 제보기가 SCO·통화모드를 소유하고 있는지(진단·테스트용). */
+    fun ownsAudio(): Boolean = ownSco
 
     private fun stopSco() {
+        // v0.82 (#17): 소유자(ownSco) 확인 — 남의 SCO·통화모드는 절대 건드리지 않는다.
+        if (!ownSco) return
         val am = audioManager ?: return
         try {
             if (am.isBluetoothScoOn) {
@@ -730,10 +737,8 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
             if (am.mode == AudioManager.MODE_IN_COMMUNICATION) am.mode = AudioManager.MODE_NORMAL
         } catch (_: Exception) {
         } finally {
-            if (ownSco) {
-                ownSco = false
-                OwnAudioModeGuard.release(SystemClock.elapsedRealtime())
-            }
+            ownSco = false
+            OwnAudioModeGuard.release(SystemClock.elapsedRealtime())
         }
     }
 }

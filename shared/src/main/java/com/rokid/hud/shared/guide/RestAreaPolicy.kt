@@ -114,18 +114,69 @@ object RestAreaPolicy {
 
     data class Ahead(val area: RestArea, val distanceM: Double, val forwardM: Double)
 
-    /** 진행 방향 안에서 가장 가까운 휴게소 — 도로명이 일치하면 우선한다. 없으면 null. */
+    /** 휴게소 이름에서 `(강릉)`·`(인천)` 같은 괄호 꼬리표를 떼고 같은 시설 쌍을 맞추는 기본 이름. */
+    fun baseName(name: String): String = name.substringBefore("(").trim()
+
+    /**
+     * v0.82 (#19 REST-AREA-DIRECTION-GUARD-01): 상·하행 방향 구분 —
+     * 같은 도로·같은 이름(기본명)의 반대편 휴게소 쌍(`하행` 휴게소 → `상행` 휴게소 백터)을 이용한다.
+     * 우측통행 도로에서 상행 차로에 있는 차는 반대 방향(하행) 휴게소를 왼쪽에, 상행 휴게소를 오른쪽에 본다.
+     *  - cross(heading, 하행→상행) > 0 (백터가 왼쪽) → 지금 상행 주행
+     *  - cross < 0 (백터가 오른쪽) → 지금 하행 주행
+     * 쌍이 없거나 형상이 도로와 나란하지 않으면(직각이 아님) null — 기존(방향 구분 없는) 동작 폴백.
+     */
+    fun travelDirectionLabel(
+        carLat: Double,
+        carLng: Double,
+        headingDeg: Float?,
+        roadName: String?,
+        areas: List<RestArea>
+    ): String? {
+        if (headingDeg == null || !headingDeg.isFinite()) return null
+        val onRoad = areas.filter { routeMatches(it.roadName, roadName) }
+        if (onRoad.isEmpty()) return null
+        // 가까운 휴게소 쌍 찾기 — 같은 기본 이름·도로에 상행·하행이 둘 다 있는 것
+        var bestPair: Pair<RestArea, RestArea>? = null
+        var bestD = Double.MAX_VALUE
+        for (a in onRoad) {
+            if (a.direction.trim() != "상행") continue
+            val twin = onRoad.firstOrNull { it !== a && it.direction.trim() == "하행" && baseName(it.name) == baseName(a.name) } ?: continue
+            val d = minOf(havM(carLat, carLng, a.lat, a.lng), havM(carLat, carLng, twin.lat, twin.lng))
+            if (d < bestD) { bestD = d; bestPair = Pair(a, twin) }
+        }
+        val (up, down) = bestPair ?: return null
+        val cosLat = cos(Math.toRadians(carLat))
+        val vx = (up.lng - down.lng) * 111_320.0 * cosLat   // 하행 → 상행 (동 +x)
+        val vy = (up.lat - down.lat) * 111_320.0             // 북 +y
+        val vLen = kotlin.math.hypot(vx, vy)
+        if (vLen < 20.0) return null
+        val hx = sin(Math.toRadians(headingDeg.toDouble()))
+        val hy = cos(Math.toRadians(headingDeg.toDouble()))
+        val dot = (hx * vx + hy * vy) / vLen
+        // 도로와 거의 나란한 쌍(진행 방향과 평행)이면 좌우 판정을 믿지 않는다
+        if (abs(dot) > 0.85) return null
+        val cross = hx * vy - hy * vx
+        if (abs(cross) < 1e-6) return null
+        // V(하행→상행)가 진행 방향의 왼쪽(cross>0)이면 우리는 하행 차로에 있다(우측통행: 내 차로 옆 오른쪽이 내 방향 휴게소)
+        return if (cross > 0.0) "하행" else "상행"
+    }
+
+    /** 진행 방향 안에서 가장 가까운 휴게소 — 도로명이 일치하면 우선한다. 없으면 null.
+     *  v0.82 (#19): [directionLabel] 이 있으면 같은 방향(상행/하행) 휴게소만 후보로 본다(반대편 휴게소 오안내 차단). */
     fun nearestAhead(
         areas: List<RestArea>,
         lat: Double,
         lng: Double,
         headingDeg: Float?,
-        roadName: String?
+        roadName: String?,
+        directionLabel: String? = null
     ): Ahead? {
         if (areas.isEmpty()) return null
         var best: Ahead? = null
         var bestScore = Double.MAX_VALUE
         for (a in areas) {
+            val dir = a.direction.trim()
+            if (directionLabel != null && (dir == "상행" || dir == "하행") && dir != directionLabel) continue
             val d = havM(lat, lng, a.lat, a.lng)
             if (d > LOOKAHEAD_M || d < 1.0) continue
             val sameRoad = routeMatches(a.roadName, roadName)

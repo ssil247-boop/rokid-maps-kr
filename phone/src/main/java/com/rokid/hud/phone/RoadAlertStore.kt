@@ -56,6 +56,9 @@ class RoadAlertStore(
         const val MAX_ALERTS = 200
         const val SEP = "|"
 
+        /** v0.82 (#1): 단속카메라 종류 — 상단 글자 칩은 막고 하단 카메라 그림 칩으로만 띄운다 */
+        val CAMERA_KINDS = setOf("fixed_camera", "mobile_camera", "signal_camera", "signal_speed_camera")
+
         /** 음성 명령 별칭 → 표준 종류 키. */
         fun normalizeKind(raw: String?): String {
             val k = raw?.trim()?.lowercase().orEmpty()
@@ -184,12 +187,17 @@ class RoadAlertStore(
     /**
      * 지금 위치에서 전방/현재로 표시할 알림 — 반경 안에서 가장 가까운 알림 하나와 남은 거리(m).
      * 우선순위: 공사중 > 차단/위험물 > 사고 > 보호구역 > 정체.
+     * v0.82 (#6 ROUTE-DIRECTION-GUARD-ALL-01): [headingDeg] 를 주면 진행 방향 **뒤쪽(±90° 밖)** 알림은 지나간 것으로 보고
+     * 빼어 지나간 공사중·보호구역·카메라가 칩에 남지 않게 한다. 모르면(null) 기존 그대로.
      */
-    fun ahead(lat: Double, lng: Double, nowMs: Long = clock()): Pair<RoadAlert, Int>? {
+    fun ahead(lat: Double, lng: Double, nowMs: Long = clock(), headingDeg: Float? = null): Pair<RoadAlert, Int>? {
         if (lat == 0.0 && lng == 0.0) return null
         val candidates = active(nowMs).mapNotNull { a ->
             val d = RoadReportPrivacyFilter.distanceM(lat, lng, a.lat, a.lng)
             if (d <= a.radiusM + 150.0) Pair(a, d) else null
+        }.filter { (a, d) ->
+            headingDeg == null || !headingDeg.isFinite() || d < 1.0 ||
+                com.rokid.hud.shared.guide.RouteDirectionGuardPolicy.isAheadOfTravel(lat, lng, headingDeg.toDouble(), a.lat, a.lng)
         }
         if (candidates.isEmpty()) return null
         val sorted = candidates.sortedWith(
@@ -197,6 +205,29 @@ class RoadAlertStore(
         )
         val best = sorted.first()
         return Pair(best.first, best.second.toInt())
+    }
+
+    /**
+     * v0.82 (#1): 진행 방향 앞쪽 **단속카메라 알림** 중 가장 가까운 하나 — `ahead` 의 우선순위(공사중 우선)에 가려지지 않게
+     * 카메라 종류만 따로 조회해 하단 카메라 그림 칩으로 승계한다(모의주행 포함).
+     */
+    fun nearestCameraAhead(lat: Double, lng: Double, headingDeg: Float?, nowMs: Long = clock()): Pair<RoadAlert, Int>? {
+        if (lat == 0.0 && lng == 0.0) return null
+        var best: Pair<RoadAlert, Int>? = null
+        var bestD = Double.MAX_VALUE
+        for (a in active(nowMs)) {
+            if (a.kind !in CAMERA_KINDS) continue
+            val d = RoadReportPrivacyFilter.distanceM(lat, lng, a.lat, a.lng)
+            if (d > a.radiusM + 150.0) continue
+            if (headingDeg != null && headingDeg.isFinite() && d >= 1.0 &&
+                !com.rokid.hud.shared.guide.RouteDirectionGuardPolicy.isAheadOfTravel(lat, lng, headingDeg.toDouble(), a.lat, a.lng)
+            ) continue
+            if (d < bestD) {
+                bestD = d
+                best = Pair(a, d.toInt())
+            }
+        }
+        return best
     }
 
     private fun priority(kind: String): Int = when (kind) {

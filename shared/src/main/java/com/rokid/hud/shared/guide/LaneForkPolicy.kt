@@ -16,6 +16,8 @@ enum class LaneForkKind {
     INTERSECTION,
     /** 고속도로 진입(램프 합류) — 램프가 본선으로 합류하는 도형 */
     HIGHWAY_ENTER,
+    /** v0.82 (#9 HIGHWAY-CAUTION-GUARD-01): 고속도로 진입 **주의** — 경로는 일반도로(옆길), 옆에 램프가 있는 비교 도식 */
+    HIGHWAY_CAUTION,
     /** 고속도로 출구(진출) — 본선에서 램프로 갈라지는 도형 */
     HIGHWAY_EXIT,
     /** 지하차도 진입 — 지면 아래로 내려가는 입구 도형 */
@@ -50,7 +52,9 @@ object LaneForkPolicy {
         val m = maneuver?.trim()?.lowercase().orEmpty()
 
         if (guide == "exit" || structure == "exit") return LaneForkKind.HIGHWAY_EXIT
-        if (guide == "enter" || entry == "enter" || entry == "caution") return LaneForkKind.HIGHWAY_ENTER
+        if (guide == "enter" || entry == "enter") return LaneForkKind.HIGHWAY_ENTER
+        // v0.82 (#9): 경로는 일반도로(옆길)인데 옆에 램프가 있으면 진입(합류) 그림이 아니라 주의 전용 비교 도식
+        if (entry == "caution") return LaneForkKind.HIGHWAY_CAUTION
         if (structure == "tunnel") return LaneForkKind.TUNNEL
         if (under == "enter") return LaneForkKind.UNDERPASS
         if (under == "side" || under == "side_left") return LaneForkKind.UNDERPASS_SIDE
@@ -63,7 +67,7 @@ object LaneForkPolicy {
 
     /** 이 종류가 교차로 차선 열이 아니라 전용 갈림길 그림을 쓰는가. */
     fun usesDedicatedGraphic(kind: LaneForkKind): Boolean =
-        kind == LaneForkKind.HIGHWAY_ENTER || kind == LaneForkKind.HIGHWAY_EXIT ||
+        kind == LaneForkKind.HIGHWAY_ENTER || kind == LaneForkKind.HIGHWAY_CAUTION || kind == LaneForkKind.HIGHWAY_EXIT ||
             kind == LaneForkKind.UNDERPASS || kind == LaneForkKind.UNDERPASS_SIDE ||
             kind == LaneForkKind.TUNNEL || kind == LaneForkKind.MERGE ||
             kind == LaneForkKind.OVERPASS || kind == LaneForkKind.OVERPASS_SIDE

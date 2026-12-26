@@ -779,6 +779,16 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
     private fun stopSco() {
         try {
+            // v0.82 (#17 VOICE-REPORT-SCO-OWNERSHIP-01): 외부 VoIP 통화가 잡은 SCO·통화 모드는 절대 해제하지 않는다 —
+            //   우리 소유 플래그(ownCommunicationMode)만 정리하고 반환.
+            if (externalVoipMode) {
+                if (ownCommunicationMode) {
+                    ownCommunicationMode = false
+                    OwnAudioModeGuard.release(android.os.SystemClock.elapsedRealtime())
+                }
+                Log.i(TAG, "SCO stop skipped — external VoIP owns audio")
+                return
+            }
             if (audioManager.isBluetoothScoOn) {
                 audioManager.isBluetoothScoOn = false
                 audioManager.stopBluetoothSco()

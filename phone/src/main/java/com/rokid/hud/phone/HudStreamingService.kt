@@ -792,7 +792,25 @@ class HudStreamingService : Service() {
         }
         // v4.4 → v6.2 P1-9: 내비 안내 중에는 START_STICKY — 시스템이 서비스를 정리해도 다시 뜨고
         //            SessionStateStore 에 저장한 목적지로 이어서 안내한다. 안내 중이 아니면 기존대로 NOT_STICKY.
-        return if (navigationManager?.isNavigating == true) android.app.Service.START_STICKY else START_NOT_STICKY
+        // v0.82 (#18 SERVICE-START-STICKY-FIX-01): 모의주행도 안내 중으로 본다. 또한 길안내 시작/종료 때 syncStickyState() 로
+        //   onStartCommand 를 다시 불러 sticky 반환값을 지금 상태에 맞춘다(첫 시작 때 NOT_STICKY 로 굳던 문제).
+        return if (navigationManager?.isNavigating == true || isDemoRunning()) android.app.Service.START_STICKY else START_NOT_STICKY
+    }
+
+    /**
+     * v0.82 (#18 SERVICE-START-STICKY-FIX-01): START_STICKY 는 마지막 onStartCommand 반환값으로 정해진다.
+     * 첫 시작 때는 아직 안내 전(isNavigating=false)이라 NOT_STICKY 로 돌려주고, 그 뒤 안내를 시작해도 값이 바뀌지 않아
+     * 시스템이 서비스를 정리하면 다시 뜨지 않았다. 길안내 시작/종료 때 서비스를 다시 불러 onStartCommand 를 재호출하고
+     * 현재 상태에 맞는 sticky 값을 반환하게 동기화한다.
+     */
+    private fun syncStickyState() {
+        try {
+            val i = Intent(this, HudStreamingService::class.java)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) startForegroundService(i)
+            else startService(i)
+        } catch (e: Exception) {
+            Log.w(TAG, "sticky 동기화 재시작 실패: ${e.message}")
+        }
     }
 
     /**
@@ -1582,6 +1600,8 @@ class HudStreamingService : Service() {
         // v0.71 (EYE-01): 연속 사용 시간 측정 시작 — 20분 휴식 알림·장시간 디밍 기준
         startEyeComfortSession()
         refreshLocationTuningIfNeeded()
+        // v0.82 (#18): 안내 시작 → START_STICKY 로 동기화
+        syncStickyState()
     }
 
     fun stopNavigation(announce: Boolean = true) {
@@ -1657,6 +1677,8 @@ class HudStreamingService : Service() {
         parkingSearched = false
         parkingDestKey = ""
         uiCallback?.onNavigationStopped()
+        // v0.82 (#18): 안내 종료 → START_NOT_STICKY 로 동기화
+        syncStickyState()
         // v3.4: 안내가 끝나면 기본(차량용 800ms) 위치 요청으로 돌린다.
         refreshLocationTuningIfNeeded()
         // v6.8 (A-05): 내비 종료 시 **자동 종료 설정과 무관하게** 음성 제보 일괄 업로드를 예약한다.
@@ -1811,6 +1833,8 @@ class HudStreamingService : Service() {
         uiCallback?.onDemoStarted(mode.key)
         demoHandler.removeCallbacks(demoTicker)
         demoHandler.post(demoTicker)
+        // v0.82 (#18): 모의주행 시작 → START_STICKY 로 동기화
+        syncStickyState()
         return true
     }
 
@@ -1902,6 +1926,8 @@ class HudStreamingService : Service() {
         broadcast(ProtocolCodec.encodeState(endBase.copy(guideActive = false, guideSeq = guideSeq)))
         if (announce) announceGuidance(GuidanceVoice.END_TEXT)
         uiCallback?.onNavigationStopped()
+        // v0.82 (#18): 모의주행 종료 → sticky 상태 동기화
+        syncStickyState()
         Log.i(TAG, "가상 체험 종료")
         return true
     }
@@ -1965,6 +1991,7 @@ class HudStreamingService : Service() {
         val pos = player?.positionAt(frame.elapsedMs) ?: com.rokid.hud.shared.protocol.Waypoint(0.0, 0.0)
         val turn = player?.turnPointAt(frame.elapsedMs)
         val demoDriving = frame.mode.key == TravelMode.DRIVING.key
+        val demoHeading = player?.headingAt(frame.elapsedMs) ?: 0f
         // v5.0: 모의주행 확장 — 신호등 배지 · 자동 확대 · 주의 배지 · 확장 안내 스위치
         val v5On = v5ExtrasOn()
         val demoSignalOn = signalDisplayOn()
@@ -1979,13 +2006,62 @@ class HudStreamingService : Service() {
         }
         lastStructureKind = frame.structureKind
         lastStructureName = frame.structureName
-        val demoAlert = if (demoDriving) roadAlertStore.ahead(pos.latitude, pos.longitude) else null
+        // v0.82 (#6): 진행 방향 뒤쪽 알림은 표시하지 않는다(방향 필터) — 방위 기준
+        val demoAlert = if (demoDriving) roadAlertStore.ahead(pos.latitude, pos.longitude, headingDeg = demoHeading) else null
+        // v0.82 (#1 ROAD-ALERT-FIXED-CAM-TOP-TEXT-FIX-01): roadAlertStore 의 단속카메라는 상단 글자 칩에서 막고
+        //   하단 카메라 그림 칩(cameraDistM/cameraKind/cameraIsMobile)으로 승계한다(공사중 등에 가려져도 따로 조회).
+        val demoAlertIsCamera = demoAlert?.first?.kind in RoadAlertStore.CAMERA_KINDS
+        val alertCamera = if (demoDriving) roadAlertStore.nearestCameraAhead(pos.latitude, pos.longitude, demoHeading) else null
+        val alertCamKind = alertCamera?.first?.kind.orEmpty()
+        val alertCamMask = when (alertCamKind) {
+            "fixed_camera" -> SpeedCamera.TYPE_SPEED
+            "signal_camera" -> SpeedCamera.TYPE_SIGNAL
+            "signal_speed_camera" -> SpeedCamera.TYPE_SPEED or SpeedCamera.TYPE_SIGNAL
+            "mobile_camera" -> SpeedCamera.TYPE_SPEED
+            else -> 0
+        }
+        val demoCamDist = if (alertCamera != null) alertCamera.second else frame.cameraDistM
+        val demoCamKind = when {
+            alertCamera != null -> com.rokid.hud.shared.guide.CameraKindPolicy.of(alertCamMask, 0, alertCamKind == "mobile_camera")
+            frame.cameraDistM >= 0 -> frame.cameraKind.ifBlank { com.rokid.hud.shared.guide.CameraKindPolicy.SPEED }
+            else -> ""
+        }
+        val demoCamMobile = if (alertCamera != null) alertCamKind == "mobile_camera" else frame.cameraIsMobile
+        // v0.82 (#3 DEMO-REAL-GUIDE-PARITY-01): 실제 길안내와 같은 다음 회전 예고·도로 구분·구조물·고속도로 안내·확대 강도를 싣는다
+        val demoTurn = player?.nextTurnPreview(frame.elapsedMs) ?: ("" to -1)
+        val nextTurnManeuver = if (demoDriving) demoTurn.first else ""
+        val nextTurnDistM = if (demoDriving) demoTurn.second else -1
+        val demoRoadClass = if (demoDriving && frame.roadName.isNotBlank())
+            (HighwayClassifier.fromRoadName(frame.roadName) ?: RoadClass.GENERAL).key else ""
+        val junctionZoomNow = if (demoDriving) com.rokid.hud.shared.guide.JunctionAutoZoomPolicy.zoomLevel(
+            frame.distToNextStep, frame.maneuver, frame.instruction, frame.speedKmh
+        ) else 0f
+        val demoHighway = demoDriving && com.rokid.hud.shared.guide.DoubleJctPolicy.isHighwayContext(
+            demoRoadClass, frame.roadName, frame.highwayGuide, frame.highwayGuideKind
+        )
+        val doubleJctEncoded = if (demoDriving) com.rokid.hud.shared.guide.DoubleJctPolicy.encode(
+            com.rokid.hud.shared.guide.DoubleJctPolicy.build(
+                highway = demoHighway,
+                firstManeuver = frame.maneuver,
+                firstDistM = frame.distToNextStep,
+                firstInstruction = frame.instruction,
+                secondManeuver = nextTurnManeuver,
+                secondInstruction = "",
+                gapM = nextTurnDistM.toDouble()
+            )
+        ) else ""
+        val confusingDemo = if (demoDriving) com.rokid.hud.shared.guide.ConfusingForkPolicy.detect(
+            highway = demoHighway,
+            structureKind = frame.structureKind, underpass = frame.underpass, highwayEntry = frame.highwayEntry,
+            instruction = frame.instruction, firstManeuver = frame.maneuver,
+            secondManeuver = nextTurnManeuver, gapM = nextTurnDistM.toDouble()
+        ) else null
         return WalkGuidanceFilter.suppressVehicleOnly(StateMessage(
             latitude = pos.latitude,
             longitude = pos.longitude,
             // v2.26: 경로선을 따라가는 진행 방위 — 안경 지도가 실제 주행처럼 돌아가고
             //        자차 화살표도 그 위에서 좌·우회전 방향으로 꺾인다.
-            bearing = player?.headingAt(frame.elapsedMs) ?: 0f,
+            bearing = demoHeading,
             speed = frame.speedKmh / 3.6f,
             accuracy = 5f,
             speedLimitKmh = frame.speedLimitKmh,
@@ -1994,41 +2070,73 @@ class HudStreamingService : Service() {
             transitStopInfo = frame.transitStopInfo,
             travelMode = frame.mode.key,
             gpsQuality = "good",
-            cameraDistM = frame.cameraDistM,
+            cameraDistM = demoCamDist,
             cameraLimitKmh = frame.cameraLimitKmh,
+            sectionRemainingM = -1,
+            sectionAvgKmh = -1f,
             schoolZoneDistM = frame.schoolZoneDistM,
             schoolZoneName = frame.schoolZoneName,
             inSchoolZone = frame.inSchoolZone,
             turnLat = turn?.latitude ?: 0.0,
             turnLng = turn?.longitude ?: 0.0,
-            // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
+            roadClass = demoRoadClass,
+            roadName = frame.roadName,
+            laneTurns = frame.laneTurns,
+            underpass = if (demoDriving) frame.underpass else "",
+            underpassName = if (demoDriving) frame.underpassName else "",
+            highwayEntry = if (demoDriving) frame.highwayEntry else "",
+            structureKind = frame.structureKind,
+            structureName = frame.structureName,
+            // v3.0: 도착까지 남은 예상 시간(분) — v0.82 (#2): 경로 예상 시간 × 남은 진행 비율
             etaMinutes = player?.remainingEtaMinutes(frame.elapsedMs) ?: -1,
+            nextTurnManeuver = nextTurnManeuver,
+            nextTurnDistM = nextTurnDistM,
+            nextTurnCaution = confusingDemo != null,
+            locationLabel = if (demoDriving) frame.roadName else "",
+            originDetail = originDetail,
+            destDetail = destDetail,
+            originOutline = "",
+            destOutline = "",
             // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
             iconMode = frame.iconMode,
             transitArrivalText = frame.transitArrivalText,
+            cameraIsMobile = demoCamMobile,
+            tollName = "",
+            tollFareWon = -1,
+            tollDistM = -1,
+            roadSignKind = "",
+            roadSignText = "",
+            roadSignDistM = -1,
+            indoorParking = false,
+            // v0.80 (REMAINING-KM-DISPLAY-01): 모의주행도 목적지까지 남은 거리를 상시 표시
+            destName = destinationName,
+            remainingDestDistM = demoRemainingDestDistM(frame),
             // v5.0: 모의주행에서도 신호등 배지 · 자동 확대 · 터널 아치 · 주의 배지 · 차선 분기 그림을 시험한다.
             signalState = if (demoSignalOn) frame.signalState else "",
             signalRemainSec = if (demoSignalOn) frame.signalRemainSec else -1,
             signalLabel = if (demoSignalOn) frame.signalLabel else "",
             dynamicZoom = demoZoom,
+            junctionZoom = junctionZoomNow,
+            cameraKind = demoCamKind,
+            mapOnRight = mapOnRightNow(),
             cautionKind = frame.cautionKind,
             cautionText = frame.cautionText,
             cautionDistM = frame.cautionDistM,
             v5ExtrasEnabled = v5On,
-            laneTurns = frame.laneTurns,
-            // v0.73: 모의주행 차선 자료는 시나리오가 정한 값이므로 검증된 자료로 본다
-            lanePublic = frame.laneTurns.isNotBlank(),
-            viaPoints = "",
-            roadName = frame.roadName,
-            structureKind = frame.structureKind,
-            structureName = frame.structureName,
             // v5.2 (#14): 모의주행에서도 교차로 안내 방향 통일 — 3분할 중앙·AR·차선폭이 같은 방향을 본다
             stateManeuver = if (demoDriving) frame.maneuver else "",
             rawManeuver = if (demoDriving) frame.maneuver else "",
-            // v5.2 (#13): 모의주행 중에도 등록한 도로 알림(공사중 그림) 표출
-            roadAlertKind = if (demoDriving) (demoAlert?.first?.kind.orEmpty()) else "",
-            roadAlertText = if (demoDriving) (demoAlert?.first?.text.orEmpty()) else "",
-            roadAlertDistM = if (demoDriving) (demoAlert?.second ?: -1) else -1,
+            // v5.2 (#13): 모의주행 중에도 등록한 도로 알림(공사중 그림) 표출 — 카메라 종류는 하단 카메라 칩으로 승계
+            roadAlertKind = if (demoDriving && !demoAlertIsCamera) demoAlert?.first?.kind.orEmpty() else "",
+            roadAlertText = if (demoDriving && !demoAlertIsCamera) demoAlert?.first?.text.orEmpty() else "",
+            roadAlertDistM = if (demoDriving && !demoAlertIsCamera) (demoAlert?.second ?: -1) else -1,
+            phoneBatteryPct = phoneBatteryPct(),
+            signalEstimated = false,
+            signalSource = if (demoSignalOn && frame.signalState.isNotBlank()) "demo" else "",
+            transitBoardText = "",
+            highwayGuide = if (demoDriving) frame.highwayGuide else "",
+            highwayGuideKind = if (demoDriving) frame.highwayGuideKind else "",
+            highwayGuideSide = if (demoDriving) frame.highwayGuideSide else "",
             // v6.4.1: 모의주행도 '길안내 중'으로 알리고 세대 번호를 실어 보낸다 — 안경의
             //   3상태(폰 대기 중/경로 수신 대기)·resync 판정이 실제 안내와 같게 동작한다.
             guideSeq = guideSeq,
@@ -2037,29 +2145,31 @@ class HudStreamingService : Service() {
             arrivalSummary = arrivalSummaryText,
             arrivalEco = arrivalEcoText,
             alightAlert = navigationManager?.alightAlertText.orEmpty(),
-            originDetail = originDetail,
-            destDetail = destDetail,
-            originOutline = "",
-            destOutline = "",
+            mobileCameraNotice = false,
+            tollFareSource = "",
+            highwayAheads = "",
             restAreaName = restAreaName,
             restAreaDistM = restAreaDistM,
             restAreaText = restAreaText,
+            signBoard = "",
+            eyeMode = eyeModeNow(),
+            eyeBadge = eyeBadgeNow(),
+            // v0.73: 모의주행 차선 자료는 시나리오가 정한 값이므로 검증된 자료로 본다
+            lanePublic = frame.laneTurns.isNotBlank(),
+            viaPoints = if (demoDriving) frame.roadName else "",
             // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
             turnCleared = frame.turnCleared,
+            turnAheadManeuver = "",
+            turnAheadDistM = -1,
+            turnAheadInstruction = "",
+            // v0.78: 모의주행 회전교차로 출구 번호(있으면) — 출구 도식 시험용
+            roundaboutExit = if (demoDriving) com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(frame.instruction) ?: -1 else -1,
+            doubleJct = doubleJctEncoded,
+            gpsEstimate = false,
             transitPois = com.rokid.hud.shared.guide.TransitMapIconPolicy.encode(
                 player?.transitPoisAt(frame.elapsedMs).orEmpty()
             ),
-            transitVehicle = frame.transitVehicle,
-            // v0.78: 모의주행 회전교차로 출구 번호(있으면) — 출구 도식 시험용
-            roundaboutExit = if (demoDriving) com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(frame.instruction) ?: -1 else -1,
-            doubleJct = "",
-            gpsEstimate = false,
-            // v0.80 (REMAINING-KM-DISPLAY-01): 모의주행도 목적지까지 남은 거리를 상시 표시
-            destName = destinationName,
-            remainingDestDistM = demoRemainingDestDistM(frame),
-            // v0.80: 전방 카메라 종류(그림 아이콘) · 하단 3분할 지도 위치
-            cameraKind = "",
-            mapOnRight = mapOnRightNow()
+            transitVehicle = frame.transitVehicle
         ))
     }
 
@@ -3995,14 +4105,20 @@ class HudStreamingService : Service() {
         if (sigOn) {
             val step = navForV5?.steps?.getOrNull(navForV5.currentStepIndex)
             TrafficSignalClient.refresh(applicationContext, lat, lng, headingDeg, step?.maneuver)
-            val reading = TrafficSignalClient.latest()
-            if (reading != null) {
+            val reading = TrafficSignalClient.latest(nowMs)
+            // v0.82 (#11 SIGNAL-DIRECTION-COUNTDOWN-01): 교차로 앞/뒤·통과 판정 — 지나간 교차로·범위 밖이면 즉시 소거
+            val sigTurn = navForV5?.currentGuidanceTurn(lat, lng)
+            val sigAhead = com.rokid.hud.shared.guide.SignalDirectionCountdownPolicy.isIntersectionAhead(
+                lat, lng, headingDeg, sigTurn?.step?.locationLat ?: 0.0, sigTurn?.step?.locationLng ?: 0.0
+            )
+            if (reading != null && sigAhead) {
                 signalState = reading.state
                 signalRemainSec = reading.remainSec
                 signalLabel = reading.label
                 signalEstimated = reading.estimated
                 signalSource = reading.source
             } else {
+                if (reading != null && !sigAhead) TrafficSignalClient.clearOnLeave()
                 signalState = ""
                 signalRemainSec = -1
                 signalLabel = ""
@@ -4240,7 +4356,17 @@ class HudStreamingService : Service() {
         // v0.69 (6): 현재 주행 위치/도로명 — 고속도로명 또는 시·도 군·구·동
         val locationLabel = if (driving) computeLocationLabel(lat, lng, roadClass.key, roadName, highwayGuide) else ""
         // v5.2 (#13): 음성으로 등록한 도로 알림(공사중 그림 아이콘 등) — 가까운 것 하나
-        val roadAlert = if (driving && hasFix) roadAlertStore.ahead(lat, lng) else null
+        // v0.82 (#6): 진행 방향 뒤쪽 알림은 제외(방향 필터)
+        val roadAlert = if (driving && hasFix) roadAlertStore.ahead(lat, lng, headingDeg = bearing) else null
+        // v0.82 (#4): 150m 안 연속 진입로·헷갈리는 구조물 분기 — `주의요망` 강조
+        val confusingForkNow = if (driving && hasFix) com.rokid.hud.shared.guide.ConfusingForkPolicy.detect(
+            highway = com.rokid.hud.shared.guide.DoubleJctPolicy.isHighwayContext(
+                roadClass.key, roadName, highwayGuide?.kind?.key.orEmpty(), highwayGuide?.kind?.key.orEmpty()
+            ),
+            structureKind = structure?.first?.key, underpass = entry?.underpass?.key, highwayEntry = entry?.highway?.key,
+            instruction = nav?.currentInstruction.orEmpty(), firstManeuver = rawManeuver,
+            secondManeuver = nextTurn?.maneuver, gapM = nextTurn?.distanceM?.toDouble() ?: -1.0
+        ) else null
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
         // v0.74 (LEFT-ETA-01): 도착 시각은 도보·대중교통·자전거에도 보낸다(왼쪽 칸 24시간 HH:mm + 소요시간)
         val etaMinutes = nav?.remainingEtaMinutes() ?: -1
@@ -4290,7 +4416,7 @@ class HudStreamingService : Service() {
             etaMinutes = etaMinutes,
             nextTurnManeuver = nextTurn?.maneuver.orEmpty(),
             nextTurnDistM = nextTurn?.distanceM ?: -1,
-            nextTurnCaution = nextTurn?.caution == true,
+            nextTurnCaution = nextTurn?.caution == true || confusingForkNow != null,
             // v3.5: 하단 3분할 왼쪽 아이콘 모드(차량·도보·버스·지하철)·대중교통 실시간 도착 HUD 한 줄
             iconMode = nav?.activeIconMode ?: "driving",
             transitArrivalText = nav?.transitArrivalText.orEmpty(),
@@ -4694,7 +4820,17 @@ class HudStreamingService : Service() {
         // v0.69 (6): 현재 주행 위치/도로명 — 고속도로명 또는 시·도 군·구·동
         val locationLabel = if (driving) computeLocationLabel(outLat, outLng, roadClass.key, roadName, highwayGuide) else ""
         // v5.2 (#13): 음성으로 등록한 도로 알림(공사중 그림 아이콘 등)
-        val roadAlert = if (driving) roadAlertStore.ahead(outLat, outLng) else null
+        // v0.82 (#6): 진행 방향 뒤쪽 알림은 제외(방향 필터)
+        val roadAlert = if (driving) roadAlertStore.ahead(outLat, outLng, headingDeg = displayBearing) else null
+        // v0.82 (#4): 150m 안 연속 진입로·헷갈리는 구조물 분기 — `주의요망` 강조
+        val conflictingForkNow = if (driving) com.rokid.hud.shared.guide.ConfusingForkPolicy.detect(
+            highway = com.rokid.hud.shared.guide.DoubleJctPolicy.isHighwayContext(
+                roadClass.key, roadName, highwayGuide?.kind?.key.orEmpty(), highwayGuide?.kind?.key.orEmpty()
+            ),
+            structureKind = structure?.first?.key, underpass = entry?.underpass?.key, highwayEntry = entry?.highway?.key,
+            instruction = navigationManager?.currentInstruction.orEmpty(), firstManeuver = rawManeuver,
+            secondManeuver = nextTurn?.maneuver, gapM = nextTurn?.distanceM?.toDouble() ?: -1.0
+        ) else null
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
         // v0.74 (LEFT-ETA-01): 도착 시각은 도보·대중교통·자전거에도 보낸다(왼쪽 칸 24시간 HH:mm + 소요시간)
         val etaMinutes = navigationManager?.remainingEtaMinutes() ?: -1
@@ -4753,7 +4889,7 @@ class HudStreamingService : Service() {
                 etaMinutes = etaMinutes,
                 nextTurnManeuver = nextTurn?.maneuver.orEmpty(),
                 nextTurnDistM = nextTurn?.distanceM ?: -1,
-                nextTurnCaution = nextTurn?.caution == true,
+                nextTurnCaution = nextTurn?.caution == true || conflictingForkNow != null,
                 // v3.5: 하단 3분할 왼쪽 아이콘 모드(차량·도보·버스·지하철)·대중교통 실시간 도착 HUD 한 줄
                 iconMode = navigationManager?.activeIconMode ?: "driving",
                 transitArrivalText = navigationManager?.transitArrivalText.orEmpty(),
@@ -5480,7 +5616,10 @@ class HudStreamingService : Service() {
         try { speedAlertChime.stopNow() } catch (_: Exception) {}
         try { warningChime.stopNow() } catch (_: Exception) {}
         try { voiceNavigator?.stopSpeechNow() } catch (_: Exception) {}
-        try { voiceFieldReporter?.yieldAudio() } catch (_: Exception) {}
+        // v0.82 (#17): 제보기가 **소유한** SCO 일 때만 양보한다 — 라우터·TTS 가 잡은 SCO 를 날려 안내 음성이 폰 스피커로 새지 않게
+        if (voiceFieldReporter?.ownsAudio() == true) {
+            try { voiceFieldReporter?.yieldAudio() } catch (_: Exception) {}
+        }
         Log.i(TAG, "음성 제보 덕킹 — tts=$ttsSpeaking chime=$chimePlaying ducked=$ducked")
         return ducked
     }
@@ -6277,7 +6416,9 @@ class HudStreamingService : Service() {
         val areas = restAreasOrEmpty()
         if (areas.isEmpty()) { restAreaName = ""; restAreaDistM = -1; restAreaText = ""; return }
         val ahead = com.rokid.hud.shared.guide.RestAreaPolicy.nearestAhead(
-            areas, lat, lng, headingDeg, roadName
+            areas, lat, lng, headingDeg, roadName,
+            // v0.82 (#19 REST-AREA-DIRECTION-GUARD-01): 상·하행 방향 구분 — 반대편 휴게소 오안내 차단
+            directionLabel = com.rokid.hud.shared.guide.RestAreaPolicy.travelDirectionLabel(lat, lng, headingDeg, roadName, areas)
         )
         if (ahead == null) {
             restAreaName = ""; restAreaDistM = -1; restAreaText = ""
@@ -6622,13 +6763,21 @@ class HudStreamingService : Service() {
         // v0.70 (속도-04): TMAP 등급은 캐시가 유효할 때만 쓴다
         // v0.71 (DG-01): 카메라 정합성 판정도 300m·30초 유지 등급으로 — 무효 창에서 30·40 카메라가 기각되지 않게
         val effCategory = effectiveTmapCategory(lat, lng)
-        // v6.7 (8): 도로 등급 상식 범위 밖의 카메라 제한값(예: 고속국도 옆 50)은 도로 제한속도로 쓰지 않는다
-        if (cameraAheadLimitKmh > 0 && !RoadCategory.cameraPlausible(cameraAheadLimitKmh, effCategory)) cameraAheadLimitKmh = -1
+        // v0.82 (#8 CAM-PLAUSIBLE-GUARD-FIX-01): 전방 카메라 제한값도 cameraPlausible 경유 + 보호구역 20~30 예외(150m 안).
+        //   고속국도 110 본선에 램프 70 카메라가 혼입돼 limit 이 70 으로 덮이던 우회 수정(cameraPlausible(70,0)=false).
+        if (cameraAheadLimitKmh > 0 && !com.rokid.hud.shared.guide.SpeedAlertCameraPolicy.cameraLimitAcceptable(
+                cameraAheadLimitKmh, RoadCategory.cameraPlausible(cameraAheadLimitKmh, effCategory),
+                best.protectedZone, bestDist
+            )
+        ) cameraAheadLimitKmh = -1
         // v0.70 (RD-02): 보호구역(protectedZone) 카메라의 30 은 보호구역 근처(150m 안)에서만 도로 제한으로 채택한다
         if (cameraAheadLimitKmh in 20..30 && best.protectedZone != 0 && bestDist > 150.0) cameraAheadLimitKmh = -1
+        // v0.82 (#8): camSpeedPlausible 도 같은 cameraPlausible + 보호구역 20~30 예외를 통과해야 한다(예전 isPlausible 은 고속 70 램프를 통과시켰다).
         val camSpeedPlausible = best.maxspeedKmh > 0 && best.hasSpeedEnforcement &&
-            (RoadCategory.isPlausible(best.maxspeedKmh, effCategory) ||
-                (best.protectedZone != 0 && best.maxspeedKmh in 20..30 && bestDist <= 150.0))
+            com.rokid.hud.shared.guide.SpeedAlertCameraPolicy.cameraLimitAcceptable(
+                best.maxspeedKmh, RoadCategory.cameraPlausible(best.maxspeedKmh, effCategory),
+                best.protectedZone, bestDist
+            )
         // v0.81 (LIMIT-VS-CAM-LIMIT-CHIME-FIX-01): 도로 제한(보호구역 30 포함)과 카메라 제한을 정합한다 —
         //   `limit=30` 구간에 `cameraLimit=50` 이 혼입되던 문제(feedback_1798261786190, "또 50") 수정.
         //   · 둘 다 알면 더 낮은(엄격한) 값 · 도로 제한 1~29 저속값은 카메라 제한으로 보정(guardLowSpeedLimit)
@@ -6640,11 +6789,13 @@ class HudStreamingService : Service() {
             sectionTracker.isActive && sectionLimitKmh > 0 -> sectionLimitKmh
             else -> roadLimitNow
         }
+        // v0.82 (#8): 보호구역 카메라(20~30)는 protectedZone=true 로 넘겨 저속 바닥(30) 예외 적용 — 20km/h 보호구역은 20 그대로.
         val limit = com.rokid.hud.shared.guide.SpeedAlertCameraPolicy.reconcileCameraLimit(
             roadLimitKmh = roadLimitNow,
             cameraLimitKmh = camLimitRaw,
             cameraAhead = true,
-            cameraDistM = bestDist
+            cameraDistM = bestDist,
+            protectedZone = best.protectedZone != 0 && bestDist <= 150.0
         )
         // v0.80 (SIGNAL-SPEED-CAM-ICON-01): 전방 카메라 종류 — 안경이 종류별 그림 아이콘(과속/신호위반 카메라)을 그린다
         cameraKindAhead = com.rokid.hud.shared.guide.CameraKindPolicy.of(best.typeMask, best.sectionPos, best.isMobile)

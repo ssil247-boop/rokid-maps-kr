@@ -36,7 +36,8 @@ object OdsayTransitClient {
         fromLng: Double,
         toLat: Double,
         toLng: Double,
-        apiKey: String
+        apiKey: String,
+        searchPathType: Int = 0
     ): List<RouteResult> {
         val key = apiKey.trim()
         if (key.isBlank()) {
@@ -45,7 +46,12 @@ object OdsayTransitClient {
         // v0.69 (2): v6.8 이 추가한 시외·고속(도시간) 전용 조건(SearchType 1 + 현재 시각 파라미터)이
         //   같은 시내 구간(인천 가정동→인천경찰청)에서 `ODsay 오류: -99`(결과 없음)를 돌려줬다.
         //   도시내 기본 조회로 되돌린다 — 그 두 파라미터를 생략(기본값 0·도시내)한다.
-        val url = buildRequestUrl(fromLat, fromLng, toLat, toLng, key)
+        // v0.82 (#5 TRANSIT-SUBWAY-ONLY-FILTER-01): `지하철만`(searchPathType=1) / `버스만`(2) 필터를 공식 파라미터로 연동한다.
+        val url = if (searchPathType in 1..2) {
+            buildRequestUrl(fromLat, fromLng, toLat, toLng, key, searchPathType)
+        } else {
+            buildRequestUrl(fromLat, fromLng, toLat, toLng, key)
+        }
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             setRequestProperty("User-Agent", USER_AGENT)
             setRequestProperty("Accept", "application/json")
@@ -75,6 +81,26 @@ object OdsayTransitClient {
         toLng: Double,
         apiKey: String
     ): String = "$BASE_URL?SX=$fromLng&SY=$fromLat&EX=$toLng&EY=$toLat&OPT=0&apiKey=${URLEncoder.encode(apiKey.trim(), "UTF-8")}"
+
+    /**
+     * v0.82 (#5 TRANSIT-SUBWAY-ONLY-FILTER-01): **지하철만 필터 연동** — ODsay 공식 `searchPathType`
+     * (1 = 지하철만, 2 = 버스만)을 붙여 서버에서 먼저 거른 결과를 받는다. 일반 조회(0)는 기존 URL 그대로.
+     */
+    internal fun buildRequestUrl(
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double,
+        apiKey: String,
+        searchPathType: Int
+    ): String = buildRequestUrl(fromLat, fromLng, toLat, toLng, apiKey) + "&searchPathType=$searchPathType"
+
+    /** 대중교통 필터 → ODsay searchPathType (지하철만=1, 버스만=2, 그 밖=0). */
+    fun pathTypeForFilter(filter: TransitFilter): Int = when (filter) {
+        TransitFilter.SUBWAY_ONLY -> 1
+        TransitFilter.BUS_ONLY -> 2
+        else -> 0
+    }
 
     private fun parseRoutes(
         body: String,

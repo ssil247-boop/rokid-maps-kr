@@ -51,7 +51,9 @@ object FeedbackBatchPolicy {
         val uploaded: Int,
         val failed: Int,
         val remaining: Int,
-        val retry: Boolean = failed > 0 || remaining > 0
+        val retry: Boolean = failed > 0 || remaining > 0,
+        /** v0.82 (#20): 인증·권한 같은 영구 실패 — 재시도해도 소용없다 */
+        val permanent: Boolean = false
     )
 }
 
@@ -68,6 +70,11 @@ class FeedbackUploadWorker(
 ) : Worker(appContext, params) {
 
     override fun doWork(): Result {
+        // v0.82 (#20 FEEDBACK-UPLOAD-RETRY-FIX-01): MAX_ATTEMPTS 를 실제로 적용 — 시도 상한을 넘으면 재시도를 멈춘다(무한 재시도 고착 방지)
+        if (runAttemptCount >= MAX_ATTEMPTS) {
+            Log.w(TAG, "feedback batch 재시도 상한(${MAX_ATTEMPTS}) 초과 — 로컬 보관만 하고 중단")
+            return Result.failure()
+        }
         return try {
             val dir = File(applicationContext.filesDir, VoiceFeedbackPolicy.DIR_NAME)
             // v6.4.1: 저장소 입력란이 비어 있으면 기본 비공개 저장소(ssil247-boop/Balni-navi-feedback-)를 쓴다.
@@ -80,9 +87,11 @@ class FeedbackUploadWorker(
             }
             val uploader = VoiceFeedbackUploader(applicationContext)
             val result = uploader.uploadPendingBatch(repo, token)
-            Log.i(TAG, "feedback batch done — uploaded=${result.uploaded} failed=${result.failed} remaining=${result.remaining}")
+            Log.i(TAG, "feedback batch done — uploaded=${result.uploaded} failed=${result.failed} remaining=${result.remaining} permanent=${result.permanent}")
             when {
-                result.retry -> Result.retry()
+                // v0.82 (#20): 인증·권한 실패(401/403/404) → 영구 실패로 재시도 중단
+                result.permanent -> Result.failure()
+                result.retry -> if (runAttemptCount + 1 >= MAX_ATTEMPTS) Result.failure() else Result.retry()
                 else -> Result.success()
             }
         } catch (e: Exception) {

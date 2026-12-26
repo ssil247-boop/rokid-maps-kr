@@ -38,6 +38,16 @@ object DoubleJctPolicy {
     private val EXIT_NUM = Regex("(\\d{1,3})\\s*번\\s*출구|출구\\s*(\\d{1,3})")
     private val IC_NAME = Regex("([가-힣A-Za-z]{1,10}(?:\\s?[가-힣A-Za-z]{1,6})?)\\s*(IC|JC|TG|톨게이트)")
 
+    /**
+     * v0.82 (DOUBLE-JCT-EXIT-LABEL-REGEX-01): IC/JC/TG 이름 앞에 붙은 불용어 —
+     * `"약 300m 앞 서인천IC"` → `서인천IC`, `"우회전 후 용인JC"` → `용인JC`.
+     * 정규식 캡처가 앞말(`앞 서인천`·`후 용인`)을 함께 삼키던 오류를 토큰 경계로 걷어낸다.
+     */
+    private val HEAD_STOP_TOKENS = setOf(
+        "약", "앞", "후", "뒤", "지난", "다음", "우회전", "좌회전", "직진", "진출", "진입",
+        "출구", "입구", "방면", "방향", "쪽", "에서", "까지", "고속도로", "도로"
+    )
+
     /** 고속도로·자동차전용도로 문맥인가 — 도로 등급·고속도로 안내·도로명으로만 판정한다. */
     fun isHighwayContext(roadClass: String?, roadName: String?, highwayGuide: String?, highwayGuideKind: String?): Boolean {
         val rc = roadClass?.trim()?.lowercase().orEmpty()
@@ -57,8 +67,19 @@ object DoubleJctPolicy {
             if (n != null && n in 1..999) return "${n}번 출구"
         }
         IC_NAME.find(t)?.let { m ->
-            val head = m.groupValues[1].trim()
+            val head = cleanExitHead(m.groupValues[1])
             if (head.isNotEmpty()) return "${head}${m.groupValues[2]}"
+        }
+        return ""
+    }
+
+    /** v0.82 (#21): 캡처된 앞말에서 불용어·숫자 토큰을 걷어내고 실제 IC/JC/TG 이름만 남긴다. */
+    private fun cleanExitHead(rawHead: String): String {
+        val tokens = rawHead.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        for (t in tokens.asReversed()) {
+            if (t in HEAD_STOP_TOKENS) continue
+            if (t.all { it.isDigit() }) continue
+            return t
         }
         return ""
     }
@@ -134,4 +155,17 @@ object DoubleJctPolicy {
 
     /** 도식 거리 라벨 — `이어서 180m`. */
     fun gapLabel(j: DoubleJct): String = "이어서 ${j.gapM}m"
+
+    /**
+     * v0.82 (#15): 2연속 분기 도식 **위쪽 줄** — 경로가 도달하는 2단계 출구 + 간격 거리.
+     * 2단계 출구 이름이 있어도 `이어서 N m` 를 빠뜨리지 않는다(`43번 출구 · 이어서 180m`).
+     */
+    fun diagramTopLabel(j: DoubleJct): String {
+        val second = j.secondLabel.trim()
+        return if (second.isNotEmpty()) "$second · ${gapLabel(j)}" else gapLabel(j)
+    }
+
+    /** v0.82 (#15): 2연속 분기 도식 **아래쪽 줄** — 지금 1단계 진출(이름 → 거리 → `진출` 순 폴백). */
+    fun diagramBottomLabel(j: DoubleJct): String =
+        j.firstLabel.ifBlank { if (j.firstDistM >= 0) "${j.firstDistM}m" else "진출" }
 }

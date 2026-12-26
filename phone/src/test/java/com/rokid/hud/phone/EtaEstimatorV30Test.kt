@@ -52,12 +52,16 @@ class EtaEstimatorV30Test {
     }
 
     @Test
-    fun `가상 체험은 타임라인 끝까지 남은 시간을 분으로 준다`() {
+    fun `가상 체험은 경로 예상 시간에 맞는 남은 분을 주고 끝나면 0 이다`() {
+        // v0.82 (#2 DEMO-REALISTIC-ETA-01): 재생 남은 시간(30초)이 아니라 경로 예상 시간 × 남은 진행 비율 (기본 차량 110초 → 2분)
         val demo = NavigationDemoPlayer(TravelMode.DRIVING)
         val endMs = demo.segments.last().endMs
+        val totalSec = demo.routeResult().totalDuration
         val start = demo.remainingEtaMinutes(0)
-        assertEquals(((endMs + 59_999) / 60_000), start)
+        assertEquals(kotlin.math.ceil(totalSec / 60.0).toInt(), start)
+        assertEquals("기본 차량은 약 2분", 2, start)
         assertTrue("처음이 중간보다 길다", start >= demo.remainingEtaMinutes(endMs / 2))
+        assertEquals("중간은 1분", 1, demo.remainingEtaMinutes(endMs / 2))
         assertEquals("끝나면 0", 0, demo.remainingEtaMinutes(endMs))
         assertEquals("끝난 뒤에도 음수 없음", 0, demo.remainingEtaMinutes(endMs + 5_000))
         // 줄어든다

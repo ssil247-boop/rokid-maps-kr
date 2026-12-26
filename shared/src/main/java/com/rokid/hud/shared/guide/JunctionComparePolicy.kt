@@ -61,6 +61,17 @@ object JunctionComparePolicy {
     fun overpassHighlight(structureKind: String?): String =
         if (structureKind?.trim()?.lowercase() == "overpass_side") "ground" else "top"
 
+    /**
+     * v0.82 (#14): 고가 비교 도식에서 **강조(우리 경로) 쪽을 왼쪽에 그릴지** — 좌회전·좌측 안내면 왼쪽,
+     * 그 밖(우회전·우측·모름)은 오른쪽. 도식 좌우를 안내 방향과 맞춘다.
+     */
+    fun overpassHighlightLeft(maneuver: String?, instruction: String?): Boolean {
+        val m = maneuver?.trim()?.lowercase().orEmpty()
+        val t = instruction?.trim().orEmpty()
+        if (m.contains("left") || t.contains("왼쪽") || t.contains("좌측") || t.contains("좌회전")) return true
+        return false
+    }
+
     /** Y자 갈림 강조 갈래 — `left` | `right`. 알 수 없으면 빈 문자열(양쪽 다 흐리게 그린다). */
     fun yForkSide(maneuver: String?, instruction: String?): String {
         val m = maneuver?.trim()?.lowercase().orEmpty()
@@ -108,17 +119,20 @@ object JunctionComparePolicy {
     /** 내 회전(maneuver·안내문)에 해당하는 5거리 팔 인덱스 — 없으면 -1. */
     fun fiveWayHighlightIndex(maneuver: String?, instruction: String?): Int {
         val m = maneuver?.trim()?.lowercase().orEmpty()
+        // v0.82 (#13): 대각선(slight_right)은 2시(오른쪽, 2)가 아니라 3시(far_right, 3) 팔을 강조한다
+        when {
+            m.contains("left") || m.contains("좌회전") -> return 0
+            m.contains("slight_right") || m.contains("대각선") || m.contains("diagonal") -> return 3
+            m.contains("right") || m.contains("우회전") -> return 2
+            m.contains("straight") || m.contains("직진") -> return 1
+        }
+        val t = instruction?.trim().orEmpty()
         return when {
-            m.contains("left") || m.contains("좌회전") -> 0
-            m.contains("slight_right") || m.contains("대각선") || m.contains("diagonal") -> 2
-            m.contains("right") || m.contains("우회전") -> 2
-            m.contains("straight") || m.contains("직진") -> 1
-            else -> when {
-                instruction?.contains("왼쪽") == true || instruction?.contains("좌회전") == true -> 0
-                instruction?.contains("오른쪽") == true || instruction?.contains("우회전") == true -> 2
-                instruction?.contains("직진") == true -> 1
-                else -> -1
-            }
+            t.contains("대각선") -> 3
+            t.contains("왼쪽") || t.contains("좌회전") -> 0
+            t.contains("오른쪽") || t.contains("우회전") -> 2
+            t.contains("직진") -> 1
+            else -> -1
         }
     }
 

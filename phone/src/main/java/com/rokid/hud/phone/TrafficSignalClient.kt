@@ -603,14 +603,25 @@ object TrafficSignalClient {
     fun isSeoulArea(lat: Double, lng: Double): Boolean =
         lat in SEOUL_LAT_MIN..SEOUL_LAT_MAX && lng in SEOUL_LNG_MIN..SEOUL_LNG_MAX
 
-    /** 마지막으로 받은 신호(실시간 8초 안 · TOD 추정 60초 안) — 없거나 오래되면 null. */
+    /** 마지막으로 받은 신호(실시간 8초 안 · TOD 추정 60초 안) — 없거나 오래되면 null.
+     *  v0.82 (#11 SIGNAL-DIRECTION-COUNTDOWN-01): 받은 뒤 흐른 초만큼 남은 초를 로컬에서 차감해 돌려준다 —
+     *  30초만에 한 번 갱신되는 TOD 도 초가 줄어들고, 현시가 끝나면(0초) 새 값이 올 때까지 슬겼다. */
     fun latest(nowMs: Long = System.currentTimeMillis()): SignalReading? {
         val reading = latest ?: return null
         // v5.9 (9): 지금 지역에서 나온 신호가 아니면 숨긴다(지역 자동 전환 시 이전 지역 신호 잔상 0).
         if (!SignalProviderRouter.sourceAllowedInRegion(reading.source, lastRegion)) return null
         val ttl = if (reading.estimated) 60_000L else READING_TTL_MS
-        if (nowMs - latestAtMs > ttl) return null
-        return reading
+        val elapsed = nowMs - latestAtMs
+        if (elapsed > ttl) return null
+        if (elapsed <= 0L) return reading
+        if (com.rokid.hud.shared.guide.SignalDirectionCountdownPolicy.isReadingExpired(reading.remainSec, elapsed)) return null
+        val cd = com.rokid.hud.shared.guide.SignalDirectionCountdownPolicy.countdownRemainSec(reading.remainSec, elapsed)
+        return if (reading.remainSec < 0 || cd == reading.remainSec) reading else reading.copy(remainSec = cd)
+    }
+
+    /** v0.82 (#11): 교차로를 지나치거나 범위 밖으로 나가면 신호를 즉시 지운다(이전 교차로 신호 잔류 방지). */
+    fun clearOnLeave() {
+        clearLatestForRegion(lastRegion)
     }
 
     /** 테스트용 — 캐시 초기화 */

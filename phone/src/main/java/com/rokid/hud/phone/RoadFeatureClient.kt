@@ -47,8 +47,18 @@ data class RoadFeature(
     val underpassPortal2Lat: Double = 0.0,
     val underpassPortal2Lng: Double = 0.0,
     val underpassOneway: Boolean = false,
+    /**
+     * v0.82 (#6): OSM 지하차도 후보 전부(쌍굴 oneway 등) — 진행 방향이 맞는 후보를 골라 안내한다.
+     * 비어 있으면 위의 단일 필드(최단 후보)로 폴백.
+     */
+    val underpassCandidates: List<com.rokid.hud.shared.guide.UnderpassDirectionGuardPolicy.Candidate> = emptyList(),
     /** 주변 고속도로 진입 램프(`highway=motorway_link`)까지 거리(m) — 없으면 -1 */
     val rampDistM: Double = -1.0,
+    /** v0.82 (#9): 가장 가까운 램프 지점 좌표·램프 way 진행 방향(도)·oneway 여부 — 앞쪽/반대 램프 판정용 */
+    val rampLat: Double = 0.0,
+    val rampLng: Double = 0.0,
+    val rampDirDeg: Double = -1.0,
+    val rampOneway: Boolean = false,
     /** 주변 고속도로 이름(예: `경인고속도로`) — 모르면 빈 문자열 */
     val motorwayName: String = "",
     /** 조회 시각(ms) */
@@ -138,9 +148,11 @@ object RoadFeatureClient {
     private fun fetch(lat: Double, lng: Double): RoadFeature? {
         val r = SEARCH_RADIUS_M
         // v0.81 (UNDERPASS-DIRECTION-GUARD-01): `center` 대신 `geom` — 지하차도 way 의 포털(양 끝)과 형상으로 방향을 판정한다
+        // v0.82 (#10 OSM-TUNNEL-HIGHWAY-FILTER-01): 지하차도·음수 layer 조회에 도로(`highway`) 필터를 붙여
+        //   철도·지하철(railway)·보행자 지하도(footway)·지하주차장 램프·culvert 가 지하차도로 채택되지 않게 한다.
         val query = "[out:json][timeout:8];(" +
-            "way(around:$r,$lat,$lng)[\"tunnel\"];" +
-            "way(around:$r,$lat,$lng)[\"layer\"~\"^-\"];" +
+            "way(around:$r,$lat,$lng)[\"tunnel\"][\"highway\"];" +
+            "way(around:$r,$lat,$lng)[\"layer\"~\"^-\"][\"highway\"];" +
             "way(around:$r,$lat,$lng)[\"highway\"~\"^(motorway_link|motorway)$\"];" +
             ");out tags geom 60;"
         for (endpoint in ENDPOINTS) {
@@ -192,7 +204,12 @@ object RoadFeatureClient {
         var bestP2Lng = 0.0
         var bestOneway = false
         var bestRampDist = Double.MAX_VALUE
+        var bestRampLat = 0.0
+        var bestRampLng = 0.0
+        var bestRampDir = -1.0
+        var bestRampOneway = false
         var motorwayName = ""
+        val underpassCandidates = ArrayList<com.rokid.hud.shared.guide.UnderpassDirectionGuardPolicy.Candidate>()
         for (i in 0 until elements.length()) {
             val el = elements.optJSONObject(i) ?: continue
             val tags = el.optJSONObject("tags") ?: continue
@@ -201,30 +218,62 @@ object RoadFeatureClient {
             val elLng = bulk?.nearLng ?: centerOf(el)?.second ?: continue
             val d = if (bulk != null) bulk.nearDistM else haversineM(lat, lng, elLat, elLng)
             val name = tags.optString("name", "").trim()
-            val isTunnel = tags.has("tunnel") || tags.optString("layer", "").startsWith("-")
+            val layerRaw = tags.optString("layer", "").trim()
+            val tunnelRaw = tags.optString("tunnel", "").trim().lowercase()
+            val isTunnel = (tunnelRaw.isNotEmpty() && tunnelRaw != "no") || layerRaw.startsWith("-")
             val highway = tags.optString("highway", "").lowercase()
-            if (isTunnel) {
+            // v0.82 (#10): 지하차도로 보지 않는 도로 종류·터널 분류 — 철도·지하철·보행자 지하도·주차장 램프·culvert 배제
+            val nonRoadHighway = highway.isEmpty() || highway in setOf(
+                "footway", "pedestrian", "cycleway", "steps", "path", "service", "corridor", "platform",
+                "construction", "proposed", "bridleway", "track"
+            )
+            val isRailway = tags.has("railway") && highway.isEmpty()
+            val excludedTunnel = tunnelRaw == "building_passage" || tunnelRaw == "culvert" || tunnelRaw == "no" && !layerRaw.startsWith("-")
+            if (isTunnel && !nonRoadHighway && !isRailway && !excludedTunnel) {
                 // 지하 구간 이름이 없으면 `지하차도`로 부른다 — 이름이 있는 way를 우선한다.
+                var cName = name
+                var cP1Lat = 0.0; var cP1Lng = 0.0; var cP2Lat = 0.0; var cP2Lng = 0.0; var cOneway = false
+                if (bulk != null && bulk.spanM >= 5.0) {
+                    var aLat = bulk.p1Lat; var aLng = bulk.p1Lng
+                    var bLat = bulk.p2Lat; var bLng = bulk.p2Lng
+                    val owRaw = tags.optString("oneway", "").trim().lowercase()
+                    val ow = owRaw == "yes" || owRaw == "true" || owRaw == "1"
+                    // oneway=-1 은 way 진행 방향이 반대 — 두 끝을 바꿔 방향을 맞춘다
+                    if (owRaw == "-1") { val t = aLat; aLat = bLat; bLat = t; val t2 = aLng; aLng = bLng; bLng = t2 }
+                    cP1Lat = aLat; cP1Lng = aLng; cP2Lat = bLat; cP2Lng = bLng
+                    cOneway = ow || owRaw == "-1"
+                }
+                underpassCandidates.add(
+                    com.rokid.hud.shared.guide.UnderpassDirectionGuardPolicy.Candidate(
+                        name = cName, nearLat = elLat, nearLng = elLng, distM = d,
+                        bearingDeg = bearingDeg(lat, lng, elLat, elLng),
+                        p1Lat = cP1Lat, p1Lng = cP1Lng, p2Lat = cP2Lat, p2Lng = cP2Lng, oneway = cOneway
+                    )
+                )
                 if (d < bestUnderDist - 1.0 || (d < bestUnderDist && name.isNotBlank() && bestUnderName.isBlank())) {
                     bestUnderDist = d
                     bestUnderName = name
                     bestUnderLat = elLat
                     bestUnderLng = elLng
-                    if (bulk != null && bulk.spanM >= 5.0) {
-                        var aLat = bulk.p1Lat; var aLng = bulk.p1Lng
-                        var bLat = bulk.p2Lat; var bLng = bulk.p2Lng
-                        val owRaw = tags.optString("oneway", "").trim().lowercase()
-                        val ow = owRaw == "yes" || owRaw == "true" || owRaw == "1"
-                        // oneway=-1 은 way 진행 방향이 반대 — 두 끝을 바꿔 방향을 맞춘다
-                        if (owRaw == "-1") { val t = aLat; aLat = bLat; bLat = t; val t2 = aLng; aLng = bLng; bLng = t2 }
-                        bestP1Lat = aLat; bestP1Lng = aLng; bestP2Lat = bLat; bestP2Lng = bLng
-                        bestOneway = ow || owRaw == "-1"
-                    } else {
-                        bestP1Lat = 0.0; bestP1Lng = 0.0; bestP2Lat = 0.0; bestP2Lng = 0.0; bestOneway = false
-                    }
+                    bestP1Lat = cP1Lat; bestP1Lng = cP1Lng; bestP2Lat = cP2Lat; bestP2Lng = cP2Lng
+                    bestOneway = cOneway
                 }
             }
-            if (highway == "motorway_link" && d < bestRampDist) bestRampDist = d
+            if (highway == "motorway_link" && d < bestRampDist) {
+                bestRampDist = d
+                bestRampLat = elLat
+                bestRampLng = elLng
+                // 램프 way 진행 방향(포털1→2) — oneway 램프가 진행 방향과 반대인지 판정에 쓴다
+                if (bulk != null && bulk.spanM >= 5.0) {
+                    val owRaw = tags.optString("oneway", "").trim().lowercase()
+                    val aLat = bulk.p1Lat; val aLng = bulk.p1Lng; val bLat = bulk.p2Lat; val bLng = bulk.p2Lng
+                    bestRampDir = if (owRaw == "-1") bearingDeg(bLat, bLng, aLat, aLng) else bearingDeg(aLat, aLng, bLat, bLng)
+                    bestRampOneway = owRaw == "yes" || owRaw == "true" || owRaw == "1" || owRaw == "-1"
+                } else {
+                    bestRampDir = -1.0
+                    bestRampOneway = false
+                }
+            }
             if (highway == "motorway" && motorwayName.isBlank() && name.isNotBlank() && d <= SEARCH_RADIUS_M) {
                 motorwayName = name
             }
@@ -242,7 +291,12 @@ object RoadFeatureClient {
             underpassPortal2Lat = bestP2Lat,
             underpassPortal2Lng = bestP2Lng,
             underpassOneway = bestOneway,
+            underpassCandidates = underpassCandidates,
             rampDistM = if (bestRampDist != Double.MAX_VALUE) bestRampDist else -1.0,
+            rampLat = bestRampLat,
+            rampLng = bestRampLng,
+            rampDirDeg = bestRampDir,
+            rampOneway = bestRampOneway,
             motorwayName = motorwayName,
             fetchedAtMs = System.currentTimeMillis()
         )

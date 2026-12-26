@@ -454,9 +454,10 @@ class NavigationManager(
     ): EntryGuidance {
         if (step == null) return EntryGuidance()
         val feature = RoadFeatureClient.cached(lat, lng)
-        val bearing = RoadFeatureClient.travelBearing(
-            routeWaypoints, lat, lng, lastFix?.bearingDeg ?: 0.0
-        )
+        // v0.82 (#6 ROUTE-DIRECTION-GUARD-ALL-01): 진행 방위를 모르면(경로 근접점 없음·fix 방위 없음) 0°로 흘리지 않고 NaN —
+        //   가드가 오차단하지 않고 기존 동작으로 폴백한다(실측 A14·A15: 0° 북 폴백이 정상 진입로를 차단).
+        val fixBearing = lastFix?.bearingDeg?.takeIf { it.isFinite() && it >= 0f }?.toDouble() ?: Double.NaN
+        val bearing = RoadFeatureClient.travelBearing(routeWaypoints, lat, lng, fixBearing)
         val roadClass = currentRoadClass
         val next = steps.getOrNull(index + 1)
         var underpass = UnderpassClassifier.classifyStep(step)
@@ -467,24 +468,49 @@ class NavigationManager(
         // 문구에 지하차도가 없더라도 경로는 지상인데 바로 옆(150m)에 지하차도가 있으면 옆길로 본다.
         // v0.81 (UNDERPASS-DIRECTION-GUARD-01): 단, 진행 방향에서 실제 진입로일 때만 — 구간 한가운데 옆·반대편 진입로·먼 포털은 안내하지 않는다
         //   (장제로 feedback_1798261712798: "지하차도는 반대편에서 진입로임 현 위치에는 들어가는 위치 없음").
+        // v0.82 (#6): 후보(쌍굴 oneway 등) 중 진행 방향이 맞는 가장 가까운 후보를 고른다 — 최단 1개만 보면 정방향 지하차도를 놓친다.
         if (!underpass.isActive && feature != null && feature.hasUnderpass &&
             feature.underpassDistM <= 150.0 && distM >= 0.0 && distM <= 200.0 &&
-            step.facilityKind != "underpass" &&
-            com.rokid.hud.shared.guide.UnderpassDirectionGuardPolicy.shouldGuide(
-                lat, lng, bearing,
-                feature.underpassPortal1Lat, feature.underpassPortal1Lng,
-                feature.underpassPortal2Lat, feature.underpassPortal2Lng,
-                feature.underpassOneway
-            )
+            step.facilityKind != "underpass"
         ) {
-            underpass = RoadFeatureClient.underpassSide(feature, bearing)
+            val candidates = feature.underpassCandidates
+            if (candidates.isNotEmpty()) {
+                val pick = com.rokid.hud.shared.guide.UnderpassDirectionGuardPolicy.chooseGuideable(candidates, lat, lng, bearing)
+                if (pick != null && pick.distM <= 150.0) {
+                    underpass = if (pick.bearingDeg < 0.0) UnderpassState.SIDE else UnderpassClassifier.sideFromBearings(bearing, pick.bearingDeg)
+                }
+            } else if (com.rokid.hud.shared.guide.UnderpassDirectionGuardPolicy.shouldGuide(
+                    lat, lng, bearing,
+                    feature.underpassPortal1Lat, feature.underpassPortal1Lng,
+                    feature.underpassPortal2Lat, feature.underpassPortal2Lng,
+                    feature.underpassOneway
+                )
+            ) {
+                underpass = RoadFeatureClient.underpassSide(feature, bearing)
+            }
         }
         // 너무 멀면 배지를 띄우지 않는다(입구가 가까워질 때부터).
         if (underpass.isActive && distM > 450.0) underpass = UnderpassState.NONE
 
         var highway = HighwayEntryPolicy.classifyStep(step, roadClass, next)
+        // v0.82 (#9 HIGHWAY-CAUTION-GUARD-01): 램프 거리를 진행 방향 기준 부호 있는 앞쪽 거리로 바꾸고,
+        //   oneway 램프가 진행 방향과 반대면 주의를 띄우지 않는다. 고속도로를 막 내려온 직후(이전 스텝이 고속)도 주의 금지.
+        val rampAheadM: Double = if (feature != null && feature.hasRamp && bearing.isFinite()) {
+            val d = haversineM(lat, lng, feature.rampLat, feature.rampLng)
+            val b = bearingDeg(lat, lng, feature.rampLat, feature.rampLng)
+            var delta = (b - bearing) % 360.0
+            if (delta > 180.0) delta -= 360.0
+            if (delta < -180.0) delta += 360.0
+            d * kotlin.math.cos(Math.toRadians(delta))
+        } else Double.NaN
+        val rampOnewayOpposite = com.rokid.hud.shared.guide.RouteDirectionGuardPolicy.isOppositeOneway(
+            bearing, feature?.rampDirDeg ?: -1.0, feature?.rampOneway == true
+        )
+        val justLeftHighway = index > 0 && !roadClass.isHighway &&
+            RoadClass.fromKey(steps.getOrNull(index - 1)?.roadClass) == RoadClass.HIGHWAY
         highway = HighwayEntryPolicy.resolve(
-            highway, feature?.rampDistM ?: -1.0, roadClass, distM
+            highway, feature?.rampDistM ?: -1.0, roadClass, distM,
+            rampAheadM = rampAheadM, rampOnewayOpposite = rampOnewayOpposite, suppressed = justLeftHighway
         )
         if (highway == HighwayEntryState.ENTER && distM > 700.0) highway = HighwayEntryState.NONE
         if (highway == HighwayEntryState.CAUTION && distM > 450.0) highway = HighwayEntryState.NONE

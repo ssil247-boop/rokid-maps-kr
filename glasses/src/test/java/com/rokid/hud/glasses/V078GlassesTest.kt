@@ -86,7 +86,9 @@ class V078GlassesTest {
         val body = hudView.substring(start, start + 3800)
         assertTrue(body.contains("j.firstSide == \"left\""))
         assertTrue(body.contains("j.secondSide == \"left\""))
-        assertTrue(body.contains("j.firstLabel"))
+        // v0.82 (#15): 위=2단계 출구+간격 거리, 아래=1단계 진출(정책 함수로 위/아래 라벨)
+        assertTrue(body.contains("DoubleJctPolicy.diagramBottomLabel(j)"))
+        assertTrue(body.contains("j.secondLabel"))
         assertTrue(body.contains("DoubleJctPolicy.gapLabel(j)"))
         // 2연속 분기 도식이 있으면 `이어서 110m ↰` 한 줄 예고는 그리지 않는다
         assertTrue(hudView.contains("&& !HudRenderPolicy.tripleShowsDoubleJct(state.doubleJct)"))
@@ -123,7 +125,7 @@ class V078GlassesTest {
         assertTrue(hudView.contains("else if (compareKind.isNotEmpty()) drawTripleJunctionCompare(canvas, w, h, compareKind)"))
         assertTrue(hudView.contains("private fun drawTripleJunctionCompare(canvas: Canvas, w: Float, h: Float, kind: String)"))
         assertTrue(hudView.contains("private fun drawTripleUnderpassCompare(canvas: Canvas, w: Float, h: Float)"))
-        assertTrue(hudView.contains("private fun drawTripleOverpassCompare(canvas: Canvas, w: Float, h: Float)"))
+        assertTrue(hudView.contains("private fun drawTripleOverpassCompare(canvas: Canvas, w: Float, h: Float, highlightLeft: Boolean = false)"))
         assertTrue(hudView.contains("private fun drawTripleYForkGraphic(canvas: Canvas, w: Float, h: Float)"))
         assertTrue(hudView.contains("private fun drawTripleFiveWayDiagram(canvas: Canvas, w: Float, h: Float)"))
         // 지하차도 비교: X 자리 표시 + 라벨

@@ -230,10 +230,11 @@ object RoutingEngine {
         fromLat: Double,
         fromLng: Double,
         toLat: Double,
-        toLng: Double
+        toLng: Double,
+        searchPathType: Int = 0
     ): List<TransitRouteOption> {
         val keys = RouteApiSettings.load(context)
-        val attempts = transitAttempts(keys, fromLat, fromLng, toLat, toLng)
+        val attempts = transitAttempts(keys, fromLat, fromLng, toLat, toLng, searchPathType)
         if (attempts.isEmpty()) {
             throw RouteApiKeyRequiredException(
                 "대중교통 경로는 API 키가 필요합니다. '경로 API 설정'에서 TMAP·ODsay·Google 중 하나의 키를 입력해 주세요. (네이버 지도는 차량 경로만 제공합니다. 키 없이 차량·도보는 무료 OSRM으로 동작합니다.)"
@@ -293,7 +294,8 @@ object RoutingEngine {
         fromLat: Double,
         fromLng: Double,
         toLat: Double,
-        toLng: Double
+        toLng: Double,
+        searchPathType: Int = 0
     ): List<() -> List<RouteResult>> {
         val attempts = ArrayList<() -> List<RouteResult>>()
         val added = HashSet<RoutingProvider>()
@@ -305,7 +307,11 @@ object RoutingEngine {
         }
         fun addOdsay() {
             if (keys.hasOdsay && added.add(RoutingProvider.ODSAY)) {
-                attempts.add { OdsayTransitClient.getTransitRoutes(fromLat, fromLng, toLat, toLng, keys.odsayKey) }
+                // v0.82 (#5): 지하철만(1)·버스만(2) 필터면 ODsay 공식 searchPathType 으로 서버 검색
+                attempts.add {
+                    if (searchPathType in 1..2) OdsayTransitClient.getTransitRoutes(fromLat, fromLng, toLat, toLng, keys.odsayKey, searchPathType)
+                    else OdsayTransitClient.getTransitRoutes(fromLat, fromLng, toLat, toLng, keys.odsayKey)
+                }
             }
         }
         fun addGoogle() {

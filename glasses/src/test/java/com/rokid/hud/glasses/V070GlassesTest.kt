@@ -65,11 +65,11 @@ class V070GlassesTest {
         assertTrue(under.contains("val gx = cx - side * gap"))
         // 12 옆길 반대편 입구 화살표는 위(▲)
         assertTrue(under.contains("forkArrowHead(canvas, ux, bottom - 6f, 0f, -1f"))
-        // 08 출구 도형 화살촉 ▲
+        // 08 출구 도형 화살촉 ▲ — v0.82 (#7): 본선 가장자리 아래에서 위 바깥으로 발산(진입/합류 모양 반전 수정)
         val exit = hudView.substring(hudView.indexOf("private fun drawTripleHighwayExitGraphic("))
             .substringBefore("private fun drawTripleMergeGraphic")
-        assertTrue(exit.contains("forkArrowHead(canvas, edgeX, startY, -side * 0.25f, -1f"))
-        assertTrue(exit.contains("moveTo(ex, bottom)"))
+        assertTrue(exit.contains("forkArrowHead(canvas, ex, top + 2f, side * 0.25f, -1f"))
+        assertTrue(exit.contains("moveTo(edgeX, bottom)"))
         // 11 U턴 왼쪽 다리
         val uturn = hudView.substring(hudView.indexOf("private fun drawUturnArrow("))
             .substringBefore("private fun drawRoundaboutArrow")

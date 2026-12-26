@@ -166,7 +166,7 @@ class V64FixesTest {
 
         val fb = repoFile("phone/src/main/java/com/rokid/hud/phone/VoiceFeedback.kt").readText()
         assertTrue(fb.contains("fun uploadPendingBatch("))
-        assertTrue(fb.contains("isPrivateRepo(repo, token)"))
+        assertTrue(fb.contains("checkRepo(repo, token)"))
         assertTrue(fb.contains("공개 저장소는 업로드 금지"))
 
         val detail = repoFile("phone/src/main/res/layout/settings_panel_detail.xml").readText()
@@ -175,10 +175,10 @@ class V64FixesTest {
 
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         assertTrue(phoneGradle.contains("androidx.work:work-runtime-ktx"))
-        assertTrue(phoneGradle.contains("versionCode = 86"))
-        assertTrue(phoneGradle.contains("versionName = \"0.81\""))
+        assertTrue(phoneGradle.contains("versionCode = 87"))
+        assertTrue(phoneGradle.contains("versionName = \"0.82\""))
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(glassesGradle.contains("versionCode = 86"))
-        assertTrue(glassesGradle.contains("versionName = \"0.81\""))
+        assertTrue(glassesGradle.contains("versionCode = 87"))
+        assertTrue(glassesGradle.contains("versionName = \"0.82\""))
     }
 }

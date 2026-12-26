@@ -210,7 +210,9 @@ class V070FixesTest {
         assertTrue(SchoolZoneGuardPolicy.effective(true, 140, -1, zoneEvidence = true))
         // 보호구역 카메라의 30 은 150m 밖에서 도로 제한으로 채택하지 않는다
         assertTrue(svc.contains("if (cameraAheadLimitKmh in 20..30 && best.protectedZone != 0 && bestDist > 150.0) cameraAheadLimitKmh = -1"))
-        assertTrue(svc.contains("best.protectedZone != 0 && best.maxspeedKmh in 20..30 && bestDist <= 150.0"))
+        // v0.82 (#8): 보호구역 20~30 예외는 공용 정책(cameraLimitAcceptable)으로 이동
+        assertTrue(svc.contains("best.protectedZone, bestDist"))
+        assertTrue(svc.contains("protectedZone = best.protectedZone != 0 && bestDist <= 150.0"))
     }
 
     @Test

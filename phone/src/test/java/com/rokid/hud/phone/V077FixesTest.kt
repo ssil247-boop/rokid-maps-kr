@@ -334,7 +334,7 @@ class V077FixesTest {
     @Test
     fun `V077_7 폰 배터리는 연결 직후 캐시 재전송과 주기 State 두 빌더 모두에서 실린다`() {
         // 두 State 빌더 모두 phoneBatteryPct 를 싣는다
-        assertEquals(2, Regex("phoneBatteryPct = phoneBatteryPct\\(\\)").findAll(svc).count())
+        assertEquals(3, Regex("phoneBatteryPct = phoneBatteryPct\\(\\)").findAll(svc).count())
         // 연결 직후 캐시 재전송이 최신 상태(폰 배터리 포함)를 보낸다
         assertTrue(svc.contains("\"state\" to { currentStateMessage()?.let { ProtocolCodec.encodeState(it) } }"))
         assertTrue(svc.contains("private fun phoneBatteryPct(): Int"))

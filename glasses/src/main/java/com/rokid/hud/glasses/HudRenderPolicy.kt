@@ -1406,6 +1406,26 @@ object HudRenderPolicy {
     fun tripleSignalBadge(signalState: String?, remainSec: Int, estimated: Boolean = false): String =
         com.rokid.hud.shared.guide.SignalDisplayPolicy.badgeText(signalState, remainSec, estimated)
 
+    /**
+     * v0.82 (SIGNAL-LABEL-AND-SLOT-01): 신호 배지에 **방향/라벨(`직진`·`좌회전`·`3현시`)** 을 병기한다.
+     * 기존 3인자 [tripleSignalBadge] 의 정확문 단언은 그대로 두고, 라벨은 이 함수로만 붙인다.
+     * 라벨이 비었거나 이미 배지에 들어 있으면 그대로 돌려준다.
+     */
+    fun tripleSignalBadgeWithLabel(signalState: String?, remainSec: Int, estimated: Boolean = false, label: String? = null): String {
+        val base = tripleSignalBadge(signalState, remainSec, estimated)
+        if (base.isBlank()) return ""
+        val l = label?.trim().orEmpty()
+        if (l.isEmpty() || base.contains(l)) return base
+        return "$base $l"
+    }
+
+    /**
+     * v0.82 (#12): 신호 배지 자리 — **왼쪽 칸의 빈 소요시간(etaDuration) 슬롯**.
+     * v0.81 에서 소요시간·남은거리를 한 줄로 합치며 생긴 빈 자리로 옮겨, 카메라 경고 칩이 떠도
+     * 신호 배지가 가리지 않고 함께 보인다(가이드 구역 세로 여유 0 — 480×640·320×480·480×480 겹침 0).
+     */
+    fun tripleSignalBadgeRect(w: Float, h: Float): FloatArray = tripleEtaDurationRect(w, h)
+
     /** v5.0: 신호 배지를 가운데 구역 맨 아래(대중교통 도착 줄과 같은 자리)에 띄우는가. */
     fun tripleShowsSignalBadge(signalState: String?): Boolean =
         com.rokid.hud.shared.guide.SignalDisplayPolicy.isActive(signalState)
@@ -2345,14 +2365,19 @@ object HudRenderPolicy {
         h: Float,
         laneCount: Int = 4,
         mapOnRight: Boolean = false,
-        cameraAlert: Boolean = false
+        cameraAlert: Boolean = false,
+        signalBadge: Boolean = false
     ): List<Pair<String, FloatArray>> {
-        val out = ArrayList<Pair<String, FloatArray>>(15)
+        val out = ArrayList<Pair<String, FloatArray>>(16)
         out.add("gauge" to tripleGaugeRect(w, h))
         out.add("limit" to tripleLimitRect(w, h))
         out.add("eta" to tripleEtaRect(w, h))
-        // v0.74 (LEFT-ETA-01): 도착 시각 아래 남은 소요시간 줄
-        out.add("etaDuration" to tripleEtaDurationRect(w, h))
+        // v0.74 (LEFT-ETA-01): 도착 시각 아래 남은 소요시간 슬롯 — v0.82 (#12): 신호 배지가 이 슬롯을 대신 쓴다(둘 중 하나만)
+        if (signalBadge) {
+            out.add("signalBadge" to tripleSignalBadgeRect(w, h))
+        } else {
+            out.add("etaDuration" to tripleEtaDurationRect(w, h))
+        }
         // v0.80 (REMAINING-KM-DISPLAY-01): 목적지까지 남은 거리 줄(상시 표시)
         out.add("remain" to tripleRemainRect(w, h))
         out.add("laneLabel" to tripleLaneLabelRect(w, h, mapOnRight))
@@ -2393,9 +2418,10 @@ object HudRenderPolicy {
         h: Float,
         laneCount: Int = 4,
         mapOnRight: Boolean = false,
-        cameraAlert: Boolean = false
+        cameraAlert: Boolean = false,
+        signalBadge: Boolean = false
     ): Boolean {
-        val rects = tripleElementRects(w, h, laneCount, mapOnRight, cameraAlert)
+        val rects = tripleElementRects(w, h, laneCount, mapOnRight, cameraAlert, signalBadge)
         for (i in rects.indices) {
             val a = rects[i].second
             if (a[0] < -0.01f || a[2] > w + 0.01f || a[1] < -0.01f || a[3] > h + 0.01f) return false
@@ -2456,9 +2482,24 @@ object HudRenderPolicy {
         "school_zone" -> "어린이보호구역"
         "cam_mobile", "mobile_camera" -> "이동식 단속"
         "cam_fixed", "fixed_camera" -> "고정 단속"
+        "signal_camera" -> "신호위반 단속"
+        "signal_speed_camera" -> "신호·과속 단속"
         "speed_limit" -> "제한속도"
         else -> kind?.trim().orEmpty()
     }
+
+    /**
+     * v0.82 (#1 ROAD-ALERT-FIXED-CAM-TOP-TEXT-FIX-01): 단속카메라 종류는 **상단 도로알림 칩에 글자로 띄우지 않는다**.
+     * 사용자 등록 고정/이동식·신호 카메라는 하단 우측 카메라 그림 칩(`cameraDistM`/`cameraKind`)으로만 일원화한다.
+     */
+    fun roadAlertIsCameraKind(kind: String?): Boolean =
+        kind?.trim()?.lowercase() in setOf(
+            "fixed_camera", "mobile_camera", "cam_fixed", "cam_mobile", "signal_camera", "signal_speed_camera", "camera"
+        )
+
+    /** v0.82 (#1): 상단 도로알림 칩을 그릴지 — 카메라 종류는 제외, 나머지(공사중·사고·정체·보호구역·제한속도…)는 그대로. */
+    fun roadAlertChipVisible(kind: String?, text: String?, distM: Int): Boolean =
+        !roadAlertIsCameraKind(kind) && roadAlertChipText(kind, text, distM).isNotBlank()
 
     /** v5.2 (#13): 도로 알림 배지 문구 — `공사중 120m`, 문구가 있으면 함께. */
     fun roadAlertChipText(kind: String?, text: String?, distM: Int): String {
@@ -2478,10 +2519,24 @@ object HudRenderPolicy {
     fun roadAlertShowsConstructionIcon(kind: String?): Boolean =
         kind?.trim()?.lowercase() in setOf("construction", "roadwork")
 
-    /** v5.2 (#13): 상단 알림 칩 사각형 (left, top, right, bottom) — 상단 2/3 빈 영역 맨 위 가운데. */
+    /** v5.2 (#13): 상단 알림 칩 사각형 (left, top, right, bottom) — 상단 2/3 빈 영역 맨 위, 배터리 왼쪽 공간 안에.
+     *  v0.82 (부수 발견): 기존 90~390 × 10~46 이 배터리(376~472 × 8~32)와 480에서 14×22px, 320에서 88×22px
+     *  겹치던 것을 배터리 왼쪽 여유 공간(배터리 왼쪽 6px 여백) 안에 맞춰 겹침 0 으로 정리했다. */
     fun roadAlertChipRect(w: Float, h: Float): FloatArray {
-        val chipW = minOf(w - 32f, 300f)
-        return floatArrayOf((w - chipW) / 2f, 10f, (w + chipW) / 2f, 46f)
+        val bat = tripleBatteryRect(w, h)
+        val rightLimit = bat[0] - 6f
+        val available = (rightLimit - 8f).coerceAtLeast(40f)
+        val chipW = minOf(available, 300f)
+        val left = ((available - chipW) / 2f).coerceAtLeast(4f)
+        return floatArrayOf(left, 10f, left + chipW, 46f)
+    }
+
+    /** v0.82 (부수 발견): 상단 도로알림 칩이 배터리·3분할 요소와 겹치지 않는지(480·320·480×480). */
+    fun roadAlertChipNoOverlap(w: Float, h: Float): Boolean {
+        val chip = roadAlertChipRect(w, h)
+        if (chip[0] < -0.01f || chip[2] > w + 0.01f || chip[1] < -0.01f || chip[3] > h + 0.01f) return false
+        if (rectsIntersect(chip, tripleBatteryRect(w, h))) return false
+        return tripleElementRects(w, h).none { rectsIntersect(chip, it.second) }
     }
 
     /** v5.2 (#17): 신호 출처 라벨 — `서울 T Data 실시간` / `인천 경찰청 TOD 계획표 추정`. */

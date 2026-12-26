@@ -120,16 +120,24 @@ object LaneGuidePolicy {
      * @param lanes 회전 지점의 차선 정보(진입 차선 순서). 비어 있으면 표준 기본값을 쓴다.
      * @return 칸 코드 목록(`L`·`R`·`U`·`S`·`-`). 표시할 것이 없으면 빈 목록.
      */
-    fun laneCells(maneuver: String, lanes: List<LaneInfo>): List<String> {
+    fun laneCells(maneuver: String, lanes: List<LaneInfo>): List<String> = laneCellsWithOffset(maneuver, lanes).cells
+
+    /**
+     * v0.82 (#22 LANE-TRIM-OFFSET-FIX-01): 5칸 절단 뒤에도 **원래 차선 번호(offset)** 를 보존한다.
+     * 예: 7차선 우회전에서 끝 5칸(`3~7차선`)만 남길 때 offset=2 → 차선 번호는 `4·5`가 아니라 원래 번호 `6·7` 이다.
+     */
+    data class CellWindow(val cells: List<String>, val offset: Int)
+
+    fun laneCellsWithOffset(maneuver: String, lanes: List<LaneInfo>): CellWindow {
         val straight = isStraightManeuver(maneuver)
         val code = turnCode(maneuver)
-        if (code.isEmpty() && !straight) return emptyList()
+        if (code.isEmpty() && !straight) return CellWindow(emptyList(), 0)
         // v6.8 (C-01): 회전교차로 — 차선 자료가 있으면 각 차선의 허용 방향을 그대로 쓰고,
         //   없으면 전 차선 진입 가능(직진 칸) 기본값을 보여 준다. 유턴 칸을 만들지 않는다.
         if (code == CODE_ROUNDABOUT) {
-            if (lanes.isEmpty()) return defaultCells(CODE_ROUNDABOUT)
+            if (lanes.isEmpty()) return CellWindow(defaultCells(CODE_ROUNDABOUT), 0)
             val cells = lanes.map { lane -> if (!lane.valid) CODE_NONE else codeFromDirections(lane.directions) }
-            return if (cells.none { it != CODE_NONE }) defaultCells(CODE_ROUNDABOUT) else trim(cells, CODE_ROUNDABOUT)
+            return windowOf(if (cells.none { it != CODE_NONE }) defaultCells(CODE_ROUNDABOUT) else cells, CODE_ROUNDABOUT)
         }
         // v0.70 (LA-04): 대각선(slight/sharp)·차선 유지(keep) 안내에서 차선 자료가 없으면
         //   `L,-,-,-` 같은 4칸 기본값을 지어내지 않는다 — 실제 자료가 있을 때만 표시한다.
@@ -138,7 +146,7 @@ object LaneGuidePolicy {
         }
         if (lanes.isEmpty()) {
             // v3.6: 직진은 실제 차선 자료가 있을 때만 보여 준다 — 기본값으로 모든 차선을 강조하지 않는다.
-            return if (straight || diagonal) emptyList() else defaultCells(code)
+            return CellWindow(if (straight || diagonal) emptyList() else defaultCells(code), 0)
         }
         if (straight) {
             // v3.6: 직진 안내 — 직진 가능한 차선을 균형 있게 권장한다.
@@ -154,8 +162,8 @@ object LaneGuidePolicy {
                 val full = codeFromDirections(lane.directions)
                 if (full.contains(CODE_STRAIGHT)) CODE_STRAIGHT else CODE_NONE
             }
-            if (cells.none { it != CODE_NONE }) return emptyList()
-            return trim(cells, CODE_STRAIGHT)
+            if (cells.none { it != CODE_NONE }) return CellWindow(emptyList(), 0)
+            return windowOf(cells, CODE_STRAIGHT)
         }
         val cells = lanes.map { lane ->
             if (!lane.valid) return@map CODE_NONE
@@ -170,8 +178,16 @@ object LaneGuidePolicy {
             }
             if (usable) full else CODE_NONE
         }
-        if (cells.none { it != CODE_NONE }) return defaultCells(code)
-        return trim(cells, code)
+        if (cells.none { it != CODE_NONE }) return CellWindow(defaultCells(code), 0)
+        return windowOf(cells, code)
+    }
+
+    /** v0.82 (#22): 절단된 칸 목록과 함께 앞에서 버려진 칸 수(offset)를 싸으로 돌려준다. */
+    private fun windowOf(cells: List<String>, code: String): CellWindow {
+        if (cells.size <= MAX_LANES) return CellWindow(cells, 0)
+        if (code == CODE_RIGHT) return CellWindow(cells.takeLast(MAX_LANES), cells.size - MAX_LANES)
+        if (cells.last() != CODE_NONE) return CellWindow(cells.takeLast(MAX_LANES), cells.size - MAX_LANES)
+        return CellWindow(cells.take(MAX_LANES), 0)
     }
 
     /**
@@ -191,13 +207,9 @@ object LaneGuidePolicy {
     /**
      * 최대 [MAX_LANES] 칸으로 자른다 — 우회전은 끝차로가 보이도록 뒤에서, 좌회전은 앞에서 자른다.
      * v0.70 (LA-07): 6차로 이상 직진에서 **강조 차선이 잘리지 않게** — 마지막 칸이 강조면 뒤에서 자른다.
+     * (v0.82 #22: 실제 절단은 [windowOf] 가 offset 과 함께 한다 — 이 함수는 호환용 나부.)
      */
-    private fun trim(cells: List<String>, code: String): List<String> {
-        if (cells.size <= MAX_LANES) return cells
-        if (code == CODE_RIGHT) return cells.takeLast(MAX_LANES)
-        if (cells.last() != CODE_NONE) return cells.takeLast(MAX_LANES)
-        return cells.take(MAX_LANES)
-    }
+    private fun trim(cells: List<String>, code: String): List<String> = windowOf(cells, code).cells
 
     /** 프로토콜 문자열(`L,L,-,-`)로 — 안경이 칸 수만큼 상자를 그린다. */
     fun encode(cells: List<String>): String = cells.joinToString(",")
@@ -212,13 +224,13 @@ object LaneGuidePolicy {
     /** 회전 가능한 칸 수 — 폰 화면·음성 보조 문구에 쓴다. */
     fun usableCount(cells: List<String>): Int = cells.count { it != CODE_NONE }
 
-    /** 회전 가능한 차선 번호(1부터) — `1·2차선` 문구용. */
-    fun usableLaneNumbers(cells: List<String>): List<Int> =
-        cells.mapIndexedNotNull { i, c -> if (c != CODE_NONE) i + 1 else null }
+    /** 회전 가능한 차선 번호(1부터) — `1·2차선` 문구용. v0.82 (#22): [offset] 만큼 앞에서 절단된 원래 번호를 돌려준다. */
+    fun usableLaneNumbers(cells: List<String>, offset: Int = 0): List<Int> =
+        cells.mapIndexedNotNull { i, c -> if (c != CODE_NONE) i + 1 + offset else null }
 
     /** 사람이 읽는 문구 — `1·2차선` / `4차선`. 쓸 수 있는 칸이 없으면 빈 문자열. */
-    fun label(cells: List<String>): String {
-        val usable = usableLaneNumbers(cells)
+    fun label(cells: List<String>, offset: Int = 0): String {
+        val usable = usableLaneNumbers(cells, offset)
         if (usable.isEmpty()) return ""
         return "${usable.joinToString("·")}차선"
     }
@@ -298,9 +310,9 @@ object LaneGuidePolicy {
         return cellChars(code).isNotEmpty()
     }
 
-    /** v3.2: 권장 차선 번호 목록(왼쪽부터 1번). 권장 차선이 없으면 빈 목록. */
-    fun recommendedLaneNumbers(cells: List<String>): List<Int> =
-        cells.mapIndexedNotNull { i, c -> if (isRecommended(c)) i + 1 else null }
+    /** v3.2: 권장 차선 번호 목록(왼쪽부터 1번). 권장 차선이 없으면 빈 목록. v0.82 (#22): 절단 offset 보정. */
+    fun recommendedLaneNumbers(cells: List<String>, offset: Int = 0): List<Int> =
+        cells.mapIndexedNotNull { i, c -> if (isRecommended(c)) i + 1 + offset else null }
 
     /**
      * v3.2: **권장 차선이 이어진 구간**의 인덱스 범위 목록 — 안경은 구간마다 밑줄 바를 하나씩 그린다.
@@ -330,8 +342,8 @@ object LaneGuidePolicy {
      *  - 모든 차로가 권장 → `전체 N개 차로` (1칸뿐이면 `1개 차로`)
      *  - 권장 차선이 없으면 빈 문자열 (라벨을 띄우지 않는다)
      */
-    fun laneSummaryLabel(cells: List<String>, maneuver: String = ""): String {
-        val nums = recommendedLaneNumbers(cells)
+    fun laneSummaryLabel(cells: List<String>, maneuver: String = "", offset: Int = 0): String {
+        val nums = recommendedLaneNumbers(cells, offset)
         if (nums.isEmpty()) return ""
         // v3.6: 직진 안내는 `모든 차로 직진` / `직진 가능 차로` 로 알려 준다.
         if (isStraightManeuver(maneuver)) {
@@ -341,12 +353,14 @@ object LaneGuidePolicy {
         val last = nums.last()
         val n = nums.size
         val total = cells.size
+        val start = 1 + offset
+        val end = offset + total
         val contiguous = nums == (first..last).toList()
         if (!contiguous) return "${nums.joinToString("·")}차로"
         return when {
-            first == 1 && last == total -> if (total == 1) "1개 차로" else "전체 ${n}개 차로"
-            first == 1 -> "왼쪽 ${n}개 차로"
-            last == total -> "오른쪽 ${n}개 차로"
+            first == start && last == end -> if (total == 1) "1개 차로" else "전체 ${n}개 차로"
+            first == start -> "왼쪽 ${n}개 차로"
+            last == end -> "오른쪽 ${n}개 차로"
             first == last -> "${first}차로"
             else -> "${first}·${last}차로"
         }

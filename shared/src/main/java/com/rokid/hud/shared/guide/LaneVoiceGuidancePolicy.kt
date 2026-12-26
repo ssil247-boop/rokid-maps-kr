@@ -121,8 +121,9 @@ object LaneVoiceGuidancePolicy {
         val full = parts.joinToString(", ") + "입니다."
         if (parts.size <= 3 && full.length <= MAX_TEXT_CHARS) return full
         // 너무 길면 이번 회전에 쓸 수 있는 차선만 짧게 — 기본값(추측)은 절대 쓰지 않는다.
-        val cells = LaneGuidePolicy.laneCells(maneuver.orEmpty(), lanes)
-        val usable = LaneGuidePolicy.usableLaneNumbers(cells)
+        // v0.82 (#22 LANE-TRIM-OFFSET-FIX-01): 6~10차선 5칸 절단 뒤에도 원래 차선 번호(offset)를 보존한다.
+        val window = LaneGuidePolicy.laneCellsWithOffset(maneuver.orEmpty(), lanes)
+        val usable = LaneGuidePolicy.usableLaneNumbers(window.cells, window.offset)
         val mw = maneuverWord(maneuver)
         if (usable.isEmpty() || mw.isEmpty()) return full
         return "${mw}은 ${usable.joinToString("·")}차선입니다."

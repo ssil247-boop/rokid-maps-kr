@@ -91,10 +91,18 @@ object SpeedAlertCameraPolicy {
         roadLimitKmh: Int,
         cameraLimitKmh: Int,
         cameraAhead: Boolean,
-        cameraDistM: Double
+        cameraDistM: Double,
+        protectedZone: Boolean = false
     ): Int {
         if (!cameraInAlertRange(cameraAhead, cameraDistM)) {
             return if (roadLimitKmh > 0) roadLimitKmh else cameraLimitKmh
+        }
+        // v0.82 (#8): 보호구역(어린이·노인) 카메라 20~30 은 저속 바닥(30) 예외 — 20km/h 보호구역 카메라도 20 그대로.
+        //   상수 LOW_SPEED_FLOOR_KMH 는 그대로 두고 보호구역 전용 인자로만 우회한다(주차장 10~20 오염 방지).
+        if (protectedZone && cameraLimitKmh in 20..30) {
+            if (roadLimitKmh in 1..19) return cameraLimitKmh
+            if (roadLimitKmh >= 20) return minOf(roadLimitKmh, cameraLimitKmh)
+            return cameraLimitKmh
         }
         if (cameraLimitKmh < LOW_SPEED_FLOOR_KMH) {
             return if (roadLimitKmh > 0) roadLimitKmh else cameraLimitKmh
@@ -102,6 +110,21 @@ object SpeedAlertCameraPolicy {
         if (roadLimitKmh in 1 until LOW_SPEED_FLOOR_KMH) return cameraLimitKmh
         if (roadLimitKmh >= LOW_SPEED_FLOOR_KMH) return minOf(roadLimitKmh, cameraLimitKmh)
         return cameraLimitKmh
+    }
+
+    /**
+     * v0.82 (#8): 전방 카메라 제한속도 채탁 가능 범위 — 등급 상식 범위([com.rokid.hud.phone.RoadCategory.cameraPlausible])를
+     * 쓰되, **보호구역(protectedZone≠0) 카메라의 20~30 은 150m 안에서만** 예외로 허용한다.
+     */
+    fun cameraLimitAcceptable(
+        limitKmh: Int,
+        plausibleByCategory: Boolean,
+        protectedZone: Int,
+        distM: Double
+    ): Boolean {
+        if (limitKmh <= 0) return false
+        if (protectedZone != 0 && limitKmh in 20..30 && distM <= 150.0) return true
+        return plausibleByCategory
     }
 
     /**

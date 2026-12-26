@@ -111,16 +111,29 @@ object HighwayEntryPolicy {
      * @param rampNearM 주변 `motorway_link`(진입 램프)까지 거리(m), 모르면 -1
      * @param currentRoadClass 지금 도로 구분
      * @param distToTurnM 다음 회전까지 남은 거리(m), 모르면 -1
+     * @param rampAheadM v0.82 (#9): 진행 방향 기준 **부호 있는 앞쪽 거리**(m) — 뒤·원면 음수, 모르면 NaN(기존 근접 폴백)
+     * @param rampOnewayOpposite v0.82 (#9): 앞쪽 램프가 oneway 이고 진행 방향과 반대(반대편 램프)
+     * @param suppressed v0.82 (#9): 고속도로를 막 내려온 직후처럼 주의를 띄우면 안 되는 상황
      */
     fun resolve(
         stepState: HighwayEntryState,
         rampNearM: Double,
         currentRoadClass: RoadClass,
-        distToTurnM: Double
+        distToTurnM: Double,
+        rampAheadM: Double = Double.NaN,
+        rampOnewayOpposite: Boolean = false,
+        suppressed: Boolean = false
     ): HighwayEntryState {
         if (stepState == HighwayEntryState.ENTER) return HighwayEntryState.ENTER
         if (currentRoadClass.isHighway) return stepState
+        if (suppressed) return stepState
         if (distToTurnM >= 0.0 && distToTurnM > NOTICE_RANGE_M) return stepState
+        // v0.82 (#9): 램프 형상·방향을 알면 **앞쪽 램프만** 주의 — 뒤·반대편 램프는 주의를 띄우지 않는다.
+        //   형상/방위가 없으면(rampAheadM=NaN) 기존 300m 근접 폴백 유지(과차단 방지).
+        if (rampAheadM.isFinite()) {
+            if (!rampOnewayOpposite && rampAheadM in 1.0..RAMP_NEAR_M) return HighwayEntryState.CAUTION
+            return stepState
+        }
         if (rampNearM in 1.0..RAMP_NEAR_M) return HighwayEntryState.CAUTION
         return stepState
     }

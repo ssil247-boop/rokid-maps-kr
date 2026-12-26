@@ -899,9 +899,16 @@ class MainActivity : AppCompatActivity() {
                         if (idx >= 0) selectedTransitIndex = idx
                     }
                     // 칩 뷰를 재생성하는 도중이라 현재 클릭의 터치 처리가 끝난 뒤 다시 그린다
-                    transitFilterRow.post {
-                        renderTransitOptions()
-                        applySelectedTransitOption()
+                    // v0.82 (#5 TRANSIT-SUBWAY-ONLY-FILTER-01): 지하철만(1)·버스만(2) 필터는 ODsay searchPathType 으로 서버 재검색.
+                    //   서버 검색이 실패하거나 비면 기존 후보를 그대로 두고 로컬 필터로 보여 준다(폴백).
+                    val pathType = OdsayTransitClient.pathTypeForFilter(f)
+                    if (pathType != 0) {
+                        reloadTransitOptionsForFilter(pathType)
+                    } else {
+                        transitFilterRow.post {
+                            renderTransitOptions()
+                            applySelectedTransitOption()
+                        }
                     }
                 }
             }
@@ -913,6 +920,43 @@ class MainActivity : AppCompatActivity() {
      * v5.3 (#2·#9): 대중교통 경로 후보를 네이버지도식 카드로 보여 준다 —
      * **맨 위에 총 소요시간을 가장 크게**, 그 아래 `출발-도착 시각 · 요금` + 구간별 배지·시간·요금.
      */
+    /**
+     * v0.82 (#5 TRANSIT-SUBWAY-ONLY-FILTER-01): **지하철만(1)·버스만(2) 필터 서버 재검색** —
+     * ODsay 공식 `searchPathType` 으로 다시 찾는다. 실패하거나 결과가 비면 기존 후보를 그대로 두고 로컬 필터로 폴백한다.
+     */
+    private fun reloadTransitOptionsForFilter(pathType: Int) {
+        val dest = selectedDest ?: return
+        val origin = currentOriginPoint()
+        val lat = origin?.first ?: 0.0
+        val lng = origin?.second ?: 0.0
+        if (lat == 0.0 && lng == 0.0) {
+            transitFilterRow.post { renderTransitOptions(); applySelectedTransitOption() }
+            return
+        }
+        Thread {
+            try {
+                val options = RoutingEngine.getTransitRoutes(applicationContext, lat, lng, dest.lat, dest.lng, pathType)
+                runOnUiThread {
+                    if (selectedDest != dest || travelMode != TravelMode.TRANSIT || navStatus.visibility == View.VISIBLE) return@runOnUiThread
+                    if (options.isNotEmpty()) {
+                        transitOptions = options
+                        transitArrivalTexts = MutableList(options.size) { "" }
+                        selectedTransitIndex = 0
+                        options.firstOrNull()?.let { modeEstimateSec[TravelMode.TRANSIT] = it.durationSec }
+                        applyModeChipLabels()
+                    }
+                    renderTransitOptions()
+                    applySelectedTransitOption()
+                }
+            } catch (_: Exception) {
+                runOnUiThread {
+                    renderTransitOptions()
+                    applySelectedTransitOption()
+                }
+            }
+        }.start()
+    }
+
     private fun loadTransitOptions() {
         val dest = selectedDest ?: return
         if (navStatus.visibility == View.VISIBLE) return
@@ -942,7 +986,11 @@ class MainActivity : AppCompatActivity() {
         transitOptionsWaitingForLocation = false
         Thread {
             try {
-                val options = RoutingEngine.getTransitRoutes(applicationContext, lat, lng, dest.lat, dest.lng)
+                // v0.82 (#5): 지금 선택된 필터가 지하철만·버스만이면 ODsay searchPathType 으로 서버 검색
+                val options = RoutingEngine.getTransitRoutes(
+                    applicationContext, lat, lng, dest.lat, dest.lng,
+                    OdsayTransitClient.pathTypeForFilter(transitFilter)
+                )
                 runOnUiThread {
                     if (reqId != transitOptionsRequestId) return@runOnUiThread
                     if (selectedDest != dest || travelMode != TravelMode.TRANSIT || navStatus.visibility == View.VISIBLE) return@runOnUiThread

@@ -84,15 +84,28 @@ class V078PoliciesTest {
         assertEquals(3, RoundaboutDiagramPolicy.exitCount(1))
         assertEquals(3, RoundaboutDiagramPolicy.exitCount(2))
         assertEquals(4, RoundaboutDiagramPolicy.exitCount(4))
-        assertEquals(6, RoundaboutDiagramPolicy.exitCount(9))
-        // 출구 1 은 오른쪽(0°), 출구가 늘수록 반시계로 돈다
-        assertEquals(0f, RoundaboutDiagramPolicy.exitAngleDeg(1, 4), 0.01f)
-        assertEquals(-90f, RoundaboutDiagramPolicy.exitAngleDeg(2, 4), 0.01f)
-        assertEquals(-180f, RoundaboutDiagramPolicy.exitAngleDeg(3, 4), 0.01f)
-        assertEquals(-270f, RoundaboutDiagramPolicy.exitAngleDeg(4, 4), 0.01f)
-        // 진입(90°) → 3번째 출구(-180°) = 270° 반시계
-        assertEquals(270f, RoundaboutDiagramPolicy.routeSweepDeg(3, 4), 0.01f)
-        assertEquals(90f, RoundaboutDiagramPolicy.routeSweepDeg(1, 4), 0.01f)
+        // v0.82 (#16): 출구 7~20 도 강조되도록 상한 6 → 20
+        assertEquals(9, RoundaboutDiagramPolicy.exitCount(9))
+        assertEquals(20, RoundaboutDiagramPolicy.exitCount(20))
+        // v0.82 (#16): 진입점(90°) 자리를 비우고 step = 360/(count+1) 간격 — 4지 4번째 출구가 진입 화살표와 겹치지 않는다
+        assertEquals(18f, RoundaboutDiagramPolicy.exitAngleDeg(1, 4), 0.01f)
+        assertEquals(-54f, RoundaboutDiagramPolicy.exitAngleDeg(2, 4), 0.01f)
+        assertEquals(-126f, RoundaboutDiagramPolicy.exitAngleDeg(3, 4), 0.01f)
+        assertEquals(-198f, RoundaboutDiagramPolicy.exitAngleDeg(4, 4), 0.01f)
+        // 4지: 진입(90°) → 3번째 출구(-126°) = 216° 반시계, 1번째 출구(-18° 차) = 72°
+        assertEquals(216f, RoundaboutDiagramPolicy.routeSweepDeg(3, 4), 0.01f)
+        assertEquals(72f, RoundaboutDiagramPolicy.routeSweepDeg(1, 4), 0.01f)
+        // 5·6지 호 스윕이 한 바퀴(360°)를 넘지 않는다
+        assertTrue(RoundaboutDiagramPolicy.routeSweepDeg(5, 5) < 360f)
+        assertTrue(RoundaboutDiagramPolicy.routeSweepDeg(6, 6) < 360f)
+        // 진입점 자리(90°)와 겹치는 출구 각도 없음
+        for (n in 3..8) for (i in 1..n) {
+            val a = RoundaboutDiagramPolicy.exitAngleDeg(i, n)
+            assertTrue("n=$n i=$i angle=$a", kotlin.math.abs(((a - 90f) % 360f + 540f) % 360f - 180f) > 5f)
+        }
+        // 7~20번째 출구도 강조된다
+        assertTrue(RoundaboutDiagramPolicy.isTarget(7, 7))
+        assertTrue(RoundaboutDiagramPolicy.isTarget(12, 12))
         assertEquals("3번째 출구", RoundaboutDiagramPolicy.label(3))
         assertEquals("", RoundaboutDiagramPolicy.label(-1))
         assertTrue(RoundaboutDiagramPolicy.isTarget(3, 3))

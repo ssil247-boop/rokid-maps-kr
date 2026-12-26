@@ -52,6 +52,12 @@ class SpeedAlertChime(private val context: Context) {
     @Volatile private var playing: Boolean = false
     private var activeStreamId: Int = 0
 
+    /** v0.82 (#23 SPEED-CHIME-TIMER-CANCEL-01): 재생 종료(2.6s) 예약 — 연속 차임 시 이전 예약을 취소해 끊김·조기 포커스 반납을 막는다 */
+    private val finishRunnable = Runnable {
+        playing = false
+        abandonAudioFocus()
+    }
+
     /** 지금 재생 중인 차임이 있는지(테스트·디버그용). */
     val hasActiveTrack: Boolean get() = playing
 
@@ -85,6 +91,8 @@ class SpeedAlertChime(private val context: Context) {
 
     /** 감속·초과 해제 시 **즉시 정지** — 재생 중인 차임을 바로 끊고 포커스를 반납한다. */
     fun stopNow() {
+        // v0.82 (#23): 무음 종료 예약도 함께 취소 — 예약이 남아 다음 차임 도중 playing=false 로 되돌리지 않게
+        try { handler.removeCallbacks(finishRunnable) } catch (_: Exception) {}
         try {
             if (activeStreamId != 0) soundPool.stop(activeStreamId)
         } catch (_: Exception) {}
@@ -152,10 +160,9 @@ class SpeedAlertChime(private val context: Context) {
                     playing = true
                     playRetryCount = 0
                     Log.d(TAG, "실크 딩동 재생 stream=$activeStreamId rate=$rate")
-                    handler.postDelayed({
-                        playing = false
-                        abandonAudioFocus()
-                    }, 2_600L)
+                    // v0.82 (#23): 연속 차임 시 이전 2.6s 종료 예약을 먼저 취소한다(두 번째 차임 도중 playing=false 방지)
+                    handler.removeCallbacks(finishRunnable)
+                    handler.postDelayed(finishRunnable, 2_600L)
                     return
                 }
             } catch (e: Exception) {

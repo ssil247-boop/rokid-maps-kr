@@ -129,11 +129,14 @@ class V081GlassesTest {
         assertFalse(HudRenderPolicy.cameraChipActive(0, 1000))
 
         // 3분할 겹침 0 — 카메라 칩이 뜬 상태(다다음 예고·대중교통 도착 줄 대체)로 4개 해상도 × 양쪽 배치
-        for (w in listOf(480f, 320f, 480f, 640f)) {
-            val h = if (w == 320f) 480f else if (w == 480f) 640f else 480f
+        // v0.82 (부수 발견): 해상도 루프에 480×480 추가(480·320·480·640 누락)
+        for ((w, h) in listOf(480f to 640f, 320f to 480f, 480f to 480f, 640f to 480f)) {
             for (mapOnRight in listOf(false, true)) {
                 val tag = "${w.toInt()}x${h.toInt()} mapOnRight=$mapOnRight"
                 assertTrue("$tag 카메라 칩 겹침", HudRenderPolicy.tripleHasNoOverlap(w, h, 4, mapOnRight, cameraAlert = true))
+                assertTrue("$tag 카메라 칩+신호 배지 겹침", HudRenderPolicy.tripleHasNoOverlap(w, h, 4, mapOnRight, cameraAlert = true, signalBadge = true))
+                assertTrue("$tag 신호 배지 겹침", HudRenderPolicy.tripleHasNoOverlap(w, h, 4, mapOnRight, cameraAlert = false, signalBadge = true))
+                assertTrue("$tag 상단 도로알림-배터리 겹침", HudRenderPolicy.roadAlertChipNoOverlap(w, h))
                 assertTrue("$tag 상단 2/3 비움", HudRenderPolicy.tripleKeepsTopTwoThirdsEmpty(w, h, 4, mapOnRight))
                 val chip = HudRenderPolicy.tripleCameraChipRect(w, h, mapOnRight)
                 val zone = HudRenderPolicy.tripleGuideZone(w, h, mapOnRight)

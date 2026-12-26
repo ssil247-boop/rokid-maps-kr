@@ -87,7 +87,9 @@ class V67PoliciesTest {
         assertEquals(LaneForkKind.HIGHWAY_EXIT, LaneForkPolicy.kindFor(structureKind = "exit"))
         assertEquals(LaneForkKind.HIGHWAY_ENTER, LaneForkPolicy.kindFor(highwayGuideKind = "enter"))
         assertEquals(LaneForkKind.HIGHWAY_ENTER, LaneForkPolicy.kindFor(highwayEntry = "enter"))
-        assertEquals(LaneForkKind.HIGHWAY_ENTER, LaneForkPolicy.kindFor(highwayEntry = "caution"))
+        // v0.82 (#9): 경로는 일반도로인데 옆에 램프가 있는 경우는 진입(합류) 그림이 아니라 주의 전용 비교 도식
+        assertEquals(LaneForkKind.HIGHWAY_CAUTION, LaneForkPolicy.kindFor(highwayEntry = "caution"))
+        assertTrue(LaneForkPolicy.usesDedicatedGraphic(LaneForkKind.HIGHWAY_CAUTION))
         assertEquals(LaneForkKind.TUNNEL, LaneForkPolicy.kindFor(structureKind = "tunnel", underpass = "enter"))
         assertEquals(LaneForkKind.UNDERPASS, LaneForkPolicy.kindFor(underpass = "enter"))
         assertEquals(LaneForkKind.MERGE, LaneForkPolicy.kindFor(structureKind = "merge"))
