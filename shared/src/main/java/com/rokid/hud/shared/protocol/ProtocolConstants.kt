@@ -88,6 +88,10 @@ object ProtocolConstants {
     const val FIELD_LANE_TURNS = "lnT"
     /** v0.73 (LANE-01): 차선 자료가 공개 자료(OSM turn:lanes·경로 API lanes)에서 온 검증값인지 — true 일 때만 싣는다 */
     const val FIELD_LANE_PUBLIC = "lnPub"
+    /** v0.83 (TRIPLE-LANE-LABEL-OFFSET-01): 5칸 초과 차선을 뒤에서 잘았을 때 앞에서 버린 칸 수(offset) — 0이면 생략 */
+    const val FIELD_LANE_OFFSET = "lnO"
+    /** v0.83 (MAP-HEADING-UP-TOGGLE-01): 안내방향 위쪽 지도회전 ON/OFF — false 일 때만 싣는다(기본 true) */
+    const val FIELD_HEADING_UP_MAP = "hdUp"
     /** v0.73 (CENTER-01): 가운데 화면 보조 줄 — 중간 경유 지점 이름(최대 2곳, 실제 경로 스텝 기반). 없으면 생략 */
     const val FIELD_VIA_POINTS = "viaP"
     /**

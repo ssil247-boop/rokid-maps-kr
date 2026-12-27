@@ -1641,7 +1641,9 @@ object HudRenderPolicy {
         val z = tripleGuideZone(w, h, mapOnRight)
         val s = tripleCenterScale(h)
         val top = z[1] + TRIPLE_LANE_LABEL_TOP * s
-        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_LANE_LABEL_H * s)
+        // v0.83 (HUD-TRIPLE-BATTERY-POS-01): 우측 구역 상단 배터리 자리를 피해 라벨 오른쪽을 당긴다
+        val right = if (!mapOnRight) minOf(z[2] - 4f, tripleBatteryRect(w, h)[0] - 2f) else z[2] - 4f
+        return floatArrayOf(z[0] + 4f, top, right, top + TRIPLE_LANE_LABEL_H * s)
     }
 
     /**
@@ -1649,9 +1651,9 @@ object HudRenderPolicy {
      * v5.7: 안내 방향(maneuver)이 있으면 **강조 후 셀**([laneEmphasisCodes]) 기준으로 계산한다 —
      *   화살표는 강조 후 기준으로 그리는데 라벨만 원본 셀 기준이라 서로 맞지 않던 문제를 고친다.
      */
-    fun tripleLaneSummaryLabel(laneTurns: String?, maneuver: String = ""): String {
+    fun tripleLaneSummaryLabel(laneTurns: String?, maneuver: String = "", offset: Int = 0): String {
         val cells = if (maneuver.isBlank()) tripleLaneCodes(laneTurns) else laneEmphasisCodes(laneTurns, maneuver)
-        return com.rokid.hud.shared.guide.LaneGuidePolicy.laneSummaryLabel(cells, maneuver)
+        return com.rokid.hud.shared.guide.LaneGuidePolicy.laneSummaryLabel(cells, maneuver, offset)
     }
 
     /** v3.2: 권장 차선이 이어진 구간(칸 인덱스 범위) — 구간마다 밑줄 바를 하나씩 그린다. */
@@ -1882,7 +1884,13 @@ object HudRenderPolicy {
         val structure = tripleStructureLabel(structureKind, structureName)
         if (structure.isNotBlank()) return structure
         val instr = instruction?.trim().orEmpty()
-        if (instr.isNotBlank()) return instr
+        // v0.83 (TRIPLE-STRAIGHT-ROADNAME-01): 직진 안내문이 `"직진"` 뿐이면 도로명(roadName)을 우선 표시한다
+        if (instr.isNotBlank()) {
+            val straightOnly = Regex("""^(직진|계속\s?직진|직행)\s*(?:—|-|:)?\s*$""").matches(instr)
+            val road = roadName?.trim().orEmpty()
+            if (straightOnly && road.isNotEmpty()) return road
+            return instr
+        }
         // v0.69 (6): 안내 문장이 없으면 현재 위치 표시(고속도로명·행정동)를 먼저 쓴다
         val loc = locationLabel?.trim().orEmpty()
         if (loc.isNotBlank()) return loc
@@ -1928,7 +1936,9 @@ object HudRenderPolicy {
     fun tripleMapRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
         // v0.79 (TRIPLE-SWAP-MAP-GUIDE-01): 미니맵은 가운데 구역(40%) · v0.80 토글이면 오른쪽(32%, v0.78)
         val z = tripleMapZone(w, h, mapOnRight)
-        return floatArrayOf(z[0] + TRIPLE_MAP_SIDE_MARGIN, z[1] + TRIPLE_MAP_MARGIN, z[2] - TRIPLE_MAP_SIDE_MARGIN, z[3] - TRIPLE_MAP_MARGIN)
+        // v0.83 (HUD-TRIPLE-BATTERY-POS-01): 지도가 우측 구역이면 상단 배터리 자리 아래부터 그린다(겹침 0)
+        val top = if (mapOnRight) maxOf(z[1] + TRIPLE_MAP_MARGIN, tripleBatteryRect(w, h)[3] + 1f) else z[1] + TRIPLE_MAP_MARGIN
+        return floatArrayOf(z[0] + TRIPLE_MAP_SIDE_MARGIN, top, z[2] - TRIPLE_MAP_SIDE_MARGIN, z[3] - TRIPLE_MAP_MARGIN)
     }
 
     /**
@@ -2261,7 +2271,7 @@ object HudRenderPolicy {
 
     /** v4.6: 오른쪽 미니맵 강조 종류 — 상태 값으로 판정(테스트용). */
     enum class TripleStructure {
-        NONE, UNDERPASS, UNDERPASS_SIDE, OVERPASS, TUNNEL, EXIT, MERGE, HIGHWAY_ENTRY, HIGHWAY_CAUTION
+        NONE, UNDERPASS, UNDERPASS_SIDE, OVERPASS, TUNNEL, EXIT, MERGE, HIGHWAY_ENTRY, HIGHWAY_CAUTION, BRIDGE
     }
 
     /** 지하차도·고가·터널·진출·합류·고속도로 진입 상태를 하나의 강조 종류로 묶는다. */
@@ -2272,6 +2282,7 @@ object HudRenderPolicy {
         structureKind == "tunnel" -> TripleStructure.TUNNEL
         structureKind == "exit" -> TripleStructure.EXIT
         structureKind == "merge" -> TripleStructure.MERGE
+        structureKind == "bridge" -> TripleStructure.BRIDGE
         highwayEntry == "enter" -> TripleStructure.HIGHWAY_ENTRY
         highwayEntry == "caution" -> TripleStructure.HIGHWAY_CAUTION
         else -> TripleStructure.NONE
@@ -2569,9 +2580,22 @@ object HudRenderPolicy {
      * 배터리 미수신·오래됨이면 같은 영역에 `--%` 표시.
      */
     fun tripleBatteryRect(w: Float, h: Float): FloatArray {
-        val width = 96f
-        return floatArrayOf(w - TOP_BATTERY_MARGIN - width, TOP_BATTERY_MARGIN, w - TOP_BATTERY_MARGIN, TOP_BATTERY_MARGIN + TOP_BATTERY_HEIGHT)
+        // v0.83 (HUD-TRIPLE-BATTERY-POS-01): 폰·안경 배터리 표시를 '하단 3분할 우측 화면 상단'으로 이동
+        //   — 우측 구역(32%) 안 오른쪽 위 모서리. 작은 화면에서는 세로 배율(s)만큼 줄인다.
+        val z = tripleRightZone(w, h)
+        val s = tripleCenterScale(h)
+        val width = minOf(86f, (z[2] - z[0]) - 8f)
+        val height = 18f * s
+        return floatArrayOf(z[2] - 4f - width, z[1] + 1f, z[2] - 4f, z[1] + 1f + height)
     }
+
+    /** v0.83: 도착 완료 화면에서는 예전처럼 상단 우측 모서리에 배터리를 그린다(하단 3분할이 없는 화면). */
+    fun tripleBatteryArrivalRect(w: Float, h: Float): FloatArray =
+        floatArrayOf(w - TOP_BATTERY_MARGIN - 96f, TOP_BATTERY_MARGIN, w - TOP_BATTERY_MARGIN, TOP_BATTERY_MARGIN + TOP_BATTERY_HEIGHT)
+
+    /** v0.83: 우측 구역 상단 배터리 자리를 피하기 위한 뱌터리 폰트 크기(px) */
+    const val TRIPLE_BATTERY_TEXT_SIZE = 13f
+    const val TRIPLE_PHONE_BATTERY_TEXT_SIZE = 10f
 
     /** v6.2: 상단 우측 배터리 글자 — 잔량 0~100 이고 5분 이내 갱신이면 `84%`, 아니면 `--%` */
     fun topBatteryLabel(level: Int, updatedAtMs: Long, nowMs: Long): String {
@@ -2628,7 +2652,8 @@ object HudRenderPolicy {
         val rects = ArrayList<FloatArray>()
         rects.add(arrivalCheckCircleRect(w, h))
         rects.addAll(arrivalTextRects(w, h))
-        rects.add(tripleBatteryRect(w, h))
+        // v0.83: 도착 화면은 하단 3분할이 없으므로 배터리는 상단 우측 그대로
+        rects.add(tripleBatteryArrivalRect(w, h))
         // 화면 밖으로 나가는 요소 금지
         for (r in rects) {
             if (r[0] < -0.01f || r[1] < -0.01f || r[2] > w + 0.01f || r[3] > h + 0.01f) return false
@@ -2669,6 +2694,8 @@ object HudRenderPolicy {
      * 지하차도·터널·고가·고속도로 진입 상황에는 다리 그림을 우선하지 않는다.
      */
     fun tripleShowsBridge(structureKind: String?, underpass: String?, instruction: String?, roadName: String? = null): Boolean {
+        // v0.83 (TMAP-BRIDGE-KIND-01): 구조물 종류가 bridge 로 확정되면 다리 그림을 그린다
+        if (structureKind?.trim()?.lowercase() == "bridge") return true
         if (!underpass.isNullOrBlank() && underpass.trim().lowercase() != "none") return false
         if (!structureKind.isNullOrBlank()) return false
         return com.rokid.hud.shared.guide.RoadStructureIconPolicy.kindOf(

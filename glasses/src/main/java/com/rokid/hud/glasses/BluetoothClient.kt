@@ -340,6 +340,8 @@ class BluetoothClient(
                     // v2.28: 차선 박스·지하차도·고속도로 진입 — 구간을 벗어나면 빈 값으로 지운다.
                     laneTurns = parsed.msg.laneTurns,
                     lanePublic = parsed.msg.lanePublic,
+                    laneOffset = parsed.msg.laneOffset,
+                    headingUpMap = parsed.msg.headingUpMap,
                     viaPoints = parsed.msg.viaPoints,
                     // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
                     turnCleared = parsed.msg.turnCleared,

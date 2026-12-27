@@ -721,6 +721,45 @@
         android:background="#2A2A2A"
         android:layout_marginVertical="4dp" />
 
+    <LinearLayout style="@style/ToggleRow">
+
+    <LinearLayout
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical">
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="안내방향 위쪽 지도회전"
+    android:textColor="#E0E0E0"
+    android:textSize="15sp" />
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="켜면(기본) 진행 방향이 항상 화면 위(12시)를 향하도록 폰 지도·안경 미니맵이 탄력적으로 돕니다. 끄면 지도고정(북쪽 위)으로 표시합니다."
+    android:textColor="#757575"
+    android:textSize="12sp"
+    android:layout_marginTop="2dp" />
+    </LinearLayout>
+
+    <Switch
+    android:id="@+id/switchHeadingUp"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:checked="true"
+    android:thumbTint="@color/switch_thumb_tint"
+    android:trackTint="@color/switch_track_tint" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A"
+        android:layout_marginVertical="4dp" />
+
     <LinearLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"

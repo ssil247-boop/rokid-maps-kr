@@ -88,11 +88,15 @@ object ConfusingForkPolicy {
         if (!gapM.isFinite() || gapM < MIN_GAP_M || gapM > MAX_GAP_M) return null
         val m2 = secondManeuver?.trim().orEmpty().lowercase()
         if (m2.isEmpty()) return null
-        if (m2.contains("arrive") || m2.contains("depart") || m2.contains("start") ||
-            m2 == "straight" || m2 == "continue" || m2.contains("continue")
-        ) return null
+        if (m2.contains("arrive") || m2.contains("depart") || m2.contains("start")) return null
         val second = sideOf(m2)
-        if (second.isEmpty()) return null
+        val straightSecond = m2 == "straight" || m2 == "continue" || m2.contains("continue")
+        // v0.83 (CONFUSING-FORK-STRAIGHT-01): 두 번째 분기가 '직진(본선 vs 측도/옆길)'인 경우도 포함한다 —
+        //   안내문에 분기·측도·옆길·본선·우회 문자열이 있을 때만(일반 교차로 직진 오탐 방지).
+        val instrText = instruction.orEmpty()
+        val straightFork = second.isEmpty() && straightSecond &&
+            listOf("측도", "옆길", "옆도로", "본선", "우회", "진입", "분기", "갈림", "구도로").any { instrText.contains(it) }
+        if (second.isEmpty() && !straightFork) return null
         val st = structureKind?.trim()?.lowercase().orEmpty()
         val under = underpass?.trim()?.lowercase().orEmpty()
         val entry = highwayEntry?.trim()?.lowercase().orEmpty()
@@ -103,8 +107,9 @@ object ConfusingForkPolicy {
             st == "overpass" || st == "overpass_side" -> KIND_OVERPASS
             bridgeWord -> KIND_BRIDGE
             highway || entry == "enter" || entry == "caution" || st == "exit" || st == "merge" || st == "tunnel" -> KIND_HIGHWAY_CHAIN
-            // 완전한 연속 회전(두 번 다 좌우 회전)만 — 직진 뒤 회전은 일반 교차로다
+            // 완전한 연속 회전(두 번 다 좌우 회전)과 직진 분기(본선 vs 측도/옆길) — 직진 뒤 일반 회전은 제외
             first.isNotEmpty() -> KIND_CONSECUTIVE
+            straightFork -> KIND_CONSECUTIVE
             else -> return null
         }
         return ConfusingFork(kind = kind, firstSide = first, secondSide = second, gapM = kotlin.math.round(gapM).toInt().coerceAtLeast(0))

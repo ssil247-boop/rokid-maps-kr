@@ -51,28 +51,30 @@ class V082FixesTest {
         assertTrue(svc.contains("roadAlertStore.ahead(pos.latitude, pos.longitude, headingDeg = demoHeading)"))
         // #3: 모의주행 빌더에 실제 길안내와 같은 필드가 전부 실린다
         for (f in listOf(
-            "sectionRemainingM = -1", "sectionAvgKmh = -1f", "roadClass = demoRoadClass", "underpass = if (demoDriving) frame.underpass",
-            "underpassName = if (demoDriving) frame.underpassName", "highwayEntry = if (demoDriving) frame.highwayEntry",
+            "sectionRemainingM = -1", "sectionAvgKmh = -1f", "roadClass = demoRoadClass", "underpass = if (demoDriving) demoUnderpass",
+            "underpassName = if (demoDriving) demoUnderpassName", "highwayEntry = if (demoDriving) frame.highwayEntry",
+            "structureKind = demoStructureKind", "structureName = demoStructureName",
             "nextTurnManeuver = nextTurnManeuver", "nextTurnDistM = nextTurnDistM", "nextTurnCaution = confusingDemo != null",
-            "locationLabel = if (demoDriving) frame.roadName", "tollName = \"\"", "tollFareWon = -1", "tollDistM = -1",
+            // v0.83 (DEMO-SIGNBOARD-HWY-ADMIN-01): 행정동 locationLabel·이정표·signBoard 를 계산해서 싣는다
+            "locationLabel = if (demoDriving) computeLocationLabel(pos.latitude, pos.longitude, demoRoadClass, frame.roadName,", "tollName = \"\"", "tollFareWon = -1", "tollDistM = -1",
             "roadSignKind = \"\"", "roadSignText = \"\"", "roadSignDistM = -1", "indoorParking = false",
             "junctionZoom = junctionZoomNow", "phoneBatteryPct = phoneBatteryPct()", "signalEstimated = false",
             "signalSource = if (demoSignalOn", "transitBoardText = \"\"", "highwayGuide = if (demoDriving) frame.highwayGuide",
             "highwayGuideKind = if (demoDriving) frame.highwayGuideKind", "highwayGuideSide = if (demoDriving) frame.highwayGuideSide",
-            "mobileCameraNotice = false", "tollFareSource = \"\"", "highwayAheads = \"\"", "signBoard = \"\"",
+            "mobileCameraNotice = false", "tollFareSource = \"\"", "highwayAheads = if (demoDriving) demoHighwayAheads(player, frame) else \"\"", "signBoard = if (demoDriving) demoSignBoard(frame, nextTurnManeuver, nextTurnDistM) else \"\"",
             "eyeMode = eyeModeNow()", "eyeBadge = eyeBadgeNow()", "turnAheadManeuver = \"\"", "turnAheadDistM = -1",
             "turnAheadInstruction = \"\"", "doubleJct = doubleJctEncoded"
         )) {
             assertTrue("모의주행 필드 누락: $f", svc.contains(f))
         }
-        // 하드코딩 빈 cameraKind·doubleJct·viaPoints 제거
+        // 하드코딩 빈 cameraKind·doubleJct 제거 (v0.83: viaPoints 는 DEMO-VIAPOINTS-CLEAN-01 로 빈 문자열 통일)
         assertFalse(svc.contains("cameraKind = \"\",\n            mapOnRight"))
-        assertFalse(svc.substringAfter("private fun demoStateMessage(").substringBefore("private fun demoRemainingDestDistM(").contains("viaPoints = \"\","))
         // #2: 모의주행 ETA 는 경로 예상 시간 × 남은 비율
         assertTrue(demo.contains("val totalSec = try { routeResult().totalDuration }"))
         assertTrue(demo.contains("return kotlin.math.ceil(remainSec / 60.0).toInt().coerceAtLeast(1)"))
         // 모의주행 세그먼트에 실제 안내 필드(구조물·고속 진입·차선·고속도로 안내)를 싣는다
-        assertTrue(demo.contains("laneTurns = if (mode == TravelMode.DRIVING && leg.next.lanes.isNotEmpty())"))
+        // v0.83 (DEMO-LANE-SOURCE-PARITY-01): 차선은 demoLaneTurns(스텝 lanes → OSM 캐시)로 싣는다
+        assertTrue(demo.contains("laneTurns = if (mode == TravelMode.DRIVING) demoLaneTurns(leg) else \"\""))
         assertTrue(demo.contains("highwayEntry = if (mode == TravelMode.DRIVING)"))
         assertTrue(demo.contains("fun nextTurnPreview(elapsedMs: Int): Pair<String, Int>"))
     }

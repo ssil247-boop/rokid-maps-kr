@@ -695,28 +695,10 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
         }
     }
 
-    private fun startSco() {
-        // v6.3 N-P1-02: 이미 자체 SCO 를 잡고 있으면 중복 acquire 하지 않는다
-        if (ownSco) return
-        //       자체 SCO 는 OwnAudioModeGuard 로 공유하고 실제 통화·벨소리 모드는 덮지 않는다.
-        val am = audioManager ?: return
-        try {
-            if (am.isBluetoothScoAvailableOffCall) {
-                if (!OwnAudioModeGuard.canTakeCommunicationMode(am.mode)) {
-                    Log.i(TAG, "SCO skipped — call/ringtone mode (mode=${am.mode})")
-                    return
-                }
-                am.mode = AudioManager.MODE_IN_COMMUNICATION
-                OwnAudioModeGuard.acquire(SystemClock.elapsedRealtime())
-                ownSco = true
-                am.startBluetoothSco()
-                am.isBluetoothScoOn = true
-            }
-        } catch (_: Exception) {
-        }
-    }
+    // v0.83 (VOICE-REPORTER-DEAD-SCO-CLEAN-01): 미사용 startSco() dead code 삭제.
+    //   v0.71.2 부터 마이크 경쟁 방지를 위해 자동 녹음·SCO 를 잡지 않는다 — 소유권 가드(ownSco)만 유지.
 
-    /** v5.5: 오디오 완전 양호 — 잡혀 있던 SCO·통화 모드를 즉시 `MODE_NORMAL` 로 해제한다. */
+    /** v5.5: 오디오 완전 양보 — 잡혀 있던 SCO·통화 모드를 즉시 `MODE_NORMAL` 로 해제한다. */
     // v0.82 (#17 VOICE-REPORT-SCO-OWNERSHIP-01): 우리가 잡은 SCO(ownSco)일 때만 해제한다 —
     //   BluetoothAudioRouter·TTS 라우터가 잡은 SCO/통화모드를 제보 1회에 날려 안내 음성이 폰 스피커로 새던 버그 수정.
     fun yieldAudio() { if (ownSco) stopSco() }

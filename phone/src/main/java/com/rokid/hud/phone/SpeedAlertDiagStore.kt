@@ -13,8 +13,13 @@ import java.io.File
  */
 class SpeedAlertDiagStore(
     private val file: File,
+    /** v0.83 (SPEED-DIAG-SESSION-MARKER-01): 기록 시 앱 버전 — 이전 버전 데이터 혼동 방지 */
+    private val appVersion: String = "",
     private val clock: () -> Long = { System.currentTimeMillis() }
 ) {
+
+    /** v0.83: 지금 길안내 세션 시작 시각 — 새 진단 항목에 함께 기록해 이전 세션 데이터와 구분한다. */
+    @Volatile var sessionStartTs: Long = 0L
 
     data class Entry(
         val ts: Long,
@@ -25,7 +30,11 @@ class SpeedAlertDiagStore(
         val limitKmh: Int = -1,
         val cameraDistM: Int = -1,
         val cameraKey: String = "",
-        val detail: String = ""
+        val detail: String = "",
+        /** v0.83: 이 항목이 속한 길안내 세션 시작 시각(ms, 모르면 0) */
+        val sessionStartTs: Long = 0L,
+        /** v0.83: 이 항목이 기록될 때의 앱 버전 */
+        val appVersionAtAdd: String = ""
     )
 
     /** 진단 한 건 추가 — 최근 [MAX_ENTRIES]건만 남긴다. */
@@ -42,7 +51,8 @@ class SpeedAlertDiagStore(
     ) {
         try {
             val list = all().toMutableList()
-            list.add(Entry(nowMs, event, lat, lng, speedKmh, limitKmh, cameraDistM, cameraKey.take(80), detail.take(120)))
+            list.add(Entry(nowMs, event, lat, lng, speedKmh, limitKmh, cameraDistM, cameraKey.take(80), detail.take(120),
+                sessionStartTs = sessionStartTs, appVersionAtAdd = appVersion))
             val trimmed = list.sortedBy { it.ts }.takeLast(MAX_ENTRIES)
             save(trimmed)
         } catch (_: Exception) {
@@ -68,7 +78,9 @@ class SpeedAlertDiagStore(
                         limitKmh = o.optInt("limitKmh", -1),
                         cameraDistM = o.optInt("cameraDistM", -1),
                         cameraKey = o.optString("cameraKey", ""),
-                        detail = o.optString("detail", "")
+                        detail = o.optString("detail", ""),
+                        sessionStartTs = o.optLong("sessionStartTs", 0L),
+                        appVersionAtAdd = o.optString("appVersionAtAdd", "")
                     )
                 )
             }
@@ -96,6 +108,8 @@ class SpeedAlertDiagStore(
                 if (e.cameraDistM >= 0) put("cameraDistM", e.cameraDistM)
                 if (e.cameraKey.isNotBlank()) put("cameraKey", e.cameraKey)
                 if (e.detail.isNotBlank()) put("detail", e.detail)
+                if (e.sessionStartTs > 0L) put("sessionStartTs", e.sessionStartTs)
+                if (e.appVersionAtAdd.isNotBlank()) put("appVersionAtAdd", e.appVersionAtAdd)
             })
         }
         return arr
@@ -116,6 +130,8 @@ class SpeedAlertDiagStore(
                     put("cameraDistM", e.cameraDistM)
                     put("cameraKey", e.cameraKey)
                     put("detail", e.detail)
+                    if (e.sessionStartTs > 0L) put("sessionStartTs", e.sessionStartTs)
+                    if (e.appVersionAtAdd.isNotBlank()) put("appVersionAtAdd", e.appVersionAtAdd)
                 })
             }
             file.writeText(arr.toString())
@@ -138,7 +154,8 @@ object SpeedAlertDiagPrefs {
         synchronized(this) {
             cached?.let { return it }
             val app = context.applicationContext ?: context
-            val s = SpeedAlertDiagStore(File(app.filesDir, SpeedAlertDiagStore.FILE_NAME))
+            // v0.83 (SPEED-DIAG-SESSION-MARKER-01): 기록할 때의 앱 버전을 함께 남긴다
+            val s = SpeedAlertDiagStore(File(app.filesDir, SpeedAlertDiagStore.FILE_NAME), appVersion = BuildConfig.VERSION_NAME)
             cached = s
             return s
         }

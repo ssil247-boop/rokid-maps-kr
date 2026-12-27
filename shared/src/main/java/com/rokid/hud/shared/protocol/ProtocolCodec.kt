@@ -73,6 +73,9 @@ object ProtocolCodec {
         if (msg.roadName.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_NAME, msg.roadName)
         if (msg.laneTurns.isNotEmpty()) put(ProtocolConstants.FIELD_LANE_TURNS, msg.laneTurns)
         if (msg.lanePublic) put(ProtocolConstants.FIELD_LANE_PUBLIC, true)
+        if (msg.laneOffset > 0) put(ProtocolConstants.FIELD_LANE_OFFSET, msg.laneOffset)
+        // v0.83 (MAP-HEADING-UP-TOGGLE-01): 기본 ON — 지도고정(OFF)일 때만 싣는다
+        if (!msg.headingUpMap) put(ProtocolConstants.FIELD_HEADING_UP_MAP, false)
         if (msg.viaPoints.isNotEmpty()) put(ProtocolConstants.FIELD_VIA_POINTS, msg.viaPoints)
         // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
         if (msg.turnCleared) put(ProtocolConstants.FIELD_TURN_CLEARED, true)
@@ -526,6 +529,8 @@ object ProtocolCodec {
                         roadName = json.optString(ProtocolConstants.FIELD_ROAD_NAME, ""),
                         laneTurns = json.optString(ProtocolConstants.FIELD_LANE_TURNS, ""),
                         lanePublic = json.optBoolean(ProtocolConstants.FIELD_LANE_PUBLIC, false),
+                        laneOffset = json.optInt(ProtocolConstants.FIELD_LANE_OFFSET, 0),
+                        headingUpMap = json.optBoolean(ProtocolConstants.FIELD_HEADING_UP_MAP, true),
                         viaPoints = json.optString(ProtocolConstants.FIELD_VIA_POINTS, ""),
                         // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
                         turnCleared = json.optBoolean(ProtocolConstants.FIELD_TURN_CLEARED, false),

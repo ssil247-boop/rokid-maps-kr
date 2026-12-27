@@ -153,9 +153,14 @@ object HighwayClassifier {
     fun effectiveSpeedLimitKmh(measuredKmh: Int, roadClass: RoadClass): Int {
         if (!roadClass.isHighway) return measuredKmh
         // v6.0 H1-07: 도시고속화도로·구간단속의 70km/h 제한이 100으로 덮이던 문제 — 측정값 70~130은 신뢰한다.
-        //   (50·30 같은 램프·옆 골목 오인만 기본 100으로 보정)
-        return if (measuredKmh in 70..130) measuredKmh else HIGHWAY_DEFAULT_SPEED_LIMIT_KMH
+        // v0.83 (HIGHWAY-UNDER70-OVERWRITE-FIX-01): 올림픽대로·강변북로·내부순환로 같은 도시고속·자동차전용도로의
+        //   50·60km/h 실측 제한도 존중한다(예전에는 70 미만을 전부 100으로 덮었다).
+        //   램프·옆 골목 오인(30 이하·-1·130 초과)만 기본 100으로 보정.
+        return if (measuredKmh in HIGHWAY_MIN_TRUSTED_LIMIT_KMH..130) measuredKmh else HIGHWAY_DEFAULT_SPEED_LIMIT_KMH
     }
+
+    /** v0.83: 고속도로 분류에서 실측값을 그대로 믿는 최소 제한속도(도시고속 50·60 포함). */
+    const val HIGHWAY_MIN_TRUSTED_LIMIT_KMH = 50
 
     // ── 음성 안내 거리 (사전 안내 / 시점 안내) ─────────────────────────────
     //  일반도로: 약 300m 전 1회 → 50m 안 1회

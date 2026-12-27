@@ -24,8 +24,12 @@ class HudV32Test {
     @Test
     fun `차선 요약 라벨은 차선 화살표 바로 위에서 가운데 정렬된다`() {
         val cz = HudRenderPolicy.tripleGuideZone(w, h)
-        val cx = (cz[0] + cz[2]) / 2f
         val label = HudRenderPolicy.tripleLaneLabelRect(w, h)
+        // v0.83 (HUD-TRIPLE-BATTERY-POS-01): 우측 구역 상단 배터리 자리를 피해 라벨 오른쪽을 당긴다 — 남은 폭의 가운데
+        //   (오른쪽 끝에 배터리 사각형이 들어갈 수 있게 label[2] <= 배터리[0]-2)
+        val cx = (label[0] + label[2]) / 2f
+        val bat = HudRenderPolicy.tripleBatteryRect(w, h)
+        assertTrue("배터리와 겹침 없음", label[2] <= bat[0] - 1.9f)
         val row = HudRenderPolicy.tripleLaneRowRect(w, h, 4)
         assertEquals("가로 가운데", cx, (label[0] + label[2]) / 2f, 0.01f)
         assertTrue("구역 안", label[0] >= cz[0] - 0.01f && label[2] <= cz[2] + 0.01f)

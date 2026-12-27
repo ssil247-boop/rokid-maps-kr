@@ -145,6 +145,16 @@ object SpeedAlertCameraPolicy {
         return roadLimitKmh
     }
 
+    /**
+     * v0.83 (HIGHWAY-RAMP-CAM-CHIME-01): 고속 본선(등급 0) 주행 중 **측방 램프 카메라**의 제한(80 이하)이
+     * 본선의 카메라존 과속 차임을 울리게 하지 않는 가드.
+     * - 본선 여부([highwayMainline]) · 카메라 제한([cameraLimitKmh]) ≤ 80 · 본선 도로 제한([roadLimitKmh]) 이 카메라 제한보다 높음
+     */
+    const val RAMP_CAMERA_MAX_KMH = 80
+
+    fun isHighwayMainlineRampCamera(highwayMainline: Boolean, cameraLimitKmh: Int, roadLimitKmh: Int): Boolean =
+        highwayMainline && cameraLimitKmh in 1..RAMP_CAMERA_MAX_KMH && roadLimitKmh > cameraLimitKmh
+
     /** 무음 이유(진단 로그용) — 경고해야 하면 빈 문자열. */
     fun silentReason(
         overSpeed: Boolean,

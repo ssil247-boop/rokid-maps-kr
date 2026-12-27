@@ -194,6 +194,9 @@ object KakaoDirectionsClient {
                     guidance.contains("지하차도") -> "underpass"
                     guidance.contains("고가") -> "overpass"
                     guidance.contains("터널") -> "tunnel"
+                    // v0.83 (TMAP-BRIDGE-KIND-01): 카카오 안내문·지점명이 교량·대교면 bridge
+                    com.rokid.hud.shared.guide.RoadStructureIconPolicy.isBridgeName(guidance) ||
+                        com.rokid.hud.shared.guide.RoadStructureIconPolicy.isBridgeName(name) -> "bridge"
                     else -> ""
                 }
                 steps.add(

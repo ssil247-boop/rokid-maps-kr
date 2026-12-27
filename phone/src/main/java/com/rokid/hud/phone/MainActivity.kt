@@ -404,6 +404,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchV5Extras: android.widget.Switch
     /** v0.80 (TRIPLE-MAP-POS-TOGGLE-01): 하단 3분할 지도 위치(가운데↔오른쪽) 토글 */
     private lateinit var switchTripleMapRight: android.widget.Switch
+    /** v0.83 (MAP-HEADING-UP-TOGGLE-01): 안내방향 위쪽 지도회전 ON/OFF (기본 ON) */
+    private lateinit var switchHeadingUp: android.widget.Switch
     /** v5.6: 도착 시 자동 종료 ON/OFF 스위치(기본 ON) */
     private lateinit var switchAutoExitOnArrival: Switch
     /** v0.71 (EYE-01): 배터리 절약 + 눈 피로 방지 모드 ON/OFF 스위치(기본 ON) */
@@ -477,6 +479,8 @@ class MainActivity : AppCompatActivity() {
     private var phoneHeadingHoldInit: Boolean = false
     /** v0.76 (TRANSIT-MAP-ICON-01): 폰 지도 버스정류장·지하철역 마커 */
     private val transitPoiMarkers = HashMap<String, Marker>()
+    /** v0.83 (MAP-SUBWAY-GOV-ICON-01): 폰 지도 주요 지점(지하철역·관공서·랜드마크) 작은 아이콘 마커 */
+    private val landmarkPoiMarkers = HashMap<String, Marker>()
     /** v5.9 (3): 나침반(북쪽 표시) 회전용 뷰 */
     private var navCompass: TextView? = null
     private val navMapUpdateRunnable = object : Runnable {
@@ -502,7 +506,9 @@ class MainActivity : AppCompatActivity() {
                 val nowMs = System.currentTimeMillis()
                 val dtMs = if (navMapLastTickMs > 0L) (nowMs - navMapLastTickMs).coerceIn(50L, 500L) else 200L
                 navMapLastTickMs = nowMs
-                val targetBearing = (service?.mapBearingDeg() ?: 0f).toDouble()
+                val targetBearing = if (try { HeadingUpSetting.loadCached(this@MainActivity) } catch (_: Exception) { true })
+                    (service?.mapBearingDeg() ?: 0f).toDouble() else 0.0
+                // v0.83 (MAP-HEADING-UP-TOGGLE-01): OFF(지도고정)이면 탄력 회전으로 북쪽(0°)으로 돌아간다
                 navMapOrientationDeg = com.rokid.hud.shared.guide.HeadingUpPolicy.elasticMapRotationDeg(
                     navMapOrientationDeg, targetBearing, dtMs
                 )
@@ -537,6 +543,8 @@ class MainActivity : AppCompatActivity() {
                 }
                 // v0.76 (TRANSIT-MAP-ICON-01): 대중교통 지도 버스정류장·지하철역 아이콘
                 updateTransitPoiMarkers()
+                // v0.83 (MAP-SUBWAY-GOV-ICON-01): 지하철역·관공서·랜드마크를 작은 아이콘+이름으로
+                updateLandmarkPoiMarkers()
                 navMapView.invalidate()
             } catch (e: Exception) {
                 // v5.1: 200ms 틱에서 예외가 나도 앱을 죽이지 않고 기록만 남긴다.
@@ -933,11 +941,16 @@ class MainActivity : AppCompatActivity() {
             transitFilterRow.post { renderTransitOptions(); applySelectedTransitOption() }
             return
         }
+        // v0.83 (TRANSIT-FILTER-ARRIVAL-REQID-01): 요청 번호·목적지 고정 — 도착 조회 중 고정·빠른 필터 전환 경합 방지
+        transitOptionsRequestId++
+        val reqId = transitOptionsRequestId
+        transitOptionsForDest = dest
         Thread {
             try {
                 val options = RoutingEngine.getTransitRoutes(applicationContext, lat, lng, dest.lat, dest.lng, pathType)
                 runOnUiThread {
-                    if (selectedDest != dest || travelMode != TravelMode.TRANSIT || navStatus.visibility == View.VISIBLE) return@runOnUiThread
+                    if (reqId != transitOptionsRequestId) return@runOnUiThread
+                    if (selectedDest != dest || transitOptionsForDest != dest || travelMode != TravelMode.TRANSIT || navStatus.visibility == View.VISIBLE) return@runOnUiThread
                     if (options.isNotEmpty()) {
                         transitOptions = options
                         transitArrivalTexts = MutableList(options.size) { "" }
@@ -947,9 +960,12 @@ class MainActivity : AppCompatActivity() {
                     }
                     renderTransitOptions()
                     applySelectedTransitOption()
+                    // v0.83: 필터 재검색 결과의 첫 승차 정류장 실시간 도착도 같은 요청 번호로 조회
+                    if (options.isNotEmpty()) fetchTransitArrivals(reqId, options)
                 }
             } catch (_: Exception) {
                 runOnUiThread {
+                    if (reqId != transitOptionsRequestId) return@runOnUiThread
                     renderTransitOptions()
                     applySelectedTransitOption()
                 }
@@ -2185,6 +2201,15 @@ class MainActivity : AppCompatActivity() {
         switchTripleMapRight.setOnCheckedChangeListener { _, checked ->
             try { TripleMapPosSetting.save(this, checked) } catch (_: Exception) {}
             try { TripleMapPosSetting.invalidateCache() } catch (_: Exception) {}
+            try { service?.pushStateNow() } catch (_: Exception) {}
+            sendCurrentSettings()
+        }
+        // v0.83 (MAP-HEADING-UP-TOGGLE-01): 안내방향 위쪽 지도회전(기본 ON) — OFF 면 지도고정(북쪽 위)
+        switchHeadingUp = findViewById(R.id.switchHeadingUp)
+        switchHeadingUp.isChecked = try { HeadingUpSetting.load(this) } catch (_: Exception) { HeadingUpSetting.DEFAULT_ON }
+        switchHeadingUp.setOnCheckedChangeListener { _, checked ->
+            try { HeadingUpSetting.save(this, checked) } catch (_: Exception) {}
+            try { HeadingUpSetting.invalidateCache() } catch (_: Exception) {}
             try { service?.pushStateNow() } catch (_: Exception) {}
             sendCurrentSettings()
         }
@@ -5541,6 +5566,113 @@ class MainActivity : AppCompatActivity() {
             transitPoiMarkers[key] = m
             navMapView.overlays.add(m)
         }
+    }
+
+    /**
+     * v0.83 (MAP-SUBWAY-GOV-ICON-01): 폰 지도에 지하철역·관공서·랜드마크를 **작은 아이콘 + 작은 이름**으로 표시한다.
+     * 분류는 안경 HUD 와 같은 [com.rokid.hud.shared.guide.MapPoiIconPolicy] 를 쓴다(osmdroid 마커는 항상 upright).
+     */
+    private fun updateLandmarkPoiMarkers() {
+        if (!::navMapView.isInitialized) return
+        val items = try { service?.landmarkPoisNow().orEmpty() } catch (_: Exception) { emptyList() }
+        val wanted = LinkedHashMap<String, com.rokid.hud.shared.protocol.LandmarkItem>()
+        for (lm in items) {
+            val cat = com.rokid.hud.shared.guide.MapPoiIconPolicy.category(lm.kind, lm.name)
+            if (cat.isEmpty()) continue
+            val key = cat + "|" + String.format(java.util.Locale.US, "%.4f", lm.lat) + "|" + String.format(java.util.Locale.US, "%.4f", lm.lng) + "|" + lm.name
+            if (wanted.size < 6) wanted[key] = lm
+        }
+        val it = landmarkPoiMarkers.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (!wanted.containsKey(e.key)) {
+                navMapView.overlays.remove(e.value)
+                it.remove()
+            }
+        }
+        for ((key, lm) in wanted) {
+            val existing = landmarkPoiMarkers[key]
+            if (existing != null) { existing.position = GeoPoint(lm.lat, lm.lng); continue }
+            val m = Marker(navMapView).apply {
+                position = GeoPoint(lm.lat, lm.lng)
+                icon = buildLandmarkPoiMarkerIcon(com.rokid.hud.shared.guide.MapPoiIconPolicy.category(lm.kind, lm.name), lm.name)
+                setAnchor(0.12f, Marker.ANCHOR_CENTER)
+                setOnMarkerClickListener(null)
+                isDraggable = false
+                title = lm.name
+            }
+            landmarkPoiMarkers[key] = m
+            navMapView.overlays.add(m)
+        }
+    }
+
+    /** v0.83 (MAP-SUBWAY-GOV-ICON-01): 지하철역·관공서·랜드마크 폰 지도 마커 — 작은 원 + 모양 + 작은 이름. */
+    private fun buildLandmarkPoiMarkerIcon(category: String, name: String): BitmapDrawable {
+        val size = (16 * resources.displayMetrics.density).toInt().coerceAtLeast(30)
+        val label = name.trim().take(10)
+        val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = size * 0.52f
+            typeface = android.graphics.Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            style = Paint.Style.STROKE
+            strokeWidth = size * 0.12f
+            typeface = android.graphics.Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val textW = if (label.isBlank()) 0f else txt.measureText(label)
+        val width = (size + 4 + textW + 6).toInt().coerceAtLeast(size)
+        val bmp = Bitmap.createBitmap(width, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cx = size / 2f
+        val cy = size / 2f
+        p.style = Paint.Style.FILL
+        p.color = Color.WHITE
+        c.drawCircle(cx, cy, size * 0.46f, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = size * 0.055f
+        p.strokeCap = Paint.Cap.ROUND
+        p.strokeJoin = Paint.Join.ROUND
+        val r = size * 0.22f
+        when (category) {
+            com.rokid.hud.shared.guide.MapPoiIconPolicy.SUBWAY -> {
+                p.color = Color.parseColor("#1E88E5")
+                c.drawRoundRect(cx - r, cy - r, cx + r, cy + r * 0.55f, size * 0.04f, size * 0.04f, p)
+                c.drawLine(cx - r * 0.15f, cy - r * 0.05f, cx - r * 0.05f, cy + r * 0.05f, p)
+                c.drawCircle(cx - r * 0.45f, cy + r * 0.8f, size * 0.03f, p)
+                c.drawCircle(cx + r * 0.45f, cy + r * 0.8f, size * 0.03f, p)
+            }
+            com.rokid.hud.shared.guide.MapPoiIconPolicy.GOV -> {
+                p.color = Color.parseColor("#2E7D32")
+                c.drawLine(cx - r, cy - r * 0.4f, cx, cy - r, p)
+                c.drawLine(cx, cy - r, cx + r, cy - r * 0.4f, p)
+                for (dx in listOf(-r * 0.55f, 0f, r * 0.55f)) c.drawLine(cx + dx, cy - r * 0.2f, cx + dx, cy + r * 0.55f, p)
+                c.drawLine(cx - r, cy + r * 0.75f, cx + r, cy + r * 0.75f, p)
+            }
+            else -> {
+                p.color = Color.parseColor("#EF6C00")
+                val path = android.graphics.Path()
+                for (i in 0 until 10) {
+                    val rad = if (i % 2 == 0) r * 1.15f else r * 0.5f
+                    val ang = Math.toRadians(-90.0 + i * 36.0)
+                    val px = cx + (Math.cos(ang) * rad).toFloat()
+                    val py = cy + (Math.sin(ang) * rad).toFloat()
+                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                path.close()
+                c.drawPath(path, p)
+            }
+        }
+        if (label.isNotBlank()) {
+            val ty = cy - (txt.descent() + txt.ascent()) / 2f
+            val tx = size + 2f
+            stroke.textSize = txt.textSize
+            c.drawText(label, tx, ty, stroke)
+            c.drawText(label, tx, ty, txt)
+        }
+        return BitmapDrawable(resources, bmp)
     }
 
     /**

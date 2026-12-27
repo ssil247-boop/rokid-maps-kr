@@ -299,7 +299,9 @@ class V63FixesTest {
         assertTrue(router.contains("applyVoiceSettings"))
         assertTrue(router.contains("onTtsReadyChanged"))
         val reporter = repoFile("phone/src/main/java/com/rokid/hud/phone/VoiceFieldReporter.kt").readText()
-        assertTrue(reporter.contains("if (ownSco) return"))
+        // v0.83 (VOICE-REPORTER-DEAD-SCO-CLEAN-01): 미사용 startSco() 삭제 — 소유권 가드(yieldAudio/stopSco)만 유지
+        assertTrue(reporter.contains("fun yieldAudio() { if (ownSco) stopSco() }"))
+        assertFalse(reporter.contains("private fun startSco()"))
         assertTrue(reporter.contains("saveExecutor"))
         val encoder = repoFile("phone/src/main/java/com/rokid/hud/phone/M4aAudioEncoder.kt").readText()
         assertTrue(encoder.contains("maxLoopMs"))

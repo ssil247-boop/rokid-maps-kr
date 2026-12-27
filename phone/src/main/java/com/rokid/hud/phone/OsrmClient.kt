@@ -268,7 +268,9 @@ object OsrmClient {
                         lanes = parseLanes(s),
                         // v2.27: 고속도로 구분 근거 — OSRM 은 도로명(`name`)만 준다.
                         roadName = name.trim(),
-                        roadClass = HighwayClassifier.fromRoadName(name)?.key ?: ""
+                        roadClass = HighwayClassifier.fromRoadName(name)?.key ?: "",
+                        // v0.83 (TMAP-BRIDGE-KIND-01): OSRM 도로명이 대교·교량이면 facilityKind="bridge"
+                        facilityKind = if (com.rokid.hud.shared.guide.RoadStructureIconPolicy.isBridgeName(name)) "bridge" else ""
                     ))
                 }
             }

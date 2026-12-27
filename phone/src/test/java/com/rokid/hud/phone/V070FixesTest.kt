@@ -180,7 +180,9 @@ class V070FixesTest {
 
     @Test
     fun `V070_MC03 이동식 카메라 측방 22m 완화와 제보 직후 자기 통과 스킵`() {
-        assertTrue(svc.contains("val lateralLimit = if (cam.isMobile) 22.0 else CAMERA_LATERAL_BASE_M"))
+        // v0.83 (CAMERA-FORWARD-DIR-ONLY-01): 전방 판정은 CameraForwardDirPolicy 로 통일 — 이동식 측방 22m 상수 유지
+        assertEquals(22.0, CameraForwardDirPolicy.MOBILE_LATERAL_M, 0.0)
+        assertTrue(svc.contains("CameraForwardDirPolicy.evaluate(cam, lat, lng, heading, allCameras)"))
         assertTrue(svc.contains("val mobileSelfReport = cam.isMobile && prevD != null && prevD < 5.0"))
     }
 
@@ -248,7 +250,7 @@ class V070FixesTest {
     @Test
     fun `V070_속도08 인천대로 분리와 문맥 1~2스텝 제한`() {
         assertTrue(svc.contains("if (names.any { it.contains(\"인천대로\") }) return -1"))
-        assertTrue(svc.contains("(navigationManager?.upcomingStepTexts() ?: emptyList()).take(2)"))
+        assertTrue(svc.contains("(navigationManager?.upcomingStepTexts() ?: emptyList()).take(4)"))
     }
 
     @Test

@@ -241,7 +241,7 @@ class V075FixesTest {
         assertTrue(svc.contains("driveRecordingStore.cancelSession()"))
         assertTrue(svc.contains("val rec = driveRecordingStore.findReplayFor(route.waypoints)"))
         assertTrue(svc.contains("driveRecordingStore.timelineFor(rec, route.waypoints)"))
-        assertTrue(svc.contains("NavigationDemoPlayer.fromRoute(route, mode, fromLat, fromLng, destName, hazards, replay = replay)"))
+        assertTrue(svc.contains("NavigationDemoPlayer.fromRoute(route, mode, fromLat, fromLng, destName, hazards, replay = replay"))
         // 재생기: 기록 타임라인의 시각·속도를 그대로 쓴다
         assertTrue(demo.contains("private val replay: ReplayTimeline? = null"))
         assertTrue(demo.contains("replay.elapsedAtProgress(leg.startM)"))

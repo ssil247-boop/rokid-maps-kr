@@ -269,7 +269,9 @@ class V60FixesTest {
     @Test
     fun `H1_07 도시고속화도로와 구간단속의 70kmh 제한이 100으로 덮이지 않는다`() {
         assertEquals(70, HighwayClassifier.effectiveSpeedLimitKmh(70, RoadClass.HIGHWAY))
-        assertEquals(100, HighwayClassifier.effectiveSpeedLimitKmh(50, RoadClass.HIGHWAY))
+        // v0.83 (HIGHWAY-UNDER70-OVERWRITE-FIX-01): 도시고속 50·60 실측값 존중(30 이하·-1 만 기본 100)
+        assertEquals(50, HighwayClassifier.effectiveSpeedLimitKmh(50, RoadClass.HIGHWAY))
+        assertEquals(100, HighwayClassifier.effectiveSpeedLimitKmh(30, RoadClass.HIGHWAY))
         assertEquals(100, HighwayClassifier.effectiveSpeedLimitKmh(-1, RoadClass.HIGHWAY))
         val svc = repoFile("phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt").readText()
         // v0.70 (SC-04): 보호구역 30 이 구간단속에 덮이지 않도록 !inSchoolZone 조건이 붙는다

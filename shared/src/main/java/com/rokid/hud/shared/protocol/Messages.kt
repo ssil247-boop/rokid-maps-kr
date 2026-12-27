@@ -249,6 +249,10 @@ data class StateMessage(
      * 기본 false 는 프로토콜에서 생략(구버전 완전 호환, 프로토콜 `lnPub`).
      */
     val lanePublic: Boolean = false,
+    /** v0.83 (TRIPLE-LANE-LABEL-OFFSET-01): 5칸 절단 offset — 차선 번호·"전체 N개 차로" 문구를 원본 차선 기준으로 맞춘다 */
+    val laneOffset: Int = 0,
+    /** v0.83 (MAP-HEADING-UP-TOGGLE-01): 안내방향 위쪽 지도회전 ON/OFF — false 면 지도고정(북쪽 위), 기본 true */
+    val headingUpMap: Boolean = true,
     /**
      * v0.73 (CENTER-01): 가운데 화면 보조 줄에 표시할 **중간 경유 지점** 문구 — 예: `가정교차로 · 계산역`.
      * 폰이 실제 경로 스텝(도로명·IC/JC·시설물·랜드마크)에서만 만들며, 없으면 빈 문자열(프로토콜 `viaP`).

@@ -174,7 +174,7 @@ object PhoneNavMapPolicy {
         if (kind == StructureKind.NONE || kind == StructureKind.UNDERPASS) return null
         val label = name.trim().ifBlank { StructureAdvancePolicy.defaultLabel(kind) }
         val action = when (kind) {
-            StructureKind.OVERPASS, StructureKind.TUNNEL -> "$label 진입"
+            StructureKind.OVERPASS, StructureKind.TUNNEL, StructureKind.BRIDGE -> "$label 진입"
             StructureKind.EXIT -> label
             StructureKind.MERGE -> if (name.isBlank()) "합류 구간" else "$label 합류"
             else -> return null

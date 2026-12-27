@@ -31,7 +31,9 @@ enum class StructureKind(val key: String) {
     OVERPASS_SIDE("overpass_side"),
     TUNNEL("tunnel"),
     EXIT("exit"),
-    MERGE("merge");
+    MERGE("merge"),
+    /** v0.83 (TMAP-BRIDGE-KIND-01): 다리·교량(대교) — TMAP turnType 122 · facilityKind="bridge" */
+    BRIDGE("bridge");
 
     val isActive: Boolean get() = this != NONE
 
@@ -43,6 +45,7 @@ enum class StructureKind(val key: String) {
             TUNNEL.key -> TUNNEL
             EXIT.key -> EXIT
             MERGE.key -> MERGE
+            BRIDGE.key -> BRIDGE
             else -> NONE
         }
     }
@@ -69,6 +72,8 @@ object StructureAdvancePolicy {
     private val EXIT_TOKENS = listOf("진출")
     /** 합류 표기. */
     private val MERGE_TOKENS = listOf("합류")
+    /** v0.83 (TMAP-BRIDGE-KIND-01): 교량 표기 — `대교`·`교량`·`다리` (단 `대교차로` 같은 교차로 이름은 제외) */
+    private val BRIDGE_TOKENS = listOf("교량", "대교", "다리", "브릿지", "브리지")
 
     /**
      * 안내문구·도로명에서 구조물 종류를 판정한다.
@@ -78,6 +83,8 @@ object StructureAdvancePolicy {
         // v0.69 (4): TMAP 공식 turnType — 120 고가도로(진입), 124 고가도로옆(지상 옆길)
         if (turnType == 124) return StructureKind.OVERPASS_SIDE
         if (turnType == 120) return StructureKind.OVERPASS
+        // v0.83 (TMAP-BRIDGE-KIND-01): TMAP turnType 122 = 교량
+        if (turnType == 122) return StructureKind.BRIDGE
         val text = listOf(instruction.orEmpty(), roadName.orEmpty()).joinToString(" ").trim()
         if (text.isEmpty()) return StructureKind.NONE
         if (UNDERPASS_TOKENS.any { text.contains(it) }) return StructureKind.UNDERPASS
@@ -88,6 +95,9 @@ object StructureAdvancePolicy {
             return StructureKind.OVERPASS
         }
         if (TUNNEL_TOKENS.any { text.contains(it) }) return StructureKind.TUNNEL
+        // v0.83 (TMAP-BRIDGE-KIND-01): 교량 — `대교차로`·`대교앞` 같은 교차로 이름은 제외한다(RoadStructureIconPolicy 와 같은 기준)
+        if (!text.contains("대교차로") && !text.contains("대교앞") && !text.contains("대교사거리") &&
+            BRIDGE_TOKENS.any { text.contains(it) }) return StructureKind.BRIDGE
         if (EXIT_TOKENS.any { text.contains(it) }) return StructureKind.EXIT
         if (MERGE_TOKENS.any { text.contains(it) }) return StructureKind.MERGE
         return StructureKind.NONE
@@ -96,6 +106,7 @@ object StructureAdvancePolicy {
     /** 구조물 이름을 안내문구·시설물 이름에서 짧게 뽑는다 — 예: `원이시루 터널`, `문학지하차도`. 모르면 빈 문자열. */
     fun nameOf(kind: StructureKind, instruction: String?, facilityName: String? = null, roadName: String? = null): String {
         if (kind == StructureKind.NONE) return ""
+        if (kind == StructureKind.BRIDGE) return bridgeNameOf(instruction, facilityName, roadName)
         val suffix = when (kind) {
             StructureKind.UNDERPASS -> "지하차도"
             StructureKind.OVERPASS -> "고가도로"
@@ -119,6 +130,20 @@ object StructureAdvancePolicy {
         return ""
     }
 
+    /** v0.83: 교량 이름 추출 — `서해대교`·`영종대교`·`○○교량`. 모르면 빈 문자열. */
+    private fun bridgeNameOf(instruction: String?, facilityName: String?, roadName: String?): String {
+        for (src in listOf(facilityName.orEmpty(), instruction.orEmpty(), roadName.orEmpty())) {
+            for (raw in src.split(' ', '—', '-', ',', '(', ')', '→')) {
+                val t = raw.trim()
+                if (t.length in 2..14 && !t.contains("교차로") && !t.contains("사거리") &&
+                    (t.endsWith("대교") || t.endsWith("교량") || t.endsWith("다리") || t.contains("대교"))) {
+                    return t
+                }
+            }
+        }
+        return ""
+    }
+
     /** 진입 예고 문장. [kind] 가 NONE·UNDERPASS 면 빈 문자열(지하차도는 기존 [UnderpassClassifier] 가 읽는다). */
     fun advanceText(kind: StructureKind, name: String = "", distM: Double = ADVANCE_M): String {
         if (kind == StructureKind.NONE || kind == StructureKind.UNDERPASS) return ""
@@ -130,6 +155,7 @@ object StructureAdvancePolicy {
             StructureKind.TUNNEL -> "약 $d 앞에 ${n.ifBlank { "터널" }} 진입입니다."
             StructureKind.EXIT -> if (n.isBlank()) "약 $d 앞에 진출로입니다." else "약 $d 앞에 $n 진출입니다."
             StructureKind.MERGE -> if (n.isBlank()) "약 $d 앞에 합류 구간입니다." else "약 $d 앞에 $n 합류입니다."
+            StructureKind.BRIDGE -> "약 $d 앞에 ${n.ifBlank { "교량" }} 입니다."
             else -> ""
         }
     }
@@ -142,6 +168,7 @@ object StructureAdvancePolicy {
         StructureKind.TUNNEL -> "터널"
         StructureKind.EXIT -> "진출로"
         StructureKind.MERGE -> "합류 구간"
+        StructureKind.BRIDGE -> "교량"
         StructureKind.NONE -> ""
     }
 
@@ -210,7 +237,17 @@ class StructureAdvanceTracker(
         }
         if (skip || distM.isNaN() || distM < 0.0) return null
         val kind = StructureAdvancePolicy.kindOf(instruction, roadName)
-        if (kind == StructureKind.NONE || kind == StructureKind.UNDERPASS) return null
+        if (kind == StructureKind.NONE) {
+            // v0.83 (NATIONAL-BYPASS-POLICY-01): 국도 우회로·측도 진입 예고
+            val bk = NationalBypassPolicy.kindOf(instruction, roadName)
+            if (bk == NationalBypassPolicy.KIND_BYPASS || bk == NationalBypassPolicy.KIND_SIDE) {
+                if (distM > advanceRangeM) return null
+                if (!spoken.add("bypass:" + bk)) return null
+                return NationalBypassPolicy.advanceText(bk, "", distM)
+            }
+            return null
+        }
+        if (kind == StructureKind.UNDERPASS) return null
         lastKind = kind
         if (distM > advanceRangeM) return null
         if (!spoken.add(kind.key)) return null

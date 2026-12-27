@@ -582,8 +582,11 @@ object TmapClient {
                     roadClass = stepRoadClass,
                     // v2.28: 지하차도(119)·지하차도옆(123)·고속도로 입구(101~103) 판별용 공식 값
                     turnType = turnType,
-                    facilityKind = facilityKind,
-                    facilityName = facilityName.ifBlank { p.props.optString("facilityName", "").trim() }
+                    // v0.83 (TMAP-BRIDGE-KIND-01): turnType 122(교량) → facilityKind="bridge"
+                    facilityKind = facilityKind.ifBlank { if (turnType == 122) "bridge" else "" },
+                    facilityName = facilityName.ifBlank { p.props.optString("facilityName", "").trim() },
+                    // v0.83 (TMAP-LANE-PARSE-CHECK-01): TMAP 응답에 차선 배열이 있으면 파싱해 연동(없으면 빈 목록 → OSM 보완)
+                    lanes = parseTmapLanes(p.props)
                 )
             )
         }
@@ -628,6 +631,57 @@ object TmapClient {
             levels.getOrElse(segStart) { 0 }
         }
         return Pair(outPts, outLevels)
+    }
+
+    // ── v0.83 (TMAP-LANE-PARSE-CHECK-01): TMAP 차선 필드 확인·파싱 ──────────────────
+
+    /**
+     * TMAP CarRoute v2 `features[].properties` 에 차선 필드가 있는지 실확인한 결과 —
+     * 공식 문서 기준 properties 는 `turnType`·`pointType`·`description`·`name`·`roadType`·
+     * `facilityType`·`facilityName`·`startNodeId`·`endNodeId` 등이고 **차선 배열 필드는 없다**.
+     * 따라서 차량 1순위 TMAP 경로의 차선 안내는 OSM `turn:lanes`(TurnLandmarkClient) 보완에 맡기고,
+     * 혹시 응답에 `lanes`·`laneList`(문자열 배열, 예: `["좌회전","직진"]`) 가 오면 이 파서로 바로 연동한다.
+     */
+    internal fun parseTmapLanes(props: JSONObject): List<com.rokid.hud.shared.protocol.LaneInfo> {
+        val arr: JSONArray = props.optJSONArray("lanes") ?: props.optJSONArray("laneList") ?: return emptyList()
+        if (arr.length() == 0) return emptyList()
+        val out = ArrayList<com.rokid.hud.shared.protocol.LaneInfo>(arr.length())
+        for (i in 0 until arr.length()) {
+            val directions = ArrayList<String>()
+            var valid = true
+            val item = arr.opt(i)
+            when (item) {
+                is JSONObject -> {
+                    valid = item.optBoolean("valid", true)
+                    val dirArr = item.optJSONArray("directions") ?: item.optJSONArray("direction")
+                    if (dirArr != null) {
+                        for (k in 0 until dirArr.length()) tmapLaneDirection(dirArr.optString(k))?.let { directions.add(it) }
+                    } else {
+                        tmapLaneDirection(item.optString("direction", ""))?.let { directions.add(it) }
+                    }
+                }
+                is String -> {
+                    // `좌회전|직진` 처럼 한 칸에 여러 방향이 들어올 수 있다
+                    for (raw in item.split('|', ',', '/')) tmapLaneDirection(raw)?.let { directions.add(it) }
+                }
+                else -> {}
+            }
+            out.add(com.rokid.hud.shared.protocol.LaneInfo(directions = directions, valid = valid))
+        }
+        return out
+    }
+
+    /** TMAP 차선 방향 문자열 → OSRM 과 같은 방향 키. 모르면 null. */
+    internal fun tmapLaneDirection(raw: String): String? {
+        val t = raw.trim().lowercase().replace(" ", "")
+        if (t.isEmpty()) return null
+        return when {
+            t.contains("좌회전") || t.contains("left") -> "left"
+            t.contains("우회전") || t.contains("right") -> "right"
+            t.contains("유턴") || t.contains("uturn") -> "uturn"
+            t.contains("직진") || t.contains("straight") || t.contains("through") -> "straight"
+            else -> null
+        }
     }
 
     private fun turnManeuver(turnType: Int): String = when (turnType) {

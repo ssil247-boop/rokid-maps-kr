@@ -452,6 +452,22 @@ class HudView @JvmOverloads constructor(
 
     /** v3.6: Heading-Up 부드러운 회전 — 서비스가 보낸 방위를 짧은 쪽 호로 조금씩 따라간다(지도·나침반·자차 화살표 공통). */
     private var displayBearingDeg: Float = 0f
+    /** v0.83 (MAP-HEADING-UP-TOGGLE-01): 지도 회전에 쓸 방위 — 설정 OFF(지도고정)면 0(북쪽 위) */
+    private val mapRotationDeg: Float get() = if (state.headingUpMap) displayBearingDeg else 0f
+
+    /**
+     * v0.83 (HUD-PAINT-CACHE-OPT-01): 그리기 메서드 안의 `Paint(ANTI_ALIAS_FLAG)` 165곳을
+     * 재사용 링 버퍼(128개 선할당)로 대체 — 프레임마다 객체 생성·GC 지터를 줄인다.
+     * [ringPaint]는 매번 reset()해 새 Paint 와 같은 초기 상태(antiAlias=true)로 돌려준다.
+     */
+    private val paintRing = Array(128) { Paint(Paint.ANTI_ALIAS_FLAG) }
+    private var paintRingIdx = 0
+    private fun ringPaint(): Paint {
+        val p = paintRing[(paintRingIdx++ and 127)]
+        p.reset()
+        p.isAntiAlias = true
+        return p
+    }
     /** v6.0 P3-06/G5-04: 그리기 간격(ms) 기반 방위 평활용 — 1Hz 그리기에서도 90° 회전이 7초 지연되지 않는다 */
     private var lastBearingDrawMs: Long = 0L
 
@@ -537,13 +553,13 @@ class HudView @JvmOverloads constructor(
         val msg = state.autoExitText.trim()
         if (msg.isEmpty()) return
         val r = HudRenderPolicy.autoExitBannerRect(w, h)
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 230 }
+        val fill = ringPaint().apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 230 }
         canvas.drawRoundRect(r[0], r[1], r[2], r[3], 8f, 8f, fill)
-        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val border = ringPaint().apply {
             style = Paint.Style.STROKE; strokeWidth = 1.8f; color = hudBrightGreen
         }
         canvas.drawRoundRect(r[0], r[1], r[2], r[3], 8f, 8f, border)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 14f
@@ -561,11 +577,11 @@ class HudView @JvmOverloads constructor(
         val cx = (circle[0] + circle[2]) / 2f
         val cy = (circle[1] + circle[3]) / 2f
         val r = (circle[2] - circle[0]) / 2f
-        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val stroke = ringPaint().apply {
             style = Paint.Style.STROKE; strokeWidth = 5f; color = hudBrightGreen
         }
         canvas.drawCircle(cx, cy, r, stroke)
-        val check = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val check = ringPaint().apply {
             style = Paint.Style.STROKE; strokeWidth = 6f; color = hudBrightGreen
             strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
@@ -579,7 +595,7 @@ class HudView @JvmOverloads constructor(
         val rows = HudRenderPolicy.arrivalTextRects(w, h)
         fun row(rect: FloatArray, text: String, size: Float, bold: Boolean, color: Int) {
             if (text.isBlank()) return
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val p = ringPaint().apply {
                 this.color = color
                 typeface = Typeface.create(Typeface.MONOSPACE, if (bold) Typeface.BOLD else Typeface.NORMAL)
                 textSize = size
@@ -603,21 +619,21 @@ class HudView @JvmOverloads constructor(
         if (text.isEmpty()) return
         val blink = com.rokid.hud.shared.guide.SubwayHudPolicy.blinkOn(System.currentTimeMillis(), true)
         if (blink) {
-            val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val border = ringPaint().apply {
                 style = Paint.Style.STROKE; strokeWidth = 4f; color = hudBrightGreen
             }
             val br = HudRenderPolicy.alightBorderRect(w, h)
             canvas.drawRect(br[0], br[1], br[2], br[3], border)
         }
         val r = HudRenderPolicy.alightBannerRect(w, h)
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 235 }
+        val fill = ringPaint().apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 235 }
         canvas.drawRoundRect(r[0], r[1], r[2], r[3], 6f, 6f, fill)
-        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val border = ringPaint().apply {
             style = Paint.Style.STROKE; strokeWidth = 1.8f; color = hudBrightGreen
         }
         canvas.drawRoundRect(r[0], r[1], r[2], r[3], 6f, 6f, border)
         val size = 22f * com.rokid.hud.shared.guide.SubwayHudPolicy.textScale(state.subwayTextBig)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = size
@@ -664,7 +680,7 @@ class HudView @JvmOverloads constructor(
         val cy = h - ARROW_BOX_MARGIN - size / 2f
         val half = size / 2f
         val rect = RectF(cx - half, cy - half, cx + half, cy + half)
-        val box = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val box = ringPaint().apply {
             color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = ARROW_BOX_STROKE
         }
         canvas.drawRoundRect(rect, ARROW_BOX_RADIUS, ARROW_BOX_RADIUS, box)
@@ -704,7 +720,7 @@ class HudView @JvmOverloads constructor(
             // v0.70 (LA-10): 원시 문자열 비교 대신 정규화된 칸 글자로 판정(NONE·미지 토큰·C 는 사용 불가)
             val usable = com.rokid.hud.shared.guide.LaneGuidePolicy.cellChars(code).isNotEmpty()
             val cell = HudRenderPolicy.laneCellRect(row, i)
-            val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val border = ringPaint().apply {
                 color = if (usable) hudBrightGreen else hudDimGreen
                 style = Paint.Style.STROKE
                 strokeWidth = if (usable) 1.5f else 1f
@@ -741,7 +757,7 @@ class HudView @JvmOverloads constructor(
 
     /** 차선 칸 화살표 하나를 (0,0) 기준으로 그린다 — 복합 칸은 이 단위를 나란히 그린다. */
     private fun drawLaneArrowUnit(canvas: Canvas, code: String) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val paint = ringPaint().apply {
             color = hudBrightGreen
             style = Paint.Style.STROKE
             strokeWidth = 2f
@@ -923,7 +939,7 @@ class HudView @JvmOverloads constructor(
     private fun drawWalkArrowBox(canvas: Canvas, w: Float, h: Float) {
         val box = HudRenderPolicy.walkArrowBoxRect(w, h)
         val rect = RectF(box[0], box[1], box[2], box[3])
-        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val border = ringPaint().apply {
             color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 2f
         }
         canvas.drawRoundRect(rect, 9f, 9f, bgPaint)
@@ -932,7 +948,7 @@ class HudView @JvmOverloads constructor(
 
         val distText = formatDistance(effectiveStepDistance())
         if (distText.isNotBlank()) {
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val p = ringPaint().apply {
                 color = hudBrightGreen
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textSize = 16f
@@ -973,7 +989,7 @@ class HudView @JvmOverloads constructor(
         val over = isOverspeed()
 
         // 1줄: 모드 이름 + 탭 힌트
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val titlePaint = ringPaint().apply {
             color = hudGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 15f
@@ -982,7 +998,7 @@ class HudView @JvmOverloads constructor(
         // v2.15: 실행·대기(안전운전) 화면 상단 제목을 사용자 닉네임 브랜드로 표시한다.
         canvas.drawText(BRAND_TITLE, left, titleY, titlePaint)
 
-        val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val hintPaint = ringPaint().apply {
             color = hudDimGreen; typeface = Typeface.MONOSPACE; textSize = 12f
             textAlign = Paint.Align.RIGHT
         }
@@ -992,7 +1008,7 @@ class HudView @JvmOverloads constructor(
         )
 
         // 2줄: 큰 현재 속도 + 제한속도
-        val speedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val speedPaint = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 40f
@@ -1001,7 +1017,7 @@ class HudView @JvmOverloads constructor(
         canvas.drawText(speedText, left, speedBaseline, speedPaint)
         val speedWidth = speedPaint.measureText(speedText)
 
-        val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val unitPaint = ringPaint().apply {
             color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 18f
         }
         canvas.drawText(unit, left + speedWidth + 8f, speedBaseline - 6f, unitPaint)
@@ -1012,13 +1028,13 @@ class HudView @JvmOverloads constructor(
             val radius = 21f
             val cx = left + w - radius - 2f
             val cy = speedBaseline - 12f
-            val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val ring = ringPaint().apply {
                 color = if (over) hudBrightGreen else hudGreen
                 style = Paint.Style.STROKE
                 strokeWidth = if (over) HudRenderPolicy.SPEED_SIGN_STROKE_BOLD else HudRenderPolicy.SPEED_SIGN_STROKE
             }
             canvas.drawCircle(cx, cy, radius - HudRenderPolicy.SPEED_SIGN_STROKE / 2f, ring)
-            val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val numPaint = ringPaint().apply {
                 color = if (over) hudBrightGreen else hudGreen
                 typeface = Typeface.create(Typeface.MONOSPACE, if (over) Typeface.BOLD else Typeface.NORMAL)
                 textSize = 20f
@@ -1029,7 +1045,7 @@ class HudView @JvmOverloads constructor(
         }
 
         // 3줄: 전방 과속카메라 (또는 GPS 대기 안내)
-        val camPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val camPaint = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 15f
         }
@@ -1042,7 +1058,7 @@ class HudView @JvmOverloads constructor(
                 (if (state.sectionAvgKmh > 0f) " · 평균 ${state.sectionAvgKmh.roundToInt()}km/h" else "") + lim
             canvas.drawText(truncateText(secText, camPaint, w), left, noteY, camPaint)
         } else if (!hasFix) {
-            val waitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val waitPaint = ringPaint().apply {
                 color = hudDimGreen; typeface = Typeface.MONOSPACE; textSize = 13f
             }
             canvas.drawText("GPS 신호 대기 중", left, noteY, waitPaint)
@@ -1079,7 +1095,7 @@ class HudView @JvmOverloads constructor(
         // 현재 속도 — 표지 **바로 옆**에 나란히
         val speedVal = if (state.useImperial) (state.speed * 2.23694f).roundToInt().coerceAtLeast(0)
             else (state.speed * 3.6f).roundToInt().coerceAtLeast(0)
-        val speedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val speedPaint = ringPaint().apply {
             color = if (over && bright) hudBrightGreen else if (over) hudGreen else hudBrightGreen
             typeface = Typeface.create(
                 Typeface.MONOSPACE,
@@ -1091,7 +1107,7 @@ class HudView @JvmOverloads constructor(
         val cy = panel[1] + HudRenderPolicy.SPEED_SIGN_DIAMETER / 2f
         val baseline = cy - (speedPaint.descent() + speedPaint.ascent()) / 2f
         canvas.drawText("$speedVal", panel[0] + HudRenderPolicy.SPEED_PANEL_TEXT_W, baseline, speedPaint)
-        val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val unitPaint = ringPaint().apply {
             color = if (over && bright) hudBrightGreen else hudGreen
             typeface = Typeface.MONOSPACE
             textSize = 10f
@@ -1107,7 +1123,7 @@ class HudView @JvmOverloads constructor(
         if (state.showSpeedLimit) {
             val center = HudRenderPolicy.speedSignCenter(w)
             val radius = HudRenderPolicy.SPEED_SIGN_DIAMETER / 2f - HudRenderPolicy.SPEED_SIGN_STROKE / 2f
-            val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val ring = ringPaint().apply {
                 color = if (over && bright) hudBrightGreen else hudGreen
                 style = Paint.Style.STROKE
                 strokeWidth = if (over && bright) HudRenderPolicy.SPEED_SIGN_STROKE_BOLD
@@ -1117,7 +1133,7 @@ class HudView @JvmOverloads constructor(
             val limitVal = if (state.speedLimitKmh > 0) {
                 if (state.useImperial) (state.speedLimitKmh / 1.60934).roundToInt() else state.speedLimitKmh
             } else null
-            val limitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val limitPaint = ringPaint().apply {
                 color = when {
                     limitVal == null -> hudDimGreen
                     over && bright -> hudBrightGreen
@@ -1165,22 +1181,22 @@ class HudView @JvmOverloads constructor(
 
         val box = Paint().apply { color = Color.argb(0xE6, 0, 0, 0) }
         canvas.drawRect(panelLeft, panelTop, panelRight, panelBottom, box)
-        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val border = ringPaint().apply {
             style = Paint.Style.STROKE; strokeWidth = 2f; color = hudBrightGreen
         }
         canvas.drawRect(panelLeft, panelTop, panelRight, panelBottom, border)
 
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val titlePaint = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 19f
         }
-        val bigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val bigPaint = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 22f
             textAlign = Paint.Align.CENTER
         }
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val bodyPaint = ringPaint().apply {
             color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 15f; textAlign = Paint.Align.CENTER
         }
-        val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val hintPaint = ringPaint().apply {
             color = hudDimGreen; typeface = Typeface.MONOSPACE; textSize = 12f; textAlign = Paint.Align.CENTER
         }
         val cx = w / 2f
@@ -1232,7 +1248,7 @@ class HudView @JvmOverloads constructor(
                 )
                 y += 40f
                 // mode row: selected mode in brackets
-                val modePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val modePaint = ringPaint().apply {
                     typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 18f
                     textAlign = Paint.Align.CENTER
                 }
@@ -1270,7 +1286,7 @@ class HudView @JvmOverloads constructor(
 
     /** v3.9: 3분할 HUD 에서 음성 제보를 듣는 동안 상단 가운데에 띄우는 작은 배너(시야를 가리지 않음). */
     private fun drawTripleVoiceReportBanner(canvas: Canvas, w: Float) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 16f
@@ -1280,7 +1296,7 @@ class HudView @JvmOverloads constructor(
         val bw = minOf(w - 24f, p.measureText(text) + 28f)
         val rect = RectF((w - bw) / 2f, 20f, (w + bw) / 2f, 52f)
         canvas.drawRoundRect(rect, 6f, 6f, bgPaint)
-        canvas.drawRoundRect(rect, 6f, 6f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        canvas.drawRoundRect(rect, 6f, 6f, ringPaint().apply {
             color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 1.5f
         })
         canvas.drawText(text, w / 2f, rect.centerY() - (p.descent() + p.ascent()) / 2f, p)
@@ -1299,15 +1315,15 @@ class HudView @JvmOverloads constructor(
         if (items.isEmpty()) return
         val rowH = 30f
         val padV = 8f
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 16f
             textAlign = Paint.Align.LEFT
         }
-        val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val hintPaint = ringPaint().apply {
             typeface = Typeface.MONOSPACE; textSize = 10f; color = hudDimGreen; textAlign = Paint.Align.CENTER
         }
-        val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val headPaint = ringPaint().apply {
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 12f
             color = hudDimGreen; textAlign = Paint.Align.LEFT
         }
@@ -1343,7 +1359,7 @@ class HudView @JvmOverloads constructor(
             style = Paint.Style.FILL
         }
         canvas.drawRect(0f, 0f, w, h, overlayPaint)
-        val msgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val msgPaint = ringPaint().apply {
             color = hudGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 28f
@@ -1367,7 +1383,7 @@ class HudView @JvmOverloads constructor(
         val text = "경로 안내를 종료했습니다"
         // v3.0: 하단 3분할에서는 상단 2/3 를 비우므로 가운데 구역(회전 안내 자리) 안에 띄운다.
         val triple = usesTripleLayout()
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = if (triple) 15f else 18f
             textAlign = Paint.Align.CENTER
@@ -1531,10 +1547,10 @@ class HudView @JvmOverloads constructor(
         } else {
             val isArrived = activeManeuver().contains("arrive", true) && state.stepDistance <= 0.0
             if (isArrived) {
-                val checkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val checkPaint = ringPaint().apply {
                     color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 22f
                 }
-                val arrivedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val arrivedPaint = ringPaint().apply {
                     color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 16f
                 }
                 canvas.drawText("\u2713", textLeft, centerY - 4f, checkPaint)
@@ -1567,7 +1583,7 @@ class HudView @JvmOverloads constructor(
                     else null
                 ).joinToString(" · ")
                 if (extra.isNotBlank()) {
-                    val extraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    val extraPaint = ringPaint().apply {
                         color = hudBrightGreen; typeface = Typeface.MONOSPACE; textSize = 12f
                     }
                     canvas.drawText(truncateText(extra, extraPaint, textW), textLeft, centerY + 34f, extraPaint)
@@ -1617,12 +1633,12 @@ class HudView @JvmOverloads constructor(
 
     private fun drawSummaryLayout(canvas: Canvas, w: Float, h: Float) {
         val pad = 10f
-        val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val headerPaint = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 20f
         }
-        val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val subPaint = ringPaint().apply {
             color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 14f
         }
         var y = 38f + STATUS_BAR_SHIFT
@@ -1643,7 +1659,7 @@ class HudView @JvmOverloads constructor(
         // 대중교통 여정 사슬: "도보 240m → 72번 버스(5정거장) → 도보 120m → …"
         val chain = state.summaryChain.trim()
         if (chain.isNotEmpty()) {
-            val chainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val chainPaint = ringPaint().apply {
                 color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 14f
             }
             canvas.drawText(truncateText(chain, chainPaint, w - 2 * pad), pad, y + 10f, chainPaint)
@@ -1657,13 +1673,13 @@ class HudView @JvmOverloads constructor(
             return
         }
 
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val titlePaint = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.MONOSPACE; textSize = 15f
         }
-        val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val detailPaint = ringPaint().apply {
             color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 13f
         }
-        val distPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val distPaint = ringPaint().apply {
             color = hudDimGreen; typeface = Typeface.MONOSPACE; textSize = 12f; textAlign = Paint.Align.RIGHT
         }
         val rowH = 42f
@@ -1752,15 +1768,15 @@ class HudView @JvmOverloads constructor(
         val aheadPx = if (isWalking() && !focus) h * WALK_AHEAD_FRACTION else 0f
         val aheadWorld = if (scale > 0f) aheadPx / scale else aheadPx
         val gpxX = if (aheadPx > 0f) {
-            fracX * TILE_SIZE + sin(Math.toRadians(displayBearingDeg.toDouble())) * aheadWorld
+            fracX * TILE_SIZE + sin(Math.toRadians(mapRotationDeg.toDouble())) * aheadWorld
         } else fracX * TILE_SIZE
         val gpxY = if (aheadPx > 0f) {
-            fracY * TILE_SIZE - cos(Math.toRadians(displayBearingDeg.toDouble())) * aheadWorld
+            fracY * TILE_SIZE - cos(Math.toRadians(mapRotationDeg.toDouble())) * aheadWorld
         } else fracY * TILE_SIZE
 
         // Rotate map so heading points up
         canvas.save()
-        canvas.rotate(-displayBearingDeg, cx, cy)
+        canvas.rotate(-mapRotationDeg, cx, cy)
 
         val routeHud = HudRenderPolicy.isRouteHudMode(state.mapStyle)
         if (routeHud) {
@@ -1842,7 +1858,7 @@ class HudView @JvmOverloads constructor(
         val fy = (1.0 - ln(tan(latRad) + 1.0 / cos(latRad)) / Math.PI) / 2.0 * n
         val dx = ((fx * TILE_SIZE - gpxX) * scale).toFloat()
         val dy = ((fy * TILE_SIZE - gpxY) * scale).toFloat()
-        val b = Math.toRadians(displayBearingDeg.toDouble())
+        val b = Math.toRadians(mapRotationDeg.toDouble())
         val cosB = cos(b).toFloat()
         val sinB = sin(b).toFloat()
         return floatArrayOf(cx + dx * cosB + dy * sinB, cy - dx * sinB + dy * cosB)
@@ -1873,7 +1889,7 @@ class HudView @JvmOverloads constructor(
         if (items.isEmpty()) return
         // 아주 작은 지도(미니 띠 등)에서는 이름표가 지도를 덮으므로 그리지 않는다.
         if (w < 120f || h < 100f) return
-        val bearingRad = Math.toRadians(displayBearingDeg.toDouble())
+        val bearingRad = Math.toRadians(mapRotationDeg.toDouble())
         val cosB = cos(bearingRad).toFloat()
         val sinB = sin(bearingRad).toFloat()
         val occupied = ArrayList<RectF>(MAX_LANDMARK_LABELS + 1)
@@ -1906,15 +1922,74 @@ class HudView @JvmOverloads constructor(
             occupied.add(labelRect)
 
             landmarkMarkerPath.reset()
-            landmarkMarkerPath.moveTo(sx, sy - 4f)
-            landmarkMarkerPath.lineTo(sx + 4f, sy)
-            landmarkMarkerPath.lineTo(sx, sy + 4f)
-            landmarkMarkerPath.lineTo(sx - 4f, sy)
-            landmarkMarkerPath.close()
-            canvas.drawPath(landmarkMarkerPath, landmarkMarkerPaint)
+            // v0.83 (MAP-SUBWAY-GOV-ICON-01): 지하철역·관공서·랜드마크는 분류별 작은 아이콘(그림)으로 — 나머지는 마름모
+            val poiCat = com.rokid.hud.shared.guide.MapPoiIconPolicy.category(lm.kind, lm.name)
+            if (poiCat.isNotEmpty()) {
+                drawPoiGlyphSmall(canvas, sx, sy, poiCat)
+            } else {
+                landmarkMarkerPath.moveTo(sx, sy - 4f)
+                landmarkMarkerPath.lineTo(sx + 4f, sy)
+                landmarkMarkerPath.lineTo(sx, sy + 4f)
+                landmarkMarkerPath.lineTo(sx - 4f, sy)
+                landmarkMarkerPath.close()
+                canvas.drawPath(landmarkMarkerPath, landmarkMarkerPaint)
+            }
 
             landmarkTextPaint.textAlign = if (onLeftSide) Paint.Align.RIGHT else Paint.Align.LEFT
             canvas.drawText(lm.name, textLeft, sy + landmarkTextPaint.textSize * 0.36f, landmarkTextPaint)
+        }
+    }
+
+    /**
+     * v0.83 (MAP-SUBWAY-GOV-ICON-01): 지도 위 작은 POI 아이콘(단색 `#00FF66`, 회전 밖 좌표계에서 그려 항상 똑바로 upright).
+     * - subway: 열차 앞면(M 즌 사각형)
+     * - gov: 청사 기둥(지붕 선 + 3기둥 + 바닥 선)
+     * - landmark: 별(참 5검· 작은 삼각 별 모양)
+     */
+    private fun drawPoiGlyphSmall(canvas: Canvas, x: Float, y: Float, category: String) {
+        val p = ringPaint().apply {
+            color = hudBrightGreen
+            style = Paint.Style.STROKE
+            strokeWidth = 1.25f
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val r = 4.4f
+        when (category) {
+            com.rokid.hud.shared.guide.MapPoiIconPolicy.SUBWAY -> {
+                // 열차 앞면: 둥근 지붕 + 앞면 사각형 + 바퀴 두 점 + M 즌 선
+                canvas.drawRoundRect(x - r + 0.6f, y - r, x + r - 0.6f, y + r * 0.55f, 1.8f, 1.8f, p)
+                canvas.drawLine(x - r * 0.55f, y - r * 0.25f, x - r * 0.15f, y + r * 0.05f, p)
+                canvas.drawLine(x - r * 0.15f, y + r * 0.05f, x + r * 0.15f, y - r * 0.05f, p)
+                canvas.drawLine(x + r * 0.15f, y - r * 0.05f, x + r * 0.55f, y - r * 0.25f, p)
+                canvas.drawCircle(x - r * 0.45f, y + r * 0.78f, 0.7f, p)
+                canvas.drawCircle(x + r * 0.45f, y + r * 0.78f, 0.7f, p)
+            }
+            com.rokid.hud.shared.guide.MapPoiIconPolicy.GOV -> {
+                // 청사: 지붕 삼각형 + 기둥 3개 + 바닥 선
+                canvas.drawLine(x - r, y - r * 0.45f, x, y - r * 1.05f, p)
+                canvas.drawLine(x, y - r * 1.05f, x + r, y - r * 0.45f, p)
+                canvas.drawLine(x - r, y - r * 0.45f, x + r, y - r * 0.45f, p)
+                for (dx in listOf(-r * 0.6f, 0f, r * 0.6f)) {
+                    canvas.drawLine(x + dx, y - r * 0.25f, x + dx, y + r * 0.55f, p)
+                }
+                canvas.drawLine(x - r, y + r * 0.75f, x + r, y + r * 0.75f, p)
+            }
+            else -> {
+                // 랜드마크: 5각 별
+                val path = Path()
+                val outer = r * 1.15f
+                val inner = r * 0.48f
+                for (i in 0 until 10) {
+                    val rad = if (i % 2 == 0) outer else inner
+                    val ang = Math.toRadians(-90.0 + i * 36.0)
+                    val px = x + (Math.cos(ang) * rad).toFloat()
+                    val py = y + (Math.sin(ang) * rad).toFloat()
+                    if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                }
+                path.close()
+                canvas.drawPath(path, p)
+            }
         }
     }
 
@@ -1971,13 +2046,13 @@ class HudView @JvmOverloads constructor(
         if (mode != MapLayoutMode.FULL_SCREEN) return
         val warning = warningBanner() ?: return
         val rect = HudRenderPolicy.warningBandRect(w, h, isWalking(), shouldShowBottomIntersectionArrow())
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 16f
             textAlign = Paint.Align.LEFT
         }
         val label = truncateText(warning.text, p, rect[2] - rect[0] - 14f)
-        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val border = ringPaint().apply {
             color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 2f
         }
         val blinkOn = (System.currentTimeMillis() / 600L) % 2L == 0L
@@ -2005,10 +2080,10 @@ class HudView @JvmOverloads constructor(
         val items = FuelPriceLabels.priced(state.fuelStations)
         if (items.isEmpty()) return
         if (w < 160f || h < 120f) return
-        val bearingRad = Math.toRadians(displayBearingDeg.toDouble())
+        val bearingRad = Math.toRadians(mapRotationDeg.toDouble())
         val cosB = cos(bearingRad).toFloat()
         val sinB = sin(bearingRad).toFloat()
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             typeface = Typeface.MONOSPACE
             textSize = 12f
             textAlign = Paint.Align.CENTER
@@ -2038,7 +2113,7 @@ class HudView @JvmOverloads constructor(
                 p.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             } else {
                 canvas.drawRect(rect, Paint().apply { color = Color.BLACK; style = Paint.Style.FILL })
-                canvas.drawRect(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                canvas.drawRect(rect, ringPaint().apply {
                     color = hudDimGreen; style = Paint.Style.STROKE; strokeWidth = 1f
                 })
                 p.color = hudGreen
@@ -2204,7 +2279,7 @@ class HudView @JvmOverloads constructor(
             HudRenderPolicy.turnExitHeadingDeg(state.waypoints, state.turnLat, state.turnLng)
         } else null
         return HudRenderPolicy.playerArrowAngleDeg(
-            mapBearingDeg = displayBearingDeg.toDouble(),
+            mapBearingDeg = mapRotationDeg.toDouble(),
             travelHeadingDeg = travel,
             turnExitHeadingDeg = exit,
             distToTurnM = effectiveStepDistance(),
@@ -2237,7 +2312,7 @@ class HudView @JvmOverloads constructor(
     private fun drawCompass(canvas: Canvas, cx: Float, cy: Float, radius: Float) {
         canvas.drawCircle(cx, cy, radius, compassPaint)
         canvas.save()
-        canvas.rotate(-displayBearingDeg, cx, cy)
+        canvas.rotate(-mapRotationDeg, cx, cy)
         val nPaint = Paint(textPaint).apply { textSize = 14f; textAlign = Paint.Align.CENTER; color = hudGreen }
         canvas.drawText("N", cx, cy - radius + 14f, nPaint)
         canvas.drawLine(cx, cy, cx, cy - radius + 4f, dotPaint)
@@ -2279,11 +2354,11 @@ class HudView @JvmOverloads constructor(
         val isArrived = isArrivedScreen()
 
         if (isArrived) {
-            val arrivedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val arrivedPaint = ringPaint().apply {
                 color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 24f
                 textAlign = Paint.Align.CENTER
             }
-            val checkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val checkPaint = ringPaint().apply {
                 color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 28f
                 textAlign = Paint.Align.CENTER
             }
@@ -2292,7 +2367,7 @@ class HudView @JvmOverloads constructor(
             canvas.drawText("목적지에 도착했습니다!", cx, top + 52f, arrivedPaint)
             // v0.69 (8): 도착지 상세 명칭(건물명·관공서명·주차장명 + 행정동)
             if (state.destDetail.isNotBlank()) {
-                val detailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val detailPaint = ringPaint().apply {
                     color = hudBrightGreen; typeface = Typeface.MONOSPACE; textSize = 13f
                     textAlign = Paint.Align.CENTER
                 }
@@ -2360,7 +2435,7 @@ class HudView @JvmOverloads constructor(
         }
         val compactBadge = if (compact) badges.joinToString(" · ") else ""
         if (hasStatus || compactBadge.isNotBlank()) {
-            val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val statusPaint = ringPaint().apply {
                 color = hudBrightGreen; typeface = Typeface.MONOSPACE; textSize = 13f
             }
             val statusMaxW = left + maxWidth - compactLaneRight
@@ -2373,7 +2448,7 @@ class HudView @JvmOverloads constructor(
             y += 16f
         }
         if (hasStop) {
-            val stopPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val stopPaint = ringPaint().apply {
                 color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 14f
             }
             canvas.drawText(truncateText(stopLine, stopPaint, maxWidth), left, y, stopPaint)
@@ -2383,7 +2458,7 @@ class HudView @JvmOverloads constructor(
         if (showWarningLine) {
             val warnText = warningBanner()?.text
             if (!warnText.isNullOrBlank()) {
-                val camPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val camPaint = ringPaint().apply {
                     color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 14f
                 }
                 canvas.drawText(truncateText(warnText, camPaint, maxWidth), left, y, camPaint)
@@ -2392,9 +2467,9 @@ class HudView @JvmOverloads constructor(
         }
         if (hasLandmark) {
             // 회전 지점 대표 상점/건물 — 작은 원 표시 + 이름
-            val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hudBrightGreen; style = Paint.Style.FILL }
+            val dot = ringPaint().apply { color = hudBrightGreen; style = Paint.Style.FILL }
             canvas.drawCircle(left + 4f, y - 5f, 3f, dot)
-            val lmPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val lmPaint = ringPaint().apply {
                 color = hudBrightGreen; typeface = Typeface.MONOSPACE; textSize = 14f
             }
             canvas.drawText(truncateText(landmarkLine, lmPaint, maxWidth - 12f), left + 12f, y, lmPaint)
@@ -2461,7 +2536,7 @@ class HudView @JvmOverloads constructor(
 
     /** 차선 문구를 담을 상자 폭(글자 폭 + 좌우 여백). */
     private fun laneBoxWidth(label: String): Float {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val paint = ringPaint().apply {
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 12f
         }
         return laneBoxWidth(label, paint)
@@ -2492,12 +2567,12 @@ class HudView @JvmOverloads constructor(
         maxWidth: Float,
         label: String
     ): Float {
-        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val text = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 12f
         }
-        val box = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val box = ringPaint().apply {
             color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = LANE_BOX_STROKE
         }
         val boxW = minOf(laneBoxWidth(label, text), maxWidth)
@@ -2570,10 +2645,10 @@ class HudView @JvmOverloads constructor(
         val startIdx = state.currentStepIndex + 1
         if (startIdx >= state.allSteps.size) return
 
-        val stepPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val stepPaint = ringPaint().apply {
             color = hudDimGreen; typeface = Typeface.MONOSPACE; textSize = 14f
         }
-        val distPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val distPaint = ringPaint().apply {
             color = hudGreen; typeface = Typeface.MONOSPACE; textSize = 13f; textAlign = Paint.Align.RIGHT
         }
 
@@ -2623,7 +2698,7 @@ class HudView @JvmOverloads constructor(
             drawTopRightBattery(canvas, w)
             return
         }
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             typeface = Typeface.MONOSPACE; textSize = 11f; textAlign = Paint.Align.LEFT
         }
         val y = STATUS_BAR_Y
@@ -2989,14 +3064,14 @@ class HudView @JvmOverloads constructor(
         if (board.slots.isEmpty()) return
         if (state.instruction.isBlank() || isWalkingHud()) return
         val r = HudRenderPolicy.tripleSignBoardRect(w, h, board.slots.size)
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 236 }
+        val bg = ringPaint().apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 236 }
         canvas.drawRoundRect(r[0] - 3f, r[1] - 3f, r[2] + 3f, r[3] + 3f, 6f, 6f, bg)
         val scale = (w / 480f).coerceIn(0.8f, 1.25f)
         for (i in board.slots.indices) {
             val slot = board.slots[i]
             val mine = i == board.activeIndex
             val sr = HudRenderPolicy.tripleSignBoardSlotRect(r, i, board.slots.size)
-            val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val border = ringPaint().apply {
                 style = Paint.Style.STROKE
                 strokeWidth = if (mine) 2.4f else 1.0f
                 color = if (mine) hudBrightGreen else hudDimGreen
@@ -3007,7 +3082,7 @@ class HudView @JvmOverloads constructor(
             // 내 방향 테두리형 배지 (`내방향`)
             var arrowCy = sr[1] + (sr[3] - sr[1]) * 0.30f
             if (mine) {
-                val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val bp = ringPaint().apply {
                     color = hudBrightGreen
                     typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                     textSize = HudRenderPolicy.SIGNBOARD_BADGE_TEXT_SIZE * scale
@@ -3030,7 +3105,7 @@ class HudView @JvmOverloads constructor(
                 color = if (mine) hudBrightGreen else hudDimGreen, weight = if (mine) 1.25f else 1f, bold = mine
             )
             // 방면 지명 — 내 방향만 밝게, 나머지 흐리게
-            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val tp = ringPaint().apply {
                 color = if (mine) hudBrightGreen else withAlpha(hudGreen, 0.62f)
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textSize = HudRenderPolicy.SIGNBOARD_TITLE_TEXT_SIZE * scale * (if (mine) 1f else 0.82f)
@@ -3040,7 +3115,7 @@ class HudView @JvmOverloads constructor(
             if (slot.title.isNotBlank()) {
                 canvas.drawText(truncateText(slot.title, tp, slotW - 8f), cx, titleY, tp)
             }
-            val sp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val sp = ringPaint().apply {
                 color = if (mine) hudGreen else withAlpha(hudDimGreen, 0.9f)
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
                 textSize = HudRenderPolicy.SIGNBOARD_SUB_TEXT_SIZE * scale
@@ -3060,7 +3135,7 @@ class HudView @JvmOverloads constructor(
     private fun drawEyeBreakBadge(canvas: Canvas, w: Float, h: Float) {
         val text = state.eyeBadge.trim()
         if (text.isEmpty()) return
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 11f
@@ -3071,10 +3146,10 @@ class HudView @JvmOverloads constructor(
         val bh = 18f
         val cx = w / 2f
         val top = HudRenderPolicy.tripleBandTop(h) - bh - 6f
-        val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val edge = ringPaint().apply {
             style = Paint.Style.STROKE; strokeWidth = 1.2f; color = hudBrightGreen
         }
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 230 }
+        val bg = ringPaint().apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 230 }
         canvas.drawRoundRect(cx - bw / 2f, top, cx + bw / 2f, top + bh, 5f, 5f, bg)
         canvas.drawRoundRect(cx - bw / 2f, top, cx + bw / 2f, top + bh, 5f, 5f, edge)
         canvas.drawText(text, cx, top + bh - 4.5f, p)
@@ -3100,14 +3175,18 @@ class HudView @JvmOverloads constructor(
 
     /** v6.2: 내비 안내 중 상단 우측에 안경 배터리(16px)와 폰 배터리를 그린다. */
     private fun drawTopRightBattery(canvas: Canvas, w: Float) {
-        val rect = HudRenderPolicy.tripleBatteryRect(w, height.toFloat())
+        // v0.83 (HUD-TRIPLE-BATTERY-POS-01): 하단 3분할 우측 화면 상단으로 이동 — 도착 완료 화면만 예전 상단 우측 유지
+        val arrived = isArrivedScreen()
+        val rect = if (arrived) HudRenderPolicy.tripleBatteryArrivalRect(w, height.toFloat())
+            else HudRenderPolicy.tripleBatteryRect(w, height.toFloat())
+        val batScale = if (arrived) 1f else HudRenderPolicy.tripleCenterScale(height.toFloat())
         val now = System.currentTimeMillis()
         val stale = HudRenderPolicy.topBatteryStale(state.batteryLevel, state.batteryUpdatedAtMs, now)
         val low = state.batteryLevel in 0..20
         val blinkOn = !low || HudRenderPolicy.speedEmphasisBright(now)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             typeface = Typeface.MONOSPACE
-            textSize = HudRenderPolicy.TOP_BATTERY_TEXT_SIZE
+            textSize = HudRenderPolicy.TRIPLE_BATTERY_TEXT_SIZE * batScale
             textAlign = Paint.Align.RIGHT
             color = when {
                 stale -> hudDimGreen
@@ -3115,26 +3194,32 @@ class HudView @JvmOverloads constructor(
                 else -> hudGreen
             }
         }
-        val baseline = rect[1] + HudRenderPolicy.TOP_BATTERY_TEXT_SIZE + 1f
+        val baseline = rect[1] + HudRenderPolicy.TRIPLE_BATTERY_TEXT_SIZE * batScale + 0.5f
         val label = HudRenderPolicy.topBatteryLabel(state.batteryLevel, state.batteryUpdatedAtMs, now)
         canvas.drawText(label, rect[2], baseline, p)
         val labelW = p.measureText(label)
-        val glyphRight = rect[2] - labelW - 4f
-        val scale = HudRenderPolicy.TOP_BATTERY_TEXT_SIZE / 16f
+        val glyphRight = rect[2] - labelW - 3f
+        val scale = HudRenderPolicy.TRIPLE_BATTERY_TEXT_SIZE * batScale / 16f * 0.9f
         drawBatteryGlyph(canvas, glyphRight - 13f * scale, baseline, p.color, if (stale) 0 else state.batteryLevel, scale)
-        // v6.2 G11 → v0.77 (BATTERY-VISIBILITY-01): 폰 배터리 — 13px 밝은 녹색(#00FF66)으로 또렷하게,
-        //   미수신·오래됨이면 숨기지 않고 `폰 --%` 로 보여 준다.
+        // v6.2 G11 → v0.77 (BATTERY-VISIBILITY-01): 폰 배터리 — 미수신·오래됨이면 숨기지 않고 `폰 --%` 로 보여 준다.
         val phoneStale = HudRenderPolicy.phoneBatteryStale(state.phoneBatteryPct, state.phoneBatteryUpdatedAtMs, now)
-        val pp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val pp = ringPaint().apply {
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textSize = HudRenderPolicy.TOP_PHONE_BATTERY_TEXT_SIZE
-            textAlign = Paint.Align.RIGHT
+            textSize = HudRenderPolicy.TRIPLE_PHONE_BATTERY_TEXT_SIZE * batScale
+            textAlign = Paint.Align.LEFT
             color = if (phoneStale) hudGreen else hudBrightGreen
         }
-        canvas.drawText(
-            HudRenderPolicy.phoneBatteryLabel(state.phoneBatteryPct, phoneStale),
-            rect[2], baseline + HudRenderPolicy.TOP_PHONE_BATTERY_TEXT_SIZE + 3f, pp
-        )
+        if (!arrived) {
+            canvas.drawText(
+                HudRenderPolicy.phoneBatteryLabel(state.phoneBatteryPct, phoneStale),
+                rect[0], baseline, pp
+            )
+        } else {
+            canvas.drawText(
+                HudRenderPolicy.phoneBatteryLabel(state.phoneBatteryPct, phoneStale),
+                rect[2], baseline + HudRenderPolicy.TRIPLE_PHONE_BATTERY_TEXT_SIZE + 3f, pp.also { it.textAlign = Paint.Align.RIGHT }
+            )
+        }
     }
 
     /** 왼쪽 구역 — 속도 아크 게이지·원형 제한속도 표지·자동차+도착 예정 시각. */
@@ -3157,7 +3242,7 @@ class HudView @JvmOverloads constructor(
                 else HudRenderPolicy.TRIPLE_GAUGE_STROKE
             val inset = HudRenderPolicy.TRIPLE_GAUGE_STROKE_BOLD / 2f
             val arcRect = RectF(g[0] + inset, g[1] + inset, g[2] - inset, g[3] - inset)
-            val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val track = ringPaint().apply {
                 style = Paint.Style.STROKE
                 strokeWidth = HudRenderPolicy.TRIPLE_GAUGE_STROKE
                 strokeCap = Paint.Cap.ROUND
@@ -3171,7 +3256,7 @@ class HudView @JvmOverloads constructor(
             val sweepKmh = if (state.useImperial) speedVal * 1.60934f else speedKmh
             val sweep = HudRenderPolicy.tripleGaugeSweepDeg(if (hasFix) sweepKmh else 0f, limitForGauge)
             if (sweep > 0f) {
-                val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val arcPaint = ringPaint().apply {
                     style = Paint.Style.STROKE
                     strokeWidth = stroke
                     strokeCap = Paint.Cap.ROUND
@@ -3182,7 +3267,7 @@ class HudView @JvmOverloads constructor(
             val numText = if (hasFix) "$speedVal" else "--"
             // v0.74 (LEFT-ETA-01): 짧은 화면(640x480)에서도 도착 시각·소요시간 두 줄과 겹치지 않게 왼쪽 세로 배율(es)을 쓴다
             val ls = HudRenderPolicy.tripleLeftVScale(w, h)
-            val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val numPaint = ringPaint().apply {
                 color = accent
                 typeface = Typeface.create(
                     Typeface.MONOSPACE, if (!over || bright) Typeface.BOLD else Typeface.NORMAL
@@ -3191,7 +3276,7 @@ class HudView @JvmOverloads constructor(
                 textAlign = Paint.Align.CENTER
             }
             canvas.drawText(numText, gcx, gcy - 5f * ls - (numPaint.descent() + numPaint.ascent()) / 2f, numPaint)
-            val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val unitPaint = ringPaint().apply {
                 color = if (over && bright) hudGreen else hudDimGreen
                 typeface = Typeface.MONOSPACE
                 textSize = 9f * ls
@@ -3208,7 +3293,7 @@ class HudView @JvmOverloads constructor(
             val strokeL = if (over && bright) HudRenderPolicy.TRIPLE_LIMIT_STROKE_BOLD
                 else HudRenderPolicy.TRIPLE_LIMIT_STROKE
             val radius = (lr[2] - lr[0]) / 2f - strokeL / 2f
-            val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val ring = ringPaint().apply {
                 style = Paint.Style.STROKE
                 strokeWidth = strokeL
                 color = if (over && bright) hudBrightGreen else hudGreen
@@ -3218,7 +3303,7 @@ class HudView @JvmOverloads constructor(
                 if (state.useImperial) (state.speedLimitKmh / 1.60934f).roundToInt() else state.speedLimitKmh
             } else null
             val limitText = limitVal?.toString() ?: "--"
-            val limitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val limitPaint = ringPaint().apply {
                 color = when {
                     limitVal == null -> hudDimGreen
                     over && bright -> hudBrightGreen
@@ -3246,7 +3331,7 @@ class HudView @JvmOverloads constructor(
             HudRenderPolicy.TRIPLE_ETA_CAR_W * es, iconMode
         )
         val etaText = HudRenderPolicy.tripleArrivalClock(now, state.etaMinutes)
-        val etaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val etaPaint = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = HudRenderPolicy.TRIPLE_ETA_TEXT_SIZE * es
@@ -3264,7 +3349,7 @@ class HudView @JvmOverloads constructor(
         val remText = HudRenderPolicy.tripleRemainingTimeDistLabel(state.etaMinutes, state.remainingDestDistM)
         if (remText.isNotBlank()) {
             val rr = HudRenderPolicy.tripleRemainRect(w, h)
-            val remPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val remPaint = ringPaint().apply {
                 color = hudBrightGreen
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textSize = HudRenderPolicy.TRIPLE_REMAIN_TEXT_SIZE * es
@@ -3291,7 +3376,7 @@ class HudView @JvmOverloads constructor(
 
     /** 작은 자동차 아이콘 — 글자(🚗)가 아니라 도형으로 그린다(단색 HUD·글꼴 없음 대비). */
     private fun drawTripleCarIcon(canvas: Canvas, cx: Float, cy: Float, size: Float) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             color = hudBrightGreen
             style = Paint.Style.STROKE
             strokeWidth = 1.8f
@@ -3332,7 +3417,7 @@ class HudView @JvmOverloads constructor(
 
     /** v6.2: 기차 아이콘 — 둥근 앞면 + 앞유리 + 레일 + 바퀴(단색 #00FF66). */
     private fun drawTripleTrainIcon(canvas: Canvas, cx: Float, cy: Float, size: Float) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             color = hudBrightGreen
             style = Paint.Style.STROKE
             strokeWidth = 1.8f
@@ -3357,7 +3442,7 @@ class HudView @JvmOverloads constructor(
         val u = size / 24f
         fun gx(g: Float) = cx + (g - 12f) * u
         fun gy(g: Float) = cy + (g - 12f) * u
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 1.7f * u
             strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
@@ -3382,11 +3467,11 @@ class HudView @JvmOverloads constructor(
         val u = size / 24f
         fun gx(g: Float) = cx + (g - 12f) * u
         fun gy(g: Float) = cy + (g - 12f) * u
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val fill = ringPaint().apply {
             color = hudBrightGreen
             style = Paint.Style.FILL
         }
-        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val stroke = ringPaint().apply {
             color = hudBrightGreen
             style = Paint.Style.STROKE
             strokeJoin = Paint.Join.ROUND
@@ -3425,7 +3510,7 @@ class HudView @JvmOverloads constructor(
 
     /** v3.5: 버스 아이콘 — 둥근 차체·앞유리 띠·아래 두 바퀴. */
     private fun drawTripleBusIcon(canvas: Canvas, cx: Float, cy: Float, size: Float) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             color = hudBrightGreen
             style = Paint.Style.STROKE
             strokeWidth = 1.8f
@@ -3448,7 +3533,7 @@ class HudView @JvmOverloads constructor(
 
     /** v3.5: 지하철(열차) 아이콘 — 좁은 차체·앞창·아래 두 등과 선로. */
     private fun drawTripleSubwayIcon(canvas: Canvas, cx: Float, cy: Float, size: Float) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             color = hudBrightGreen
             style = Paint.Style.STROKE
             strokeWidth = 1.8f
@@ -3568,14 +3653,14 @@ class HudView @JvmOverloads constructor(
 
         if (idle) {
             // 안내가 없을 때(안전운전·대기) — 상단 대신 가운데 구역에 짧게 브랜드 표시
-            val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val titlePaint = ringPaint().apply {
                 color = hudBrightGreen
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textSize = 24f
                 textAlign = Paint.Align.CENTER
             }
             canvas.drawText("Balni 내비", cx, rowCy - 6f, titlePaint)
-            val sub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val sub = ringPaint().apply {
                 color = hudGreen
                 typeface = Typeface.MONOSPACE
                 textSize = 13f
@@ -3592,7 +3677,7 @@ class HudView @JvmOverloads constructor(
         }
 
         if (arrived) {
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val p = ringPaint().apply {
                 color = hudBrightGreen
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textSize = 26f
@@ -3601,7 +3686,7 @@ class HudView @JvmOverloads constructor(
             canvas.drawText("\u2713 도착", cx, rowCy - (p.descent() + p.ascent()) / 2f, p)
         } else if (state.indoorParking) {
             // v3.9: 주차장·건물 안 — 방향 전환 대신 조용히 상태만 보여 준다
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val p = ringPaint().apply {
                 color = hudBrightGreen
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textSize = 16f
@@ -3632,7 +3717,7 @@ class HudView @JvmOverloads constructor(
                 nearTurn.isNotBlank() -> nearTurn
                 else -> dist
             }
-            val distPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val distPaint = ringPaint().apply {
                 color = hudBrightGreen
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textSize = HudRenderPolicy.TRIPLE_DIST_TEXT_SIZE
@@ -3704,7 +3789,10 @@ class HudView @JvmOverloads constructor(
             // v0.69 (4): 고가도로 진입 / 고가도로 옆길 문구
             structureLabel.isNotBlank() -> structureLabel
             // v0.81 (TURN-ARROW-DIRECTION-LABEL-01): 회전 화살표와 한 쌍으로 방면 글자
-            isTurnArrow && dirLabel.isNotBlank() -> dirLabel
+            // v0.83 (TRIPLE-TURN-TEXT-ENHANCE-01): 방면 라벨이 안내문을 통째로 덮지 않게 핵심 지명과 병기한다
+            isTurnArrow && dirLabel.isNotBlank() -> com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.combinedLabel(
+                activeInstruction(), dirLabel, state.nextLandmark
+            ).ifBlank { dirLabel }
             else -> HudRenderPolicy.tripleRoadLabel(
                 activeInstruction(), state.roadName, state.underpass, state.underpassName, state.highwayEntry,
                 state.structureKind, state.structureName, state.locationLabel
@@ -3712,7 +3800,7 @@ class HudView @JvmOverloads constructor(
         }
         val roadRect = HudRenderPolicy.tripleRoadRect(w, h, state.mapOnRight)
         val transitStopLabelShown = HudRenderPolicy.tripleTransitStopLabel(state.transitStopInfo, state.travelMode, state.iconMode).isNotBlank()
-        val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val roadPaint = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = if (transitStopLabelShown) HudRenderPolicy.TRIPLE_TRANSIT_STOP_TEXT_SIZE else HudRenderPolicy.TRIPLE_ROAD_TEXT_SIZE
@@ -3755,7 +3843,7 @@ class HudView @JvmOverloads constructor(
         if (eyeMinimal) badges.clear()
         if (badges.isNotEmpty()) {
             val badgeRow = HudRenderPolicy.tripleBadgeRect(w, h, state.mapOnRight)
-            val measure = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val measure = ringPaint().apply {
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textSize = HudRenderPolicy.TRIPLE_BADGE_TEXT_SIZE
             }
@@ -3767,7 +3855,7 @@ class HudView @JvmOverloads constructor(
                 val r = rects[i]
                 val isWarnBadge = warn != null && i == 0
                 val inverted = isWarnBadge && warn!!.blinking && blinkOn
-                val bp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val bp = ringPaint().apply {
                     typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                     textSize = HudRenderPolicy.TRIPLE_BADGE_TEXT_SIZE
                     textAlign = Paint.Align.LEFT
@@ -3831,7 +3919,7 @@ class HudView @JvmOverloads constructor(
         if (text.isBlank()) return false
         val r = HudRenderPolicy.tripleTransitArrivalRect(w, h, state.mapOnRight)
         val scale = HudRenderPolicy.tripleCenterScale(h)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             color = hudGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 12f * scale
@@ -3854,7 +3942,7 @@ class HudView @JvmOverloads constructor(
         if (!HudRenderPolicy.tripleShowsTransitArrival(text)) return
         val r = HudRenderPolicy.tripleTransitArrivalRect(w, h, state.mapOnRight)
         val scale = HudRenderPolicy.tripleCenterScale(h)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             // v5.3: 승차 배너처럼 긴 글은 줄 안에 들어오게 크기를 줄인다
@@ -3878,7 +3966,7 @@ class HudView @JvmOverloads constructor(
         val scale = HudRenderPolicy.tripleLeftVScale(w, h)
         val cx = (r[0] + r[2]) / 2f
         val cy = (r[1] + r[3]) / 2f
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             color = hudMapGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = HudRenderPolicy.TRIPLE_SIGNAL_TEXT_SIZE * scale
@@ -3906,15 +3994,15 @@ class HudView @JvmOverloads constructor(
         val innerR = outerR * 0.62f
         val archTop = top
         val baseY = bottom
-        val bright = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val bright = ringPaint().apply {
             color = hudMapGreen; style = Paint.Style.STROKE; strokeWidth = 2.6f
             strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
-        val dim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val dim = ringPaint().apply {
             color = hudMapGreen; alpha = 150; style = Paint.Style.STROKE; strokeWidth = 1.5f
             strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hudMapGreen; style = Paint.Style.FILL }
+        val fill = ringPaint().apply { color = hudMapGreen; style = Paint.Style.FILL }
         // 1) 아치 외곽 `∩` — 왼쪽 기둥 → 반원 아치 → 오른쪽 기둥
         val outer = Path().apply {
             moveTo(cx - outerR, baseY)
@@ -3963,15 +4051,15 @@ class HudView @JvmOverloads constructor(
         val groundY = top + (bottom - top) * 0.30f
         val outerR = minOf((bottom - groundY) * 0.72f, (r[2] - r[0]) * 0.24f)
         val archTop = groundY
-        val bright = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val bright = ringPaint().apply {
             color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 2.8f
             strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
-        val dim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val dim = ringPaint().apply {
             color = hudMapGreen; alpha = 160; style = Paint.Style.STROKE; strokeWidth = 1.5f
             strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hudBrightGreen; style = Paint.Style.FILL }
+        val fill = ringPaint().apply { color = hudBrightGreen; style = Paint.Style.FILL }
         // 1) 지면선 — 아치 입구 좌우로 지면이 이어진다
         canvas.drawLine(cx - (r[2] - r[0]) * 0.46f, archTop, cx - outerR, archTop, dim)
         canvas.drawLine(cx + outerR, archTop, cx + (r[2] - r[0]) * 0.46f, archTop, dim)
@@ -4014,11 +4102,11 @@ class HudView @JvmOverloads constructor(
      * @param size 아이콘 전체 한 변(px)
      */
     private fun drawCameraKindGlyph(canvas: Canvas, cx: Float, cy: Float, size: Float, kind: String) {
-        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val stroke = ringPaint().apply {
             color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = kotlin.math.max(1.2f, size * 0.08f)
             strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hudBrightGreen; style = Paint.Style.FILL }
+        val fill = ringPaint().apply { color = hudBrightGreen; style = Paint.Style.FILL }
         val half = size / 2f
         val top = cy - half
         val left = cx - half
@@ -4084,9 +4172,9 @@ class HudView @JvmOverloads constructor(
         else HudRenderPolicy.cornerCameraChipRect(w, h)
         val ch = r[3] - r[1]
         // 바탕 — 지도·글자 위에 겹쳐도 읽히게 검정 + 밝은 테두리
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 242 }
+        val bg = ringPaint().apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 242 }
         canvas.drawRoundRect(r[0], r[1], r[2], r[3], 5f, 5f, bg)
-        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val border = ringPaint().apply {
             style = Paint.Style.STROKE; strokeWidth = 1.8f; color = hudBrightGreen
         }
         canvas.drawRoundRect(r[0], r[1], r[2], r[3], 5f, 5f, border)
@@ -4103,7 +4191,7 @@ class HudView @JvmOverloads constructor(
         val textMaxW = (r[2] - 3f - textLeft).coerceAtLeast(1f)
         val k = (ch / HudRenderPolicy.CAMERA_CHIP_H).coerceIn(0.78f, 1.2f)
         val kindText = HudRenderPolicy.cameraChipKindLabel(state.cameraKind, state.cameraIsMobile)
-        val kindPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val kindPaint = ringPaint().apply {
             color = hudGreen
             typeface = Typeface.MONOSPACE
             textSize = 11f * k
@@ -4111,7 +4199,7 @@ class HudView @JvmOverloads constructor(
         }
         val kindFit = truncateText(kindText, kindPaint, textMaxW)
         val distText = HudRenderPolicy.cameraChipDistanceLabel(state.cameraDistM)
-        val distPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val distPaint = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 20f * k
@@ -4130,7 +4218,7 @@ class HudView @JvmOverloads constructor(
         val cx = (r[0] + r[2]) / 2f
         val cy = (r[1] + r[3]) / 2f
         val label = HudRenderPolicy.tripleMobileCameraNoticeText(true)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 14f
@@ -4143,11 +4231,11 @@ class HudView @JvmOverloads constructor(
         val total = iw + gap + textW
         val sx = cx - total / 2f
         // 카메라 몸통 + 렌즈 + 상단 돌출부 + 삼각대
-        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val stroke = ringPaint().apply {
             style = Paint.Style.STROKE; strokeWidth = 2f; strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND; color = hudBrightGreen
         }
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = hudBrightGreen }
+        val fill = ringPaint().apply { style = Paint.Style.FILL; color = hudBrightGreen }
         canvas.drawRoundRect(sx, cy - ih * 0.36f, sx + iw, cy + ih * 0.36f, 3.5f, 3.5f, stroke)
         canvas.drawRoundRect(sx + iw * 0.30f, cy - ih * 0.55f, sx + iw * 0.64f, cy - ih * 0.30f, 2f, 2f, fill)
         canvas.drawCircle(sx + iw * 0.50f, cy, ih * 0.20f, fill)
@@ -4256,7 +4344,7 @@ class HudView @JvmOverloads constructor(
         val gx = cx - side * 16f
         canvas.drawLine(gx, bottom, gx, top + 4f, bright)
         forkArrowHead(canvas, gx, top + 1f, 0f, -1f, 8f, fill)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 8.5f; textAlign = Paint.Align.CENTER
         }
@@ -4394,7 +4482,7 @@ class HudView @JvmOverloads constructor(
      * 고속도로 진입·출구 그림 왼쪽 위에 작은 표지로 붙여 한눈에 고속도로 상황임을 알린다.
      */
     private fun drawHighwayShieldGlyph(canvas: Canvas, cx: Float, cy: Float, size: Float) {
-        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val stroke = ringPaint().apply {
             color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = kotlin.math.max(1.4f, size * 0.09f)
             strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
@@ -4502,26 +4590,26 @@ class HudView @JvmOverloads constructor(
         val cy = (r[1] + r[3]) / 2f - 1f
         val radius = minOf((r[3] - r[1]) * 0.34f, (r[2] - r[0]) * 0.26f)
         val count = com.rokid.hud.shared.guide.RoundaboutDiagramPolicy.exitCount(exitNumber)
-        val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val ring = ringPaint().apply {
             color = hudMapGreen; style = Paint.Style.STROKE; strokeWidth = 2.0f; strokeCap = Paint.Cap.ROUND
         }
         canvas.drawCircle(cx, cy, radius, ring)
         // 내 출구까지 반시계 호 — 밝고 굵게(진입 90° 에서 음수 스윕)
         val sweep = com.rokid.hud.shared.guide.RoundaboutDiagramPolicy.routeSweepDeg(exitNumber, count)
-        val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val arc = ringPaint().apply {
             color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 4.0f; strokeCap = Paint.Cap.ROUND
         }
         val box = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
         canvas.drawArc(box, 90f, -sweep, false, arc)
         // 출구 가지 + 번호
-        val num = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val num = ringPaint().apply {
             color = hudGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 8.5f; textAlign = Paint.Align.CENTER
         }
-        val tick = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tick = ringPaint().apply {
             color = hudMapGreen; style = Paint.Style.STROKE; strokeWidth = 1.6f; strokeCap = Paint.Cap.ROUND
         }
-        val tickBright = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tickBright = ringPaint().apply {
             color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 2.6f; strokeCap = Paint.Cap.ROUND
         }
         for (i in 1..count) {
@@ -4535,14 +4623,14 @@ class HudView @JvmOverloads constructor(
             canvas.drawText("$i", tx, ty - (num.descent() + num.ascent()) / 2f, num)
         }
         // 진입 화살표(아래 → 링) + 내 출구 화살촉
-        val entry = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hudBrightGreen; style = Paint.Style.FILL }
+        val entry = ringPaint().apply { color = hudBrightGreen; style = Paint.Style.FILL }
         forkArrowHead(canvas, cx, cy + radius - 1f, 0f, -1f, 7f, entry)
         val tRad = Math.toRadians(com.rokid.hud.shared.guide.RoundaboutDiagramPolicy.exitAngleDeg(exitNumber, count).toDouble())
         val tx = cx + kotlin.math.cos(tRad).toFloat() * radius
         val ty = cy + kotlin.math.sin(tRad).toFloat() * radius
         forkArrowHead(canvas, tx, ty, kotlin.math.cos(tRad).toFloat(), kotlin.math.sin(tRad).toFloat(), 7f, entry)
         // 중심에 `N번째 출구`
-        val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val lp = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 9f; textAlign = Paint.Align.CENTER
         }
@@ -4583,7 +4671,7 @@ class HudView @JvmOverloads constructor(
         // 2단계 대안 갈래 흐리게
         canvas.drawLine(cx - s2 * 14f, midY - 18f, cx - s2 * 24f, top + 4f, dim)
         // 라벨: 1단계 출구 · 이어서 N m · 2단계 출구
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 8.5f; textAlign = Paint.Align.CENTER
         }
@@ -4632,7 +4720,7 @@ class HudView @JvmOverloads constructor(
         val xp = forkStroke(hudBrightGreen, 1.6f)
         canvas.drawLine(wrongX - 3f, midY - 6f, wrongX + 3f, midY, xp)
         canvas.drawLine(wrongX + 3f, midY - 6f, wrongX - 3f, midY, xp)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 8.5f; textAlign = Paint.Align.CENTER
         }
@@ -4669,7 +4757,7 @@ class HudView @JvmOverloads constructor(
         val dim = forkStroke(hudMapGreen, 2.0f).apply { alpha = 190 }
         val bright = forkStroke(hudBrightGreen, 4.4f)
         val fill = forkFill(hudBrightGreen)
-        val cross = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val cross = ringPaint().apply {
             color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 2.2f; strokeCap = Paint.Cap.ROUND
         }
         // 지면선 — 아치 입구가 지면 아래로 들어가는 지하차도임을 보여 준다
@@ -4701,7 +4789,7 @@ class HudView @JvmOverloads constructor(
         canvas.drawLine(gx + side * 8f, bottom, gx + side * 8f, top + 8f, forkStroke(hudMapGreen, 1.2f))
         canvas.drawLine(gx, bottom, gx, top + 5f, bright)
         forkArrowHead(canvas, gx, top + 2f, 0f, -1f, 8f, fill)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 8.5f; textAlign = Paint.Align.CENTER
         }
@@ -4740,7 +4828,7 @@ class HudView @JvmOverloads constructor(
             canvas.drawLine(gx, bottom, gx, top + 4f, groundLine)
             forkArrowHead(canvas, gx, top + 1f, 0f, -1f, 8f, fill)
         }
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 8.5f; textAlign = Paint.Align.CENTER
         }
@@ -4771,7 +4859,7 @@ class HudView @JvmOverloads constructor(
         val rx = cx + 28f
         canvas.drawLine(cx, forkY, rx, top + 6f, if (rightBright) bright else dim)
         if (rightBright) forkArrowHead(canvas, rx, top + 4f, 0.5f, -1f, 8f, fill)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 8.5f; textAlign = Paint.Align.CENTER
         }
@@ -4792,7 +4880,7 @@ class HudView @JvmOverloads constructor(
         val fill = forkFill(hudBrightGreen)
         // 진입 팔(아래)
         canvas.drawLine(cx, cy + len, cx, cy, if (hi < 0) bright else dim)
-        val num = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val num = ringPaint().apply {
             color = hudGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 8f; textAlign = Paint.Align.CENTER
         }
@@ -4807,7 +4895,7 @@ class HudView @JvmOverloads constructor(
             num.color = if (isHi) hudBrightGreen else hudGreen
             canvas.drawText(a.clockLabel, cx + dx * (len + 8f), cy + dy * (len + 8f) - (num.descent() + num.ascent()) / 2f, num)
         }
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 8.5f; textAlign = Paint.Align.CENTER
         }
@@ -4826,20 +4914,20 @@ class HudView @JvmOverloads constructor(
         val text = HudRenderPolicy.tripleTollCueText(state.tollName, state.tollDistM)
         if (text.isBlank()) return
         // 게이트 모양 간단한 그림(차단기 + 차선 두 줄)
-        val gate = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val gate = ringPaint().apply {
             color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 2f; strokeCap = Paint.Cap.ROUND
         }
         val gx = cx - 34f
         canvas.drawLine(gx - 10f, cy - 8f, gx - 10f, cy + 8f, gate)
         canvas.drawLine(gx - 10f, cy - 7f, gx + 10f, cy - 10f, gate)
         canvas.drawLine(gx, cy + 8f, gx, cy + 2f, gate)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 10f; textAlign = Paint.Align.LEFT
         }
         val fitted = fitTextToWidth(text, tp, r[2] - r[0] - 64f, 0.62f)
         canvas.drawText(fitted, cx - 14f, cy - (tp.descent() + tp.ascent()) / 2f, tp)
-        val sub = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val sub = ringPaint().apply {
             color = hudGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
             textSize = 7.5f; textAlign = Paint.Align.CENTER
         }
@@ -4855,15 +4943,15 @@ class HudView @JvmOverloads constructor(
         val lines = HudRenderPolicy.highwaySignboardLines(state.highwayAheads)
         if (lines.isEmpty()) return
         val r = HudRenderPolicy.highwaySignboardRect(w, h, lines.size)
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val bg = ringPaint().apply {
             style = Paint.Style.FILL; color = Color.BLACK; alpha = 200
         }
         canvas.drawRoundRect(r[0] - 4f, r[1] - 2f, r[2], r[3] + 1f, 4f, 4f, bg)
-        val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val edge = ringPaint().apply {
             style = Paint.Style.FILL; color = hudMapGreen; alpha = 170
         }
         canvas.drawRect(r[0] - 4f, r[1] - 2f, r[0] - 2f, r[3] + 1f, edge)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = HudRenderPolicy.HIGHWAY_SIGNBOARD_TEXT_SIZE
@@ -4880,7 +4968,7 @@ class HudView @JvmOverloads constructor(
     private fun drawTripleTollLine(canvas: Canvas, w: Float, h: Float, text: String) {
         val r = HudRenderPolicy.tripleTransitArrivalRect(w, h, state.mapOnRight)
         val scale = HudRenderPolicy.tripleCenterScale(h)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = HudRenderPolicy.TRIPLE_TOLL_LINE_TEXT_SIZE * scale
@@ -4901,7 +4989,7 @@ class HudView @JvmOverloads constructor(
         // v6.8 (A-07): 연속 회전(헷갈리는 구간) — 가운데 칸 맨 아래에 `주의요망` 경고 + 진한(굵은·밝은) 방향 표시
         val base = if (caution) "주의요망 · ${HudRenderPolicy.tripleNextTurnText(state.nextTurnDistM)}"
                    else HudRenderPolicy.tripleNextTurnText(state.nextTurnDistM)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = if (caution) hudBrightGreen else hudGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = if (caution) HudRenderPolicy.TRIPLE_NEXT_TURN_TEXT_SIZE else HudRenderPolicy.TRIPLE_NEXT_TURN_TEXT_SIZE
@@ -4936,10 +5024,11 @@ class HudView @JvmOverloads constructor(
         val maneuverForLanes = state.laneManeuver()
         val emphasis = HudRenderPolicy.laneEmphasisCodes(state.laneTurns, maneuverForLanes)
         // 0) v3.2: 차선 화살표 바로 위 1줄 요약 라벨 — v3.6: 직진 안내면 `모든 차로 직진`/`직진 가능 차로`
-        val label = HudRenderPolicy.tripleLaneSummaryLabel(state.laneTurns, maneuverForLanes)
+        // v0.83 (TRIPLE-LANE-LABEL-OFFSET-01): 7차선 이상 절단 offset 을 넘겨 차선 번호·문구를 원본 기준으로 맞춘다
+        val label = HudRenderPolicy.tripleLaneSummaryLabel(state.laneTurns, maneuverForLanes, state.laneOffset)
         if (label.isNotBlank()) {
             val lr = HudRenderPolicy.tripleLaneLabelRect(w, h, state.mapOnRight)
-            val lp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            val lp = ringPaint().apply {
                 color = hudBrightGreen
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textSize = HudRenderPolicy.TRIPLE_LANE_LABEL_TEXT_SIZE
@@ -4960,7 +5049,7 @@ class HudView @JvmOverloads constructor(
             val eyeDim = com.rokid.hud.shared.guide.EyeComfortPolicy.isDim(state.eyeMode)
             if (active && eyeDim) {
                 // v0.71 (EYE-01): 절전·야간·장시간에는 채움 박스 대신 얇은 테두리 + 밝은 화살표(픽셀 켜짐 면적↓)
-                val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val edgePaint = ringPaint().apply {
                     style = Paint.Style.STROKE; strokeWidth = 1.4f; color = tripleLaneActiveColor
                 }
                 canvas.drawRoundRect(cell[0] + 1.5f, cell[1] + 1f, cell[2] - 1.5f, cell[3] - 4f, 4f, 4f, edgePaint)
@@ -4968,7 +5057,7 @@ class HudView @JvmOverloads constructor(
             } else if (active) {
                 // v6.7 (3): 진행 방향 차선은 **채움**으로 명확히 강조 — 밝은 초록 상자 안에 어두운(배경색) 화살표를 그린다
                 //   (단색 #00FF66 에서 밝기·굵기·채움 세 가지로 비활성 차선과 구분된다)
-                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                val fillPaint = ringPaint().apply {
                     style = Paint.Style.FILL; color = tripleLaneActiveColor
                 }
                 canvas.drawRoundRect(cell[0] + 1.5f, cell[1] + 1f, cell[2] - 1.5f, cell[3] - 4f, 4f, 4f, fillPaint)
@@ -4980,7 +5069,7 @@ class HudView @JvmOverloads constructor(
             }
         }
         // v3.2: 권장(진입 가능) 차선 아래 굵은 밝은 초록 밑줄 바 — 이어진 차선은 하나로 이은 바
-        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val barPaint = ringPaint().apply {
             color = tripleLaneActiveColor
             style = Paint.Style.FILL
         }
@@ -5017,14 +5106,14 @@ class HudView @JvmOverloads constructor(
         canvas.save()
         canvas.translate(cx, cy)
         canvas.scale(scale, scale)
-        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val stroke = ringPaint().apply {
             this.color = color
             style = Paint.Style.STROKE
             strokeWidth = strokeW
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val fill = ringPaint().apply {
             this.color = color
             style = Paint.Style.FILL
         }
@@ -5139,7 +5228,7 @@ class HudView @JvmOverloads constructor(
         val gpxY = fracY * TILE_SIZE
 
         canvas.save()
-        canvas.rotate(-displayBearingDeg, cx, cy)
+        canvas.rotate(-mapRotationDeg, cx, cy)
         // v3.8: 도보는 건물 윤곽까지(majorOnly=false), 차량·대중교통은 도로 단선만(majorOnly=true)
         drawTiles(canvas, cx, cy, gpxX, gpxY, mw, mh, n, zoom, majorOnly = !pedestrian, scale = scale)
         if (state.waypoints.size >= 2) {
@@ -5176,7 +5265,7 @@ class HudView @JvmOverloads constructor(
                 //   서행=넓은 반투명 헤일로 · 지체/정체=바깥 이중 옥곽선 + 경로선 위 **밝은 점선 헤일로**(색은 항상 #00FF66 계열).
                 if (state.travelMode != "walking" && state.trafficRanges.isNotBlank()) {
                     val levels = com.rokid.hud.shared.guide.TrafficInfoPolicy.decodeRanges(state.trafficRanges, wps.size - 1)
-                    val congestedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    val congestedPaint = ringPaint().apply {
                         style = Paint.Style.STROKE
                         strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
                     }
@@ -5277,7 +5366,7 @@ class HudView @JvmOverloads constructor(
                 val exitHeading = HudRenderPolicy.turnExitHeadingDeg(state.waypoints, state.turnLat, state.turnLng)
                 drawTripleEntryChevrons(
                     canvas, cx, cy, s[0], s[1],
-                    exitHeading?.let { (it - displayBearingDeg).toFloat() }
+                    exitHeading?.let { (it - mapRotationDeg).toFloat() }
                 )
             }
         }
@@ -5302,7 +5391,8 @@ class HudView @JvmOverloads constructor(
         }
         drawTripleTransitPois(canvas, gpxX, gpxY, n, scale, cx, cy, left, top, mw, mh)
         // v0.76 (WALK-BUILDING-OUTLINE-01): 도보 얇은 건물 외곽선 + 주요 랜드마크(역·출구 등) 이름
-        if (walking) drawTripleWalkLandmarks(canvas, gpxX, gpxY, n, scale, cx, cy, left, top, mw, mh)
+        // v0.83 (MAP-SUBWAY-GOV-ICON-01): 운전 중에도 지하철역·관공서·랜드마크를 작은 아이콘+이름으로 표시(도보와 동일)
+        if (walking || isDriving()) drawTripleWalkLandmarks(canvas, gpxX, gpxY, n, scale, cx, cy, left, top, mw, mh)
         // v0.76 (MYCAR-ARROW-HEADING-01): 내 차 화살표 — 길안내 진행 방향(경로 접선)에 맞춰 회전하고
         //   공개 차선 코드가 있으면 권장 차선 쪽으로 부드럽게 이동한다. 저속 정차 중에는 방위를 유지한다.
         val arrowNowMs = android.os.SystemClock.elapsedRealtime()
@@ -5314,7 +5404,7 @@ class HudView @JvmOverloads constructor(
         )
         playerHeadingHoldDeg = travelHeading
         val arrowAngle = com.rokid.hud.shared.guide.MyCarArrowPolicy.arrowAngleDeg(
-            displayBearingDeg.toDouble(), travelHeading, carArrowAngleDeg, arrowDtMs
+            mapRotationDeg.toDouble(), travelHeading, carArrowAngleDeg, arrowDtMs
         )
         carArrowAngleDeg = arrowAngle
         // v0.80 (MAP-CENTER-ON-CAR-01): 내 차는 미니맵 정중앙에 고정 그린다(차선 이동분은 위에서 지도를 반대로 옮겼다)
@@ -5351,7 +5441,7 @@ class HudView @JvmOverloads constructor(
         occupied.add(RectF(cx - 13f, cy - 13f, cx + 13f, cy + 13f))
         val half = 8.5f
         // v0.77 (WALK-TRANSIT-DEMO-ICON-01 ②): 그림과 함께 정류장·역 **이름**을 작은 글씨로 표시(겹치면 건너뜀)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 8.5f * HudRenderPolicy.tripleCenterScale(height.toFloat()).coerceIn(0.8f, 1f)
@@ -5384,7 +5474,7 @@ class HudView @JvmOverloads constructor(
     /** 버스정류장(버스 앞면+기둥 표지) / 지하철역(원형 역 표지+열차 앞면) 단색 `#00FF66` 아이콘. */
     private fun drawTransitPoiGlyph(canvas: Canvas, x: Float, y: Float, kind: String) {
         canvas.drawCircle(x, y, 8.6f, tripleMarkerNotchPaint)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             color = hudBrightGreen
             style = Paint.Style.STROKE
             strokeWidth = 1.25f
@@ -5420,12 +5510,12 @@ class HudView @JvmOverloads constructor(
         )
         if (items.isEmpty()) return
         val s = HudRenderPolicy.tripleCenterScale(height.toFloat()).coerceIn(0.8f, 1f)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = com.rokid.hud.shared.guide.WalkMapPolicy.LANDMARK_TEXT_SIZE * s
         }
-        val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = hudBrightGreen; style = Paint.Style.FILL }
+        val dot = ringPaint().apply { color = hudBrightGreen; style = Paint.Style.FILL }
         val occupied = ArrayList<RectF>(items.size + 1)
         occupied.add(RectF(cx - 14f, cy - 14f, cx + 14f, cy + 14f))
         for (lm in items) {
@@ -5441,7 +5531,9 @@ class HudView @JvmOverloads constructor(
             if (rect.left < left + 1f || rect.right > left + mw - 1f || rect.top < top + 1f || rect.bottom > top + mh - 1f) continue
             if (occupied.any { RectF.intersects(it, rect) }) continue
             occupied.add(rect)
-            canvas.drawCircle(px, py, 1.9f, dot)
+            // v0.83 (MAP-SUBWAY-GOV-ICON-01): 분류별 작은 아이콘(그람) — 지하철역·관공서·랜드마크
+            val poiCat = com.rokid.hud.shared.guide.MapPoiIconPolicy.category(lm.kind, lm.name)
+            if (poiCat.isNotEmpty()) drawPoiGlyphSmall(canvas, px, py, poiCat) else canvas.drawCircle(px, py, 1.9f, dot)
             tp.textAlign = if (onLeft) Paint.Align.RIGHT else Paint.Align.LEFT
             canvas.drawText(lm.name, textLeft, py + tp.textSize * 0.36f, tp)
         }
@@ -5605,25 +5697,25 @@ class HudView @JvmOverloads constructor(
     /** v3.0: 하단 3분할 맨 아래 최소 상태줄(1줄, 9px) — 상단 2/3 시야를 가리지 않는다. */
     private fun drawTripleStatusLine(canvas: Canvas, w: Float) {
         val y = height - 4f
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val p = ringPaint().apply {
             typeface = Typeface.MONOSPACE
             textSize = 9f
             textAlign = Paint.Align.LEFT
         }
         // v6.4 지시 1: 하단 상태줄 왼쪽에 짧은 BT 배지(`BT 연결`/`BT 끊김`) — 칸을 채워 경계를 분명히 한다.
         val badge = HudRenderPolicy.tripleLinkBadgeRect(w, height.toFloat())
-        val badgeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val badgeFill = ringPaint().apply {
             style = Paint.Style.FILL
             color = if (state.btConnected) hudGreen else Color.TRANSPARENT
             alpha = if (state.btConnected) 70 else 0
         }
         canvas.drawRoundRect(RectF(badge[0], badge[1], badge[2], badge[3]), 3f, 3f, badgeFill)
-        val badgeBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val badgeBorder = ringPaint().apply {
             style = Paint.Style.STROKE; strokeWidth = 1f
             color = if (state.btConnected) hudBrightGreen else hudDimGreen
         }
         canvas.drawRoundRect(RectF(badge[0], badge[1], badge[2], badge[3]), 3f, 3f, badgeBorder)
-        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val badgePaint = ringPaint().apply {
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 9f
             textAlign = Paint.Align.CENTER
@@ -5648,12 +5740,12 @@ class HudView @JvmOverloads constructor(
 
     /** v5.2 (#9): 단색 녹색 배터리 아이콘 — [left]는 아이콘 왼쪽, [baselineY]는 글자 기준선. */
     private fun drawBatteryGlyph(canvas: Canvas, left: Float, baselineY: Float, color: Int, pct: Int, scale: Float = 1f) {
-        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val stroke = ringPaint().apply {
             style = Paint.Style.STROKE
             strokeWidth = 1.1f * scale
             this.color = color
         }
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; this.color = color }
+        val fill = ringPaint().apply { style = Paint.Style.FILL; this.color = color }
         val top = baselineY - 8.2f * scale
         val bottom = baselineY - 0.6f * scale
         val right = left + 9.4f * scale
@@ -5674,7 +5766,7 @@ class HudView @JvmOverloads constructor(
         val y = CONTENT_TOP + 86f
         val tw = mobileNoticePaint.measureText(text)
         val cx = w / 2f
-        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; alpha = 190 }
+        val bg = ringPaint().apply { color = Color.BLACK; alpha = 190 }
         canvas.drawRoundRect(cx - tw / 2f - 10f, y - 15f, cx + tw / 2f + 10f, y + 8f, 5f, 5f, bg)
         canvas.drawText(text, cx, y, mobileNoticePaint)
     }
@@ -5689,7 +5781,7 @@ class HudView @JvmOverloads constructor(
         if (text.isBlank()) return
         val r = HudRenderPolicy.roadAlertChipRect(w, h)
         val isConstruction = HudRenderPolicy.roadAlertShowsConstructionIcon(kind)
-        val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val tp = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 15f
@@ -5713,11 +5805,11 @@ class HudView @JvmOverloads constructor(
      *  - 앞에 놓인 라바콘(삼각 원뿔 + 밑판 + 가로 띠)
      */
     private fun drawConstructionIcon(canvas: Canvas, left: Float, cy: Float, iw: Float, ih: Float) {
-        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val stroke = ringPaint().apply {
             style = Paint.Style.STROKE; strokeWidth = 1.8f; strokeCap = Paint.Cap.ROUND; color = hudBrightGreen
         }
-        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = hudBrightGreen }
-        val cut = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val fill = ringPaint().apply { style = Paint.Style.FILL; color = hudBrightGreen }
+        val cut = ringPaint().apply {
             style = Paint.Style.STROKE; strokeWidth = 1.6f; color = Color.BLACK
         }
         val top = cy - ih / 2f

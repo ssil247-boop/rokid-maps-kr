@@ -29,24 +29,21 @@ class V62GlassesTest {
     // ── 사용자 지시 5: 안경 배터리 상단 우측 16px ────────────────────────────
     @Test
     fun `V62_1 안경 배터리는 480x640 HUD 상단 우측 16px 이고 어떤 3분할 요소와도 겹치지 않는다`() {
-        assertEquals(16f, HudRenderPolicy.TOP_BATTERY_TEXT_SIZE, 0f)
-        assertEquals(24f, HudRenderPolicy.TOP_BATTERY_HEIGHT, 0f)
+        // v0.83 (HUD-TRIPLE-BATTERY-POS-01): 하단 3분할 우측 화면 상단으로 이동 — 작은 배터리 글씨
+        assertEquals(13f, HudRenderPolicy.TRIPLE_BATTERY_TEXT_SIZE, 0f)
+        assertEquals(10f, HudRenderPolicy.TRIPLE_PHONE_BATTERY_TEXT_SIZE, 0f)
         for ((w, h) in listOf(480f to 640f, 320f to 480f)) {
             val r = HudRenderPolicy.tripleBatteryRect(w, h)
+            val rz = HudRenderPolicy.tripleRightZone(w, h)
             assertEquals(4, r.size)
             assertTrue("화면 안", r[0] >= 0f && r[2] <= w && r[1] >= 0f && r[3] <= h)
-            assertTrue("오른쪽 절반", r[0] > w / 2f)
-            assertTrue("상단", r[3] < h / 3f)
-            assertTrue("폭 충분(16px+%%)", r[2] - r[0] >= 80f)
-            assertTrue("높이 24px", r[3] - r[1] >= 24f)
+            assertTrue("우측 화면 안", r[0] >= rz[0] - 0.01f && r[2] <= rz[2] + 0.01f)
+            assertTrue("우측 화면 상단", r[1] >= rz[1] - 0.01f && r[3] <= rz[1] + 22f)
+            assertTrue("폭 충분", r[2] - r[0] >= 70f)
+            assertTrue("높이 14~18px", r[3] - r[1] >= 12f && r[3] - r[1] <= 18.5f)
             for (lanes in listOf(2, 3, 4, 5)) {
                 assertTrue("${w}x$h lanes=$lanes 0px 겹침", HudRenderPolicy.tripleBatteryNoOverlap(w, h, lanes))
             }
-        }
-        // 상단 2/3 빈 영역 안에 들어가 기존 3분할 요소들(하단)과 세로로도 겹치지 않는다
-        val bat = HudRenderPolicy.tripleBatteryRect(480f, 640f)
-        for ((_, rect) in HudRenderPolicy.tripleElementRects(480f, 640f, 4)) {
-            assertTrue("3분할 요소는 배터리 아래", rect[1] >= bat[3] - 0.01f)
         }
     }
 
@@ -62,7 +59,7 @@ class V62GlassesTest {
         // HudView 가 상단 우측에 16px 글씨로 그린다
         val view = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudView.kt").readText()
         assertTrue(view.contains("drawTopRightBattery(canvas, w)"))
-        assertTrue(view.contains("HudRenderPolicy.TOP_BATTERY_TEXT_SIZE"))
+        assertTrue(view.contains("HudRenderPolicy.TRIPLE_BATTERY_TEXT_SIZE"))
         assertTrue(view.contains("drawBatteryGlyph("))
         // 기존 하단 9px 줄에서 배터리를 뺐다
         val statusStart = view.indexOf("private fun drawTripleStatusLine")

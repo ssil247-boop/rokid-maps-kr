@@ -106,7 +106,7 @@ class V081GlassesTest {
         assertEquals("가정역 사거리 방면", com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.label("가정역 사거리에서 좌회전", "봉오대로"))
         assertEquals("봉오대로", com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.label("좌회전", "봉오대로"))
         assertTrue(hudView.contains("com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.label("))
-        assertTrue(hudView.contains("isTurnArrow && dirLabel.isNotBlank() -> dirLabel"))
+        assertTrue(hudView.contains("com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.combinedLabel("))
         assertTrue(hudView.contains("val isTurnArrow = centerManeuver.isNotBlank() &&"))
     }
 

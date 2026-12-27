@@ -113,6 +113,9 @@ object VoiceFieldReportParser {
         roadAlertKindOf(text)?.let { kind -> return FieldReportCommand.SetRoadAlert(kind, isAffirmative(text)) }
 
         // 2) 단속 카메라 — v0.80 신호 단속 카메라(신호·과속 동시 / 신호위반)를 먼저, 그 다음 고정식 / 이동식
+        //    v0.83 (VOICE-REQ-REMOVE-MISPARSE-FIX-01): `"진행 방면 카메라만 안내할 것 음성 제거"` 같은
+        //    **안내 방식·음성 개선 요청**은 카메라 등록·삭제 명령으로 오인식하지 않는다.
+        if (isCameraGuidanceRequest(text)) return FieldReportCommand.Unknown(raw.trim())
         signalCameraKindOf(text)?.let { kind -> return FieldReportCommand.ReportSignalCamera(kind, isAffirmative(text)) }
         if (isFixedCameraMention(text)) return FieldReportCommand.ReportFixedCamera(isAffirmative(text))
         if (isMobileCameraReport(text)) {
@@ -415,6 +418,28 @@ object VoiceFieldReportParser {
         repeat(3) { rest = rest.replace(trimPlace, "").replace(trimVerb, "") }
         rest = rest.replace("신호", "")
         return if (rest.isEmpty()) com.rokid.hud.shared.guide.CameraKindPolicy.SIGNAL_ONLY else null
+    }
+
+    /**
+     * v0.83 (VOICE-REQ-REMOVE-MISPARSE-FIX-01): 카메라 **안내 방식·음성에 대한 기능 개선 요청**인가.
+     *
+     * `feedback_1798360691731`(2026-12-27, 서곶로): `"진행 방면 카메라만 안내할 것 음성 제거"` 는
+     * "진행방면 카메라만 안내하고 음성은 빼 달라"는 요청인데 `음성**제거**`의 `제거`가 부정어로 잡혀
+     * `ReportFixedCamera(add=false)` 로 오인식, 실제 카메라 2대가 suppressed 되었다.
+     *
+     * 아래 문구는 카메라 등록·삭제가 아니라 안내 정책 요청이므로 [FieldReportCommand.Unknown] 으로 둔다.
+     * - `~만 안내` · `카메라만` · `진행방면/진행방향 … 안내`
+     * - `안내할 것` · `안내해 줘` · `안내하게` · `안내하도록`
+     * - `안내 음성/소리 … 제거/삭제/없애/빼/줄/꺼`
+     */
+    fun isCameraGuidanceRequest(t: String): Boolean {
+        val cameraCtx = t.contains("카메라") || t.contains("카몌라") || t.contains("캠") || t.contains("단속")
+        if (!cameraCtx) return false
+        if (t.contains("만안내") || t.contains("카메라만") || t.contains("단속카메라만")) return true
+        if ((t.contains("진행방면") || t.contains("진행방향")) && t.contains("안내")) return true
+        if (listOf("안내할것", "안내해줘", "안내하게", "안내하도록", "안내좀", "안내해라").any { t.contains(it) }) return true
+        if (Regex("(음성|소리|음향|안내음|알림음)(제거|삭제|없애|빼|줄|꺼|끄|off)").containsMatchIn(t)) return true
+        return false
     }
 
     private fun isFixedCameraMention(t: String): Boolean {

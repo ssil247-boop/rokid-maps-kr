@@ -63,7 +63,9 @@ data class RouteHazard(
     /** 카메라·보호구역 제한속도(km/h) — 모르면 -1 */
     val limitKmh: Int = -1,
     /** 어린이보호구역 경고 반경(m) — 0이면 [DEFAULT_ZONE_RADIUS_M] */
-    val radiusM: Int = 0
+    val radiusM: Int = 0,
+    /** v0.83 (DEMO-SIGNAL-ONLY-CAM-FIX-01): 카메라 종류 `speed`|`signal_speed`|`signal_only`|`section`|`mobile` (모르면 빈 문자열 → speed) */
+    val cameraKind: String = ""
 ) {
     companion object {
         const val KIND_CAMERA = "camera"
@@ -249,7 +251,12 @@ class NavigationDemoPlayer(
      */
     private val replay: ReplayTimeline? = null,
     /** v0.75 (DEMO-REALSPEED-01): 도보·자전거·대중교통 현실 속도 모의주행의 배속(기본 1×) */
-    private val timeMultiplier: Float = DemoTimingPolicy.DEFAULT_SPEED_MULTIPLIER
+    private val timeMultiplier: Float = DemoTimingPolicy.DEFAULT_SPEED_MULTIPLIER,
+    /**
+     * v0.83 (DEMO-SPEED-REAL-RESOLVER-01): 모의주행 제한속도 해석기 — 실주행과 같은 OSM/TMAP/공식 CSV/
+     * 표준노드링크를 쓴다. (lat, lng, roadName) → 제한속도(km/h, 모르면 -1). null 이면 기존 도로종류 추정.
+     */
+    private val limitResolver: ((Double, Double, String) -> Int)? = null
 ) {
 
     companion object {
@@ -310,7 +317,8 @@ class NavigationDemoPlayer(
             destinationName: String = "",
             hazards: List<RouteHazard> = emptyList(),
             replay: ReplayTimeline? = null,
-            timeMultiplier: Float = DemoTimingPolicy.DEFAULT_SPEED_MULTIPLIER
+            timeMultiplier: Float = DemoTimingPolicy.DEFAULT_SPEED_MULTIPLIER,
+            limitResolver: ((Double, Double, String) -> Int)? = null
         ): NavigationDemoPlayer =
             NavigationDemoPlayer(
                 mode = mode,
@@ -320,7 +328,8 @@ class NavigationDemoPlayer(
                 hazards = hazards,
                 destinationName = destinationName,
                 replay = replay,
-                timeMultiplier = timeMultiplier
+                timeMultiplier = timeMultiplier,
+                limitResolver = limitResolver
             )
     }
 
@@ -388,21 +397,27 @@ class NavigationDemoPlayer(
      */
     fun nextTurnPreview(elapsedMs: Int): Pair<String, Int> {
         val i = segmentIndexAt(elapsedMs)
-        val cur = segments.getOrNull(i) ?: return "" to -1
-        val curM = cur.maneuver.trim().lowercase()
+        if (segments.getOrNull(i) == null) return "" to -1
         for (j in (i + 1) until segments.size) {
             val s = segments[j]
             if (s.arrived) return "" to -1
-            val m = s.maneuver.trim().lowercase()
-            val isTurn = m.contains("left") || m.contains("right") || m.contains("uturn") || m.contains("roundabout")
-            if (!isTurn) continue
-            if (m == curM) return "" to -1
-            // 이어지는 회전까지 간격 = 다음 구간 시작 시점의 다음 회전까지 거리
-            val gap = segments.getOrNull(i + 1)?.distStartM ?: return "" to -1
+            // v0.83 (DEMO-NEXT-TURN-GAP-FIX-01): 실주행 NextTurnPreviewPolicy 와 같게 램프·출구·분기까지 포함,
+            //   같은 방향 연속 회전 스킵 제거, 간격은 다음 *회전* 스텝까지의 누적 거리로 계산한다.
+            if (!isDemoTurnStep(s.maneuver)) continue
+            var gap = 0.0
+            for (k in (i + 1)..j) gap += segments[k].distStartM.coerceAtLeast(0.0)
             if (gap < 5.0 || gap > 400.0) return "" to -1
             return s.maneuver to gap.roundToInt()
         }
         return "" to -1
+    }
+
+    /** v0.83: 모의주행 회전 스텝 판정 — NextTurnPreviewPolicy.isTurnStep 과 같은 기준. */
+    private fun isDemoTurnStep(maneuver: String): Boolean {
+        val m = maneuver.trim().lowercase()
+        return m.contains("left") || m.contains("right") || m.contains("uturn") ||
+            m.contains("roundabout") || m.contains("rotary") || m.contains("ramp") ||
+            m.contains("exit") || m.contains("fork") || m.contains("merge")
     }
 
     fun frameAt(elapsedMs: Int): DemoFrame {
@@ -932,7 +947,7 @@ class NavigationDemoPlayer(
         //   교차로 회전 접근 감속(좌/우 0.55 · 대각 0.82 · 급 0.40 · 유턴 0.32)을 반영한 시작/끝 속도.
         val legHazards = legs.map { leg ->
             val len = (leg.endM - leg.startM).coerceAtLeast(0.0)
-            hazardFor(leg, len)
+            hazardFor(leg, len, resolvedLimitFor(leg))
         }
         val cruises = FloatArray(legs.size) { legHazards[it].speedKmh }
         val maneuvers = legs.map { it.next.maneuver }
@@ -1046,8 +1061,8 @@ class NavigationDemoPlayer(
                         DemoChime.OVERSPEED_WARNING
                     } else DemoChime.NONE,
                     // v0.82 (#3 DEMO-REAL-GUIDE-PARITY-01): 실제 길안내와 같은 구조물·고속 진입·차선·고속도로 안내를 모의주행에도 싣는다.
-                    laneTurns = if (mode == TravelMode.DRIVING && leg.next.lanes.isNotEmpty())
-                        LaneGuidePolicy.encode(LaneGuidePolicy.laneCells(leg.next.maneuver, leg.next.lanes)) else "",
+                    // v0.83 (DEMO-LANE-SOURCE-PARITY-01): 모의주행 차선도 실주행처럼 스텝 lanes → OSM turn:lanes 캐시 순으로 자료가 있을 때만 싣는다.
+                    laneTurns = if (mode == TravelMode.DRIVING) demoLaneTurns(leg) else "",
                     structureKind = if (mode != TravelMode.DRIVING) "" else when (leg.next.facilityKind) {
                         "tunnel" -> "tunnel"
                         "overpass" -> if (UnderpassClassifier.classifyStep(leg.next).isSide) "overpass_side" else "overpass"
@@ -1065,7 +1080,8 @@ class NavigationDemoPlayer(
                     highwayGuideKind = if (mode == TravelMode.DRIVING) {
                         V53HighwayGuidancePolicy.guideFor(leg.next, legs.getOrNull(i + 1)?.next, legs.getOrNull(i - 1)?.next)?.kind?.key.orEmpty()
                     } else "",
-                    cameraKind = if (hazard.cameraStartM >= 0 || hazard.cameraEndM >= 0) com.rokid.hud.shared.guide.CameraKindPolicy.SPEED else ""
+                    cameraKind = if (hazard.cameraStartM >= 0 || hazard.cameraEndM >= 0)
+                        hazard.cameraKind.ifBlank { com.rokid.hud.shared.guide.CameraKindPolicy.SPEED } else ""
                 )
             )
         }
@@ -1083,6 +1099,30 @@ class NavigationDemoPlayer(
         return out
     }
 
+    /** v0.83 (DEMO-LANE-SOURCE-PARITY-01): 모의주행 차선 — 스텝 lanes → TurnLandmarkClient OSM 캐시 순. 자료 없으면 빈 문자열. */
+    private fun demoLaneTurns(leg: RouteLeg): String {
+        val step = leg.next
+        val lanes = step.lanes.ifEmpty {
+            try {
+                com.rokid.hud.phone.TurnLandmarkClient.cached(step.locationLat, step.locationLng)
+                    ?.lanesForHeading(routeBearingAtLeg(leg))?.orEmpty()
+            } catch (_: Exception) { null }.orEmpty()
+        }
+        if (lanes.isEmpty()) return ""
+        return LaneGuidePolicy.encode(LaneGuidePolicy.laneCells(step.maneuver, lanes))
+    }
+
+    /** v0.83: 이 구간의 진행 방위(도) — 경로 점이 없으면 NaN. */
+    private fun routeBearingAtLeg(leg: RouteLeg): Double {
+        val pts = realRoute?.waypoints ?: return Double.NaN
+        if (pts.size < 2) return Double.NaN
+        return try {
+            val a = interpolateAt(pts, leg.startM)
+            val b = interpolateAt(pts, (leg.startM + 8.0).coerceAtMost(leg.endM.coerceAtLeast(leg.startM + 0.1)))
+            headingDeg(a.latitude, a.longitude, b.latitude, b.longitude)
+        } catch (_: Exception) { Double.NaN }
+    }
+
     /** 구간 하나의 속도·제한속도·카메라·보호구역 — 실제 DB에서 뽑힌 위험 요소만 쓴다. */
     private data class LegHazard(
         /** v0.74 (DEMO-01): 이 구간의 순항 속도(도로·수단·제한속도 기준) — 구간 시작/끝 속도는 DemoSpeedPolicy 가 계산 */
@@ -1095,10 +1135,26 @@ class NavigationDemoPlayer(
         val schoolStartM: Int = -1,
         val schoolEndM: Int = -1,
         val schoolName: String = "",
-        val overSpeed: Boolean = false
+        val overSpeed: Boolean = false,
+        /** v0.83 (DEMO-SIGNAL-ONLY-CAM-FIX-01): 이 구간 카메라 종류 */
+        val cameraKind: String = ""
     )
 
-    private fun hazardFor(leg: RouteLeg, lenM: Double): LegHazard {
+    /** v0.83 (DEMO-SPEED-REAL-RESOLVER-01): 구간 중간 지점의 실제 제한속도(실주행 해석기). 모르면 -1. */
+    private fun resolvedLimitFor(leg: RouteLeg): Int {
+        val resolver = limitResolver ?: return -1
+        if (mode != TravelMode.DRIVING) return -1
+        val route = realRoute ?: return -1
+        if (route.waypoints.size < 2) return -1
+        return try {
+            val mid = interpolateAt(route.waypoints, (leg.startM + leg.endM) / 2.0)
+            resolver(mid.latitude, mid.longitude, leg.roadName)
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
+    private fun hazardFor(leg: RouteLeg, lenM: Double, resolvedLimit: Int = -1): LegHazard {
         val startM = leg.startM
         val endM = leg.endM
         val mid = (startM + endM) / 2.0
@@ -1120,6 +1176,8 @@ class NavigationDemoPlayer(
         val limit = when {
             inZone -> 30
             cameraLimit > 0 -> cameraLimit
+            // v0.83: 실주행 해석기(OSM/TMAP/공식 CSV) 값이 있으면 도로종류 추정(50/60/100)보다 우선한다
+            resolvedLimit > 0 -> resolvedLimit
             else -> -1
         }
         // v0.74 (DEMO-01): 실제 주행처럼 도로 제한속도·도로 종류로 순항 속도를 정하고, 카메라·보호구역이
@@ -1152,7 +1210,9 @@ class NavigationDemoPlayer(
             schoolStartM = if (inZone) 0 else if (schoolAhead != null) (schoolAhead - startM).toInt() else -1,
             schoolEndM = if (inZone) 0 else if (schoolAhead != null) (schoolAhead - endM).toInt() else -1,
             schoolName = if (inZone) zone?.name.orEmpty() else "",
-            overSpeed = chime
+            overSpeed = chime,
+            cameraKind = hazards.filter { it.kind == RouteHazard.KIND_CAMERA && it.distAlongM == camera }
+                .firstOrNull()?.cameraKind.orEmpty()
         )
     }
 
@@ -1896,6 +1956,15 @@ class NavigationDemoPlayer(
         val seg = segments.getOrNull(index) ?: return points.last()
         val d = leg.startM + (leg.endM - leg.startM) * seg.progress(elapsedMs).toDouble()
         return interpolateAt(points, d)
+    }
+
+    /** v0.83 (DEMO-SIGNBOARD-HWY-ADMIN-01): 지금 시각의 고속도로 안내 객체 — 행정동 라벨 표기에 쓴다. */
+    fun highwayGuideAt(elapsedMs: Int): HighwayGuide? {
+        if (mode != TravelMode.DRIVING || realRoute == null) return null
+        val idx = segments.indexOfFirst { it.startMs <= elapsedMs && elapsedMs < it.endMs }
+        val i = if (idx < 0) routeLegs.lastIndex else idx
+        val leg = routeLegs.getOrNull(i) ?: return null
+        return V53HighwayGuidancePolicy.guideFor(leg.next, routeLegs.getOrNull(i + 1)?.next, routeLegs.getOrNull(i - 1)?.next)
     }
 
     /**

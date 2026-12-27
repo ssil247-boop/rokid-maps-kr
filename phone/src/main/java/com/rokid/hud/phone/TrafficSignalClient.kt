@@ -40,7 +40,13 @@ data class SignalReading(
     /** 계획표(TOD) 기반 추정값인가 — true 면 실제 신호와 다를 수 있음 */
     val estimated: Boolean = false,
     /** 어느 제공원인가 — `seoul` | `incheon_tod` */
-    val source: String = ""
+    val source: String = "",
+    /**
+     * v0.83 (SIGNAL-BADGE-INTERSECTION-ANCHOR-01): 이 신호를 가져온 **교차로 좌표**.
+     * 배지 앞/뒤·통과 판정을 다음 안내 회전점이 아니라 실제 교차로 기준으로 한다. 모르면 0.
+     */
+    val interLat: Double = 0.0,
+    val interLng: Double = 0.0
 ) {
     /** v5.2 (#17): 추정값이면 배지에 `·추정` 이 붙는다. */
     fun badgeText(): String = SignalDisplayPolicy.badgeText(state, remainSec, estimated)
@@ -712,7 +718,9 @@ object TrafficSignalClient {
                     if (body != null) {
                         val reading = SeoulSignalApi.parse(body, headingDeg, maneuver)
                         if (reading != null) {
-                            latest = reading
+                            // v0.83 (SIGNAL-BADGE-INTERSECTION-ANCHOR-01): 교차로 좌표를 실어 보낸다
+                            val cross = seoulCrossroads.firstOrNull { it.itstId == itstId }
+                            latest = reading.copy(interLat = cross?.lat ?: 0.0, interLng = cross?.lng ?: 0.0)
                             latestAtMs = System.currentTimeMillis()
                         } else clearLatestForRegion(SignalRegion.SEOUL)
                     } else clearLatestForRegion(SignalRegion.SEOUL)
@@ -733,7 +741,8 @@ object TrafficSignalClient {
                         )
                         val reading = plan?.let { IncheonSignalApi.readingFromPlan(it, System.currentTimeMillis()) }
                         if (reading != null) {
-                            latest = reading
+                            // v0.83 (SIGNAL-BADGE-INTERSECTION-ANCHOR-01): 실제 교차로 좌표를 싣는다(x=경도, y=위도)
+                            latest = reading.copy(interLat = nearest.yCoord, interLng = nearest.xCoord)
                             latestAtMs = System.currentTimeMillis()
                         } else clearLatestForRegion(SignalRegion.INCHEON)
                     } else clearLatestForRegion(SignalRegion.INCHEON)

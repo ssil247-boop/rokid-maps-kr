@@ -6,6 +6,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.io.OutputStreamWriter
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -61,25 +62,44 @@ data class RoadFeature(
     val rampOneway: Boolean = false,
     /** 주변 고속도로 이름(예: `경인고속도로`) — 모르면 빈 문자열 */
     val motorwayName: String = "",
+    /** v0.83 (OSM-BRIDGE-OVERPASS-LINK-01): 주변 교량(bridge=yes) 까지 거리(m) — 없으면 -1 */
+    val bridgeDistM: Double = -1.0,
+    val bridgeName: String = "",
+    val bridgeLat: Double = 0.0,
+    val bridgeLng: Double = 0.0,
+    /** v0.83: 주변 고가도로(양수 layer) 까지 거리(m) — 없으면 -1 */
+    val overpassDistM: Double = -1.0,
+    val overpassName: String = "",
+    val overpassLat: Double = 0.0,
+    val overpassLng: Double = 0.0,
     /** 조회 시각(ms) */
     val fetchedAtMs: Long = 0L
 ) {
     val hasUnderpass: Boolean get() = underpassDistM >= 0.0
     val hasRamp: Boolean get() = rampDistM >= 0.0
+    val hasBridge: Boolean get() = bridgeDistM >= 0.0
+    val hasOverpass: Boolean get() = overpassDistM >= 0.0
 }
 
 object RoadFeatureClient {
 
     private const val TAG = "RoadFeatureClient"
 
-    /** 캐시 격자 크기(도) — 위도 약 700m */
-    private const val GRID_DEG = 0.0063
+    /** 캐시 격자 크기(도) — 약 500m (v0.83: 700m → 500m, 첫 구간 지연 완화) */
+    private const val GRID_DEG = 0.0045
     /** 캐시 유효 시간(ms) */
     private const val TTL_MS = 20L * 60L * 1000L
-    /** 조회 최소 간격(ms) — GPS 가 1초마다 들어와도 이보다 자주 묻지 않는다 */
-    private const val MIN_INTERVAL_MS = 20_000L
+    /** 조회 최소 간격(ms) — GPS 가 1초마다 들어와도 이보다 자주 묻지 않는다 (v0.83: 20초 → 6초) */
+    private const val MIN_INTERVAL_MS = 6_000L
+    /** v0.83 (ROAD-FEATURE-CACHE-WARM-01): 경로 선조회 간격(ms) — 공용 Overpass 예의 */
+    private const val PREFETCH_GAP_MS = 700L
     /** 지하차도·램프를 찾는 반경(m) — 옆길 판정은 이 안에서만 */
     private const val SEARCH_RADIUS_M = 260
+
+    /** v0.83: 램프로 보는 도로 종류 — 고속 램프 + 자동차전용·국도 램프 */
+    private val RAMP_HIGHWAYS = setOf("motorway_link", "trunk_link", "primary_link")
+    /** v0.83: 본선 이름을 쓰는 간선 — 고속도로·자동차전용도로 */
+    private val TRUNK_HIGHWAYS = setOf("motorway", "trunk")
 
     private val USER_AGENT = "RokidHudMaps-KR/2.28 (road feature: underpass, motorway_link)"
 
@@ -88,7 +108,8 @@ object RoadFeatureClient {
         "https://overpass.kumi.systems/api/interpreter"
     )
 
-    private val cache = HashMap<String, RoadFeature>()
+    // v0.83 (ROAD-FEATURE-CACHE-CONCURRENCY-01): HashMap → ConcurrentHashMap, TTL(20분) 만료 정리
+    private val cache = ConcurrentHashMap<String, RoadFeature>()
     private val inFlight = AtomicBoolean(false)
     private var lastRequestAtMs = 0L
     private var backoffUntilMs = 0L
@@ -96,12 +117,54 @@ object RoadFeatureClient {
         Thread(r, "road-feature").apply { isDaemon = true }
     }
 
+    /**
+     * v0.83 (ROAD-FEATURE-CACHE-WARM-01): 경로를 받자마자 앞쪽 격자 몇 곳을 미리 조회해둔다 —
+     * 첫 구간에서 OSM 구조물 캐시가 비어 지하차도·고가·교량 안내가 늦어지는 것을 줄인다.
+     */
+    fun prefetchAlong(points: List<Waypoint>, maxCells: Int = 6) {
+        if (points.size < 2) return
+        val keys = LinkedHashSet<String>()
+        val cells = ArrayList<Pair<Double, Double>>()
+        var lastLat = points[0].latitude; var lastLng = points[0].longitude
+        for (p in points) {
+            if (cells.size >= maxCells) break
+            if (cells.isNotEmpty() && haversineM(lastLat, lastLng, p.latitude, p.longitude) < 350.0) continue
+            lastLat = p.latitude; lastLng = p.longitude
+            if (cached(p.latitude, p.longitude) != null) continue
+            if (!keys.add(keyOf(p.latitude, p.longitude))) continue
+            cells.add(p.latitude to p.longitude)
+        }
+        if (cells.isEmpty()) return
+        executor.execute {
+            for ((la, ln) in cells) {
+                try {
+                    if (cached(la, ln) == null) {
+                        val feature = fetch(la, ln)
+                        if (feature != null) cache[keyOf(la, ln)] = feature
+                    }
+                } catch (e: Exception) {
+                    Log.d(TAG, "경로 선조회 실패: ${e.message}")
+                }
+                try { Thread.sleep(PREFETCH_GAP_MS) } catch (_: InterruptedException) { return@execute }
+            }
+        }
+    }
+
     /** 캐시된 값(없으면 null) — 이 값만 동기적으로 읽어 안내에 쓴다. */
     fun cached(lat: Double, lng: Double): RoadFeature? {
         val key = keyOf(lat, lng)
         val f = cache[key] ?: return null
-        if (System.currentTimeMillis() - f.fetchedAtMs > TTL_MS) return null
+        val now = System.currentTimeMillis()
+        if (now - f.fetchedAtMs > TTL_MS) {
+            cache.remove(key, f)
+            return null
+        }
         return f
+    }
+
+    /** v0.83: TTL 이 지난 캐시 항목을 정리한다. */
+    private fun purgeExpired(now: Long = System.currentTimeMillis()) {
+        cache.entries.removeIf { now - it.value.fetchedAtMs > TTL_MS }
     }
 
     /**
@@ -111,13 +174,17 @@ object RoadFeatureClient {
     fun refresh(lat: Double, lng: Double) {
         if (lat == 0.0 && lng == 0.0) return
         val now = System.currentTimeMillis()
+        purgeExpired(now)
         if (now < backoffUntilMs) return
         if (now - lastRequestAtMs < MIN_INTERVAL_MS) return
         cached(lat, lng)?.let { return } // 이 격자는 이미 최신
+        // v0.83 (OVERPASS-QUERY-MERGE-OPT-01): 제한속도 클라이언트가 방금 같은 격자를 조회했으면 중복 호출을 건넌다
+        if (OverpassSharedGate.recentlyQueriedByOther("road", lat, lng, now)) return
         if (!inFlight.compareAndSet(false, true)) return
         lastRequestAtMs = now
         executor.execute {
             try {
+                OverpassSharedGate.mark("road", lat, lng)
                 val feature = fetch(lat, lng)
                 if (feature != null) cache[keyOf(lat, lng)] = feature
             } catch (e: Exception) {
@@ -154,6 +221,11 @@ object RoadFeatureClient {
             "way(around:$r,$lat,$lng)[\"tunnel\"][\"highway\"];" +
             "way(around:$r,$lat,$lng)[\"layer\"~\"^-\"][\"highway\"];" +
             "way(around:$r,$lat,$lng)[\"highway\"~\"^(motorway_link|motorway)$\"];" +
+            // v0.83 (OSM-BRIDGE-OVERPASS-LINK-01): 대교·교량(bridge=yes), 양수 layer(고가·지상 위),
+            //   자동차전용·국도 램프(trunk_link·primary_link·trunk) 추가.
+            "way(around:$r,$lat,$lng)[\"bridge\"][\"highway\"];" +
+            "way(around:$r,$lat,$lng)[\"layer\"~\"^[1-9]\"][\"highway\"];" +
+            "way(around:$r,$lat,$lng)[\"highway\"~\"^(trunk_link|primary_link|trunk)$\"];" +
             ");out tags geom 60;"
         for (endpoint in ENDPOINTS) {
             val body = post(endpoint, query) ?: continue
@@ -209,6 +281,15 @@ object RoadFeatureClient {
         var bestRampDir = -1.0
         var bestRampOneway = false
         var motorwayName = ""
+        // v0.83 (OSM-BRIDGE-OVERPASS-LINK-01): 교량·고가 후보
+        var bestBridgeDist = Double.MAX_VALUE
+        var bestBridgeName = ""
+        var bestBridgeLat = 0.0
+        var bestBridgeLng = 0.0
+        var bestOverDist = Double.MAX_VALUE
+        var bestOverName = ""
+        var bestOverLat = 0.0
+        var bestOverLng = 0.0
         val underpassCandidates = ArrayList<com.rokid.hud.shared.guide.UnderpassDirectionGuardPolicy.Candidate>()
         for (i in 0 until elements.length()) {
             val el = elements.optJSONObject(i) ?: continue
@@ -259,7 +340,20 @@ object RoadFeatureClient {
                     bestOneway = cOneway
                 }
             }
-            if (highway == "motorway_link" && d < bestRampDist) {
+            val isBridge = tags.optString("bridge", "").trim().lowercase().let { it.isNotEmpty() && it != "no" }
+            val isElevated = layerRaw.toIntOrNull()?.let { it > 0 } == true
+            if (isBridge && !isRailway && !nonRoadHighway && d < bestBridgeDist) {
+                bestBridgeDist = d
+                bestBridgeName = name
+                bestBridgeLat = elLat
+                bestBridgeLng = elLng
+            } else if (isElevated && !isBridge && !isRailway && !nonRoadHighway && d < bestOverDist) {
+                bestOverDist = d
+                bestOverName = name
+                bestOverLat = elLat
+                bestOverLng = elLng
+            }
+            if (highway in RAMP_HIGHWAYS && d < bestRampDist) {
                 bestRampDist = d
                 bestRampLat = elLat
                 bestRampLng = elLng
@@ -274,7 +368,7 @@ object RoadFeatureClient {
                     bestRampOneway = false
                 }
             }
-            if (highway == "motorway" && motorwayName.isBlank() && name.isNotBlank() && d <= SEARCH_RADIUS_M) {
+            if (highway in TRUNK_HIGHWAYS && motorwayName.isBlank() && name.isNotBlank() && d <= SEARCH_RADIUS_M) {
                 motorwayName = name
             }
         }
@@ -298,6 +392,14 @@ object RoadFeatureClient {
             rampDirDeg = bestRampDir,
             rampOneway = bestRampOneway,
             motorwayName = motorwayName,
+            bridgeDistM = if (bestBridgeDist != Double.MAX_VALUE) bestBridgeDist else -1.0,
+            bridgeName = bestBridgeName,
+            bridgeLat = bestBridgeLat,
+            bridgeLng = bestBridgeLng,
+            overpassDistM = if (bestOverDist != Double.MAX_VALUE) bestOverDist else -1.0,
+            overpassName = bestOverName,
+            overpassLat = bestOverLat,
+            overpassLng = bestOverLng,
             fetchedAtMs = System.currentTimeMillis()
         )
     }

@@ -86,8 +86,8 @@ class V073FixesTest {
 
         val demo = service.substringAfter("private fun demoStateMessage(").substringBefore("private fun ")
         assertTrue(demo.contains("lanePublic = frame.laneTurns.isNotBlank()"))
-        // v0.82 (#3): 모의주행도 viaPoints 를 실제 값(로드명)으로 싣는다
-        assertTrue(demo.contains("viaPoints = if (demoDriving) frame.roadName else \"\""))
+        // v0.83 (DEMO-VIAPOINTS-CLEAN-01): 모의주행 viaPoints 에 현재 도로명을 채우지 않는다
+        assertTrue(demo.contains("viaPoints = \"\","))
     }
 
     @Test

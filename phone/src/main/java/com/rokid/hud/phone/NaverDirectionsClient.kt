@@ -94,6 +94,21 @@ object NaverDirectionsClient {
                 text.isBlank() -> guideLabel(type)
                 else -> "${guideLabel(type)} — $text"
             }
+            // v0.83 (NAVER-DIRECTIONS-FIELDS-01): roadName·roadClass·facilityKind·landmark 보강
+            val naverRoadName = g.optString("roadName", "").trim().ifBlank {
+                Regex("""([가-힣A-Za-z0-9]{1,15}(?:대로|로|길))(?=\s|$|[에서쪽방면,])""").find(text)?.groupValues?.getOrNull(1).orEmpty()
+            }
+            val naverFacilityRaw = g.optString("facilityType", "").trim()
+            val naverFacilityKind = UnderpassClassifier.facilityKind(naverFacilityRaw).ifBlank {
+                when {
+                    text.contains("지하차도") -> "underpass"
+                    text.contains("고가") -> "overpass"
+                    text.contains("터널") -> "tunnel"
+                    com.rokid.hud.shared.guide.RoadStructureIconPolicy.isBridgeName(text) -> "bridge"
+                    else -> ""
+                }
+            }
+            val naverLandmark = g.optString("landmark", "").trim().ifBlank { g.optString("name", "").trim() }
             steps.add(
                 NavigationStep(
                     instruction = instruction,
@@ -101,7 +116,12 @@ object NaverDirectionsClient {
                     distance = if (isArrive) 0.0 else dist,
                     duration = if (isArrive) 0.0 else durSec,
                     locationLat = p.latitude,
-                    locationLng = p.longitude
+                    locationLng = p.longitude,
+                    roadName = naverRoadName,
+                    roadClass = HighwayClassifier.fromRoadName(naverRoadName)?.key ?: "",
+                    facilityKind = naverFacilityKind,
+                    facilityName = if (naverFacilityKind.isNotBlank()) naverLandmark else "",
+                    landmark = naverLandmark
                 )
             )
         }

@@ -58,12 +58,19 @@ object TurnLandmarkClient {
     private const val USER_AGENT = "RokidHudMaps-KR/2.3 (turn info: landmark, lanes)"
     private const val SEARCH_RADIUS_M = 50
     private const val LANE_SEARCH_RADIUS_M = 30
-    private const val MAX_PREFETCH = 5
+    private const val MAX_PREFETCH = 8
     private const val QUERY_GAP_MS = 1800L
-    /** 공용 Overpass 가 용량 초과(429·502·504)일 때 이 시간 동안 더 호출하지 않는다. */
+    /** v0.83 (LANE-PREFETCH-LATENCY-01): 첫 몇 곳은 짧은 간격으로 빠르게 채운다 */
+    private const val FAST_GAP_MS = 650L
+    private const val FAST_GAP_COUNT = 3
+    private const val MAX_PREFETCH_STRAIGHT = 5
+    /** v0.83: 공용 Overpass 백오프 — 첫 실패 15초에서 시작해 성공 시 초기화, 최대 60초 */
+    private const val INITIAL_BACKOFF_MS = 15_000L
+    /** 공용 Overpass 가 용량 초과(429·502·504)일 때 최대 이 시간 동안 더 호출하지 않는다. */
     private const val BACKOFF_MS = 60_000L
 
     @Volatile private var backoffUntil = 0L
+    @Volatile private var backoffMs = INITIAL_BACKOFF_MS
     private val EMPTY = TurnPointInfo()
 
     /** 좌표키 → 조회 결과. 빈 결과도 캐시해 같은 지점을 반복 조회하지 않는다. */
@@ -88,18 +95,19 @@ object TurnLandmarkClient {
         }.filter { cache[key(it.lat, it.lon)] == null }
         // 회전 스텝을 먼저, 그 다음 직진 스텝을 조회한다(직진이 많아 회전 조회를 굶기지 않게).
         val turns = all.filter { isTurnManeuver(it.maneuver) }.distinctBy { it.lat to it.lon }.take(MAX_PREFETCH)
-        val straights = all.filter { !isTurnManeuver(it.maneuver) }.distinctBy { it.lat to it.lon }.take(3)
+        val straights = all.filter { !isTurnManeuver(it.maneuver) }.distinctBy { it.lat to it.lon }.take(MAX_PREFETCH_STRAIGHT)
         val targets = (turns + straights).distinctBy { it.lat to it.lon }
         if (targets.isEmpty()) return
         val appContext = context.applicationContext
         executor.execute {
-            for (t in targets) {
+            for ((idx, t) in targets.withIndex()) {
                 try {
                     lookupBlocking(appContext, t.lat, t.lon, t.maneuver, t.headingDeg)
                 } catch (e: Exception) {
                     Log.w(TAG, "prefetch 실패 ${key(t.lat, t.lon)}: ${e.message}")
                 }
-                try { Thread.sleep(QUERY_GAP_MS) } catch (_: InterruptedException) { return@execute }
+                // v0.83 (LANE-PREFETCH-LATENCY-01): 첫 3곳은 650ms 간격으로 빨리, 이후엔 1.8초 간격
+                try { Thread.sleep(if (idx < FAST_GAP_COUNT) FAST_GAP_MS else QUERY_GAP_MS) } catch (_: InterruptedException) { return@execute }
             }
         }
     }
@@ -149,6 +157,8 @@ object TurnLandmarkClient {
     ): TurnPointInfo {
         val k = key(lat, lon)
         cache[k]?.let { return it }
+        // v0.83 (LANE-PREFETCH-LATENCY-01): 백오프 중에는 빈 결과를 캐시하지 않는다 — 잠시면 다시 조회한다.
+        if (System.currentTimeMillis() < backoffUntil) return TurnPointInfo()
 
         val keys = try { RouteApiSettings.load(context) } catch (_: Exception) { null }
         val naverBuilding = if (keys != null && keys.hasNaver) {
@@ -166,6 +176,9 @@ object TurnLandmarkClient {
         if (!info.isEmpty) Log.i(TAG, "회전 지점 $k → ${info.landmark} / ${info.lanes.size}차선")
         return info
     }
+
+    /** v0.83 (STRAIGHT-LANDMARK-01): 직진 스텝(출발·도착·계속 직진 제외)도 랜드마크 대상으로본다. */
+    fun isStraightLaneStep(step: NavigationStep): Boolean = !isTurnStep(step) && isLaneStep(step)
 
     /** 회전 안내가 필요한 스텝인지(출발·직진·도착 제외). */
     fun isTurnStep(step: NavigationStep): Boolean {
@@ -233,11 +246,12 @@ object TurnLandmarkClient {
         }
         for (endpoint in OVERPASS_URLS) {
             val body = postOverpass(endpoint, query) ?: continue
+            backoffMs = INITIAL_BACKOFF_MS // v0.83: 성공하면 백오프 초기화
             return try {
                 val json = JSONObject(body)
                 val pick = pickLanes(json, lat, lng, maneuver, headingDeg)
                 TurnPointInfo(
-                    landmark = pickBestName(json, lat, lng) ?: "",
+                    landmark = pickBestName(json, lat, lng, headingDeg) ?: "",
                     lanes = pick.lanes,
                     wayBearingDeg = pick.wayBearingDeg,
                     turnLanesRaw = pick.turnLanesRaw,
@@ -250,7 +264,9 @@ object TurnLandmarkClient {
             }
         }
         // 모든 엔드포인트가 실패 — 잠시 쉬었다가 다시 시도한다(안내는 기존 문구로 계속).
-        backoffUntil = System.currentTimeMillis() + BACKOFF_MS
+        // v0.83: 첫 실패 15초 → 성공하면 초기화, 연속 실패하면 2배씩 늘려 최대 60초
+        backoffUntil = System.currentTimeMillis() + backoffMs
+        backoffMs = (backoffMs * 2).coerceAtMost(BACKOFF_MS)
         return TurnPointInfo()
     }
 
@@ -282,9 +298,10 @@ object TurnLandmarkClient {
         }
     }
 
-    private fun pickBestName(json: JSONObject, lat: Double, lng: Double): String? {
+    private fun pickBestName(json: JSONObject, lat: Double, lng: Double, headingDeg: Double = Double.NaN): String? {
         val elements = json.optJSONArray("elements") ?: return null
-        data class Candidate(val name: String, val priority: Int, val distance: Double)
+        // v0.83 (LANDMARK-DIRECTION-GUARD-01): 진행 방향 뒤편(각도 > 90°) 상점이 가깝다는 이유로 선택되던 것을 막는다
+        data class Candidate(val name: String, val priority: Int, val distance: Double, val behind: Boolean)
 
         val candidates = ArrayList<Candidate>()
         for (i in 0 until elements.length()) {
@@ -295,6 +312,8 @@ object TurnLandmarkClient {
             if (name.all { it.isDigit() }) continue
             val (elLat, elLng) = centerOf(el) ?: continue
             val dist = haversineM(lat, lng, elLat, elLng)
+            val bearing = bearingDeg(lat, lng, elLat, elLng).toFloat()
+            val behind = headingDeg.isFinite() && angleDelta(bearing, headingDeg.toFloat()) > 90f
             val priority = when {
                 tags.has("shop") -> 0
                 tags.has("amenity") -> {
@@ -309,10 +328,11 @@ object TurnLandmarkClient {
                 tags.has("building") -> 3
                 else -> 4
             }
-            candidates.add(Candidate(name, priority, dist))
+            candidates.add(Candidate(name, priority, dist, behind))
         }
         if (candidates.isEmpty()) return null
-        return candidates.sortedWith(compareBy({ it.priority }, { it.distance })).first().name
+        // 진행 방향 앞쪽 후보를 먼저 고르고, 앞쪽이 없으면 뒤쪽 후보로 폴백한다(지어내지 않음).
+        return candidates.sortedWith(compareBy({ it.behind }, { it.priority }, { it.distance })).first().name
     }
 
     private data class LanePick(

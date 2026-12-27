@@ -654,6 +654,24 @@ class NavigationManager(
     fun rawLaneTurnsAt(lat: Double, lng: Double): String = laneTurnsInternal(lat, lng, gated = false)
 
     /**
+     * v0.83 (TRIPLE-LANE-LABEL-OFFSET-01): 5칸 초과 차선을 뒤에서 잘았을 때 앞에서 버린 칸 수(offset).
+     * 안경 요약 라벨이 차선 번호를 원본 기준으로 맞추는 데 쓴다. 모르면 0.
+     */
+    fun laneTurnsOffsetAt(lat: Double, lng: Double): Int {
+        if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return 0
+        val stepList = steps
+        val turn = currentGuidanceTurn(lat, lng) ?: return 0
+        val speedKmhForLane = if (lastSpeed > 0f) lastSpeed * 3.6 else Double.NaN
+        if (!com.rokid.hud.shared.guide.ElasticDisplayPolicy.withinLaneRange(speedKmhForLane, turn.distanceM)) return 0
+        val idx = turn.index
+        val step = stepList.getOrNull(idx) ?: return 0
+        val lanes = step.lanes.ifEmpty { turnPoints[idx]?.lanesForHeading(lastFix?.bearingDeg)?.ifEmpty { null }.orEmpty() }
+        val overrides = try { UserLaneOverridePrefs.get(context).find(lat, lng) } catch (_: Exception) { emptyList() }
+        if (overrides.isNotEmpty()) return 0
+        return LaneGuidePolicy.laneCellsWithOffset(step.maneuver, lanes).offset
+    }
+
+    /**
      * v0.73 (LANE-01): 지금 안내 중인 회전의 차선 자료가 **검증된 공개 자료**(OSM `turn:lanes`·경로 API `lanes`·
      * 사용자 1회 터치 보정)인지. false 면 안경은 차선 화살표를 그리지 않는다(추측 차선 표시 금지).
      */
@@ -1716,7 +1734,8 @@ class NavigationManager(
                     turnPoints[index] = found
                     val current = steps.getOrNull(index) ?: return@Thread
                     // v3.6: 직진 스텝은 차선 자료만 붙인다(상점·건물 이름은 회전 스텝에만).
-                    val updateLandmark = TurnLandmarkClient.isTurnStep(current)
+                    // v0.83 (STRAIGHT-LANDMARK-01): 주요 직진 스텝도 랜드마크를 붙인다
+                    val updateLandmark = TurnLandmarkClient.isTurnStep(current) || TurnLandmarkClient.isStraightLaneStep(current)
                     val updated = current.copy(
                         landmark = if (updateLandmark) found.landmark.ifBlank { current.landmark } else current.landmark,
                         lanes = current.lanes.ifEmpty { found.lanesForHeading(lastFix?.bearingDeg ?: headingForLookup) }
@@ -1730,7 +1749,7 @@ class NavigationManager(
         }
 
         if (info == null) return step
-        val useLandmark = TurnLandmarkClient.isTurnStep(step)
+        val useLandmark = TurnLandmarkClient.isTurnStep(step) || TurnLandmarkClient.isStraightLaneStep(step)
         return step.copy(
             landmark = if (useLandmark) info.landmark.ifBlank { step.landmark } else step.landmark,
             lanes = step.lanes.ifEmpty { info.lanesForHeading(headingNow) }

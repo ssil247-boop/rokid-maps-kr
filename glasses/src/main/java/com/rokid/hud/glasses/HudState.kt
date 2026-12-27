@@ -186,6 +186,10 @@ data class HudState(
     val laneTurns: String = "",
     /** v0.73 (LANE-01): 차선 자료가 검증된 공개 자료(OSM turn:lanes·경로 API)인지 — false 면 차선 화살표를 그리지 않는다 */
     val lanePublic: Boolean = false,
+    /** v0.83 (TRIPLE-LANE-LABEL-OFFSET-01): 5칸 초과 차선 절단 offset — 차선 번호 표시 보정 */
+    val laneOffset: Int = 0,
+    /** v0.83 (MAP-HEADING-UP-TOGGLE-01): 안내방향 위쪽 지도회전 ON/OFF — false 면 지도고정(북쪽 위) */
+    val headingUpMap: Boolean = true,
     /** v0.73 (CENTER-01): 가운데 보조 줄 — 중간 경유 지점 이름(예: `가정교차로 · 계산역`). 없으면 빈 문자열 */
     val viaPoints: String = "",
     /** v0.76 (CENTER-CLEAR-TURN-01): 방금 안내한 회전을 지나 직진 구간 — 지난 회전 문구를 지우고 다음 회전만 표시 */

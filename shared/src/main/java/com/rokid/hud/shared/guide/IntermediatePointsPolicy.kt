@@ -33,10 +33,14 @@ object IntermediatePointsPolicy {
     private fun clean(raw: String?): String =
         raw?.trim()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
 
+    /** v0.83 (VIAPOINTS-LEN-01): 경유 지점 이름 최대 길이 — 기존 14자 → 28자 */
+    const val MAX_NAME_CHARS = 28
+
     private fun isGeneric(name: String): Boolean {
         if (name in GENERIC) return true
         // 안내 문장처럼 긴 글은 지점 이름이 아니다.
-        if (name.length > 14) return true
+        // v0.83 (VIAPOINTS-LEN-01): 14자 제한 완화 — 28자까지 허용(긴 건물명·기관명이 빠지지 않게)
+        if (name.length > MAX_NAME_CHARS) return true
         if (name.length < 2) return true
         // 숫자·기호만 있으면 지점 이름이 아니다.
         if (name.none { it.isLetter() }) return true

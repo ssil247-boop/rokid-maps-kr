@@ -107,13 +107,37 @@ class OverpassSpeedLimitClient {
         return chosen?.speedKmh ?: -1
     }
 
+    /**
+     * v0.83 (LANES-PER-DIR-PASS-01): 지금 위치·진행 방향의 도로 **편도 차로수** — OSM `lanes`·`turn:lanes` 에서 읽는다.
+     * 양방향 도로는 총 차로수의 절반(올림), 일방통행이면 총 차로수. 모르면 -1.
+     */
+    fun getCachedLanesPerDirection(lat: Double, lng: Double, headingDeg: Double? = null): Int {
+        if (lat == 0.0 && lng == 0.0) return -1
+        val now = System.currentTimeMillis()
+        val cell = bestSpeedCell(lat, lng, now) ?: return -1
+        val chosen = chooseBestWay(cell.candidates, headingDeg, lat, lng) ?: return -1
+        return lanesPerDirectionOf(chosen.lanesTotal, chosen.oneway)
+    }
+
+    internal fun lanesPerDirectionOf(lanesTotal: Int, oneway: Boolean): Int {
+        if (lanesTotal <= 0) return -1
+        if (oneway) return lanesTotal
+        return (lanesTotal + 1) / 2
+    }
+
     private fun querySpeedLimit(lat: Double, lng: Double) {
         try {
+            // v0.83 (OVERPASS-QUERY-MERGE-OPT-01): 구조물 클라이언트가 방금 같은 격자를 조회했으면 중복 호출을 건넌다
+            if (OverpassSharedGate.recentlyQueriedByOther("speed", lat, lng)) return
+            OverpassSharedGate.mark("speed", lat, lng)
             val query = "[out:json][timeout:8];way(around:$WAY_QUERY_RADIUS_M,$lat,$lng)" +
-                "[highway][~\"^(maxspeed|maxspeed:conditional|maxspeed:forward|maxspeed:backward|zone:maxspeed|source:maxspeed)$\"~\".\"];out tags geom;"
+                // v0.83 (LANES-PER-DIR-PASS-01): lanes·turn:lanes 도 함께 받아 편도 차로수를 전달한다
+                "[highway][~\"^(maxspeed|maxspeed:conditional|maxspeed:forward|maxspeed:backward|zone:maxspeed|source:maxspeed|lanes|lanes:forward|turn:lanes)$\"~\".\"];out tags geom;"
             val body = postOverpass(query)
             if (body != null) {
-                val candidates = parseOverpassCandidates(body, lat, lng)
+                // v0.83 (OVERPASS-CONDITIONAL-TIME-01): 현재 시각(hourOfDay)을 넘겨 maxspeed:conditional 반영
+                val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                val candidates = parseOverpassCandidates(body, lat, lng, hour)
                 speedCells[cellKey(lat, lng)] = SpeedCell(lat, lng, candidates, System.currentTimeMillis())
             }
         } catch (e: Exception) {
@@ -277,13 +301,19 @@ class OverpassSpeedLimitClient {
             val onewayRaw = tags.optString("oneway", "").lowercase().trim()
             val oneway = onewayRaw in setOf("yes", "1", "true", "-1")
             val parkingAisle = tags.optString("service", "").lowercase() == "parking_aisle"
+            // v0.83 (LANES-PER-DIR-PASS-01): 차로수 — lanes 숫자 → turn:lanes 칸 수 → lanes:forward 순으로
+            val lanesRaw = tags.optString("lanes", "").trim().toIntOrNull()
+            val turnLanesCount = tags.optString("turn:lanes", "").trim().takeIf { it.isNotEmpty() }?.split('|')?.size
+            val lanesForward = tags.optString("lanes:forward", "").trim().toIntOrNull()
+            val lanesTotal = lanesRaw ?: turnLanesCount ?: lanesForward ?: -1
             candidates.add(
                 WaySpeedCandidate(
                     minDist, highway, speedKmh, segBearing, pts,
                     speedForwardKmh = if (speedForward > 0) speedForward else speedKmh,
                     speedBackwardKmh = if (speedBackward > 0) speedBackward else speedKmh,
                     oneway = oneway,
-                    parkingAisle = parkingAisle
+                    parkingAisle = parkingAisle,
+                    lanesTotal = lanesTotal
                 )
             )
         }
@@ -362,7 +392,9 @@ internal data class WaySpeedCandidate(
     val speedForwardKmh: Int = speedKmh,
     val speedBackwardKmh: Int = speedKmh,
     val oneway: Boolean = false,
-    val parkingAisle: Boolean = false
+    val parkingAisle: Boolean = false,
+    /** v0.83 (LANES-PER-DIR-PASS-01): OSM lanes 총 차로수(모르면 -1) */
+    val lanesTotal: Int = -1
 )
 
 /** 운전에 쓰는 도로 등급인지(보도·자전거도로·계단 등 제외). */

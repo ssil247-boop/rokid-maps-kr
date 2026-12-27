@@ -96,7 +96,7 @@ class V077GlassesTest {
 
     @Test
     fun `V077_g5 폰 배터리는 13px 밝은 글씨로 표시하고 미수신-오래됨이면 폰 -- 퍼센트 로 보여 준다`() {
-        assertEquals(13f, HudRenderPolicy.TOP_PHONE_BATTERY_TEXT_SIZE, 0.001f)
+        assertEquals(10f, HudRenderPolicy.TRIPLE_PHONE_BATTERY_TEXT_SIZE, 0.001f)
         assertEquals("폰 84%", HudRenderPolicy.phoneBatteryLabel(84, stale = false))
         assertEquals("폰 --%", HudRenderPolicy.phoneBatteryLabel(-1, stale = true))
         assertEquals("폰 --%", HudRenderPolicy.phoneBatteryLabel(84, stale = true))
@@ -107,7 +107,7 @@ class V077GlassesTest {
         val top = hudView.substringAfter("private fun drawTopRightBattery(").substringBefore("private fun drawTripleLeftZone(")
         assertTrue(top.contains("HudRenderPolicy.phoneBatteryLabel(state.phoneBatteryPct, phoneStale)"))
         assertTrue(top.contains("Typeface.BOLD"))
-        assertTrue(top.contains("textSize = HudRenderPolicy.TOP_PHONE_BATTERY_TEXT_SIZE"))
+        assertTrue(top.contains("textSize = HudRenderPolicy.TRIPLE_PHONE_BATTERY_TEXT_SIZE * batScale"))
         assertFalse("if (state.phoneBatteryPct in 0..100) {", top.contains("if (state.phoneBatteryPct in 0..100) {"))
         // 3분할 외 레이아웃 상태줄에도 폰 배터리를 그린다
         val status = hudView.substringAfter("private fun drawStatusBar(").substringBefore("private fun drawModeIndicator(")

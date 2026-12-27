@@ -249,7 +249,7 @@ class HudV46Test {
         // 미니맵은 지도 사각형 안으로 자른다(clipRect) — 상단 2/3(중앙 AR) 침범 금지
         val fn = view.substring(view.indexOf("private fun drawTripleMiniMap"), view.indexOf("private fun drawTripleRouteArrow"))
         assertTrue(fn.contains("canvas.clipRect(left, top, left + mw, top + mh)"))
-        assertTrue(fn.contains("canvas.rotate(-displayBearingDeg, cx, cy)"))
+        assertTrue(fn.contains("canvas.rotate(-mapRotationDeg, cx, cy)"))
         // 단속카메라 링 안에 숫자(문자열)를 그린다
         assertTrue(fn.contains("canvas.drawText(badge, s[0], baseline, tripleCameraTextPaint)"))
         // 링 안 숫자가 경로선에 묻히지 않게 어두운 노치를 먼저 깐다

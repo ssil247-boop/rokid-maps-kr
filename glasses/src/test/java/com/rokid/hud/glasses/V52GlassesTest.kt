@@ -140,7 +140,8 @@ class V52GlassesTest {
         val act = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudActivity.kt").readText()
         val view = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudView.kt").readText()
         assertTrue(act.contains("smoothBearingDeg") || view.contains("smoothBearingDeg"))
-        assertTrue(view.contains("-displayBearingDeg") || view.contains("rotate(-displayBearingDeg"))
+        // v0.83: 회전각은 설정(Heading-Up ON/OFF)을 거친 mapRotationDeg 로 그린다
+        assertTrue(view.contains("rotate(-mapRotationDeg") || view.contains("mapRotationDeg"))
     }
 
     @Test

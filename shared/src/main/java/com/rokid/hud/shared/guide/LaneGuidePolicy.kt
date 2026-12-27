@@ -178,7 +178,9 @@ object LaneGuidePolicy {
             }
             if (usable) full else CODE_NONE
         }
-        if (cells.none { it != CODE_NONE }) return CellWindow(defaultCells(code), 0)
+        // v0.83 (LANE-DEFAULT-FALLBACK-GUARD-01): OSM 차선 자료는 있으나 이 회전과 맞는 칸이 없을 때
+        //   4칸 기본값(`L,-,-,-`)으로 `lanePublic=true` 를 지어내지 않는다.
+        if (cells.none { it != CODE_NONE }) return CellWindow(emptyList(), 0)
         return windowOf(cells, code)
     }
 
@@ -358,7 +360,13 @@ object LaneGuidePolicy {
         val contiguous = nums == (first..last).toList()
         if (!contiguous) return "${nums.joinToString("·")}차로"
         return when {
-            first == start && last == end -> if (total == 1) "1개 차로" else "전체 ${n}개 차로"
+            first == start && last == end -> when {
+                // v0.83 (LANE-SUMMARY-TRIM-WORDING-01): 5칸 절단(offset>0) 상태의 전체창은 "전체 N개 차로"가
+                //   아니라 원래 뒤쪽 끝(오른쪽) 차로다 — 원본 차선 수 조건을 추가한다.
+                offset > 0 -> "오른쪽 ${n}개 차로"
+                total == 1 -> "1개 차로"
+                else -> "전체 ${n}개 차로"
+            }
             first == start -> "왼쪽 ${n}개 차로"
             last == end -> "오른쪽 ${n}개 차로"
             first == last -> "${first}차로"

@@ -39,7 +39,48 @@ object TurnDirectionLabelPolicy {
         t = t.split(' ').filter { it.isNotBlank() && it !in MANEUVER_WORDS }.joinToString(" ").trim()
         if (t.length < 2) return ""
         if (MANEUVER_ONLY.matches(t)) return ""
-        return t.take(16)
+        // v0.83 (TRIPLE-TURN-TEXT-ENHANCE-01): 방면 라벨 상한을 16자 → 24자로 넓혀 지명이 잘리지 않게 한다
+        return t.take(MAX_LABEL_CHARS)
+    }
+
+    /** v0.83: 방면 라벨 최대 글자 수(기존 16 → 24) */
+    const val MAX_LABEL_CHARS = 24
+    /** v0.83: 안내문 + 방면 라벨 병기 시 최대 글자 수 */
+    const val MAX_COMBINED_CHARS = 30
+
+    /** 안내문 앞의 동작 말(좌회전·우회전 등)을 떼고 핵심 지명·도로명만 남긴다. */
+    fun instructionCore(instruction: String?): String {
+        var t = instruction?.trim().orEmpty()
+        if (t.isEmpty()) return ""
+        val lead = Regex(
+            "^(좌회전|우회전|직진|유턴|급좌회전|급우회전|대각선|좌측|우측|왼쪽|오른쪽|8시\\s?방향\\s?급좌회전|" +
+                "10시\\s?방향\\s?왼쪽\\s?대각선|2시\\s?방향\\s?오른쪽\\s?대각선|4시\\s?방향\\s?급우회전|" +
+                "왼쪽\\s?고속도로\\s?(입구|출구)|오른쪽\\s?고속도로\\s?(입구|출구)|전방\\s?고속도로\\s?(입구|출구)|회전교차로|출구)"
+        )
+        t = lead.replaceFirst(t, "").trim()
+        t = t.trimStart('—', '-', ':', '·', ' ').trim()
+        if (MANEUVER_WORDS.contains(t) || MANEUVER_ONLY.matches(t)) return ""
+        val cleaned = t.split(' ').filter { it.isNotBlank() && it !in MANEUVER_WORDS }.joinToString(" ").trim()
+        return cleaned.take(MAX_LABEL_CHARS)
+    }
+
+    /**
+     * v0.83 (TRIPLE-TURN-TEXT-ENHANCE-01): 회전 시 16자 방면 라벨이 안내문을 통째로 덮지 않도록
+     * **핵심 지명(안내문) + 방면 라벨(· 랜드마크)** 을 병기한다.
+     * 예: `가정역 사거리 · 가정역 방면`, `봉오대로 · 봉오대로 방면` → 중복이면 한 번만.
+     */
+    fun combinedLabel(instruction: String?, dirLabel: String?, landmark: String? = null): String {
+        val dir = dirLabel?.trim().orEmpty()
+        val core = instructionCore(instruction)
+        if (core.isEmpty()) return dir
+        if (dir.isEmpty()) return core
+        val dirName = dir.removeSuffix("방면").trim()
+        if (dirName.isNotEmpty() && (core.contains(dirName) || dirName.contains(core))) {
+            return if (core.length >= dir.length) core else dir
+        }
+        val lm = landmark?.trim().orEmpty()
+        val extra = if (lm.isNotEmpty() && !core.contains(lm) && !dir.contains(lm)) "$lm · $dir" else dir
+        return "$core · $extra".take(MAX_COMBINED_CHARS)
     }
 
     /** 안내문·랜드마크·도로명·목적지에서 짧은 방면 라벨을 만든다. 없으면 빈 문자열. */

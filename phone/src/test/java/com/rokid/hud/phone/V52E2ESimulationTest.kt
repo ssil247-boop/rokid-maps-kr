@@ -77,9 +77,11 @@ class V52E2ESimulationTest {
         // ③ 좌회전 안내로 전환: 3분할 중앙·AR 화살표·차선폭이 모두 left 기준
         assertEquals("left", LaneGuidePolicy.directionKey("turn_left"))
         val leftCells = LaneGuidePolicy.laneCells("turn_left", lanes)
-        // 좌회전 안내: laneCells 가 직진 차선을 L 로 바꿔 주고, 강조는 L·SL 만(우회전 칸·직진 S 는 '-')
-        assertEquals("L", leftCells[0])
-        assertEquals("L", LaneGuidePolicy.emphasizedCell(leftCells[0], "turn_left"))
+        // v0.83 (LANE-DEFAULT-FALLBACK-GUARD-01): OSM 차선에 좌회전 칸이 없으면 4칸 기본값(L,-,-,-)을 지어내지 않는다.
+        //   자료가 있다고 lanePublic=true 로 좌회전 차선을 표시하지 않기 위해 빈 목록을 돌려준다.
+        assertTrue(leftCells.isEmpty())
+        // 강조 규칙 자체는 그대로 — L·SL 만 (우회전 칸·직진 S 는 '-')
+        assertEquals("L", LaneGuidePolicy.emphasizedCell("L", "turn_left"))
         assertEquals("-", LaneGuidePolicy.emphasizedCell("S", "turn_left"))
         assertEquals("-", LaneGuidePolicy.emphasizedCell("SR", "turn_left"))
         assertEquals("SL", LaneGuidePolicy.emphasizedCell("SL", "turn_left"))

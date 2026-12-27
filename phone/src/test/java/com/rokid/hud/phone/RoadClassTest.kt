@@ -116,8 +116,10 @@ class RoadClassTest {
         // 일반도로: 조회값 그대로
         assertEquals(50, HighwayClassifier.effectiveSpeedLimitKmh(50, RoadClass.GENERAL))
         assertEquals(-1, HighwayClassifier.effectiveSpeedLimitKmh(-1, RoadClass.GENERAL))
-        // 고속도로: 80 미만(옆 골목·램프)은 기본값 100
-        assertEquals(100, HighwayClassifier.effectiveSpeedLimitKmh(50, RoadClass.HIGHWAY))
+        // 고속도로: v0.83 — 도시고속·자동차전용 50·60 실측값도 존중한다(70 미만을 100으로 덮지 않는다)
+        assertEquals(60, HighwayClassifier.effectiveSpeedLimitKmh(60, RoadClass.HIGHWAY))
+        assertEquals(50, HighwayClassifier.effectiveSpeedLimitKmh(50, RoadClass.HIGHWAY))
+        // 30 이하(옆 골목·램프 오인)는 여전히 기본값 100
         assertEquals(100, HighwayClassifier.effectiveSpeedLimitKmh(30, RoadClass.HIGHWAY))
         assertEquals(100, HighwayClassifier.effectiveSpeedLimitKmh(-1, RoadClass.HIGHWAY))
         // 고속도로 실제 값(80~130)은 그대로

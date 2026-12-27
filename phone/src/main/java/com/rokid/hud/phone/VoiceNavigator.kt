@@ -1054,6 +1054,9 @@ class VoiceNavigator(
 
     private fun stopScoForSpeech() {
         val am = audioManager ?: return
+        // v0.83 (VOICE-NAV-SCO-OWNERSHIP-01): 우리가 잡은 SCO(ownSco)일 때만 해제한다.
+        //   BluetoothAudioRouter·TTS 라우터가 소유한 SCO/통화모드는 절대 건드리지 않는다.
+        if (!ownSco) return
         try {
             if (am.isBluetoothScoOn) {
                 am.isBluetoothScoOn = false
@@ -1063,10 +1066,8 @@ class VoiceNavigator(
             if (am.mode == AudioManager.MODE_IN_COMMUNICATION) am.mode = AudioManager.MODE_NORMAL
         } catch (_: Exception) {
         } finally {
-            if (ownSco) {
-                ownSco = false
-                OwnAudioModeGuard.release(android.os.SystemClock.elapsedRealtime())
-            }
+            ownSco = false
+            OwnAudioModeGuard.release(android.os.SystemClock.elapsedRealtime())
         }
     }
 

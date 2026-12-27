@@ -154,13 +154,13 @@ class V076GlassesTest {
         assertTrue(hudView.contains("WalkMapPolicy.WALK_TILE_ALPHA"))
         assertTrue(WalkMapPolicy.WALK_TILE_ALPHA < 255)
         // 랜드마크 이름(역·출구 등) — 가까운 것만, 겹치면 건너뜀
-        assertTrue(hudView.contains("if (walking) drawTripleWalkLandmarks("))
+        assertTrue(hudView.contains("if (walking || isDriving()) drawTripleWalkLandmarks("))
         assertTrue(hudView.contains("WalkMapPolicy.visibleLandmarks("))
         assertTrue(hudView.contains("state.landmarks"))
         // 보행 경로·내 위치 화살표는 타일·랜드마크 뒤(위)에 그려진다 — drawTiles 호출이 랜드마크·화살표보다 먼저
         val mapStart = hudView.indexOf("private fun drawTripleMiniMap(")
         val tileCall = hudView.indexOf("drawTiles(canvas, cx, cy, gpxX, gpxY, mw, mh, n, zoom, majorOnly = !pedestrian, scale = scale)", mapStart)
-        val lmCall = hudView.indexOf("if (walking) drawTripleWalkLandmarks(", mapStart)
+        val lmCall = hudView.indexOf("if (walking || isDriving()) drawTripleWalkLandmarks(", mapStart)
         val carCall = hudView.indexOf("drawTripleCarArrow(canvas, carCx, cy,", mapStart)
         assertTrue(tileCall in mapStart until lmCall && lmCall < carCall)
         // v0.74 WALKMAP-01 안전선 유지
