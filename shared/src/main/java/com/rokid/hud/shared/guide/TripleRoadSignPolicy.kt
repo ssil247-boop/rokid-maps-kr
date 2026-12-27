@@ -1,0 +1,128 @@
+package com.rokid.hud.shared.guide
+
+/**
+ * v0.85 (TRIPLE-ROAD-SIGN-BOX-01): **하단 3분할 우측(안내 칸) 맨 아래 안내 글자 — 도로표지판 스타일 상자** 정책.
+ *
+ * 발니님 요청(2026-12-28 06:11): *"하단 3분할 맨 오른쪽 안내 글자를 도로표지판 스타일(속이 빈 얇은 테두리 + 방향 화살표 + 거리 + 짧은 방면명 1~2줄)로 변경"*.
+ *
+ * 단색 녹색(#00FF66) HUD 라 채운 배경·굵은 글자는 번지고 눈부시다. 그래서
+ *  - **속이 빈 얇은 테두리**(stroke [BORDER_STROKE_PX], 채우기 없음)만 그리고,
+ *  - 왼쪽에 **방향 화살표**(중앙 안내 화살표와 같은 방향 — v0.85 화살표 뒤집힘 수정과 연동),
+ *  - 오른쪽에 **거리 + 짧은 방면명**(8자 기준 1~2줄)만 둔다.
+ * 상자는 항상 `HudRenderPolicy.tripleRoadRect` 안에만 머문다(다른 요소와 겹침 0px).
+ *
+ * 안드로이드에 의존하지 않는 순수 규칙이라 JVM 단위 테스트(`V085FixesTest`)로 검증한다.
+ */
+object TripleRoadSignPolicy {
+
+    /** 한 줄에 들어가는 방면명 최대 글자 수(좁은 32% 칸 기준) */
+    const val NAME_LINE_MAX_CHARS = 8
+
+    /** 방면명 최대 줄 수 */
+    const val NAME_MAX_LINES = 2
+
+    /** 속이 빈 테두리 두께(px) — 얇게 그려 눈부심·번짐을 줄인다 */
+    const val BORDER_STROKE_PX = 1.1f
+
+    /** 테두리 라운드 반경(px) */
+    const val BORDER_RADIUS_PX = 3f
+
+    /** 이 높이(px) 이상이면 거리·방면명 2줄 배치(480×640 = 24px), 작으면 한 줄(480×480 ≈ 16.8px) */
+    const val TWO_LINE_MIN_BOX_H = 21f
+
+    /** 표지판 상자 내용 */
+    data class SignSpec(
+        /** `drawManeuverArrow` 에 넘길 방향 표기 — straight | slight_left | slight_right | left | right | uturn */
+        val arrowManeuver: String,
+        /** 거리 글자 — `180m` · `1.2km` · `바로 앞` · 빈 문자열 */
+        val distance: String,
+        /** 짧은 방면명 1~2줄 (빈 목록이면 이름 없음) */
+        val nameLines: List<String>
+    ) {
+        fun hasContent(): Boolean = distance.isNotBlank() || nameLines.isNotEmpty()
+    }
+
+    /** 안내 방향 표기 → 도로표지판 화살표 방향(중앙 화살표와 같은 SSOT: [CenterManeuverPolicy.key]). */
+    fun arrowManeuver(maneuver: String?): String = when (CenterManeuverPolicy.key(maneuver)) {
+        "left", "sharp_left" -> "left"
+        "right", "sharp_right" -> "right"
+        "slight_left" -> "slight_left"
+        "slight_right" -> "slight_right"
+        "uturn" -> "uturn"
+        else -> "straight"
+    }
+
+    /**
+     * 방면명 다듬기 — 앞머리 방향 동사·거리 꾸밈말·꼬리 `방면`/`까지`·구분자를 뗀다.
+     * 예: `"좌회전 — 봉오대로"` → `"봉오대로"`, `"약 300m 앞 우회전"` → `""`(이름 없음), `"부평IC 출구 방면"` → `"부평IC 출구"`.
+     */
+    fun cleanName(raw: String?): String {
+        var s = raw?.trim().orEmpty()
+        if (s.isEmpty()) return ""
+        s = s.replace(
+            Regex("^(좌회전|우회전|직진|유턴|급\\s*(좌|우)회전|왼쪽\\s*대각선\\s*방향|오른쪽\\s*대각선\\s*방향|대각선)\\s*[—\\-:·/]?\\s*"),
+            ""
+        )
+        s = s.replace(Regex("^(약\\s*)?[0-9.]+\\s*(m|km|미터|킬로미터)\\s*(앞|후|뒤)?\\s*[—\\-:·/]?\\s*"), "")
+        s = s.replace(Regex("\\s*방면$"), "")
+        s = s.replace(Regex("\\s*까지$"), "")
+        s = s.replace(Regex("^[—\\-:·/\\s]+|[—\\-:·/\\s]+$"), "")
+        // 꾸밈말만 남은 경우(예: "우회전", "직진")는 방면명이 아니다
+        if (s in setOf("좌회전", "우회전", "직진", "유턴", "대각선", "급좌회전", "급우회전")) return ""
+        return s.trim()
+    }
+
+    /**
+     * 짧은 방면명을 [maxChars] 자 기준 1~[NAME_MAX_LINES] 줄로 나눈다.
+     *  - 공백이 있으면 공백에서 자르고, 없으면 글자 수로 자른다.
+     *  - 둘째 줄이 남으면 끝을 `…` 로 말줄임.
+     */
+    fun nameLines(name: String, maxChars: Int = NAME_LINE_MAX_CHARS): List<String> {
+        val n = name.trim()
+        if (n.isEmpty()) return emptyList()
+        if (n.length <= maxChars) return listOf(n)
+        val spaceCut = n.lastIndexOf(' ', maxChars)
+        val cut = if (spaceCut >= 2) spaceCut else maxChars
+        val first = n.substring(0, cut).trim()
+        val rest = n.substring(cut).trim()
+        if (rest.isEmpty()) return listOf(first)
+        val second = if (rest.length <= maxChars) rest else rest.substring(0, maxChars - 1).trimEnd() + "…"
+        return listOf(first, second)
+    }
+
+    /**
+     * 표지판 내용 만들기 — 방면명 우선순위: 방면 라벨([dirLabel]) → 도로명([roadName]) → 안내 글자([fallbackText]).
+     * 셋 다 방면명으로 쓸 수 없으면 이름 줄은 비고 거리·화살표만 남는다.
+     */
+    fun build(
+        maneuver: String?,
+        distanceText: String?,
+        dirLabel: String?,
+        roadName: String?,
+        fallbackText: String?
+    ): SignSpec {
+        val name = sequenceOf(cleanName(dirLabel), cleanName(roadName), cleanName(fallbackText))
+            .firstOrNull { it.isNotBlank() }.orEmpty()
+        return SignSpec(
+            arrowManeuver = arrowManeuver(maneuver),
+            distance = distanceText?.trim().orEmpty(),
+            nameLines = nameLines(name)
+        )
+    }
+
+    /** 상자 높이(px)에 맞춰 2줄 배치인가. */
+    fun twoLineMode(boxH: Float): Boolean = boxH >= TWO_LINE_MIN_BOX_H
+
+    /**
+     * 상자 안에 그릴 글자 줄 목록.
+     *  - 2줄 모드: 1번째 줄 = `거리 방면명1`(거리 없으면 방면명1만), 2번째 줄 = 방면명2(있을 때만).
+     *  - 1줄 모드: `거리 방면명` 한 줄.
+     */
+    fun textRows(spec: SignSpec, boxH: Float): List<String> {
+        val first = listOf(spec.distance, spec.nameLines.getOrNull(0).orEmpty()).filter { it.isNotBlank() }.joinToString(" ")
+        if (first.isBlank()) return emptyList()
+        if (!twoLineMode(boxH)) return listOf(first)
+        val second = spec.nameLines.getOrNull(1).orEmpty()
+        return if (second.isNotBlank()) listOf(first, second) else listOf(first)
+    }
+}

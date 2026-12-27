@@ -147,6 +147,11 @@ interface NavigationCallback {
     fun onAutoExitCancelled() {}
     /** 자동 종료 실행 — 폰 화면을 깔끔히 닫는다(finishAndRemoveTask) */
     fun onAutoExitFinished() {}
+    /**
+     * v0.85 (ARRIVAL-EXIT-BOTH-APPS-01): 도착 종료 시퀀스에서 음성 안내를 다 읽을 시간을 계산하기 위한
+     * 폰 TTS 설정 상태(기본 ON — 설정을 모르는 콜백은 TTS 켜짐으로 본다).
+     */
+    fun isTtsEnabledForExit(): Boolean = true
 }
 
 /**
@@ -1278,6 +1283,12 @@ class NavigationManager(
             if (f.progressM >= 0.0) matcher.routeLengthM - f.progressM else Double.NaN
         } ?: Double.NaN
         val stepNearEnd = currentStepIndex >= steps.size - arrivalStepThreshold
+        // v0.85 (ARRIVAL-EXIT-BOTH-APPS-01): 입구 좌표 = 경로의 마지막 점(목적지 건물 진입로 끝). 핀(건물 중심) 거리 대신
+        //   입구까지 거리로 도착을 판정해 목적지 입구에 닿았을 때만 안내를 종료한다. 경로가 없으면 핀 좌표로 폴백.
+        val routeEndWp = routeWaypoints.lastOrNull()
+        val distToEntranceM = if (routeEndWp != null) {
+            haversineM(rawLat, rawLng, routeEndWp.latitude, routeEndWp.longitude)
+        } else distToDest
         val arrivalConfirmed = arrivalGate.onFix(
             distToPinM = distToDest,
             remainingRouteM = remainingRouteM,
@@ -1291,6 +1302,7 @@ class NavigationManager(
             accuracyM = (lastFix?.accuracyM ?: accuracy).toDouble(),
             timeMs = nowMs,
             pinOffRoadM = pinOffRoadM,
+            distToEntranceM = distToEntranceM,
             // v6.3: 도보 전용 게이트(직선 25m·경로끝 70m·걷는 중 허용) + 역 30m 도착
             walking = isWalkingGuidance || travelMode == TravelMode.WALKING,
             isStation = ArrivalGatePolicy.looksLikeStation(destinationName)

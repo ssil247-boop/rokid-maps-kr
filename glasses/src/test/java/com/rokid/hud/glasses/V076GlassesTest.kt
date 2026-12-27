@@ -124,7 +124,9 @@ class V076GlassesTest {
         assertTrue(start > 0)
         val body = hudView.substring(start, start + 600)
         assertTrue(body.contains("MyCarArrowPolicy.travelHeadingDeg("))
-        assertTrue(body.contains("HudRenderPolicy.routeTangentHeadingDeg(state.waypoints, state.latitude, state.longitude)"))
+        // v0.85 (IC-EXIT-ARROW-FLIP-FIX-01): 직전 방향과 이어지는 공용 접선(방향 일관)으로 교체
+        assertTrue(body.contains("MyCarArrowPolicy.routeTangentHeadingDeg("))
+        assertTrue(body.contains("state.waypoints, state.latitude, state.longitude, playerHeadingHoldDeg"))
         // 폰 지도도 같은 정책을 쓴다
         val main = repoFile("phone/src/main/java/com/rokid/hud/phone/MainActivity.kt").readText()
         assertTrue(main.contains("MyCarArrowPolicy.arrowAngleDeg("))

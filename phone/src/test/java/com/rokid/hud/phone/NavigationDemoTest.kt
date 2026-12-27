@@ -240,7 +240,7 @@ class NavigationDemoTest {
         assertEquals("발화 ${voices.size}건 $voices", 19, voices.size)
         // v3.4: 시작 음성 직후 도보 거리·시간과 함께 어느 정류장에서 무엇을 타는지, 정류장 도착 시 승차 안내를 읽는다.
         assertEquals(
-            "길안내를 시작하겠습니다. 도보로 120미터 약 2분 이동 후 시청앞 정류장에서 72번 버스를 타세요.",
+            "길안내를 시작합니다. 도보로 120미터 약 2분 이동 후 시청앞 정류장에서 72번 버스를 타세요.",
             voices[0]
         )
         assertEquals("버스 정류장까지 40미터 남았습니다. 직진하세요.", voices[1])

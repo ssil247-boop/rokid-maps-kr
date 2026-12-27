@@ -452,6 +452,8 @@ class HudView @JvmOverloads constructor(
 
     /** v3.6: Heading-Up 부드러운 회전 — 서비스가 보낸 방위를 짧은 쪽 호로 조금씩 따라간다(지도·나침반·자차 화살표 공통). */
     private var displayBearingDeg: Float = 0f
+    /** v0.85 (IC-EXIT-ARROW-FLIP-FIX-01): 3분할 중앙 회전 화살표 히스테리시스용 — 직전에 표시한 방향 */
+    private var lastTripleCenterManeuver: String = ""
     /** v0.83 (MAP-HEADING-UP-TOGGLE-01): 지도 회전에 쓸 방위 — 설정 OFF(지도고정)면 0(북쪽 위) */
     private val mapRotationDeg: Float get() = if (state.headingUpMap) displayBearingDeg else 0f
 
@@ -897,7 +899,13 @@ class HudView @JvmOverloads constructor(
         val mapExitDelta = exitHeading?.let { d ->
             ((d - displayBearingDeg) % 360.0 + 540.0) % 360.0 - 180.0
         }
-        return com.rokid.hud.shared.guide.CenterManeuverPolicy.alignWithMapDirection(geomAligned, mapExitDelta)
+        val mapAligned = com.rokid.hud.shared.guide.CenterManeuverPolicy.alignWithMapDirection(geomAligned, mapExitDelta)
+        // v0.85 (IC-EXIT-ARROW-FLIP-FIX-01): 지도 기하 각도 경계에서 좌↔우가 떨리지 않게 히스테리시스(±180° 반전은 정책에서 차단)
+        val stable = com.rokid.hud.shared.guide.CenterManeuverPolicy.applyFlipHysteresis(
+            mapAligned, geomAligned, mapExitDelta, lastTripleCenterManeuver
+        )
+        lastTripleCenterManeuver = stable
+        return stable
     }
 
     /** v0.78 (WALK-DEMO-SIMPLE-TURN-01): 도보 원본 안내문 — 단순화 전(다음 회전 문장 우선). */
@@ -2292,7 +2300,10 @@ class HudView @JvmOverloads constructor(
      */
     private fun playerArrowAngleDeg(): Float {
         // v0.76 (MYCAR-ARROW-HEADING-01): 경로 접선(길안내 진행 방향)을 우선 쓰고, 정차·저속 중에는 직전 방향을 유지한다.
-        val tangent = HudRenderPolicy.routeTangentHeadingDeg(state.waypoints, state.latitude, state.longitude)
+        // v0.85 (IC-EXIT-ARROW-FLIP-FIX-01): 직전 방향과 이어지는 구간만 골라 IC 램프 병렬·귀로 구간의 180° 반전을 막는다.
+        val tangent = com.rokid.hud.shared.guide.MyCarArrowPolicy.routeTangentHeadingDeg(
+            state.waypoints, state.latitude, state.longitude, playerHeadingHoldDeg
+        )
         val travel = com.rokid.hud.shared.guide.MyCarArrowPolicy.travelHeadingDeg(
             tangent, displayBearingDeg.toDouble(), state.speed, playerHeadingHoldDeg
         )
@@ -3838,19 +3849,36 @@ class HudView @JvmOverloads constructor(
         }
         val roadRect = HudRenderPolicy.tripleRoadRect(w, h, state.mapOnRight)
         val transitStopLabelShown = HudRenderPolicy.tripleTransitStopLabel(state.transitStopInfo, state.travelMode, state.iconMode).isNotBlank()
-        val roadPaint = ringPaint().apply {
-            color = hudBrightGreen
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textSize = if (transitStopLabelShown) HudRenderPolicy.TRIPLE_TRANSIT_STOP_TEXT_SIZE else HudRenderPolicy.TRIPLE_ROAD_TEXT_SIZE
-            textAlign = Paint.Align.CENTER
-        }
-        if (roadText.isNotBlank()) {
-            // v0.74 (CENTERFIT-01): 말줄임 대신 가운데 32% 폭에 들어오게 글자 크기를 자동 축소한다
-            val roadFit = fitTextToWidth(roadText, roadPaint, roadRect[2] - roadRect[0], 0.62f)
-            canvas.drawText(
-                roadFit,
-                cx, roadRect[3] - 5f, roadPaint
+        // v0.85 (TRIPLE-ROAD-SIGN-BOX-01): 차량 길안내(도착 전)에서 우측 안내 글자는 **도로표지판 스타일 상자**로 그린다 —
+        //   속이 빈 얇은 테두리 + 방향 화살표 + 거리 + 짧은 방면명 1~2줄(실주행·모의주행 공통). 상자는 tripleRoadRect 안에만 머문다.
+        val signDistRaw = effectiveStepDistance()
+        val signPrecise = if (isDriving() && !isWalkingHud()) {
+            com.rokid.hud.shared.guide.GpsPrecisionPolicy.hudDistanceText(signDistRaw, state.speed * 3.6f, state.accuracy)
+        } else ""
+        val signDistance = (signPrecise.ifBlank { formatDistance(signDistRaw) }).replace(" ", "")
+        val roadSignSpec = if (isDriving() && !isWalkingHud() && !arrived && !transitStopLabelShown && !eyeMinimal) {
+            com.rokid.hud.shared.guide.TripleRoadSignPolicy.build(
+                maneuver = centerManeuver, distanceText = signDistance,
+                dirLabel = dirLabel, roadName = state.roadName, fallbackText = roadText
             )
+        } else null
+        if (roadSignSpec != null && roadSignSpec.hasContent()) {
+            drawTripleRoadSignBox(canvas, roadRect, roadSignSpec)
+        } else {
+            val roadPaint = ringPaint().apply {
+                color = hudBrightGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = if (transitStopLabelShown) HudRenderPolicy.TRIPLE_TRANSIT_STOP_TEXT_SIZE else HudRenderPolicy.TRIPLE_ROAD_TEXT_SIZE
+                textAlign = Paint.Align.CENTER
+            }
+            if (roadText.isNotBlank()) {
+                // v0.74 (CENTERFIT-01): 말줄임 대신 가운데 32% 폭에 들어오게 글자 크기를 자동 축소한다
+                val roadFit = fitTextToWidth(roadText, roadPaint, roadRect[2] - roadRect[0], 0.62f)
+                canvas.drawText(
+                    roadFit,
+                    cx, roadRect[3] - 5f, roadPaint
+                )
+            }
         }
 
         // 4) 배지 줄 — 경고 한 줄(과속·카메라·보호구역…), 고속도로 · 진입 주의
@@ -5458,7 +5486,10 @@ class HudView @JvmOverloads constructor(
         val arrowNowMs = android.os.SystemClock.elapsedRealtime()
         val arrowDtMs = if (arrowDtMsForCenter > 0L) arrowDtMsForCenter
             else if (carArrowDrawMs > 0L) (arrowNowMs - carArrowDrawMs).coerceIn(1L, 500L) else 16L
-        val tangent = HudRenderPolicy.routeTangentHeadingDeg(state.waypoints, state.latitude, state.longitude)
+        // v0.85 (IC-EXIT-ARROW-FLIP-FIX-01): 직전 방향과 이어지는 경로 구간만 골라 IC 출구 램프에서의 180° 반전을 막는다
+        val tangent = com.rokid.hud.shared.guide.MyCarArrowPolicy.routeTangentHeadingDeg(
+            state.waypoints, state.latitude, state.longitude, playerHeadingHoldDeg
+        )
         val travelHeading = com.rokid.hud.shared.guide.MyCarArrowPolicy.travelHeadingDeg(
             tangent, state.bearing.toDouble(), state.speed, playerHeadingHoldDeg
         )
@@ -5481,6 +5512,74 @@ class HudView @JvmOverloads constructor(
         try {
             canvas.drawText("© OSM", left + mw - 1.5f, top + mh - 1.5f, mapLabelPaint)
         } catch (_: Exception) {}
+    }
+
+    /**
+     * v0.85 (TRIPLE-ROAD-SIGN-BOX-01): **하단 3분할 우측 안내 글자 — 도로표지판 스타일 상자**.
+     *
+     * [HudRenderPolicy.tripleRoadRect] 안에만 그린다(겹침 0px).
+     *  - 속이 빈 얇은 테두리([TripleRoadSignPolicy.BORDER_STROKE_PX] stroke, 채우기 없음) — 단색 녹색 눈부심·번짐 방지
+     *  - 왼쪽 방향 화살표 = 중앙 안내 화살표와 같은 방향(v0.85 IC 출구 화살표 뒤집힘 수정과 연동)
+     *  - 오른쪽 글자 = `거리 + 짧은 방면명`(2줄 모드에서 방면명이 2줄이면 둘째 줄에 이어 그림)
+     */
+    private fun drawTripleRoadSignBox(
+        canvas: Canvas,
+        r: FloatArray,
+        spec: com.rokid.hud.shared.guide.TripleRoadSignPolicy.SignSpec
+    ) {
+        val left = r[0]
+        val top = r[1]
+        val right = r[2]
+        val bottom = r[3]
+        val boxH = bottom - top
+        val inset = 0.8f
+        val border = ringPaint().apply {
+            style = Paint.Style.STROKE
+            strokeWidth = com.rokid.hud.shared.guide.TripleRoadSignPolicy.BORDER_STROKE_PX
+            color = hudGreen
+        }
+        val rad = com.rokid.hud.shared.guide.TripleRoadSignPolicy.BORDER_RADIUS_PX
+        canvas.drawRoundRect(left + inset, top + inset, right - inset, bottom - inset, rad, rad, border)
+        // 방향 화살표 — 상자 높이에 맞춘 작은 곡선 화살표(테두리 안에 머문다)
+        val arrowSize = (boxH - 5.5f).coerceAtLeast(8f)
+        val ax = left + 2.5f + arrowSize / 2f
+        val cy = (top + bottom) / 2f
+        drawManeuverArrow(canvas, ax, cy, arrowSize, spec.arrowManeuver, color = hudBrightGreen, weight = 0.85f)
+        // 글자 줄 — 화살표 오른쪽 ~ 상자 오른쪽 안쪽
+        val textLeft = ax + arrowSize / 2f + 2.5f
+        val textRight = right - 3f
+        val maxW = (textRight - textLeft).coerceAtLeast(10f)
+        val rows = com.rokid.hud.shared.guide.TripleRoadSignPolicy.textRows(spec, boxH)
+        if (rows.isEmpty()) return
+        val cwScale = HudRenderPolicy.tripleCenterWidthScale(width.toFloat(), state.mapOnRight).coerceIn(0.75f, 1f)
+        if (rows.size >= 2) {
+            val lineH = boxH / 2f
+            val tp = ringPaint().apply {
+                color = hudBrightGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = 10.5f * cwScale
+                textAlign = Paint.Align.LEFT
+            }
+            val fit0 = fitTextToWidth(rows[0], tp, maxW, 0.6f)
+            canvas.drawText(fit0, textLeft, top + lineH / 2f - (tp.descent() + tp.ascent()) / 2f, tp)
+            val tp2 = ringPaint().apply {
+                color = hudGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = 9.5f * cwScale
+                textAlign = Paint.Align.LEFT
+            }
+            val fit1 = fitTextToWidth(rows[1], tp2, maxW, 0.6f)
+            canvas.drawText(fit1, textLeft, top + lineH + lineH / 2f - (tp2.descent() + tp2.ascent()) / 2f, tp2)
+        } else {
+            val tp = ringPaint().apply {
+                color = hudBrightGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = 11f * cwScale
+                textAlign = Paint.Align.LEFT
+            }
+            val fit = fitTextToWidth(rows[0], tp, maxW, 0.6f)
+            canvas.drawText(fit, textLeft, cy - (tp.descent() + tp.ascent()) / 2f, tp)
+        }
     }
 
     /**

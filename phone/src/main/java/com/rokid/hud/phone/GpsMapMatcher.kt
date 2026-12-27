@@ -443,26 +443,17 @@ class RouteSnapper(waypoints: List<Waypoint>) {
         )
     }
 
-    /** 구간 [index] 의 진행 방위. 길이 0.5m 미만이면 앞쪽의 실제 구간을 쓴다. */
+    /**
+     * 구간 [index] 의 진행 방위.
+     * v0.85 (IC-EXIT-ARROW-FLIP-FIX-01): 구간 하나의 방위 대신 앞쪽 12m 를 가로지른 **부드러운 접선**
+     * ([com.rokid.hud.shared.guide.RouteTangentPolicy.smoothTangentDeg]) 을 쓴다 — IC 출구 램프의 짧은 점들이
+     * 지그재그일 때 접선이 180° 튀어 화살표가 뒤집히던 문제를 막는다. 남은 거리가 0.5m 미만이면 뒤 구간으로 폴백.
+     */
     fun tangentAt(index: Int): Double {
         val segCount = waypoints.size - 1
         if (segCount < 1) return 0.0
         val s = index.coerceIn(0, segCount - 1)
-        for (i in s until segCount) {
-            val a = waypoints[i]
-            val b = waypoints[i + 1]
-            if (distanceM(a.latitude, a.longitude, b.latitude, b.longitude) >= 0.5) {
-                return bearingBetween(a.latitude, a.longitude, b.latitude, b.longitude)
-            }
-        }
-        for (i in s downTo 0) {
-            val a = waypoints[i]
-            val b = waypoints[i + 1]
-            if (distanceM(a.latitude, a.longitude, b.latitude, b.longitude) >= 0.5) {
-                return bearingBetween(a.latitude, a.longitude, b.latitude, b.longitude)
-            }
-        }
-        return 0.0
+        return com.rokid.hud.shared.guide.RouteTangentPolicy.smoothTangentDeg(waypoints, s)
     }
 
     /**
@@ -553,6 +544,13 @@ class GpsMapMatcher {
     private var lastAcceptedTimeMs = 0L
     var lastMatched: MatchedFix? = null
         private set
+    // ── v0.85 (IC-EXIT-ARROW-FLIP-FIX-01): 화살표 180° 뒤집힘 방지 상태 ──
+    /** 경로 접선과 GPS 방위가 120° 넘게 어긋난 연속 fix 수 */
+    private var tangentDisagreeStreak = 0
+    /** 직전에 채택한 안정 진행 방위 — 한 fix 만의 150° 넘는 반전을 거부하는 기준 */
+    private var lastStableBearingDeg = Double.NaN
+    /** 불가능한 반전 후보가 연속으로 들어온 횟수 */
+    private var reversalStreak = 0
 
     /** 경로가 새로 계산되면 호출 — 스냅 기준점을 새 경로로 옮긴다. */
     fun setRoute(waypoints: List<Waypoint>) {
@@ -560,6 +558,9 @@ class GpsMapMatcher {
         lastProgress = -1.0
         lastAcceptedTimeMs = 0L
         lastMatched = null
+        tangentDisagreeStreak = 0
+        lastStableBearingDeg = Double.NaN
+        reversalStreak = 0
     }
 
     fun reset() {
@@ -571,6 +572,9 @@ class GpsMapMatcher {
         lastProgress = -1.0
         lastAcceptedTimeMs = 0L
         lastMatched = null
+        tangentDisagreeStreak = 0
+        lastStableBearingDeg = Double.NaN
+        reversalStreak = 0
     }
 
     /**
@@ -680,11 +684,24 @@ class GpsMapMatcher {
             // 경로 위에서는 경로 접선 방위를 쓴다 — 화살표·지도가 경로선과 정확히 일치하고,
             // 정차 중에도 방위가 흔들리지 않는다.
             if (snap.onRoute && !snap.tangentDeg.isNaN()) {
-                bearing = if (!stopped && filter.headingValid && abs(angleDeltaDeg(snap.tangentDeg, filter.headingDeg)) > 120.0) {
-                    // 진행 방위와 경로 접선이 120° 넘게 어긋나면(유턴 직후·경로 재계산) 진행 방위를 믿는다.
-                    filter.headingDeg
-                } else snap.tangentDeg
+                val disagree = !stopped && filter.headingValid &&
+                    abs(angleDeltaDeg(snap.tangentDeg, filter.headingDeg)) > com.rokid.hud.shared.guide.ArrowFlipGuardPolicy.TANGENT_DISAGREE_DEG
+                if (disagree) {
+                    tangentDisagreeStreak++
+                    // v0.85 (IC-EXIT-ARROW-FLIP-FIX-01): 한두 fix 만의 120° 넘는 어긋남(IC 램프 곡선·GPS 방위 노이즈)은
+                    //   접선을 유지한다 — 연속 3틱 이상 어긋날 때만 GPS 진행 방위로 갈아탄다(히스테리시스).
+                    bearing = if (com.rokid.hud.shared.guide.ArrowFlipGuardPolicy.sustainedDisagreement(tangentDisagreeStreak)) {
+                        filter.headingDeg
+                    } else snap.tangentDeg
+                } else {
+                    tangentDisagreeStreak = 0
+                    bearing = snap.tangentDeg
+                }
+            } else {
+                tangentDisagreeStreak = 0
             }
+        } else {
+            tangentDisagreeStreak = 0
         }
         if (bearing.isNaN()) {
             // 방위를 아직 모르면 경로 접선 → 그래도 없으면 0(북쪽)
@@ -692,6 +709,23 @@ class GpsMapMatcher {
             held = true
         } else if (stopped) {
             held = true
+        }
+        // v0.85 (IC-EXIT-ARROW-FLIP-FIX-01): 한 fix 만에 150° 넘게 뒤집히는 건 차량이 만들 수 없는 변화 —
+        //   직전 안정 방위를 유지한다(반전 후보가 3틱 연속이면 진짜 반대 방향으로 받아들임).
+        if (!stopped && bearing.isFinite() && lastStableBearingDeg.isFinite() &&
+            com.rokid.hud.shared.guide.ArrowFlipGuardPolicy.isImpossibleReversal(
+                lastStableBearingDeg, bearing, accepted.speedMps.toDouble()
+            )
+        ) {
+            reversalStreak++
+            if (com.rokid.hud.shared.guide.ArrowFlipGuardPolicy.acceptSustainedReversal(reversalStreak)) {
+                lastStableBearingDeg = bearing
+            } else {
+                bearing = lastStableBearingDeg
+            }
+        } else if (bearing.isFinite()) {
+            reversalStreak = 0
+            if (!stopped) lastStableBearingDeg = bearing
         }
 
         // 정차 중 스냅 좌표 평활 — 1초마다 좌표가 1~2m 튀어 화살표가 떨리지 않게.

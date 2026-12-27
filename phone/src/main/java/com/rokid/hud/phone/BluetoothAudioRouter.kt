@@ -57,6 +57,11 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     /** TTS 엔진 오류 연속 횟수 — [com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.ERROR_REINIT_THRESHOLD] 에 닿으면 엔진 재초기화 */
     @Volatile private var ttsErrorStreak = 0
     @Volatile private var lastTtsReinitMs = 0L
+    // ── v0.85 (FIRST-RUN-AFTER-UPDATE-TTS-SILENT-FIX-01): 초기화 완료 전 발화 대기열 ──
+    /** TextToSpeech init 을 요청한 시각(elapsedRealtime) — onInit 전까지 초기화 중으로 본다 */
+    @Volatile private var ttsInitRequestedAtMs = 0L
+    /** 초기화 중 들어온 발화를 버리지 않고 보관했다가 onInit 성공 뒤 순서대로 발화한다 */
+    private val pendingSpeech = com.rokid.hud.shared.guide.PendingSpeechQueue()
     /** speaking=true 가 시작된 시각(ms, elapsedRealtime) — 멈춤 판정용 */
     @Volatile private var speakingSinceMs = 0L
     /** 볼륨 0 을 감지해 자동으로 올렸을 때의 원래 볼륨(복원용, -1 이면 올린 적 없음) */
@@ -92,6 +97,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         speakingSinceMs = 0L
         ttsErrorStreak = 0
         lastSpokenInstruction = ""
+        pendingSpeech.clear()
         ensureTtsAlive()
         ensureAudibleVolume()
         Log.i(TAG, "voice session start (${voiceHealthLine()} | ${diagnosticsLine()})")
@@ -153,14 +159,20 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         }
     }
 
-    /** TTS 엔진이 죽었으면 다시 만든다 — 오류 누적·미준비 상태에서 쿨다운 간격으로 1회. */
+    /**
+     * TTS 엔진이 죽었으면 다시 만든다 — 오류 누적·미준비 상태에서 쿨다운 간격으로 1회.
+     * v0.85 (FIRST-RUN-AFTER-UPDATE-TTS-SILENT-FIX-01): **초기화 중(onInit 전 유예 안)에는 절대 재생성하지 않는다** —
+     * 펌업 직후 첫 실행에서 아직 초기화 중인 엔진을 shutdown 해 무음이 되던 레이스를 막는다.
+     */
     private fun ensureTtsAlive() {
         val now = android.os.SystemClock.elapsedRealtime()
+        val initializing = com.rokid.hud.shared.guide.TtsInitQueuePolicy.isInitializing(
+            ttsReady, ttsInitRequestedAtMs, now
+        )
         val since = if (lastTtsReinitMs > 0L) now - lastTtsReinitMs else Long.MAX_VALUE
-        val need = !ttsReady || com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.needsReinit(ttsErrorStreak, since)
-        if (!need) return
-        if (since < com.rokid.hud.shared.guide.VoiceGuidanceHealthPolicy.REINIT_COOLDOWN_MS && lastTtsReinitMs > 0L) return
+        if (!com.rokid.hud.shared.guide.TtsInitQueuePolicy.shouldReinit(ttsReady, initializing, ttsErrorStreak, since)) return
         lastTtsReinitMs = now
+        ttsInitRequestedAtMs = now
         ttsErrorStreak = 0
         try { tts?.stop(); tts?.shutdown() } catch (_: Exception) {}
         ttsReady = false
@@ -169,6 +181,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
             tts = TextToSpeech(context, this)
             Log.i(TAG, "TTS engine re-init (attempt)")
         } catch (e: Exception) {
+            ttsInitRequestedAtMs = 0L
             Log.w(TAG, "TTS engine re-init failed: ${e.message}")
         }
     }
@@ -212,6 +225,12 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
             speaking = false
             speakingSinceMs = 0L
         }
+        // v0.85 (FIRST-RUN-AFTER-UPDATE-TTS-SILENT-FIX-01): 초기화 완료 전이면 버리지 않고 대기열로 —
+        //   호출부가 deferIfInitializing 으로 쌓아 두고 onInit 뒤 순서대로 발화한다.
+        if (com.rokid.hud.shared.guide.TtsInitQueuePolicy.isInitializing(ttsReady, ttsInitRequestedAtMs, nowEl)) {
+            lastGateReason = "TTS_INITIALIZING"; lastGateWhere = where
+            return false
+        }
         ensureTtsAlive()
         if (inCallOrRinging()) {
             lastGateReason = "CALL"; lastGateWhere = where
@@ -226,6 +245,44 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         }
         lastGateReason = "OK"; lastGateWhere = where
         return true
+    }
+
+    /**
+     * v0.85 (FIRST-RUN-AFTER-UPDATE-TTS-SILENT-FIX-01): TTS 가 아직 초기화 중이라 [prepareSpeech] 가 막은 경우,
+     * 발화를 버리지 않고 대기열에 넣는다. 넣었으면 true.
+     */
+    private fun deferIfInitializing(text: String, utteranceId: String, queueMode: Int, notice: Boolean = false): Boolean {
+        if (lastGateReason != "TTS_INITIALIZING") return false
+        if (text.isBlank()) return false
+        val added = pendingSpeech.add(
+            com.rokid.hud.shared.guide.TtsInitQueuePolicy.PendingUtterance(
+                text = text, utteranceId = utteranceId, queueMode = queueMode,
+                notice = notice, queuedAtMs = System.currentTimeMillis()
+            )
+        )
+        if (added) Log.i(TAG, "TTS initializing — utterance queued id=$utteranceId (${pendingSpeech.size} pending)")
+        return true
+    }
+
+    /** v0.85: onInit 성공 직후 대기열에 쌓인 발화를 순서대로 내보낸다(안내 시작 notice 가 먼저면 뒤따르는 안내는 QUEUE_ADD). */
+    private fun flushPendingSpeech() {
+        val nowMs = System.currentTimeMillis()
+        val items = pendingSpeech.drainFresh(nowMs)
+        if (items.isEmpty()) return
+        Log.i(TAG, "TTS init complete — flushing ${items.size} queued utterance(s)")
+        ensureAudibleVolume()
+        ensureAudioRouted()
+        var noticeActive = false
+        for (u in items) {
+            if (u.notice) {
+                noticePlaying = true
+                noticeUntilMs = nowMs + 900L + u.text.length * 220L
+                noticeActive = true
+            }
+            if (u.utteranceId == CAMERA_ALERT_ID) cameraAlertSpeaking = true
+            val queue = if (!u.notice && noticeActive) TextToSpeech.QUEUE_ADD else u.queueMode
+            try { tts?.speak(u.text, queue, null, u.utteranceId) } catch (_: Exception) {}
+        }
     }
 
     private var lastGateLogMs = 0L
@@ -285,6 +342,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         } catch (e: Exception) {
             Log.w(TAG, "audio mode reset failed: ${e.message}")
         }
+        ttsInitRequestedAtMs = android.os.SystemClock.elapsedRealtime()
         tts = TextToSpeech(context, this)
         Log.i(TAG, "audio route init (${diagnosticsLine()})")
 
@@ -313,6 +371,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
                 ok = en != TextToSpeech.LANG_MISSING_DATA && en != TextToSpeech.LANG_NOT_SUPPORTED
             }
             ttsReady = ok
+            // v0.85 (FIRST-RUN-AFTER-UPDATE-TTS-SILENT-FIX-01): 초기화 완료 — 이후 ensureTtsAlive 가 재생성하지 않는다
+            ttsInitRequestedAtMs = 0L
             // v6.3 10③: 사용자가 고른 목소리·속도·높낮이 반영
             try { applyVoiceSettings() } catch (_: Exception) {}
             // v6.3 N-P1-01: 폰 TTS 준비 결과를 서비스가 phoneTtsActive 로 안경에 알리게 한다.
@@ -361,9 +421,20 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
                     speakingSinceMs = 0L
                 }
             })
+            // v0.85 (FIRST-RUN-AFTER-UPDATE-TTS-SILENT-FIX-01): 초기화 전에 도착해 쌓아 둔 발화를 지금 순서대로 발화한다
+            //   (첫 실행·길안내 시작 멘트 유실 방지). 소리 크기·BT 라우팅도 이 시점에 다시 맞춘다.
+            if (ok) {
+                ensureAudibleVolume()
+                flushPendingSpeech()
+            }
         } else {
             Log.w(TAG, "TTS init failed: $status")
+            ttsInitRequestedAtMs = 0L
             try { onTtsReadyChanged?.invoke(false) } catch (_: Exception) {}
+            // v0.85: 초기화 실패 — 대기 중인 발화가 있으면 1.2초 뒤 한 번 더 초기화를 시도한다
+            if (pendingSpeech.size > 0) {
+                handler.postDelayed({ try { ensureTtsAlive() } catch (_: Exception) {} }, 1_200L)
+            }
         }
     }
 
@@ -434,7 +505,10 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      */
     fun speakDrivingAnnouncement(text: String) {
         // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
-        if (!prepareSpeech("speak")) return
+        if (!prepareSpeech("speak")) {
+            if (deferIfInitializing(text, "nav_step", followUpQueueMode())) return
+            return
+        }
         if (text.isBlank()) return
         lastSpokenInstruction = text
         ensureAudioRouted()
@@ -444,7 +518,10 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     /** Speaks an alert (e.g. overspeed warning) immediately, interrupting the previous utterance. */
     fun speakAlert(text: String) {
         // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
-        if (!prepareSpeech("speak")) return
+        if (!prepareSpeech("speak")) {
+            if (deferIfInitializing(text, "overspeed_alert", TextToSpeech.QUEUE_FLUSH)) return
+            return
+        }
         ensureAudioRouted()
         cameraAlertSpeaking = false
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "overspeed_alert")
@@ -461,7 +538,10 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      * 별도 utterance id([CAMERA_ALERT_ID])로 읽는다. 카메라를 통과하면 [stopCameraAlertSpeech] 가 이 발화만 멈춘다.
      */
     fun speakCameraAlert(text: String) {
-        if (!prepareSpeech("speak")) return
+        if (!prepareSpeech("speak")) {
+            if (deferIfInitializing(text, CAMERA_ALERT_ID, TextToSpeech.QUEUE_FLUSH)) return
+            return
+        }
         ensureAudioRouted()
         cameraAlertSpeaking = true
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, CAMERA_ALERT_ID)
@@ -482,14 +562,18 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      * 도착 안내("목적지에 도착하였습니다.") 뒤에 오는 종료 안내는 [appendAfterCurrent] 로 이어 읽는다.
      */
     fun speakGuidanceNotice(text: String, appendAfterCurrent: Boolean = false) {
+        val queue = if (appendAfterCurrent) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
         // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
-        if (!prepareSpeech("speak")) return
+        if (!prepareSpeech("speak")) {
+            // v0.85: 초기화 완료 전 — 시작 멘트도 버리지 않고 대기열에 넣는다(notice 로 보관)
+            if (deferIfInitializing(text, NOTICE_ID_PREFIX + System.currentTimeMillis(), queue, notice = true)) return
+            return
+        }
         if (text.isBlank()) return
         ensureAudioRouted()
         noticePlaying = true
         // 콜백이 유실되더라도 1~2초 뒤에는 풀리는 안전장치(한국어 기준 대략 글자당 220ms).
         noticeUntilMs = System.currentTimeMillis() + 900L + text.length * 220L
-        val queue = if (appendAfterCurrent) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
         tts?.speak(text, queue, null, NOTICE_ID_PREFIX + System.currentTimeMillis())
     }
 
@@ -511,6 +595,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         noticeUntilMs = 0L
         lastSpokenInstruction = ""
         cameraAlertSpeaking = false
+        pendingSpeech.clear()
         // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 발화가 비정상적으로 오래(≥25초) 멈춰 있었다면 다음 발화 전에 엔진을 재초기화한다
         if (stuck) {
             Log.w(TAG, "TTS speaking stuck >25s — scheduling engine re-init")
@@ -524,7 +609,9 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
 
     /** 안내 음성을 읽는 동안에는 앞 문장을 끊지 않고 큐에 쌓는다. */
     private fun followUpQueueMode(): Int =
-        if (GuidanceAudioPolicy.queueForFollowUp(isGuidanceNoticePlaying()) == GuidanceAudioPolicy.Queue.ADD) {
+        if (pendingSpeech.hasPendingNotice() ||
+            GuidanceAudioPolicy.queueForFollowUp(isGuidanceNoticePlaying()) == GuidanceAudioPolicy.Queue.ADD
+        ) {
             TextToSpeech.QUEUE_ADD
         } else {
             TextToSpeech.QUEUE_FLUSH
@@ -537,7 +624,10 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      */
     fun speakWalkAnnouncement(text: String) {
         // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
-        if (!prepareSpeech("speak")) return
+        if (!prepareSpeech("speak")) {
+            if (deferIfInitializing(text, "walk_step", followUpQueueMode())) return
+            return
+        }
         if (text.isBlank()) return
         // 중복 방지는 문장을 만든 쪽(WalkVoiceAnnouncer)이 스텝·단계별로 한다 —
         // 여기서 문장이 같다고 막으면 연속 두 번 우회전 같은 정당한 안내까지 사라진다.
@@ -549,7 +639,10 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     /** Queues a summary announcement after the current instruction. */
     fun speakSummary(text: String) {
         // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
-        if (!prepareSpeech("speak")) return
+        if (!prepareSpeech("speak")) {
+            if (deferIfInitializing(text, "route_summary", TextToSpeech.QUEUE_ADD)) return
+            return
+        }
         ensureAudioRouted()
         tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "route_summary")
     }
@@ -561,7 +654,11 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      */
     fun speakTransit(text: String) {
         // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
-        if (!prepareSpeech("speak")) return
+        if (!prepareSpeech("speak")) {
+            val q0 = if (GuidanceAudioPolicy.isAutoBoardingVoice(text)) TextToSpeech.QUEUE_ADD else followUpQueueMode()
+            if (deferIfInitializing(text, "transit_stop", q0)) return
+            return
+        }
         if (text.isBlank()) return
         ensureAudioRouted()
         val queue = if (GuidanceAudioPolicy.isAutoBoardingVoice(text) &&
@@ -581,7 +678,10 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      */
     fun speakTransitArrival(text: String) {
         // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
-        if (!prepareSpeech("speak")) return
+        if (!prepareSpeech("speak")) {
+            if (deferIfInitializing(text, "transit_arrival", TextToSpeech.QUEUE_ADD)) return
+            return
+        }
         if (text.isBlank()) return
         ensureAudioRouted()
         val queue = if (GuidanceAudioPolicy.transitArrivalQueue() == GuidanceAudioPolicy.Queue.ADD) {
@@ -645,6 +745,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         tts?.stop()
         tts?.shutdown()
         tts = null
+        pendingSpeech.clear()
+        ttsInitRequestedAtMs = 0L
         noticePlaying = false
         noticeUntilMs = 0L
     }

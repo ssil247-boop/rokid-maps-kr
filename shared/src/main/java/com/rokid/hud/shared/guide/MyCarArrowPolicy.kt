@@ -134,24 +134,38 @@ object MyCarArrowPolicy {
      * v0.76 (MYCAR-ARROW-HEADING-01): 현재 위치에서 가장 가까운 경로 구간의 진행 방위(도) — 길안내 방향.
      * 경로가 없거나 좌표가 이상하면 null.
      */
-    fun routeTangentHeadingDeg(waypoints: List<Waypoint>, lat: Double, lng: Double): Double? {
+    fun routeTangentHeadingDeg(
+        waypoints: List<Waypoint>,
+        lat: Double,
+        lng: Double,
+        /** v0.85 (IC-EXIT-ARROW-FLIP-FIX-01): 직전 진행 방위 — 반대 방향(왕복·램프 귀로) 구간을 후보에서 뺀다 */
+        prevHeadingDeg: Double? = null
+    ): Double? {
         if (waypoints.size < 2) return null
         if (!lat.isFinite() || !lng.isFinite()) return null
-        var bestI = -1
-        var bestD = Double.MAX_VALUE
+        val cosLat = kotlin.math.cos(Math.toRadians(lat))
+        val x0 = lng
+        val candidates = ArrayList<Pair<Double, Double>>(waypoints.size - 1)
         for (i in 0 until waypoints.size - 1) {
             val a = waypoints[i]
             val b = waypoints[i + 1]
             if (!a.latitude.isFinite() || !a.longitude.isFinite() || !b.latitude.isFinite() || !b.longitude.isFinite()) continue
-            val mx = (a.latitude + b.latitude) / 2.0
-            val my = (a.longitude + b.longitude) / 2.0
-            val d = TransitMapIconPolicy.haversineM(lat, lng, mx, my)
-            if (d < bestD) { bestD = d; bestI = i }
+            // v0.85: 중점 거리가 아니라 **점-선분 거리**로 — 긴 직선 구간에서도 실제로 가장 가까운 구간을 고른다
+            val ax = (a.longitude - x0) * 111_320.0 * cosLat
+            val ay = (a.latitude - lat) * 111_320.0
+            val bx = (b.longitude - x0) * 111_320.0 * cosLat
+            val by = (b.latitude - lat) * 111_320.0
+            val dx = bx - ax
+            val dy = by - ay
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 <= 0.0) 0.0 else ((-ax * dx - ay * dy) / len2).coerceIn(0.0, 1.0)
+            val px = ax + dx * t
+            val py = ay + dy * t
+            val d = kotlin.math.sqrt(px * px + py * py)
+            candidates.add(Pair(d, bearingDeg(a.latitude, a.longitude, b.latitude, b.longitude)))
         }
-        if (bestI < 0) return null
-        val a = waypoints[bestI]
-        val b = waypoints[bestI + 1]
-        return bearingDeg(a.latitude, a.longitude, b.latitude, b.longitude)
+        if (candidates.isEmpty()) return null
+        return ArrowFlipGuardPolicy.chooseConsistentTangent(candidates, prevHeadingDeg)
     }
 
     /** a → b 진행 방위(도, 0~360). */

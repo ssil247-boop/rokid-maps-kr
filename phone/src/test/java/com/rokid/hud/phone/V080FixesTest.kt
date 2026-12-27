@@ -153,7 +153,10 @@ class V080FixesTest {
         assertTrue(btAudio.contains("ensureTtsAlive()"))
         assertTrue(btAudio.contains("ensureAudibleVolume()"))
         // 모든 speak 경로가 관문을 거친다
-        assertTrue(Regex("if \\(!prepareSpeech\\(\"speak\"\\)\\) return").findAll(btAudio).count() >= 6)
+        // v0.85: 초기화 중 발화 대기열 — prepareSpeech 실패 시 deferIfInitializing 로 쌓는 블록 형태(또는 기존 즉시 return)
+        val gateCount = Regex("if \\(!prepareSpeech\\(\"speak\"\\)\\)").findAll(btAudio).count()
+        assertTrue("발화 관문을 거치는 speak 경로 $gateCount", gateCount >= 6)
+        assertTrue(btAudio.contains("deferIfInitializing("))
         // 볼륨 0 복구와 원복
         assertTrue(btAudio.contains("VoiceGuidanceHealthPolicy.needsVolumeFix(cur, max)"))
         assertTrue(btAudio.contains("fun restoreGuidanceVolume()"))

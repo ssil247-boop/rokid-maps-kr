@@ -184,6 +184,8 @@ object ArrivalGatePolicy {
         private var closestDistM = Double.MAX_VALUE
         /** v0.74: 지금까지 목적지에 가장 가까웠던 거리(m) — 모르면 NaN */
         val closestApproachM: Double get() = if (closestDistM == Double.MAX_VALUE) Double.NaN else closestDistM
+        // v0.85 (ARRIVAL-EXIT-BOTH-APPS-01): 입구(경로 끝) 기준 최근접 거리(m) — 입구 반경 안에서만 폴백 인정
+        private var closestEntranceM = Double.MAX_VALUE
 
         // v6.1 N-02: 직전 유효 fix 앵커 — 점프가 의심되는 틱은 앵커를 갱신하지 않는다.
         private var anchorLat = Double.NaN
@@ -197,6 +199,7 @@ object ArrivalGatePolicy {
             anchorLng = Double.NaN
             anchorTimeMs = 0L
             closestDistM = Double.MAX_VALUE
+            closestEntranceM = Double.MAX_VALUE
         }
 
         /**
@@ -226,7 +229,12 @@ object ArrivalGatePolicy {
             /** v6.3 N-P0-01: 도보 전용 게이트(직사 반경 25m · 경로끝 70m · 걷는 중 허용) */
             walking: Boolean = false,
             /** v6.3 지시 3③: 목적지가 역(출입구 기준 30m 도착)인지 */
-            isStation: Boolean = false
+            isStation: Boolean = false,
+            /**
+             * v0.85 (ARRIVAL-EXIT-BOTH-APPS-01): **입구(경로 끝) 좌표까지 거리(m)** — 목적지 핀(건물 중심)이 아니라
+             * 경로가 끝나는 입구 좌표까지의 거리로 도착을 판정한다. 모르면(NaN) 핀 거리로 폴백.
+             */
+            distToEntranceM: Double = Double.NaN
         ): Boolean {
             if (!distToPinM.isFinite() || distToPinM < 0.0) { slowTicks = 0; return false }
             if (!isPlausibleSpeed(speedMps)) { slowTicks = 0; return false }
@@ -285,8 +293,17 @@ object ArrivalGatePolicy {
 
             // v0.74 (ARRIVE-PREC-01): 정확도 ≤3m → 1m 정밀 반경, >3m → 종전 최근접 통과·정지 폴백
             // v0.77 (ARRIVAL-EXIT-01): 오차가 큰(>3m) 도심 GPS 는 정확도 비례 반경·경로끝 음수 여유·서행 3m/s 적용
+            // v0.85 (ARRIVAL-EXIT-BOTH-APPS-01): **입구(경로 끝) 좌표 기준**으로 정교화 —
+            //   정확도 20m 라도 입구 반경 최대 15m(정확도×0.75)·경로 끝 반경 15m 로 제한해 목적지 20m 전 서행 정차에서
+            //   일찍 종료되던 문제를 막는다. 입구 거리를 모르면 기존 핀 기준 정책 그대로.
             val precision = isPrecisionArrival(accuracyM, isHomeWork)
             val fbRadius = ArrivalStopPolicy.effectiveRadiusM(isHomeWork, pinOffRoadM, accuracyM)
+            val hasEntrance = distToEntranceM.isFinite() && distToEntranceM >= 0.0
+            val entranceDist = if (hasEntrance) distToEntranceM else distToPinM
+            if (entranceDist < closestEntranceM) closestEntranceM = entranceDist
+            val entranceRadius = ArrivalEntrancePolicy.entranceRadiusM(accuracyM, isHomeWork, isStation)
+            val withinEntrance = entranceDist <= entranceRadius ||
+                (closestEntranceM <= entranceRadius && entranceDist <= closestEntranceM + CLOSEST_APPROACH_TOLERANCE_M)
             val withinPin = if (precision) {
                 distToPinM <= PRECISION_RADIUS_M
             } else {
@@ -294,8 +311,13 @@ object ArrivalGatePolicy {
                 distToPinM <= fbRadius ||
                     (closestDistM <= fbRadius && distToPinM <= closestDistM + CLOSEST_APPROACH_TOLERANCE_M)
             }
-            val withinRouteEnd = ArrivalStopPolicy.remainingRouteOk(remainingRouteM, accuracyM, isHomeWork)
-            if (!withinPin || !withinRouteEnd || !stepNearEnd) {
+            val withinRouteEnd = if (hasEntrance) {
+                ArrivalEntrancePolicy.remainingRouteOk(remainingRouteM, accuracyM, isHomeWork)
+            } else {
+                ArrivalStopPolicy.remainingRouteOk(remainingRouteM, accuracyM, isHomeWork)
+            }
+            val proximityOk = if (hasEntrance) withinEntrance else withinPin
+            if (!proximityOk || !withinRouteEnd || !stepNearEnd) {
                 slowTicks = 0
                 candidateSinceMs = 0L
                 return false

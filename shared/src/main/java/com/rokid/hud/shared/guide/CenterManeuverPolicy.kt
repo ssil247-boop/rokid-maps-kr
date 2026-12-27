@@ -165,7 +165,13 @@ object CenterManeuverPolicy {
      *  - 도착·출발·회전교차로·유턴·명시적 직진은 기하로 덮지 않는다.
      *  - 지도 각도를 모르면(null·NaN) 기존 안내를 그대로 둔다.
      */
-    fun alignWithMapDirection(maneuver: String?, screenExitDeltaDeg: Double?, thresholdDeg: Double = 20.0): String {
+    fun alignWithMapDirection(
+        maneuver: String?,
+        screenExitDeltaDeg: Double?,
+        thresholdDeg: Double = 20.0,
+        /** v0.85 (IC-EXIT-ARROW-FLIP-FIX-01): 직전에 표시하던 중앙 화살표 — 경계 각도에서 좌우가 떨리지 않게 하는 히스테리시스용 */
+        prevManeuver: String? = null
+    ): String {
         val base = maneuver?.trim().orEmpty()
         if (base.isEmpty()) return base
         val k = key(base)
@@ -174,8 +180,14 @@ object CenterManeuverPolicy {
         val d = ((screenExitDeltaDeg % 360.0) + 540.0) % 360.0 - 180.0
         val absD = kotlin.math.abs(d)
         if (absD <= thresholdDeg) return "straight"
+        // v0.85: ±180° 근처의 기하 각도는 IC 출구 램프·병렬 구간에서 반대 방향 오류로 나오기 쉽다 — 좌우를 뒤집지 않는다
+        if (absD > com.rokid.hud.shared.guide.ArrowFlipGuardPolicy.MAP_SIDE_MAX_DEG) return base
         val mapSide = if (d > 0) 1 else -1
         if (sideSign(base) == mapSide) return base
+        // v0.85 히스테리시스: 직전에 안내 표기(base) 쪽 화살표를 보여 주고 있었고 지도 각도가 경계 부근이면
+        //   한두 프레임의 기하 흔들림으로 좌우를 뒤집지 않는다(같은 쪽이 지속되면 그때 따른다).
+        val prevSide = sideSign(prevManeuver)
+        if (prevSide != 0 && prevSide == sideSign(base) && absD < thresholdDeg + FLIP_HYSTERESIS_DEG) return base
         // 지도 경로선이 가리키는 방향이 안내 표기와 다르면 우측 미니맵 방향을 따른다.
         return when {
             absD < 45.0 -> if (d > 0) "slight_right" else "slight_left"
@@ -184,8 +196,37 @@ object CenterManeuverPolicy {
         }
     }
 
+    /**
+     * v0.85 (IC-EXIT-ARROW-FLIP-FIX-01): **지도 기하로 좌우를 뒤집기 전 히스테리시스** — 프레임 간 떨림으로
+     * 회전 화살표가 좌↔우로 간헐 반전하던 문제를 막는다.
+     *  - [resolved] 가 지도 각도 때문에 안내 표기([guidanceBase])와 반대 좌/우로 뒤집혔는데,
+     *  - 경계 부근([thresholdDeg] + [FLIP_HYSTERESIS_DEG] 미만)이고 직전에 보여 주던 화살표([prevShown])가
+     *    아직 안내 표기 쪽이면 → 이번 프레임은 뒤집지 않고 안내 표기를 유지한다(같은 지도 방향이 지속되면 그때 뒤집는다).
+     */
+    fun applyFlipHysteresis(
+        resolved: String,
+        guidanceBase: String,
+        screenExitDeltaDeg: Double?,
+        prevShown: String?,
+        thresholdDeg: Double = 20.0
+    ): String {
+        if (screenExitDeltaDeg == null || !screenExitDeltaDeg.isFinite()) return resolved
+        val baseSide = sideSign(guidanceBase)
+        if (baseSide == 0) return resolved
+        val resolvedSide = sideSign(resolved)
+        if (resolvedSide == baseSide) return resolved
+        val prevSide = sideSign(prevShown)
+        if (prevSide != baseSide) return resolved
+        val d = ((screenExitDeltaDeg % 360.0) + 540.0) % 360.0 - 180.0
+        val absD = kotlin.math.abs(d)
+        if (absD <= thresholdDeg) return resolved // 직진 판정은 그대로
+        return if (absD < thresholdDeg + FLIP_HYSTERESIS_DEG) guidanceBase else resolved
+    }
+
     /** 기하 각도로 좌/우를 판정하는 최소 도(°) — 이보다 작으면 직진으로 둔다. */
     const val GEOMETRIC_MIN_DEG = 25.0
     /** 기하 각도로 좌/우를 판정하는 최대 도(°) — 이보다 크면(거의 U턴) 방향 표기를 따른다. */
     const val GEOMETRIC_MAX_DEG = 160.0
+    /** v0.85 (IC-EXIT-ARROW-FLIP-FIX-01): 지도 기하로 좌우를 뒤집기 전에 요구하는 경계 여유(도) — 프레임 간 떨림 방지 */
+    const val FLIP_HYSTERESIS_DEG = 30.0
 }

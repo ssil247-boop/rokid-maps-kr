@@ -640,6 +640,8 @@ class HudStreamingService : Service() {
         try { navigationManager?.lockArrivalForExit() } catch (_: Exception) {}
         mainHandler.removeCallbacks(autoExitRunnable)
         mainHandler.removeCallbacks(endAutoExitRunnable)
+        mainHandler.removeCallbacks(arrivalExitBannerRunnable)
+        mainHandler.removeCallbacks(arrivalExitSignalRunnable)
         endAutoExitScheduled = false
         autoExitSequencer.reset()
         // ① 종료 직전 피드백·로컬 스냅샷 비동기 업로드 예약(WorkManager) — 앱이 닫혀도 업로드가 이어진다
@@ -648,17 +650,58 @@ class HudStreamingService : Service() {
             stopNavigation(announce = false)
             return
         }
-        Log.i(TAG, "목적지 도착 — 즉시 안내 종료·안경/폰 앱 종료 (세션 $session)")
-        // ② 안경에 종료 신호(autoExitNow)를 force 전송 → 안경 HUD finishFromAutoExit()
-        autoExitNowFlag = true
-        try { broadcastState(force = true) } catch (_: Exception) {}
-        // ③ 안경이 종료 신호를 받을 짧은 틈(END_AUTO_EXIT_GRACE_MS) 뒤 스트림·서비스 정리 → 폰 앱 종료
-        mainHandler.postDelayed({
-            try { SessionStateStore.clear(applicationContext) } catch (_: Exception) {}
-            try { arrivalPolicy.onNavigationStopped() } catch (_: Exception) {}
-            try { disconnectAndStop() } catch (_: Exception) {}
-            try { uiCallback?.onAutoExitFinished() } catch (_: Exception) {}
-        }, END_AUTO_EXIT_GRACE_MS)
+        // v0.85 (ARRIVAL-EXIT-BOTH-APPS-01): 도착 확정 즉시가 아니라 **안내종료 문구·음성이 끝난 뒤** 양쪽 앱을 종료한다.
+        val ttsOn = try { uiCallback?.isTtsEnabledForExit() ?: true } catch (_: Exception) { true }
+        val grace = ArrivalExitTimingPolicy.speechGraceMs(
+            ArrivalGuidePolicy.ARRIVAL_TEXT, GuidanceVoice.ARRIVAL_END_TEXT, ttsOn
+        )
+        Log.i(TAG, "목적지 도착 — 안내종료 문구 표출·발화 완료 뒤 안경/폰 앱 종료 예약 (세션 $session, 음성 유예 ${grace}ms)")
+        startArrivalExitSequence(grace)
+    }
+
+    // ── v0.85 (ARRIVAL-EXIT-BOTH-APPS-01): 도착 후 안내종료 문구 표출·발화 완료 뒤 양쪽 앱 종료 ──
+    /** 안경에 보여 줄 안내종료 배너 문구 — 비어 있지 않으면 StateMessage.autoExitText 로 나간다 */
+    @Volatile private var arrivalEndBannerText: String = ""
+    /** 도착 종료 시퀀스 진행 중 — 중복·취소 가드 */
+    @Volatile private var arrivalExitPending = false
+    private val arrivalExitBannerRunnable = object : Runnable {
+        override fun run() {
+            if (!arrivalExitPending) return
+            Log.i(TAG, "도착 종료 2단계 — 안내종료 문구 배너 표출 (${GuidanceVoice.ARRIVAL_END_TEXT})")
+            arrivalEndBannerText = GuidanceVoice.ARRIVAL_END_TEXT
+            try { broadcastState(force = true) } catch (_: Exception) {}
+            mainHandler.postDelayed(arrivalExitSignalRunnable, ArrivalExitTimingPolicy.bannerShownBeforeExitMs())
+        }
+    }
+    private val arrivalExitSignalRunnable = object : Runnable {
+        override fun run() {
+            if (!arrivalExitPending) return
+            if (!autoExitSettingOn()) { finishArrivalExitSequence(); return }
+            Log.i(TAG, "도착 종료 3단계 — 안경 종료 신호(autoExitNow) → 폰 종료")
+            autoExitNowFlag = true
+            try { broadcastState(force = true) } catch (_: Exception) {}
+            mainHandler.postDelayed({ finishArrivalExitSequence() }, ArrivalExitTimingPolicy.stopGraceMs())
+        }
+    }
+    private fun finishArrivalExitSequence() {
+        if (!arrivalExitPending) return
+        arrivalExitPending = false
+        arrivalEndBannerText = ""
+        try { SessionStateStore.clear(applicationContext) } catch (_: Exception) {}
+        try { arrivalPolicy.onNavigationStopped() } catch (_: Exception) {}
+        try { disconnectAndStop() } catch (_: Exception) {}
+        try { uiCallback?.onAutoExitFinished() } catch (_: Exception) {}
+    }
+
+    /**
+     * v0.85 (ARRIVAL-EXIT-BOTH-APPS-01): 도착(실주행·모의주행 공통) 뒤 [speechGraceMs] 기다려
+     * 안내종료 배너 → [bannerShownBeforeExitMs] → autoExitNow(안경 종료) → [stopGraceMs] → 서비스 정리·폰 종료.
+     */
+    private fun startArrivalExitSequence(speechGraceMs: Long) {
+        arrivalExitPending = true
+        mainHandler.removeCallbacks(arrivalExitBannerRunnable)
+        mainHandler.removeCallbacks(arrivalExitSignalRunnable)
+        mainHandler.postDelayed(arrivalExitBannerRunnable, speechGraceMs.coerceAtLeast(0L))
     }
     /** 안경이 알려 준 배터리 잔량(%) — 폰 화면 표시용 */
     @Volatile var glassesBatteryPct: Int = -1
@@ -996,6 +1039,8 @@ class HudStreamingService : Service() {
         routeRetryCount = 0; stepRetryCount = 0
         autoExitSequencer.reset()
         autoExitNowFlag = false
+        arrivalExitPending = false
+        arrivalEndBannerText = ""
         modeArbiter.reset()
         stateTickerHandler.removeCallbacksAndMessages(null)
         landmarkTickHandler.removeCallbacksAndMessages(null)
@@ -1585,6 +1630,11 @@ class HudStreamingService : Service() {
         // v5.6: 새 안내를 시작하면 도착 후 자동 종료 카운트다운을 초기화한다
         autoExitSequencer.reset()
         autoExitNowFlag = false
+        // v0.85: 이전 도착 종료 시퀀스·안내종료 배너 취소
+        arrivalExitPending = false
+        arrivalEndBannerText = ""
+        mainHandler.removeCallbacks(arrivalExitBannerRunnable)
+        mainHandler.removeCallbacks(arrivalExitSignalRunnable)
         // v6.4: 이전 안내 종료로 예약된 자동 종료 취소
         endAutoExitScheduled = false
         mainHandler.removeCallbacks(endAutoExitRunnable)
@@ -1626,6 +1676,10 @@ class HudStreamingService : Service() {
         try { LocalStateSnapshotPolicy.resetDedupe(applicationContext) } catch (_: Exception) {}
         autoExitSequencer.reset()
         autoExitNowFlag = false
+        arrivalExitPending = false
+        arrivalEndBannerText = ""
+        mainHandler.removeCallbacks(arrivalExitBannerRunnable)
+        mainHandler.removeCallbacks(arrivalExitSignalRunnable)
         endAutoExitScheduled = false
         mainHandler.removeCallbacks(endAutoExitRunnable)
         routeRetryCount = 0; stepRetryCount = 0
@@ -2015,6 +2069,18 @@ class HudStreamingService : Service() {
         return true
     }
 
+    /**
+     * v0.85 (ARRIVAL-EXIT-BOTH-APPS-01): 모의주행 도착 뒤 실주행과 같은 종료 시퀀스를 시작한다 —
+     * 안내종료 문구·음성 완료 → 배너 표출 → 안경 종료 → 폰 종료.
+     */
+    private fun scheduleDemoArrivalExit() {
+        if (!autoExitSettingOn()) return
+        val ttsOn = try { uiCallback?.isTtsEnabledForExit() ?: true } catch (_: Exception) { true }
+        val grace = ArrivalExitTimingPolicy.speechGraceMs("", GuidanceVoice.ARRIVAL_END_TEXT, ttsOn)
+        Log.i(TAG, "모의주행 도착 — 안내종료 문구 표출·발화 완료 뒤 양쪽 앱 종료 예약 (음성 유예 ${grace}ms)")
+        startArrivalExitSequence(grace)
+    }
+
     /** 250ms 마다 가상 체험 한 장면을 안경·폰에 흘려보낸다. */
     private val demoTicker = object : Runnable {
         override fun run() {
@@ -2067,9 +2133,11 @@ class HudStreamingService : Service() {
                 }
             }
             if (frame.finished) {
-                // 도착 4초 뒤 — "안내를 종료합니다." 를 읽고 자동 종료한다.
+                // 도착 4초 뒤 — "안내를 종료합니다." 를 읽고, 안내종료 문구·음성이 끝난 뒤 양쪽 앱을 종료한다
+                // v0.85 (ARRIVAL-EXIT-BOTH-APPS-01): 실주행과 같은 도착 종료 시퀀스(배너 → 안경 종료 → 폰 종료)
                 announceGuidance(GuidanceVoice.ARRIVAL_END_TEXT)
                 stopNavigationDemo(announce = false)
+                scheduleDemoArrivalExit()
                 return
             }
             demoHandler.postDelayed(this, DEMO_TICK_MS)
@@ -2436,7 +2504,8 @@ class HudStreamingService : Service() {
         val lat = pos?.lat ?: lastLat
         val lng = pos?.lng ?: lastLng
         val tangent = if (nav?.isNavigating == true) {
-            com.rokid.hud.shared.guide.MyCarArrowPolicy.routeTangentHeadingDeg(nav.routePoints, lat, lng)
+            // v0.85 (IC-EXIT-ARROW-FLIP-FIX-01): 직전 방향(prevHoldDeg)과 이어지는 구간만 골라 IC 램프에서 180° 반전 방지
+            com.rokid.hud.shared.guide.MyCarArrowPolicy.routeTangentHeadingDeg(nav.routePoints, lat, lng, prevHoldDeg)
         } else null
         return com.rokid.hud.shared.guide.MyCarArrowPolicy.travelHeadingDeg(
             tangent, gpsBearingDeg.toDouble(), lastSpeed, prevHoldDeg
@@ -7397,6 +7466,8 @@ class HudStreamingService : Service() {
 
     /** 지금 안경 HUD·폰 배너에 띄울 카운트다운 문구 — 카운트다운 중이 아니면 빈 문자열. */
     private fun currentAutoExitBannerText(): String {
+        // v0.85 (ARRIVAL-EXIT-BOTH-APPS-01): 도착 후 안내종료 문구 배너가 먼저다 — 안경이 `안내를 종료합니다.` 를 표출한 뒤 종료
+        if (arrivalEndBannerText.isNotBlank()) return arrivalEndBannerText
         if (!autoExitSequencer.isCountingDown) return ""
         return AutoExitOnArrivalPolicy.countdownBannerText(
             autoExitSequencer.countdown, System.currentTimeMillis()

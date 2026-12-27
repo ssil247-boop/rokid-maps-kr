@@ -145,7 +145,12 @@ object VoiceFieldReportParser {
             }
         }
 
-        // 3.5) 제한속도 질의 (수정보다 먼저 — "제한속도 얼마야"가 숫자 없이도 질의로)
+        // 3.5) v0.85 (VOICE-QUERY-SPEEDLIMIT-MISPARSE-FIX-01): `"현 위치에서 고속도로 안내 방향 표시"` 처럼
+        //      방향·표시·고속도로·안내 기능 요청은 제한속도 질의·제보로 오인식하지 않는다.
+        //      ("고속도로"의 부분 문자열 `속도` 가 isSpeedMention 에 걸려 QuerySpeedLimit 로 실행되던 버그)
+        if (isSpeedMention(text) && isGuidanceFeatureRequest(text)) return FieldReportCommand.Unknown(raw.trim())
+
+        // 3.6) 제한속도 질의 (수정보다 먼저 — "제한속도 얼마야"가 숫자 없이도 질의로)
         if (isSpeedQuery(text)) return FieldReportCommand.QuerySpeedLimit
 
         // 4) 제한속도 수정·제보(숫자 없음)
@@ -228,9 +233,34 @@ object VoiceFieldReportParser {
         return false
     }
 
-    private fun isSpeedMention(t: String): Boolean =
-        listOf("제한속도", "속도제한", "제한속", "속도를", "속도는", "속도").any { t.contains(it) } ||
-            t.contains("킬로") || t.contains("키로") || t.contains("km")
+    /**
+     * v0.85 (VOICE-QUERY-SPEEDLIMIT-MISPARSE-FIX-01): `고속도로`·`고속화도로`·`고속국도` 의 `고속`+`도로` 안에
+     * 들어 있는 `속도` 가 제한속도 문맥으로 잡히지 않도록 도로 이름을 먼저 걷어낸다.
+     * (`feedback_1798405437132.json` — "현 위치에서 고속도로 안내 방향 표시" → QuerySpeedLimit 오인식)
+     */
+    fun stripHighwayWords(t: String): String =
+        t.replace(Regex("고속(?:도로|화도로|국도|철도)"), "").replace("고속도", "")
+
+    private fun isSpeedMention(t: String): Boolean {
+        val s = stripHighwayWords(t)
+        return listOf("제한속도", "속도제한", "제한속", "속도를", "속도는", "속도").any { s.contains(it) } ||
+            s.contains("킬로") || s.contains("키로") || s.contains("km")
+    }
+
+    /**
+     * v0.85 (VOICE-QUERY-SPEEDLIMIT-MISPARSE-FIX-01): 방향·표시·고속도로·안내 **기능 요청**인가.
+     * 제한속도를 직접 묻는 말(제한속도·속도제한·"속도 얼마" 등)이 없으면 제한속도 질의로 보지 않는다.
+     * 예: `"현 위치에서 고속도로 안내 방향 표시"` · `"고속도로 방향 표시해줘"` · `"안내 방향 표시"`
+     * 반대로 `"고속도로 제한속도 얼마야"` · `"고속도로 속도 얼마야"` 는 제한속도 질의다.
+     */
+    fun isGuidanceFeatureRequest(t: String): Boolean {
+        if (t.contains("제한속도") || t.contains("속도제한") || t.contains("제한속")) return false
+        val askSpeed = (t.contains("속도") || t.contains("킬로") || t.contains("키로") || t.contains("km")) &&
+            listOf("얼마", "몇", "뭐", "뭔", "알려", "어때", "어떻", "무슨").any { t.contains(it) }
+        if (askSpeed) return false
+        val feature = listOf("방향", "표시", "고속도로", "안내", "보여", "나타내", "켜줘", "켜기", "숨겨", "지워표시").any { t.contains(it) }
+        return feature
+    }
 
     /**
      * v0.71 (FB-03): 지원하지 않는 전환 발화 — `"일어로 바꿔"`(`sttText="일어로 바꿔"`, applied=false).
@@ -255,8 +285,9 @@ object VoiceFieldReportParser {
     }
 
     private fun isSpeedQuery(t: String): Boolean {
-        val question = listOf("얼마", "몇", "뭐", "뭔", "알려", "어때", "어떻", "확인").any { t.contains(it) }
-        val speedWord = listOf("제한속도", "속도", "키로", "킬로", "km").any { t.contains(it) }
+        val s = stripHighwayWords(t)
+        val question = listOf("얼마", "몇", "뭐", "뭔", "알려", "어때", "어떻", "확인").any { s.contains(it) }
+        val speedWord = listOf("제한속도", "속도", "키로", "킬로", "km").any { s.contains(it) }
         return question && speedWord
     }
 

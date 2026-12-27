@@ -1826,6 +1826,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        /** v0.85 (ARRIVAL-EXIT-BOTH-APPS-01): 도착 종료 시퀀스가 음성을 다 읽을 시간을 계산할 수 있게 TTS 설정을 알려 준다 */
+        override fun isTtsEnabledForExit(): Boolean =
+            getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)
+
         override fun onAutoExitFinished() {
             runOnUiThread {
                 try { autoExitDialog?.dismiss() } catch (_: Exception) {}
