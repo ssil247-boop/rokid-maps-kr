@@ -709,8 +709,9 @@ object TrafficSignalClient {
                 val keys = RouteApiSettings.load(appContext)
                 if (seoul) {
                     if (!keys.hasSeoulTData) { clearLatestForRegion(SignalRegion.SEOUL); return@execute }
-                    val itstId = keys.seoulSignalItstId.trim().ifBlank {
-                        autoSeoulItstId(keys.seoulTDataKey, lat, lng)
+                    val explicitId = keys.seoulSignalItstId.trim()
+                    val itstId = explicitId.ifBlank {
+                        autoSeoulItstId(keys.seoulTDataKey, lat, lng, headingDeg)
                     }
                     if (itstId.isBlank()) { clearLatestForRegion(SignalRegion.SEOUL); return@execute }
                     val url = SeoulSignalApi.buildUrl(keys.seoulTDataKey, itstId)
@@ -719,7 +720,10 @@ object TrafficSignalClient {
                         val reading = SeoulSignalApi.parse(body, headingDeg, maneuver)
                         if (reading != null) {
                             // v0.83 (SIGNAL-BADGE-INTERSECTION-ANCHOR-01): 교차로 좌표를 실어 보낸다
+                            // v0.84 (SEOUL-SIGNAL-BEARING-01): 명시 itstId 의 교차로가 목록에 없을 때도
+                            //   방위·전방 조건으로 찾은 자동 교차로 좌표로 폴백한다(interLat=0 고정 방지)
                             val cross = seoulCrossroads.firstOrNull { it.itstId == itstId }
+                                ?: seoulCrossroads.firstOrNull { it.itstId == autoSeoulItstId(keys.seoulTDataKey, lat, lng, headingDeg) }
                             latest = reading.copy(interLat = cross?.lat ?: 0.0, interLng = cross?.lng ?: 0.0)
                             latestAtMs = System.currentTimeMillis()
                         } else clearLatestForRegion(SignalRegion.SEOUL)
@@ -756,8 +760,12 @@ object TrafficSignalClient {
         }
     }
 
-    /** 서울 교차로 Map 정보로 현재 위치 근처 itstId 자동 매칭(캐시 10분). */
-    private fun autoSeoulItstId(apiKey: String, lat: Double, lng: Double): String {
+    /**
+     * 서울 교차로 Map 정보로 현재 위치·진행 방위에 맞는 itstId 자동 매칭(캐시 10분).
+     * v0.84 (SEOUL-SIGNAL-BEARING-01): 방위 ±60°·전방 0~150m 조건을 추가한다 — 지났거나 옆 골목 교차로가
+     * 최근접이라 배지가 숨던 문제를 고치고, 방위를 모르면(비정상 값) 기존처럼 최근접으로 폴백한다.
+     */
+    private fun autoSeoulItstId(apiKey: String, lat: Double, lng: Double, headingDeg: Float? = null): String {
         val now = System.currentTimeMillis()
         var list = seoulCrossroads
         val stale = list.isEmpty() || now - seoulCrossroadsAtMs > CROSSROAD_CACHE_MS
@@ -774,15 +782,29 @@ object TrafficSignalClient {
             }
         }
         if (list.isEmpty()) return ""
+        val h = headingDeg?.takeIf { it.isFinite() }?.let { ((it % 360f) + 360f) % 360f }
         var best = ""
         var bestD = Double.MAX_VALUE
+        var fallback = ""
+        var fallbackD = Double.MAX_VALUE
         for (c in list) {
-            val dLat = (c.lat - lat) * 111_320.0
-            val dLng = (c.lng - lng) * 111_320.0 * kotlin.math.cos(Math.toRadians(lat))
-            val d = kotlin.math.sqrt(dLat * dLat + dLng * dLng)
+            val dNorth = (c.lat - lat) * 111_320.0
+            val dEast = (c.lng - lng) * 111_320.0 * kotlin.math.cos(Math.toRadians(lat))
+            val d = kotlin.math.sqrt(dNorth * dNorth + dEast * dEast)
+            if (d > 150.0) continue
+            if (d < fallbackD) { fallbackD = d; fallback = c.itstId }
+            if (h != null) {
+                val bearing = (Math.toDegrees(kotlin.math.atan2(dEast, dNorth)) + 360.0) % 360.0
+                val diff = kotlin.math.abs(((bearing - h) % 360.0 + 540.0) % 360.0 - 180.0)
+                val forward = dNorth * kotlin.math.cos(Math.toRadians(h.toDouble())) +
+                    dEast * kotlin.math.sin(Math.toRadians(h.toDouble()))
+                if (diff > 60.0 || forward < 0.0) continue
+            }
             if (d < bestD) { bestD = d; best = c.itstId }
         }
-        return if (bestD <= 150.0) best else ""
+        if (h != null) return best
+        // 방위를 모를 때만 반경 150m 최근접으로 폴백(방위를 알면 지나간· 교차로는 고르지 않는다)
+        return if (fallbackD <= 150.0) fallback else ""
     }
 
     /** 인천 교차로 기반 정보(UTIC crossInfo)를 세션당 한 번 가져와 캐시한다. */

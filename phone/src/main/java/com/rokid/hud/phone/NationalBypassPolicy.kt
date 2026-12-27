@@ -22,7 +22,8 @@ object NationalBypassPolicy {
     /** 사전 예고 반경(m) — 일반도로 회전 예고와 같은 300m */
     const val ADVANCE_RADIUS_M = 300.0
 
-    private val BYPASS_TOKENS = listOf("우회도로", "우회로", "우회국도", "우회길", "우회선", "우회")
+    // v0.84 (NATIONAL-BYPASS-TOKEN-01): "우회"가 "우회전" 부분문자열과 일치하던 오인식 수정 — 우회(?!전)
+    private val BYPASS_REGEX = Regex("우회(?!전)")
     private val SIDE_TOKENS = listOf("측도", "옆길", "옆도로", "보조도로", "구도로", "옛국도", "옛 국도", "구 국도")
     private val MAIN_TOKENS = listOf("국도본선", "국도 본선", "본선")
 
@@ -41,9 +42,9 @@ object NationalBypassPolicy {
     fun kindOf(instruction: String?, roadName: String? = null): String {
         val text = listOf(instruction.orEmpty(), roadName.orEmpty()).joinToString(" ").trim()
         if (text.isEmpty()) return NONE
-        val nationalCtx = text.contains("국도") || isNationalRoad(roadName) || instruction.orEmpty().contains("우회")
+        val nationalCtx = text.contains("국도") || isNationalRoad(roadName) || BYPASS_REGEX.containsMatchIn(instruction.orEmpty())
         if (!nationalCtx) return NONE
-        if (BYPASS_TOKENS.any { text.contains(it) }) return KIND_BYPASS
+        if (BYPASS_REGEX.containsMatchIn(text)) return KIND_BYPASS
         if (SIDE_TOKENS.any { text.contains(it) }) return KIND_SIDE
         if (isNationalRoad(roadName) && MAIN_TOKENS.any { text.contains(it) }) return KIND_MAIN
         return NONE

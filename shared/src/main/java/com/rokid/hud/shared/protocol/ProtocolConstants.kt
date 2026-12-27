@@ -92,6 +92,8 @@ object ProtocolConstants {
     const val FIELD_LANE_OFFSET = "lnO"
     /** v0.83 (MAP-HEADING-UP-TOGGLE-01): 안내방향 위쪽 지도회전 ON/OFF — false 일 때만 싣는다(기본 true) */
     const val FIELD_HEADING_UP_MAP = "hdUp"
+    /** v0.84 (HUD-BATTERY-BACK-TOP-01): 배터리 위치 하단(3분할 우측 상단) ON — true 일 때만 싣는다(기본 상단) */
+    const val FIELD_BATTERY_BOTTOM = "batBot"
     /** v0.73 (CENTER-01): 가운데 화면 보조 줄 — 중간 경유 지점 이름(최대 2곳, 실제 경로 스텝 기반). 없으면 생략 */
     const val FIELD_VIA_POINTS = "viaP"
     /**

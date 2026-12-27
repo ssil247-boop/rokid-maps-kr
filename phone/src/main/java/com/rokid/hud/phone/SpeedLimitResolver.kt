@@ -129,6 +129,13 @@ object RoadCategory {
         return isPlausible(speedKmh, category)
     }
 
+    /**
+     * v0.84 (HIGHWAY-GRADE-NEG1-GUARD-01): TMAP 등급이 -1(미상)인데 도로명·구간이 고속도로면
+     * OSM·TMAP 의 50·60(램프·측도 제한)은 고속 본선 제한으로 신뢰하지 않는다 — 공식 CSV·카메라·표준값에 맡긴다.
+     */
+    fun ungradedHighwayRampLimit(speedKmh: Int, category: Int, highwayRoadClass: Boolean): Boolean =
+        category < 0 && highwayRoadClass && speedKmh in 10..60
+
     fun rangeKmh(category: Int): Pair<Int, Int>? = when (category) {
         0 -> 70 to 120        // 고속국도: 60 이하·120 초과는 이상치
         1 -> 70 to 110        // 도시고속화도로: 60 이하·110 초과는 이상치
@@ -173,7 +180,9 @@ class SpeedLimitResolver {
 
         /**
          * v6.2 P1-A2 → v0.70 (SC-02): 카메라 directionCode 와 진행 방향 일치 여부(보수적).
-         *  - 0(미기재)·3(양방향) → 일치.
+         *  - 0(미기재)·3 → 일치(단, v0.84 (CAMERA-FWD-DCODE3-CURVE-01) 원천 ITLPC 대조에서 3의 79.5%가
+         *    단방향 화살표 표기로 확인돼 — '양방향' 가정은 정정하고 [CameraForwardDirPolicy.evaluate] 에서
+         *    3도 왼쪽 반대차로·인접 쌍 측방 규칙을 적용한다).
          *  - **같은 위치(≤15m)에 다른 directionCode 쌍**이 있으면 측방 양수(우리 차선) 쪽만 우리 방향으로 본다.
          *  - 오른쪽(측방 > 0)에 다른 drc 형제 카메라가 있으면 왼쪽에 있는 이 카메라는 반대방향으로 기각.
          *  - 형제 카메라가 없으면 측방이 −3.5m 이하(반대차선으로 볼 근거)인 카메라는 기각한다 — 농촌 국도
@@ -233,8 +242,10 @@ class SpeedLimitResolver {
             return SpeedLimitChoice(input.userOverrideKmh, SpeedLimitSource.USER_OVERRIDE)
         }
 
-        val osmOk = input.osmLimitKmh > 0 && RoadCategory.isPlausible(input.osmLimitKmh, category)
-        val tmapOk = input.tmapLimitKmh > 0 && RoadCategory.isPlausible(input.tmapLimitKmh, category)
+        val osmOk = input.osmLimitKmh > 0 && RoadCategory.isPlausible(input.osmLimitKmh, category) &&
+            !RoadCategory.ungradedHighwayRampLimit(input.osmLimitKmh, category, input.highwayRoadClass)
+        val tmapOk = input.tmapLimitKmh > 0 && RoadCategory.isPlausible(input.tmapLimitKmh, category) &&
+            !RoadCategory.ungradedHighwayRampLimit(input.tmapLimitKmh, category, input.highwayRoadClass)
         val officialOk = input.officialHighwayLimitKmh in 60..130 && input.officialHighwayLimitKmh % 10 == 0
 
         // v6.8 → v0.70 (속도-02·03): 고속도로 본선(등급 0 또는 도로명 고속도로)은 한국도로공사 공식
@@ -290,15 +301,9 @@ class SpeedLimitResolver {
             val d = haversineM(lat, lng, cam.lat, cam.lng)
             if (d > rangeM || d >= bestDist) continue
             if (headingDeg != null) {
-                val camBearing = bearingDeg(lat, lng, cam.lat, cam.lng).toFloat()
-                val angle = angleDelta(camBearing, headingDeg)
-                val forward = d * cos(Math.toRadians(angle.toDouble()))
-                val lateral = d * sin(Math.toRadians(angle.toDouble()))
-                val ahead = angle <= CAMERA_AHEAD_HALF_ANGLE_DEG && forward > 0.0 &&
-                    lateral <= CAMERA_LATERAL_BASE_M
-                if (!ahead) continue
-                // v6.2 P1-A2: 카메라 directionCode 를 보고 반대방향 카메라는 건너뛴다
-                if (!cameraDirectionMatches(cam, lat, lng, headingDeg, cameras)) continue
+                // v0.84 (CAMERA-AHEAD-LIMIT-POLICY-01): 실주행 카메라 전방 판정도 v0.83 의 진행방면 정책
+                //   (부호 없는 측방은 왼쪽 카메라를 통과시키던 옛 기준)과 같은 [CameraForwardDirPolicy] 로 통일한다.
+                if (!CameraForwardDirPolicy.isForward(cam, lat, lng, headingDeg, cameras)) continue
             }
             bestDist = d
             bestLimit = cam.maxspeedKmh

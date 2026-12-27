@@ -190,6 +190,8 @@ data class HudState(
     val laneOffset: Int = 0,
     /** v0.83 (MAP-HEADING-UP-TOGGLE-01): 안내방향 위쪽 지도회전 ON/OFF — false 면 지도고정(북쪽 위) */
     val headingUpMap: Boolean = true,
+    /** v0.84 (HUD-BATTERY-BACK-TOP-01): 배터리 위치 하단(3분할 우측 상단) — false(기본)면 화면 맨 상단 */
+    val batteryBottom: Boolean = false,
     /** v0.73 (CENTER-01): 가운데 보조 줄 — 중간 경유 지점 이름(예: `가정교차로 · 계산역`). 없으면 빈 문자열 */
     val viaPoints: String = "",
     /** v0.76 (CENTER-CLEAR-TURN-01): 방금 안내한 회전을 지나 직진 구간 — 지난 회전 문구를 지우고 다음 회전만 표시 */

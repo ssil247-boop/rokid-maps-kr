@@ -406,6 +406,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchTripleMapRight: android.widget.Switch
     /** v0.83 (MAP-HEADING-UP-TOGGLE-01): 안내방향 위쪽 지도회전 ON/OFF (기본 ON) */
     private lateinit var switchHeadingUp: android.widget.Switch
+    /** v0.84 (HUD-BATTERY-BACK-TOP-01): 배터리 위치 하단(3분할 우측 상단) ON/OFF (기본 OFF=상단) */
+    private lateinit var switchBatteryBottom: android.widget.Switch
     /** v5.6: 도착 시 자동 종료 ON/OFF 스위치(기본 ON) */
     private lateinit var switchAutoExitOnArrival: Switch
     /** v0.71 (EYE-01): 배터리 절약 + 눈 피로 방지 모드 ON/OFF 스위치(기본 ON) */
@@ -506,8 +508,11 @@ class MainActivity : AppCompatActivity() {
                 val nowMs = System.currentTimeMillis()
                 val dtMs = if (navMapLastTickMs > 0L) (nowMs - navMapLastTickMs).coerceIn(50L, 500L) else 200L
                 navMapLastTickMs = nowMs
+                // v0.84 (HEADING-UP-OFF-ARROW-FIX-01): 지도 회전각(targetBearing)과 실제 진행 방위(realMapBearing)를 분리 —
+                //   Heading-Up OFF(지도고정)일 때도 화살표는 실제 진행 방위를 유지한다(북쪽 고정 버그 수정)
+                val realMapBearing = service?.mapBearingDeg() ?: 0f
                 val targetBearing = if (try { HeadingUpSetting.loadCached(this@MainActivity) } catch (_: Exception) { true })
-                    (service?.mapBearingDeg() ?: 0f).toDouble() else 0.0
+                    realMapBearing.toDouble() else 0.0
                 // v0.83 (MAP-HEADING-UP-TOGGLE-01): OFF(지도고정)이면 탄력 회전으로 북쪽(0°)으로 돌아간다
                 navMapOrientationDeg = com.rokid.hud.shared.guide.HeadingUpPolicy.elasticMapRotationDeg(
                     navMapOrientationDeg, targetBearing, dtMs
@@ -515,8 +520,8 @@ class MainActivity : AppCompatActivity() {
                 try { navMapView.setMapOrientation(navMapOrientationDeg.toFloat()) } catch (_: Exception) {}
                 // v0.76 (MYCAR-ARROW-HEADING-01): 내 차 화살표 — 길안내 진행 방향(경로 접선)에 맞춰 회전
                 val travelHeading = try {
-                    val prev = if (phoneHeadingHoldInit) phoneHeadingHoldDeg else targetBearing
-                    service?.selfArrowHeadingDeg(targetBearing.toFloat(), prev) ?: targetBearing
+                    val prev = if (phoneHeadingHoldInit) phoneHeadingHoldDeg else realMapBearing.toDouble()
+                    service?.selfArrowHeadingDeg(targetBearing.toFloat(), prev, realMapBearing) ?: targetBearing
                 } catch (_: Exception) { targetBearing }
                 phoneHeadingHoldDeg = travelHeading
                 phoneHeadingHoldInit = true
@@ -2210,6 +2215,15 @@ class MainActivity : AppCompatActivity() {
         switchHeadingUp.setOnCheckedChangeListener { _, checked ->
             try { HeadingUpSetting.save(this, checked) } catch (_: Exception) {}
             try { HeadingUpSetting.invalidateCache() } catch (_: Exception) {}
+            try { service?.pushStateNow() } catch (_: Exception) {}
+            sendCurrentSettings()
+        }
+        // v0.84 (HUD-BATTERY-BACK-TOP-01): 배터리 위치 상단(기본)/하단 스위치 — 켜면 하단 3분할 우측 상단
+        switchBatteryBottom = findViewById(R.id.switchBatteryBottom)
+        switchBatteryBottom.isChecked = try { HudBatteryPosSetting.load(this) } catch (_: Exception) { HudBatteryPosSetting.DEFAULT_BOTTOM }
+        switchBatteryBottom.setOnCheckedChangeListener { _, checked ->
+            try { HudBatteryPosSetting.save(this, checked) } catch (_: Exception) {}
+            try { HudBatteryPosSetting.invalidateCache() } catch (_: Exception) {}
             try { service?.pushStateNow() } catch (_: Exception) {}
             sendCurrentSettings()
         }

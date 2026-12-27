@@ -33,7 +33,11 @@ class OverpassSpeedLimitClient {
 
     companion object {
         private const val TAG = "OverpassSpeed"
-        private const val OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+        /** v0.84 (SPEED-OVERPASS-MIRROR-01): 구조물 클라이언트와 같은 다중 미러 로테이션 */
+        private val ENDPOINTS = listOf(
+            "https://overpass-api.de/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter"
+        )
         /** 같은 위치라도 이 간격(ms)보다 자주 조회하지 않는다. */
         private const val QUERY_INTERVAL_MS = 15_000L
         /** 이 거리(m) 이상 이동하면 새로 조회한다. */
@@ -66,6 +70,8 @@ class OverpassSpeedLimitClient {
 
     private val speedCells = ConcurrentHashMap<Long, SpeedCell>()
     private val cameraCells = ConcurrentHashMap<Long, CameraCell>()
+    /** v0.84: 다음 조회를 시작할 미러 인덱스(성공한 미러로 로테이션) */
+    @Volatile private var endpointCursor: Int = 0
 
     @Volatile private var lastQueryTime: Long = 0
     @Volatile private var lastQueryLat: Double = 0.0
@@ -127,23 +133,65 @@ class OverpassSpeedLimitClient {
 
     private fun querySpeedLimit(lat: Double, lng: Double) {
         try {
-            // v0.83 (OVERPASS-QUERY-MERGE-OPT-01): 구조물 클라이언트가 방금 같은 격자를 조회했으면 중복 호출을 건넌다
-            if (OverpassSharedGate.recentlyQueriedByOther("speed", lat, lng)) return
-            OverpassSharedGate.mark("speed", lat, lng)
+            // v0.84 (OVERPASS-GATE-REWORK-01): 구조물 클라이언트가 방금 같은 격자를 **성공적으로** 조회했으면 중복 호출을 건넌다.
+            //   스킵할 때는 lastQueryTime 을 되돌려(재시도 간격을 소모하지 않게) 다음 틱에 다시 시도한다.
+            if (OverpassSharedGate.recentlyQueriedByOther("speed", lat, lng)) {
+                lastQueryTime = 0L
+                return
+            }
             val query = "[out:json][timeout:8];way(around:$WAY_QUERY_RADIUS_M,$lat,$lng)" +
                 // v0.83 (LANES-PER-DIR-PASS-01): lanes·turn:lanes 도 함께 받아 편도 차로수를 전달한다
                 "[highway][~\"^(maxspeed|maxspeed:conditional|maxspeed:forward|maxspeed:backward|zone:maxspeed|source:maxspeed|lanes|lanes:forward|turn:lanes)$\"~\".\"];out tags geom;"
             val body = postOverpass(query)
             if (body != null) {
                 // v0.83 (OVERPASS-CONDITIONAL-TIME-01): 현재 시각(hourOfDay)을 넘겨 maxspeed:conditional 반영
-                val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-                val candidates = parseOverpassCandidates(body, lat, lng, hour)
+                // v0.84 (OVERPASS-MULTI-CONDITIONAL-01): 요일(ISO 1=월..7=일)도 함께 넘긴다
+                val cal = java.util.Calendar.getInstance()
+                val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+                val dow = ((cal.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7) + 1
+                val candidates = parseOverpassCandidates(body, lat, lng, hour, dow)
                 speedCells[cellKey(lat, lng)] = SpeedCell(lat, lng, candidates, System.currentTimeMillis())
+                // v0.84: 성공한 뒤에만 mark — 실패한 호출이 상대를 90초 막지 않는다
+                OverpassSharedGate.mark("speed", lat, lng)
+            } else {
+                OverpassSharedGate.revoke("speed", lat, lng)
             }
         } catch (e: Exception) {
+            OverpassSharedGate.revoke("speed", lat, lng)
             Log.w(TAG, "Overpass speed limit query failed: ${e.message}")
         } finally {
             querying = false
+        }
+    }
+
+    /**
+     * v0.84 (DEMO-SPEED-RESOLVER-2PASS-01): 모의주행 시작 전 사전 조회(prefetch pass) — 지금 스레드에서
+     * 짧은 타임아웃으로 Overpass 를 조회해 캐시에 넣는다. 이미 유효한 캐시가 있으면 즉시 true.
+     * 실패해도 예외 없이 false(데모 시작을 막지 않는다).
+     */
+    fun prefetchSync(lat: Double, lng: Double, timeoutMs: Int = 1800): Boolean {
+        if (lat == 0.0 && lng == 0.0) return false
+        val now = System.currentTimeMillis()
+        if (bestSpeedCell(lat, lng, now) != null) return true
+        return try {
+            val query = "[out:json][timeout:5];way(around:$WAY_QUERY_RADIUS_M,$lat,$lng)" +
+                "[highway][~\"^(maxspeed|maxspeed:conditional|maxspeed:forward|maxspeed:backward|zone:maxspeed|source:maxspeed|lanes|lanes:forward|turn:lanes)$\"~\".\"];out tags geom;"
+            val body = postOverpass(query, timeoutMs)
+            if (body != null) {
+                val cal = java.util.Calendar.getInstance()
+                val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+                val dow = ((cal.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7) + 1
+                val candidates = parseOverpassCandidates(body, lat, lng, hour, dow)
+                speedCells[cellKey(lat, lng)] = SpeedCell(lat, lng, candidates, System.currentTimeMillis())
+                OverpassSharedGate.mark("speed", lat, lng)
+                true
+            } else {
+                OverpassSharedGate.revoke("speed", lat, lng)
+                false
+            }
+        } catch (e: Exception) {
+            OverpassSharedGate.revoke("speed", lat, lng)
+            false
         }
     }
 
@@ -202,18 +250,36 @@ class OverpassSpeedLimitClient {
         }
     }
 
-    private fun postOverpass(query: String): String? {
-        val url = URL(OVERPASS_URL)
+    /** v0.84 (SPEED-OVERPASS-MIRROR-01): 여러 Overpass 미러를 로테이션하며 조회한다 — 한 미러가 차단돼도 다음 미러로 이어 간다. */
+    private fun postOverpass(query: String, timeoutMs: Int = 10000): String? {
+        val n = ENDPOINTS.size
+        val start = ((endpointCursor % n) + n) % n
+        for (k in 0 until n) {
+            val idx = (start + k) % n
+            val body = postOverpassTo(ENDPOINTS[idx], query, timeoutMs)
+            if (body != null) {
+                endpointCursor = idx
+                return body
+            }
+        }
+        return null
+    }
+
+    private fun postOverpassTo(endpoint: String, query: String, timeoutMs: Int): String? {
+        val url = URL(endpoint)
         val conn = url.openConnection() as HttpURLConnection
-        try {
+        return try {
             conn.requestMethod = "POST"
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
             conn.setRequestProperty("User-Agent", "BalniHudMaps/2.15")
-            conn.connectTimeout = 10000
-            conn.readTimeout = 10000
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
             conn.doOutput = true
             OutputStreamWriter(conn.outputStream).use { it.write("data=" + URLEncoder.encode(query, "UTF-8")) }
             return if (conn.responseCode == 200) conn.inputStream.bufferedReader().readText() else null
+        } catch (e: Exception) {
+            Log.d(TAG, "Overpass 실패($endpoint): ${e.message}")
+            null
         } finally {
             conn.disconnect()
         }
@@ -257,7 +323,7 @@ class OverpassSpeedLimitClient {
      * (진행 방위 가중치는 고를 때 [chooseBestWay] 가 계산한다).
      * v6.2 P1-A3: conditional/zone/source/forward·backward 제한속도와 일방통행 방향, 사유지 제외를 반영한다.
      */
-    internal fun parseOverpassCandidates(body: String, lat: Double, lng: Double, hourOfDay: Int? = null): List<WaySpeedCandidate> {
+    internal fun parseOverpassCandidates(body: String, lat: Double, lng: Double, hourOfDay: Int? = null, dayOfWeek: Int? = null): List<WaySpeedCandidate> {
         val json = JSONObject(body)
         val elements = json.optJSONArray("elements") ?: return emptyList()
         val candidates = ArrayList<WaySpeedCandidate>()
@@ -274,7 +340,7 @@ class OverpassSpeedLimitClient {
             ) continue
             // v6.2 P1-A3: maxspeed → conditional(시간대) → zone:maxspeed → source:maxspeed 순으로 찾는다.
             val baseSpeed = parseMaxspeed(tags.optString("maxspeed", ""))
-            val condSpeed = parseMaxspeedAt(tags.optString("maxspeed:conditional", ""), hourOfDay)
+            val condSpeed = parseMaxspeedAt(tags.optString("maxspeed:conditional", ""), hourOfDay, dayOfWeek)
             val zoneSpeed = parseMaxspeed(tags.optString("zone:maxspeed", ""))
             val sourceSpeed = parseMaxspeed(tags.optString("source:maxspeed", ""))
             val fwdSpeed = parseMaxspeed(tags.optString("maxspeed:forward", ""))
@@ -302,10 +368,13 @@ class OverpassSpeedLimitClient {
             val oneway = onewayRaw in setOf("yes", "1", "true", "-1")
             val parkingAisle = tags.optString("service", "").lowercase() == "parking_aisle"
             // v0.83 (LANES-PER-DIR-PASS-01): 차로수 — lanes 숫자 → turn:lanes 칸 수 → lanes:forward 순으로
+            // v0.84 (OVERPASS-LANES-FORWARD-01): lanes:forward·turn:lanes 칸 수는 **편도 차로수**다 — 양방향이면
+            //   lanesPerDirectionOf 가 또 절반으로 나누지 않도록 총 차로수(×2)로 환산해 담는다.
             val lanesRaw = tags.optString("lanes", "").trim().toIntOrNull()
             val turnLanesCount = tags.optString("turn:lanes", "").trim().takeIf { it.isNotEmpty() }?.split('|')?.size
             val lanesForward = tags.optString("lanes:forward", "").trim().toIntOrNull()
-            val lanesTotal = lanesRaw ?: turnLanesCount ?: lanesForward ?: -1
+            val perDirHint = (if (lanesForward != null && lanesForward > 0) lanesForward else turnLanesCount)?.takeIf { it > 0 }
+            val lanesTotal = lanesRaw ?: (perDirHint?.let { if (oneway) it else it * 2 } ?: -1)
             candidates.add(
                 WaySpeedCandidate(
                     minDist, highway, speedKmh, segBearing, pts,
@@ -527,21 +596,59 @@ internal fun parseMaxspeed(value: String): Int = parseMaxspeedAt(value, null)
  *  - 시간 조건이 있고 [hourOfDay] 가 null 이면 종일 적용하지 않고 -1(모름).
  *  - 시간 조건 안이면 속도를, 밖이면 -1.
  */
-internal fun parseMaxspeedAt(value: String, hourOfDay: Int?): Int {
+internal fun parseMaxspeedAt(value: String, hourOfDay: Int?, dayOfWeek: Int? = null): Int {
     val raw = value.trim().lowercase()
-    val atIdx = raw.indexOf('@')
-    if (atIdx >= 0) {
-        val cond = raw.substring(atIdx + 1)
-        val window = Regex("(\\d{1,2})(?::\\d{2})?\\s*-\\s*(\\d{1,2})(?::\\d{2})?").find(cond)
-        val hour = hourOfDay ?: return -1
-        if (window != null) {
-            val start = window.groupValues[1].toIntOrNull() ?: 0
-            val end = window.groupValues[2].toIntOrNull() ?: 24
-            val inside = if (start <= end) hour in start until end else (hour >= start || hour < end)
-            if (!inside) return -1
+    if (raw.isEmpty()) return -1
+    // v0.84 (OVERPASS-MULTI-CONDITIONAL-01): 조건절(`@`) 다중 절(`50 @ (22-06); 60 @ (06-22)`)과 요일 조건을 지원한다.
+    if (!raw.contains('@')) return parseMaxspeedCore(raw)
+    var result = -1
+    var base = -1
+    for (clause in raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }) {
+        val atIdx = clause.indexOf('@')
+        if (atIdx < 0) {
+            val s = parseMaxspeedCore(clause)
+            if (s > 0 && (base < 0 || s < base)) base = s
+            continue
+        }
+        val speed = parseMaxspeedCore(clause.substring(0, atIdx))
+        if (speed <= 0) continue
+        if (!conditionalMatches(clause.substring(atIdx + 1), hourOfDay, dayOfWeek)) continue
+        result = if (result < 0) speed else minOf(result, speed)
+    }
+    if (result > 0) return result
+    // 조건절이 하나도 맞지 않으면 무조건(base) 절이 있을 때만 그 값을, 없으면 -1(모름)
+    return base
+}
+
+/** v0.84: conditional 절 안 시간 창·요일 조건(Mo..Su, ISO 1=월..7=일)을 판정한다. */
+internal fun conditionalMatches(cond: String, hourOfDay: Int?, dayOfWeek: Int?): Boolean {
+    val c = cond.lowercase()
+    val window = Regex("(\\d{1,2})(?::\\d{2})?\\s*-\\s*(\\d{1,2})(?::\\d{2})?").find(c)
+    if (window != null) {
+        val hour = hourOfDay ?: return false
+        val start = window.groupValues[1].toIntOrNull() ?: 0
+        val end = window.groupValues[2].toIntOrNull() ?: 24
+        val inside = if (start <= end) hour in start until end else (hour >= start || hour < end)
+        if (!inside) return false
+    }
+    fun isoDay(s: String): Int = when (s) {
+        "mo" -> 1; "tu" -> 2; "we" -> 3; "th" -> 4; "fr" -> 5; "sa" -> 6; else -> 7
+    }
+    val range = Regex("(mo|tu|we|th|fr|sa|su)\\s*-\\s*(mo|tu|we|th|fr|sa|su)").find(c)
+    if (range != null) {
+        val dow = dayOfWeek ?: return false
+        val a = isoDay(range.groupValues[1])
+        val b = isoDay(range.groupValues[2])
+        val inside = if (a <= b) dow in a..b else (dow >= a || dow <= b)
+        if (!inside) return false
+    } else {
+        val days = Regex("(?:^|[\\s(,;])(mo|tu|we|th|fr|sa|su)(?=[\\s),;]|$)").findAll(c).map { isoDay(it.groupValues[1]) }.toList()
+        if (days.isNotEmpty()) {
+            val dow = dayOfWeek ?: return false
+            if (dow !in days) return false
         }
     }
-    return parseMaxspeedCore(raw)
+    return true
 }
 
 /** v6.2: 소문자·시간절 제거 후 값 파싱(내부 공통). */

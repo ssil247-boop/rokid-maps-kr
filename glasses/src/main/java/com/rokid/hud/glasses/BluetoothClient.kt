@@ -342,6 +342,7 @@ class BluetoothClient(
                     lanePublic = parsed.msg.lanePublic,
                     laneOffset = parsed.msg.laneOffset,
                     headingUpMap = parsed.msg.headingUpMap,
+                    batteryBottom = parsed.msg.batteryBottom,
                     viaPoints = parsed.msg.viaPoints,
                     // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
                     turnCleared = parsed.msg.turnCleared,

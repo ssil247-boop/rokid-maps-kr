@@ -510,6 +510,9 @@ class HudStreamingService : Service() {
     /** v5.0: 마지막으로 보낸 구조물 종류·이름(터널 아치 포털 표시용) */
     @Volatile private var lastStructureKind: String = ""
     @Volatile private var lastStructureName: String = ""
+    /** v0.84 (LONG-SECTION-NAME-PERSIST-01): 실주행·모의주행 중 진입한 긴 구간 이름 유지 상태 */
+    @Volatile private var liveSection = LongSectionNamePolicy.Active()
+    @Volatile private var demoSection = LongSectionNamePolicy.Active()
     /** v5.3 (#4): 폰 상단 배너용 — 마지막으로 계산한 고속도로·IC/JC 안내 한 줄(거리 포함) */
     @Volatile private var lastHighwayGuideText: String = ""
     @Volatile private var indoorParkingActive: Boolean = false
@@ -1648,6 +1651,8 @@ class HudStreamingService : Service() {
         arrivalUiLatch.reset()
         SessionStateStore.clear(applicationContext)
         highwayMatch.reset()
+        // v0.84 (LONG-SECTION-NAME-PERSIST-01): 길안내 종료 시 긴 구간 유지 상태 해제
+        liveSection = LongSectionNamePolicy.Active()
         resetEyeComfortSession()
         // v0.75 (DEMO-REPLAY-01): 도착 전 중지 — 미완주 기록은 버린다(완료 기록만 저장)
         try { driveRecordingStore.cancelSession() } catch (_: Exception) {}
@@ -1812,6 +1817,8 @@ class HudStreamingService : Service() {
                 Log.w(TAG, "가상 테스트 위험 요소 수집 실패: ${e.message}")
                 emptyList()
             }
+            // v0.84 (DEMO-SPEED-RESOLVER-2PASS-01): 사전 조회 pass — 플레이어 생성 전에 경로 주변 제한속도를 미리 채운다
+            try { route?.let { prefetchDemoSpeedLimits(it) } } catch (_: Exception) {}
             mainHandler.post {
                 if (gen != demoPrepareGen) return@post
                 // v3.6: 준비 중에 실제 길안내가 시작됐으면 가상 테스트를 시작하지 않는다(상호 배제).
@@ -1829,7 +1836,7 @@ class HudStreamingService : Service() {
                         }
                     } catch (_: Exception) { replay = null }
                     NavigationDemoPlayer.fromRoute(route, mode, fromLat, fromLng, destName, hazards, replay = replay,
-                        limitResolver = { lat, lng, roadName -> demoResolvedSpeedLimit(lat, lng, roadName) })
+                        limitResolver = { lat, lng, roadName, headingDeg, lanes -> demoResolvedSpeedLimit(lat, lng, roadName, headingDeg, lanes) })
                 } else {
                     // 경로를 못 구했으면(키 없음·네트워크 오류) 기본 시나리오로라도 체험한다.
                     if (destName.isNotBlank()) {
@@ -1853,6 +1860,14 @@ class HudStreamingService : Service() {
         }
         demoPlayer = player
         demoStartedAtMs = System.currentTimeMillis()
+        // v0.84 (DEMO-LANDMARK-VIRTUAL-COORD-01): 모의주행 시작 시 실GPS 기준 랜드마크 캐시를 비우고 가상 좌표로 재조회
+        try {
+            cachedLandmarks = null
+            lastLandmarkLat = 0.0
+            lastLandmarkLng = 0.0
+            lastLandmarkAtMs = 0L
+            demoSection = LongSectionNamePolicy.Active()
+        } catch (_: Exception) {}
         modeArbiter.markDemoStarted()
         startEyeComfortSession()
         demoLastSegmentIndex = -1
@@ -1896,17 +1911,18 @@ class HudStreamingService : Service() {
             val p = points[i]
             if (cameras.size < MAX_DEMO_CAMERAS) {
                 // v0.83 (DEMO-SIGNAL-ONLY-CAM-FIX-01 · CAMERA-FORWARD-DIR-ONLY-01): 모의주행 카메라는
-                //   ① 과속 단속 비트가 있는 카메라만(신호전용 18,212대 제외) ② 경로 진행방향 카메라만 안내한다.
+                //   ① 경로 진행방향 카메라만 안내한다.
+                // v0.84 (DEMO-SIGNAL-CAM-PARITY-01): 신호전용 카메라도 실주행처럼 포함한다 — `cameraKind=SIGNAL_ONLY`,
+                //   과속 제한·차임에서만 제외(NavigationDemoPlayer.hazardFor 가 speed enforcement 여부로 가름).
                 val nearCams = cameraDb.getCamerasNear(p.latitude, p.longitude, 60.0)
                 val routeBearing = routeBearingAt(points, i)
                 for (c in nearCams) {
                     if (cameras.size >= MAX_DEMO_CAMERAS) break
-                    if (!c.hasSpeedEnforcement) continue
                     if (routeBearing != null && !CameraForwardDirPolicy.isForward(c, p.latitude, p.longitude, routeBearing, nearCams)) continue
                     cameras.putIfAbsent(
                         c.key,
                         RouteHazard(
-                            RouteHazard.KIND_CAMERA, cum[i], limitKmh = c.maxspeedKmh,
+                            RouteHazard.KIND_CAMERA, cum[i], limitKmh = if (c.hasSpeedEnforcement) c.maxspeedKmh else -1,
                             cameraKind = com.rokid.hud.shared.guide.CameraKindPolicy.of(c.typeMask, c.sectionPos, c.isMobile)
                         )
                     )
@@ -1968,6 +1984,8 @@ class HudStreamingService : Service() {
         demoPrepareGen++
         demoLastSegmentIndex = -1
         demoStartedAtMs = 0L
+        // v0.84 (DEMO-LANDMARK-VIRTUAL-COORD-01): 모의주행 종료 후 실제 GPS 기준으로 다시 조회되게 초기화
+        try { lastLandmarkLat = 0.0; lastLandmarkLng = 0.0; lastLandmarkAtMs = 0L } catch (_: Exception) {}
         demoHandler.removeCallbacks(demoTicker)
         modeArbiter.onDemoStopped()
         resetEyeComfortSession()
@@ -2208,6 +2226,27 @@ class HudStreamingService : Service() {
                 }
             } catch (_: Exception) {}
         }
+        // v0.84 (LONG-SECTION-NAME-PERSIST-01): 모의주행도 진입한 긴 구간 이름을 진출(도로명 변경·새 구조물)까지 유지
+        if (demoDriving) {
+            val detKind = when {
+                demoStructureKind.isNotBlank() -> demoStructureKind
+                demoUnderpass.isNotBlank() -> "underpass"
+                else -> ""
+            }
+            val detName = if (detKind == "underpass") demoUnderpassName else demoStructureName
+            demoSection = LongSectionNamePolicy.update(demoSection, detKind, detName, frame.roadName, System.currentTimeMillis(), true)
+            if (demoSection.active) {
+                if (demoSection.kind == "underpass") {
+                    if (demoUnderpass.isBlank()) demoUnderpass = "enter"
+                    if (demoUnderpassName.isBlank()) demoUnderpassName = demoSection.name
+                } else {
+                    if (demoStructureKind.isBlank()) demoStructureKind = demoSection.kind
+                    if (demoStructureName.isBlank() || demoStructureKind == demoSection.kind) demoStructureName = demoSection.name.ifBlank { demoStructureName }
+                }
+            }
+        } else {
+            demoSection = LongSectionNamePolicy.Active()
+        }
         return WalkGuidanceFilter.suppressVehicleOnly(StateMessage(
             latitude = pos.latitude,
             longitude = pos.longitude,
@@ -2245,7 +2284,7 @@ class HudStreamingService : Service() {
             nextTurnDistM = nextTurnDistM,
             nextTurnCaution = confusingDemo != null,
             locationLabel = if (demoDriving) computeLocationLabel(pos.latitude, pos.longitude, demoRoadClass, frame.roadName,
-                player?.highwayGuideAt(frame.elapsedMs)) else "",
+                player?.highwayGuideAt(frame.elapsedMs), demo = true) else "",
             originDetail = originDetail,
             destDetail = destDetail,
             originOutline = "",
@@ -2309,8 +2348,10 @@ class HudStreamingService : Service() {
             eyeBadge = eyeBadgeNow(),
             // v0.73: 모의주행 차선 자료는 시나리오가 정한 값이므로 검증된 자료로 본다
             lanePublic = frame.laneTurns.isNotBlank(),
-            laneOffset = 0,
+            // v0.84 (DEMO-LANE-OFFSET-01): 모의주행도 실주행과 같은 차선 절단 offset 을 싣는다
+            laneOffset = frame.laneOffset,
             headingUpMap = headingUpNow(),
+            batteryBottom = batteryBottomNow(),
             // v0.83 (DEMO-VIAPOINTS-CLEAN-01): 모의주행 viaPoints 에 현재 도로명을 채우지 않는다(실주행 스텝 이름 규칙과 통일)
             viaPoints = "",
             // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
@@ -2349,6 +2390,11 @@ class HudStreamingService : Service() {
         HeadingUpSetting.loadCached(applicationContext)
     } catch (_: Exception) { HeadingUpSetting.DEFAULT_ON }
 
+    /** v0.84 (HUD-BATTERY-BACK-TOP-01): 배터리 위치 하단(3분할 우측 상단) 설정 — 기본 false(화면 맨 상단). */
+    private fun batteryBottomNow(): Boolean = try {
+        HudBatteryPosSetting.loadCached(applicationContext)
+    } catch (_: Exception) { HudBatteryPosSetting.DEFAULT_BOTTOM }
+
     /** v0.83 (MAP-SUBWAY-GOV-ICON-01): 폰 지도에 작은 아이콘+이름으로 표시할 주요 지점(지하철역·관공서·랜드마크). */
     fun landmarkPoisNow(): List<com.rokid.hud.shared.protocol.LandmarkItem> =
         try { cachedLandmarks?.items.orEmpty() } catch (_: Exception) { emptyList() }
@@ -2365,8 +2411,12 @@ class HudStreamingService : Service() {
         return try { navigationManager?.transitMapPois(lat, lng).orEmpty() } catch (_: Exception) { emptyList() }
     }
 
-    /** v0.76 (MYCAR-ARROW-HEADING-01): 폰 지도 내 위치 화살표용 진행 방향 — 경로 접선(길안내 방향) 우선, 정차 중 직전 방향 유지. */
-    fun selfArrowHeadingDeg(mapBearingDeg: Float, prevHoldDeg: Double): Double {
+    /**
+     * v0.76 (MYCAR-ARROW-HEADING-01): 폰 지도 내 위치 화살표용 진행 방향 — 경로 접선(길안내 방향) 우선, 정차 중 직전 방향 유지.
+     * v0.84 (HEADING-UP-OFF-ARROW-FIX-01): [mapBearingDeg] 는 지도 회전각(Heading-Up OFF 면 0), [gpsBearingDeg] 는
+     *   실제 진행 방위(실제 mapBearingDeg)를 따로 받는다 — 지도고정 시 비안내·이탈에서 화살표가 북쪽으로 고정되던 버그 수정.
+     */
+    fun selfArrowHeadingDeg(mapBearingDeg: Float, prevHoldDeg: Double, gpsBearingDeg: Float = mapBearingDeg): Double {
         val demo = demoPlayer
         if (demo != null) {
             return try {
@@ -2377,9 +2427,9 @@ class HudStreamingService : Service() {
                     demo.routeResult().waypoints, pos.latitude, pos.longitude
                 )
                 com.rokid.hud.shared.guide.MyCarArrowPolicy.travelHeadingDeg(
-                    tangent, mapBearingDeg.toDouble(), speed, prevHoldDeg
+                    tangent, gpsBearingDeg.toDouble(), speed, prevHoldDeg
                 )
-            } catch (_: Exception) { mapBearingDeg.toDouble() }
+            } catch (_: Exception) { gpsBearingDeg.toDouble() }
         }
         val nav = navigationManager
         val pos = nav?.displayState()
@@ -2389,7 +2439,7 @@ class HudStreamingService : Service() {
             com.rokid.hud.shared.guide.MyCarArrowPolicy.routeTangentHeadingDeg(nav.routePoints, lat, lng)
         } else null
         return com.rokid.hud.shared.guide.MyCarArrowPolicy.travelHeadingDeg(
-            tangent, mapBearingDeg.toDouble(), lastSpeed, prevHoldDeg
+            tangent, gpsBearingDeg.toDouble(), lastSpeed, prevHoldDeg
         )
     }
 
@@ -3277,16 +3327,20 @@ class HudStreamingService : Service() {
     private val stateTicker = object : Runnable {
         override fun run() {
             if (!running) return
+            // v0.84 (DEMO-WAKELOCK-SENSOR-FIX-01): 모의주행에서도 WakeLock·센서를 갱신한다 —
+            //   조기 반환(isDemoRunning) 앞으로 옮겼다(두 함수 모두 demo 를 지원하는데 도달 불가였음).
+            try {
+                // v0.83 (WAKELOCK-NAV-ONLY-01): 길안내 중에만 WakeLock 유지·갱신
+                refreshWakeLockIfGuidanceActive()
+                // v0.83 (SENSOR-ON-DEMAND-01): 도보·저속일 때만 센서 등록
+                refreshSensorsOnDemand()
+            } catch (_: Exception) {}
             // v2.25: 가상 체험 중에는 체험 틱이 상태를 보내므로 실제 GPS 상태를 겹쳐 보내지 않는다.
             if (isDemoRunning()) {
                 stateTickerHandler.postDelayed(this, STATE_RESEND_INTERVAL_MS)
                 return
             }
             try {
-                // v0.83 (WAKELOCK-NAV-ONLY-01): 길안내 중에만 WakeLock 유지·갱신
-                refreshWakeLockIfGuidanceActive()
-                // v0.83 (SENSOR-ON-DEMAND-01): 도보·저속일 때만 센서 등록
-                refreshSensorsOnDemand()
                 // 상태를 다시 보내기 직전에 시간 기반 대중교통 추정도 한 번 갱신한다.
                 navigationManager?.updateTimeBasedTransit(gpsQuality() == GpsQuality.GOOD, System.currentTimeMillis())
                 broadcastState()
@@ -3327,9 +3381,23 @@ class HudStreamingService : Service() {
      * 같은 격자(약 500m)를 30분 안에 다시 지나가면 격자 캐시를 그대로 재사용한다.
      */
     private fun refreshLandmarks() {
-        if (!hasLocationFix || clients.isEmpty()) return
-        val lat = lastLat
-        val lng = lastLng
+        // v0.84 (DEMO-LANDMARK-VIRTUAL-COORD-01): 모의주행 중에는 실제 GPS(lastLat/lastLng)가 아니라
+        //   **모의주행 가상 이동 좌표** 기준으로 지하철역·관공서·랜드마크를 조회한다(안경 미연결/폰 단독도 폰 지도에 표시).
+        val demo = demoPlayer
+        val lat: Double
+        val lng: Double
+        if (demo != null) {
+            val elapsed = (System.currentTimeMillis() - demoStartedAtMs).toInt().coerceAtLeast(0)
+            val pos = try { demo.positionAt(elapsed) } catch (_: Exception) { return }
+            lat = pos.latitude
+            lng = pos.longitude
+            if (lat == 0.0 && lng == 0.0) return
+        } else {
+            if (!hasLocationFix) return
+            if (clients.isEmpty()) return
+            lat = lastLat
+            lng = lastLng
+        }
         val now = System.currentTimeMillis()
         val neverQueried = lastLandmarkLat == 0.0 && lastLandmarkLng == 0.0
         val moved = neverQueried ||
@@ -3457,40 +3525,65 @@ class HudStreamingService : Service() {
         } catch (_: Exception) {}
     }
 
-    // ── v0.83 (TILE-PIPELINE-OPT-01): 타일 파이프라인 최적화 ──────────────
-    /** Base64 인코딩된 타일 메모리 LRU 캐시(최대 96장) — 같은 타일 반복 요청 시 디스크·인코딩 생략 */
-    private val tileBase64Cache = object : android.util.LruCache<String, String>(96) {}
+    // ── v0.83 (TILE-PIPELINE-OPT-01 → v0.84 TILE-LRU-KEY-SIZE-01): 타일 파이프라인 최적화 ──────────────
+    /**
+     * v0.84 (TILE-LRU-KEY-SIZE-01): Base64 타일 메모리 LRU — 키에 **공급자(provider)** 를 포함하고
+     * 개수 대신 **바이트 용량 상한(8MB)** 으로 관리한다. 타일 API 키(공급자)가 바뀌면 즉시 비운다.
+     */
+    private val TILE_LRU_MAX_BYTES = 8 * 1024 * 1024
+    private val tileBase64Cache = object : android.util.LruCache<String, String>(TILE_LRU_MAX_BYTES) {
+        override fun sizeOf(key: String, value: String): Int = value.length
+    }
     private var tileKeysCache: RouteApiKeys? = null
     @Volatile private var tileKeysCacheAtMs = 0L
+    @Volatile private var tileKeySignature: String = ""
     private fun tileApiKeys(): RouteApiKeys? {
         val now = System.currentTimeMillis()
         val cached = tileKeysCache
         if (cached != null && now - tileKeysCacheAtMs < 60_000L) return cached
         return try {
-            RouteApiSettings.load(applicationContext).also { tileKeysCache = it; tileKeysCacheAtMs = now }
+            RouteApiSettings.load(applicationContext).also {
+                val sig = if (it.hasNaver) "naver:${it.naverClientId.hashCode()}" else "free"
+                if (sig != tileKeySignature) {
+                    // 키·공급자 변경 시 옛 공급자의 타일이 섞이지 않게 즉시 무효화
+                    tileKeySignature = sig
+                    tileBase64Cache.evictAll()
+                }
+                tileKeysCache = it
+                tileKeysCacheAtMs = now
+            }
         } catch (_: Exception) { null }
     }
+
+    /** v0.84: 공급자별 타일 캐시 키 — Naver 타일과 무료 타일이 같은 z/x/y 로 섞이지 않는다. */
+    private fun tileCacheKey(provider: String, z: Int, x: Int, y: Int): String = "$provider|$z/$x/$y"
 
     private fun handleTileRequest(z: Int, x: Int, y: Int, id: String, writer: BufferedWriter) {
         tileExecutor.execute {
             try {
                 if (!running) return@execute
                 var data: String? = null
-                val tileKey = "$z/$x/$y"
-                // v0.83: 메모리 LRU 캐시 먼저(가장 빠름)
-                data = tileBase64Cache.get(tileKey)
+                val naverKey = tileCacheKey("naver", z, x, y)
+                val freeKey = tileCacheKey("free", z, x, y)
+                // v0.84: 공급자별 메모리 LRU 캐시 먼저(가장 빠름) — 현재 키가 Naver 면 naver 키부터
+                val naverActive = tileApiKeys()?.hasNaver == true
+                if (naverActive) data = tileBase64Cache.get(naverKey)
+                if (data == null) data = tileBase64Cache.get(freeKey)
 
                 // 0) NAVER 지도(Static Map) 타일 — 키가 입력돼 있을 때만. 실패하면 아래 무료 타일로 대체.
                 if (data == null) {
-                    data = tryNaverTile(z, x, y)
-                    if (data != null) tileBase64Cache.put(tileKey, data)
+                    val naverData = tryNaverTile(z, x, y)
+                    if (naverData != null) {
+                        data = naverData
+                        tileBase64Cache.put(naverKey, naverData)
+                    }
                 }
 
                 // 1) Check disk cache first (OpenStreetMap/CARTO)
                 val cached = if (data == null) diskTileCache?.get(z, x, y) else null
                 if (cached != null) {
                     data = Base64.getEncoder().encodeToString(cached)
-                    tileBase64Cache.put(tileKey, data)
+                    tileBase64Cache.put(freeKey, data)
                 } else if (data == null) {
                     for (template in TILE_URLS) {
                         try {
@@ -3504,7 +3597,7 @@ class HudStreamingService : Service() {
                                 conn.disconnect()
                                 if (bytes.isNotEmpty()) {
                                     data = Base64.getEncoder().encodeToString(bytes)
-                                    tileBase64Cache.put(tileKey, data)
+                                    tileBase64Cache.put(freeKey, data)
                                     diskTileCache?.put(z, x, y, bytes)
                                 }
                                 break
@@ -3889,9 +3982,32 @@ class HudStreamingService : Service() {
             if (walking || slow) {
                 if (rotationSensorListener == null) startWalkCompassSensor()
             } else if (rotationSensorListener != null) {
-                stopWalkCompassSensor()
+                // v0.84 (IMU-FUSION-DRIVING-01): 주행 중에는 회전벡터만 해지하고 가속도·자이로(칼만 융합)는 유지
+                stopRotationVectorOnly()
+            }
+            // v0.84 (IMU-FUSION-DRIVING-01): 주행 중에도 저주기(SENSOR_DELAY_NORMAL) 가속도·자이로를 유지해
+            //   GPS 칼만 센서융합이 해지·reset() 으로 무효화되지 않게 한다. 길안내·데모가 끝나고 비이동일 때만 해지.
+            val guidanceActive = navigationManager?.isNavigating == true || isDemoRunning()
+            if (walking || slow || guidanceActive) {
+                if (fusionSensorListener == null) {
+                    val sm = getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager
+                    if (sm != null) startFusionSensors(sm)
+                }
+            } else if (fusionSensorListener != null) {
+                stopFusionSensors()
             }
         } catch (_: Exception) {}
+    }
+
+    /** v0.84: 회전벡터 리스너만 해지(퓨전 센서·sensorFusion 상태는 유지) — 주행 전환 시 사용. */
+    private fun stopRotationVectorOnly() {
+        try {
+            rotationSensorListener?.let { sensorManager?.unregisterListener(it) }
+        } catch (_: Exception) {}
+        rotationSensorListener = null
+        deviceAzimuthDeg = Float.NaN
+        deviceAzimuthAtMs = 0L
+        walkHeadingFilter.reset()
     }
 
     /**
@@ -4384,20 +4500,29 @@ class HudStreamingService : Service() {
      * 없으면(오프라인·실패) 기존 roadName 으로 안전 폴백한다.
      */
     private fun computeLocationLabel(
-        lat: Double, lng: Double, roadClass: String, roadName: String, highwayGuide: HighwayGuide?
+        lat: Double, lng: Double, roadClass: String, roadName: String, highwayGuide: HighwayGuide?,
+        demo: Boolean = false
     ): String {
         val guideText = if (highwayGuide != null) V53HighwayGuidancePolicy.hudText(highwayGuide) else ""
         val highway = roadClass.trim().lowercase() == "highway" || LocationLabelPolicy.isHighwayName(roadName)
-        if (!highway) updateAdminLabelAsync(lat, lng)
+        if (!highway) updateAdminLabelAsync(lat, lng, demo = demo)
         return LocationLabelPolicy.locationLabelFor(roadClass, roadName, adminLabelCache, guideText)
     }
 
-    private fun updateAdminLabelAsync(lat: Double, lng: Double) {
+    /**
+     * v0.84 (DEMO-REVGEOCODE-THROTTLE-01): 모의주행은 250ms 틱마다 이동 거리가 크게 늘어(압축 재생)
+     * Naver 역지오코딩이 초당 여러 번 나가던 것을 막는다 — 데모에서는 최소 간격 8초·이동 400m 로 제한.
+     */
+    private fun updateAdminLabelAsync(lat: Double, lng: Double, demo: Boolean = false) {
         if ((lat == 0.0 && lng == 0.0) || adminLookupRunning) return
         val now = System.currentTimeMillis()
         val first = adminLabelLat == 0.0 && adminLabelLng == 0.0
-        val moved = first || haversineM(lat, lng, adminLabelLat, adminLabelLng) > 150.0
-        if (!moved && now - adminLabelAtMs < 45_000L) return
+        val moved = first || haversineM(lat, lng, adminLabelLat, adminLabelLng) > (if (demo) 400.0 else 150.0)
+        if (demo) {
+            if (now - adminLabelAtMs < 8_000L || !moved) return
+        } else {
+            if (!moved && now - adminLabelAtMs < 45_000L) return
+        }
         adminLookupRunning = true
         adminLabelLat = lat; adminLabelLng = lng; adminLabelAtMs = now
         Thread {
@@ -4488,7 +4613,18 @@ class HudStreamingService : Service() {
         // v2.28: 지하차도·고속도로 진입 상태(배지·경고 밴드)와 차선 박스 코드
         val entry = if (driving && hasFix) nav?.entryGuidance(lat, lng) else null
         // v4.6: 고가·터널·진출·합류 구조물 예고 — 안경 미니맵 강조용
-        val structure = if (driving && hasFix) nav?.structureAt(lat, lng) else null
+        // v0.84 (LONG-SECTION-NAME-PERSIST-01): 진입한 긴 구간(대교·터널·지하차도·고가) 이름을 진출할 때까지 유지
+        val detectedStructure = if (driving && hasFix) nav?.structureAt(lat, lng) else null
+        val detKind = when {
+            entry?.underpass?.isActive == true -> "underpass"
+            else -> detectedStructure?.first?.key
+        }
+        val detName = if (detKind == "underpass") entry?.underpassName.orEmpty() else detectedStructure?.second
+        liveSection = LongSectionNamePolicy.update(
+            liveSection, detKind, detName, roadName, System.currentTimeMillis(), driving && hasFix
+        )
+        val structure = if (liveSection.active && liveSection.kind != "underpass")
+            Pair(StructureKind.fromKey(liveSection.kind), liveSection.name) else if (!liveSection.active) detectedStructure else null
         // v5.3 (#4·#5): 고속도로·IC/JC 진입·진출 안내 한 줄
         val highwayGuide = if (driving && hasFix) nav?.highwayGuideAt(lat, lng) else null
         cachedHighwayGuide = highwayGuide
@@ -4626,9 +4762,11 @@ class HudStreamingService : Service() {
             lanePublic = lanePublic,
             laneOffset = laneOffset,
             headingUpMap = headingUpNow(),
+            batteryBottom = batteryBottomNow(),
             viaPoints = viaPoints,
-            underpass = entry?.underpass?.key.orEmpty(),
-            underpassName = entry?.underpassName.orEmpty(),
+            // v0.84 (LONG-SECTION-NAME-PERSIST-01): 지하차도도 진출 전까지 이름 유지
+            underpass = if (liveSection.active && liveSection.kind == "underpass") "enter" else entry?.underpass?.key.orEmpty(),
+            underpassName = if (liveSection.active && liveSection.kind == "underpass") liveSection.name else entry?.underpassName.orEmpty(),
             highwayEntry = entry?.highway?.key.orEmpty(),
             structureKind = structure?.first?.key.orEmpty(),
             structureName = structure?.second.orEmpty(),
@@ -4961,7 +5099,18 @@ class HudStreamingService : Service() {
         // v2.28: 지하차도·고속도로 진입 상태와 차선 박스 코드
         val entry = if (driving) navigationManager?.entryGuidance(outLat, outLng) else null
         // v4.6: 고가도로·터널·진출·합류 구조물 예고(안경 미니맵 강조 연동)
-        val structure = if (driving) navigationManager?.structureAt(outLat, outLng) else null
+        // v0.84 (LONG-SECTION-NAME-PERSIST-01): 진입한 긴 구간 이름을 진출할 때까지 유지
+        val detectedStructure2 = if (driving) navigationManager?.structureAt(outLat, outLng) else null
+        val detKind2 = when {
+            entry?.underpass?.isActive == true -> "underpass"
+            else -> detectedStructure2?.first?.key
+        }
+        val detName2 = if (detKind2 == "underpass") entry?.underpassName.orEmpty() else detectedStructure2?.second
+        liveSection = LongSectionNamePolicy.update(
+            liveSection, detKind2, detName2, roadName, System.currentTimeMillis(), driving
+        )
+        val structure = if (liveSection.active && liveSection.kind != "underpass")
+            Pair(StructureKind.fromKey(liveSection.kind), liveSection.name) else if (!liveSection.active) detectedStructure2 else null
         // v5.3 (#4·#5): 고속도로·IC/JC 진입·진출 안내 한 줄
         val highwayGuide = if (driving) navigationManager?.highwayGuideAt(outLat, outLng) else null
         lastHighwayGuideText = if (highwayGuide != null) V53HighwayGuidancePolicy.displayText(highwayGuide, turn?.distanceM ?: -1.0) else ""
@@ -5102,9 +5251,10 @@ class HudStreamingService : Service() {
                 lanePublic = lanePublic,
                 laneOffset = laneOffset,
                 headingUpMap = headingUpNow(),
+                batteryBottom = batteryBottomNow(),
                 viaPoints = viaPoints,
-                underpass = entry?.underpass?.key.orEmpty(),
-                underpassName = entry?.underpassName.orEmpty(),
+                underpass = if (liveSection.active && liveSection.kind == "underpass") "enter" else entry?.underpass?.key.orEmpty(),
+                underpassName = if (liveSection.active && liveSection.kind == "underpass") liveSection.name else entry?.underpassName.orEmpty(),
                 highwayEntry = entry?.highway?.key.orEmpty(),
                 structureKind = structure?.first?.key.orEmpty(),
                 structureName = structure?.second.orEmpty(),
@@ -6459,9 +6609,15 @@ class HudStreamingService : Service() {
      * v0.83 (DEMO-SPEED-REAL-RESOLVER-01): 모의주행 제한속도도 실주행과 같은 해석기(OSM/TMAP/공식 CSV/
      * 표준노드링크/도로등급 표준)로 읽는다. 모의주행 스레드에서 불리므로 캐시 값만 쓴다.
      */
-    private fun demoResolvedSpeedLimit(lat: Double, lng: Double, roadName: String): Int {
+    private fun demoResolvedSpeedLimit(
+        lat: Double, lng: Double, roadName: String,
+        headingDeg: Double = Double.NaN, lanesPerDirection: Int = -1
+    ): Int {
         return try {
-            val heading = lastHeadingDeg ?: lastValidHeadingDeg.takeIf { it >= 0f }
+            // v0.84 (DEMO-SPEED-RESOLVER-2PASS-01): 실주행 lastHeadingDeg 대신 **데모 구간 방위각**을 쓰고
+            //   lanesPerDirection 도 그대로 전달한다(실주행 상태 오염 방지).
+            val heading = if (headingDeg.isFinite()) headingDeg.toFloat()
+                else (lastHeadingDeg ?: lastValidHeadingDeg.takeIf { it >= 0f })
             val osm = speedLimitClient.getCachedSpeedLimit(lat, lng, heading?.toDouble())
             val tmap = cachedTmapSpeedLimit(lat, lng)
             val category = effectiveTmapCategory(lat, lng)
@@ -6477,12 +6633,39 @@ class HudStreamingService : Service() {
                     tmapRoadCategory = category,
                     nodeLinkLimitKmh = nodeLimit,
                     officialHighwayLimitKmh = official,
-                    highwayRoadClass = highwayByRoad
+                    highwayRoadClass = highwayByRoad,
+                    lanesPerDirection = lanesPerDirection
                 )
             ).limitKmh
         } catch (_: Exception) {
             -1
         }
+    }
+
+    /**
+     * v0.84 (DEMO-SPEED-RESOLVER-2PASS-01): 모의주행 **사전 조회 pass** — 경로를 받은 뒤 플레이어를 만들기 전에
+     * 경로를 따라 몇 곳(최대 4곳, 간격 400m↑)의 제한속도를 지금 백스레드에서 미리 받아 캐시에 넣는다.
+     * 짧은 시간 예산(3초)을 넘기면 중단한다(오프라인에서도 데모 시작을 늦추지 않는다).
+     */
+    private fun prefetchDemoSpeedLimits(route: RouteResult) {
+        try {
+            val pts = route.waypoints
+            if (pts.size < 2) return
+            val start = System.currentTimeMillis()
+            val samples = ArrayList<Pair<Double, Double>>()
+            var lastLat = pts[0].latitude; var lastLng = pts[0].longitude
+            samples.add(lastLat to lastLng)
+            for (p in pts) {
+                if (samples.size >= 4) break
+                if (haversineM(lastLat, lastLng, p.latitude, p.longitude) < 400.0) continue
+                lastLat = p.latitude; lastLng = p.longitude
+                samples.add(lastLat to lastLng)
+            }
+            for ((la, ln) in samples) {
+                if (System.currentTimeMillis() - start > 3000L) break
+                try { speedLimitClient.prefetchSync(la, ln, timeoutMs = 1800) } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
     }
 
     private fun effectiveSpeedLimitChoice(lat: Double, lng: Double): SpeedLimitChoice {
@@ -7362,7 +7545,8 @@ class HudStreamingService : Service() {
             val road = names.firstOrNull { V53HighwayGuidancePolicy.isHighwayName(it) } ?: return -1
             // v0.70 (속도-01·07): 문맥에서 도로명·방면 문자열을 빼고 **다음 1~2스텝의 지명만** 넘긴다
             // v0.83 (HIGHWAY-CSV-CONTEXT-NEXT-STEP-01): .take(2) → .take(4) — IC·분기·다음 도로명까지 문맥에 포함
-            val context = (navigationManager?.upcomingStepTexts() ?: emptyList()).take(4)
+            // v0.84 (CSV-NEXT-STEP-TEXT-01): 필드 수(.take(4))가 아니라 스텝 단위로 슬라이싱한 앞 4개 스텝의 문맥
+            val context = navigationManager?.upcomingStepTextsByStep(4) ?: emptyList()
             com.rokid.hud.shared.guide.HighwaySpeedLimitPolicy.resolveLimit(rows, road, context, 100)
         } catch (_: Exception) { -1 }
     }

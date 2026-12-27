@@ -760,6 +760,44 @@
         android:background="#2A2A2A"
         android:layout_marginVertical="4dp" />
 
+    <LinearLayout style="@style/ToggleRow">
+
+    <LinearLayout
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical">
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="배터리 위치: 상단 / 하단"
+    android:textColor="#E0E0E0"
+    android:textSize="15sp" />
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="끄면(기본) 안경 화면 맨 상단 오른쪽에 폰·안경 배터리를 크게(16px), 켜면 하단 3분할 우측 화면 상단에 작게 표시합니다. 실주행·모의주행 모두 즉시 반영됩니다."
+    android:textColor="#757575"
+    android:textSize="12sp"
+    android:layout_marginTop="2dp" />
+    </LinearLayout>
+
+    <Switch
+    android:id="@+id/switchBatteryBottom"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:thumbTint="@color/switch_thumb_tint"
+    android:trackTint="@color/switch_track_tint" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A"
+        android:layout_marginVertical="4dp" />
+
     <LinearLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"

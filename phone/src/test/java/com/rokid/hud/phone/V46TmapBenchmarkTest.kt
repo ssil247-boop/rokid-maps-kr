@@ -384,7 +384,9 @@ class V46TmapBenchmarkTest {
         assertTrue(nav.contains("if (turn.distanceM > 450.0) return Pair(StructureKind.NONE, \"\")"))
         // 안경으로 보내는 상태에 structureKind/structureName 포함
         val svc = repoFile("phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt").readText()
-        assertTrue(svc.contains("val structure = if (driving) navigationManager?.structureAt(outLat, outLng) else null"))
+        // v0.84 #2: 진입한 긴 구간 이름 유지 정책을 거친다
+        assertTrue(svc.contains("val detectedStructure2 = if (driving) navigationManager?.structureAt(outLat, outLng) else null"))
+        assertTrue(svc.contains("liveSection = LongSectionNamePolicy.update("))
         assertTrue(svc.contains("structureKind = structure?.first?.key.orEmpty()"))
         assertTrue(svc.contains("structureName = structure?.second.orEmpty()"))
     }

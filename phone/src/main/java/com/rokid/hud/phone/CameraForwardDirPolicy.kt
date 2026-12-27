@@ -15,9 +15,14 @@ import kotlin.math.sin
  *  2. 진행 방향 기준 각도 [HALF_ANGLE_DEG] 이내.
  *  3. 진행축 전방 거리 ≥ [MIN_FORWARD_M] (뒤·측면 제외).
  *  4. 측방 거리 |lat| ≤ [FIXED_LATERAL_M] (이동식 [MOBILE_LATERAL_M]) — 옆 도로 제외.
- *  5. `directionCode` 대조 — [SpeedLimitResolver.cameraDirectionMatches] (0/3 미기재·양방향, 쌍 카메라 규칙).
+ *  5. `directionCode` 대조 — [SpeedLimitResolver.cameraDirectionMatches] (0/3 미지정, 쌍 카메라 규칙).
+ *     v0.84: 원천 ITLPC 대조에서 directionCode 3(과속단속 15.1%)의 79.5%가 단방향 화살표 표기로 확인돼
+ *     '양방향' 가정을 정정했다 — 3도 진행선 왼쪽(반대차로) 규칙을 적용하고, 같은 자리(≤15m)에 다른
+ *     방향코드 쌍이 있으면 dcode3 도 `latSide≥0`(우리 차선)만 진행방향으로 본다.
  *  6. **방향 미기재(0/3)** 카메라는 진행선 왼쪽으로 [UNKNOWN_DIR_OPPOSITE_LATERAL_M]보다 벗어나면
  *     반대 차로 카메라로 보고 제외한다(머리 위 게이트 [UNKNOWN_DIR_CENTER_BAND_M] 안은 허용).
+ *  7. v0.84: 곡선도로·램프에서는 측방 캡을 거리비례([CURVE_LATERAL_SLOPE]·최소 [FIXED_LATERAL_M])로 완화해
+ *     300m 사전 경고가 곡률 때문에 누락되지 않게 한다(방위 ±30° 조건은 그대로).
  *
  * 안드로이드에 의존하지 않는 순수 계산이라 JVM 단위 테스트로 검증한다.
  */
@@ -35,6 +40,10 @@ object CameraForwardDirPolicy {
     const val UNKNOWN_DIR_OPPOSITE_LATERAL_M = -4.0
     /** 진행선 중앙(머리 위 게이트) 허용 폭(m) */
     const val UNKNOWN_DIR_CENTER_BAND_M = 4.0
+    /** v0.84 (CAMERA-FWD-DCODE3-CURVE-01): 곡선·램프 거리비례 측방 캡 기울기(300m→36m) */
+    const val CURVE_LATERAL_SLOPE = 0.12
+    /** v0.84: dcode3 에 `latSide≥0` 를 적용하는 인접 쌍 거리(m) */
+    const val ADJACENT_PAIR_M = 15.0
 
     /** 판정 결과 — [forward] 가 true 일 때만 경고·배지·차임 대상이다. */
     data class Verdict(
@@ -71,14 +80,27 @@ object CameraForwardDirPolicy {
         val ang = angleDelta(b, h).toDouble()
         val fwd = d * cos(Math.toRadians(ang))
         val latSigned = signedLateralM(lat, lng, h, cam.lat, cam.lng)
-        val lateralLimit = if (cam.isMobile) MOBILE_LATERAL_M else FIXED_LATERAL_M
+        // v0.84 (CAMERA-FWD-DCODE3-CURVE-01): 곡선·램프에서 측방 캡을 거리비례로 완화한다
+        //   (직선 18m 그대로, 300m 앞이면 36m — 방위 ±30° 조건은 그대로라 옆 도로는 여전히 제외)
+        val baseLimit = if (cam.isMobile) MOBILE_LATERAL_M else FIXED_LATERAL_M
+        val lateralLimit = maxOf(baseLimit, d * CURVE_LATERAL_SLOPE)
         if (ang > HALF_ANGLE_DEG) return Verdict(false, ang, fwd, latSigned, "angle")
         if (fwd < MIN_FORWARD_M) return Verdict(false, ang, fwd, latSigned, "rear_or_side")
         if (abs(latSigned) > lateralLimit) return Verdict(false, ang, fwd, latSigned, "lateral")
         if (!SpeedLimitResolver.cameraDirectionMatches(cam, lat, lng, h, allCameras)) {
             return Verdict(false, ang, fwd, latSigned, "direction_code")
         }
-        // 방향 미기재(0 = 미기재, 3 = 양방향): 왼쪽(반대차로)으로 4m 넘게 벗어나면 반대방향 카메라로 본다.
+        // v0.84: 방향코드 3 은 '양방향'이 아니라 노선방향 미지정 단방향이 대부분(원천 79.5%) —
+        //   같은 자리(≤15m)에 다른 방향코드 쌍이 있으면 우리 차선(측방≥0) 쪽만 진행방향으로 본다.
+        if (cam.directionCode == 3 && latSigned < 0.0) {
+            val adjacentOpposite = allCameras.any { other ->
+                other !== cam && other.directionCode != 0 && other.directionCode != 3 &&
+                    other.directionCode != cam.directionCode &&
+                    haversineM(cam.lat, cam.lng, other.lat, other.lng) <= ADJACENT_PAIR_M
+            }
+            if (adjacentOpposite) return Verdict(false, ang, fwd, latSigned, "dcode3_adjacent_opposite")
+        }
+        // 방향 미기재(0 = 미기재, 3 = 노선방향 미지정): 왼쪽(반대차로)으로 4m 넘게 벗어나면 반대방향 카메라로 본다.
         if ((cam.directionCode == 0 || cam.directionCode == 3) &&
             latSigned < UNKNOWN_DIR_OPPOSITE_LATERAL_M && abs(latSigned) > UNKNOWN_DIR_CENTER_BAND_M
         ) {

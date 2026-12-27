@@ -242,6 +242,8 @@ object HudRenderPolicy {
         return when (kind) {
             "overpass" -> "$base 진입"
             "overpass_side" -> "$base 옆길"
+            // v0.84 (TRIPLE-BRIDGE-LABEL-01): 교량 그림만 있고 이름이 없던 상태 해결 — `${name} 진입`
+            "bridge" -> "${name.ifBlank { "교량" }} 진입"
             else -> ""
         }
     }
@@ -1637,12 +1639,13 @@ object HudRenderPolicy {
     }
 
     /** v3.2: 차선 요약 라벨 줄의 사각형 (left, top, right, bottom) — 가운데 구역 맨 위. */
-    fun tripleLaneLabelRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+    fun tripleLaneLabelRect(w: Float, h: Float, mapOnRight: Boolean = false, batteryBottom: Boolean = true): FloatArray {
         val z = tripleGuideZone(w, h, mapOnRight)
         val s = tripleCenterScale(h)
         val top = z[1] + TRIPLE_LANE_LABEL_TOP * s
         // v0.83 (HUD-TRIPLE-BATTERY-POS-01): 우측 구역 상단 배터리 자리를 피해 라벨 오른쪽을 당긴다
-        val right = if (!mapOnRight) minOf(z[2] - 4f, tripleBatteryRect(w, h)[0] - 2f) else z[2] - 4f
+        // v0.84 (TRIPLE-LANE-LABEL-WIDTH-01): 배터리가 상단(기본)이면 그 자리가 비어 라벨이 구역 전체 폭을 쓴다
+        val right = if (!mapOnRight && batteryBottom) minOf(z[2] - 4f, tripleBatteryRect(w, h)[0] - 2f) else z[2] - 4f
         return floatArrayOf(z[0] + 4f, top, right, top + TRIPLE_LANE_LABEL_H * s)
     }
 
@@ -2589,9 +2592,15 @@ object HudRenderPolicy {
         return floatArrayOf(z[2] - 4f - width, z[1] + 1f, z[2] - 4f, z[1] + 1f + height)
     }
 
-    /** v0.83: 도착 완료 화면에서는 예전처럼 상단 우측 모서리에 배터리를 그린다(하단 3분할이 없는 화면). */
-    fun tripleBatteryArrivalRect(w: Float, h: Float): FloatArray =
+    /**
+     * v0.84 (HUD-BATTERY-BACK-TOP-01): 배터리 상단(기본) 배치 — 화면 맨 위 오른쪽 모서리(96×24px).
+     * v0.83 이전 v6.2 배치(16px/13px)를 그대로 복원한다.
+     */
+    fun topBatteryRect(w: Float, h: Float): FloatArray =
         floatArrayOf(w - TOP_BATTERY_MARGIN - 96f, TOP_BATTERY_MARGIN, w - TOP_BATTERY_MARGIN, TOP_BATTERY_MARGIN + TOP_BATTERY_HEIGHT)
+
+    /** v0.83: 도착 완료 화면에서는 예전처럼 상단 우측 모서리에 배터리를 그린다(하단 3분할이 없는 화면). */
+    fun tripleBatteryArrivalRect(w: Float, h: Float): FloatArray = topBatteryRect(w, h)
 
     /** v0.83: 우측 구역 상단 배터리 자리를 피하기 위한 뱌터리 폰트 크기(px) */
     const val TRIPLE_BATTERY_TEXT_SIZE = 13f

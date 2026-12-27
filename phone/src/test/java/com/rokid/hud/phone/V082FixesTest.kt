@@ -74,7 +74,8 @@ class V082FixesTest {
         assertTrue(demo.contains("return kotlin.math.ceil(remainSec / 60.0).toInt().coerceAtLeast(1)"))
         // 모의주행 세그먼트에 실제 안내 필드(구조물·고속 진입·차선·고속도로 안내)를 싣는다
         // v0.83 (DEMO-LANE-SOURCE-PARITY-01): 차선은 demoLaneTurns(스텝 lanes → OSM 캐시)로 싣는다
-        assertTrue(demo.contains("laneTurns = if (mode == TravelMode.DRIVING) demoLaneTurns(leg) else \"\""))
+        // v0.84 #25: 차선 절단 offset 포함(demoLaneWindow)
+        assertTrue(demo.contains("laneTurns = LaneGuidePolicy.encode(laneWin.cells),"))
         assertTrue(demo.contains("highwayEntry = if (mode == TravelMode.DRIVING)"))
         assertTrue(demo.contains("fun nextTurnPreview(elapsedMs: Int): Pair<String, Int>"))
     }

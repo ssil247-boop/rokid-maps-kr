@@ -250,7 +250,8 @@ class V070FixesTest {
     @Test
     fun `V070_속도08 인천대로 분리와 문맥 1~2스텝 제한`() {
         assertTrue(svc.contains("if (names.any { it.contains(\"인천대로\") }) return -1"))
-        assertTrue(svc.contains("(navigationManager?.upcomingStepTexts() ?: emptyList()).take(4)"))
+        // v0.84 #17: 스텝 단위 슬라이싱
+        assertTrue(svc.contains("navigationManager?.upcomingStepTextsByStep(4) ?: emptyList()"))
     }
 
     @Test

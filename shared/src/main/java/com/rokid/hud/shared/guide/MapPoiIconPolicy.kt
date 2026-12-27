@@ -28,21 +28,26 @@ object MapPoiIconPolicy {
         "시청", "구청", "군청", "동행정복지센터", "행정복지센터", "주민센터", "경찰서", "지구대", "파출소",
         "소방서", "우체국", "법원", "검찰", "세무서", "국민센터", "정부", "출입국", "병무청", "교육청"
     )
+    // v0.84 (MAP-POI-TOKEN-PRECISION-01): 광범위 부분일치 토큰(대교·별·궁·타운·아이파크) 정리 —
+    //   `대교사거리` 같은 교차로명이 랜드마크로 오분류되지 않게 접미사 규칙으로 바꾼다.
     private val LANDMARK_WORDS = listOf(
-        "타워", "전망대", "기념관", "기념비", "기념탑", "성문", "궁", "박물관", "미술관", "광장",
-        "대교", "스타디움", "경기장", "랜드마크", "타운", "아이파크", "랜드마크타워", "별"
+        "타워", "전망대", "기념관", "기념비", "기념탑", "성문", "박물관", "미술관", "광장",
+        "스타디움", "경기장", "랜드마크"
     )
+    private val LANDMARK_SUFFIX = listOf("대교", "궁", "타운")
 
     /** 랜드마크 아이콘을 그릴 분류인가 — 그림만 있는 곳(교차로·정류장 등)은 [NONE]. */
     fun category(kind: String?, name: String?): String {
         val k = kind?.trim()?.lowercase().orEmpty()
         val n = name?.trim().orEmpty()
         if (k == "station" || k == "subway") return SUBWAY
-        if (k == "townhall" || k == "police" || k == "fire" || k == "government" || k == "hospital" || k == "post_office") return GOV
+        // v0.84: hospital 은 관공서 청사가 아니다 — GOV 목록에서 뺐다
+        if (k == "townhall" || k == "police" || k == "fire" || k == "government" || k == "post_office") return GOV
         if (k == "famous") return LANDMARK
         if (n.contains("지하철") || n.endsWith("역") && n.length in 2..10 && !n.endsWith("기차역") && !n.contains("초등학교")) return SUBWAY
         if (GOV_WORDS.any { n.contains(it) }) return GOV
         if (LANDMARK_WORDS.any { n.contains(it) }) return LANDMARK
+        if (LANDMARK_SUFFIX.any { n.endsWith(it) } && n.length in 2..10) return LANDMARK
         return NONE
     }
 
@@ -54,19 +59,5 @@ object MapPoiIconPolicy {
         else -> ""
     }
 
-    /**
-     * 겹침 회피(클러스터링) — 같은 종류가 가까우면 하나만 남긴다.
-     * [minSepPx] 안에 이미 같은 분류 아이콘이 있으면 건너뛴다.
-     */
-    fun thin(
-        items: List<Triple<Float, Float, String>>,
-        minSepPx: Float = 22f
-    ): List<Triple<Float, Float, String>> {
-        val out = ArrayList<Triple<Float, Float, String>>()
-        for (it in items) {
-            if (out.any { prev -> prev.third == it.third && kotlin.math.abs(prev.first - it.first) < minSepPx && kotlin.math.abs(prev.second - it.second) < minSepPx }) continue
-            out.add(it)
-        }
-        return out
-    }
 }
+

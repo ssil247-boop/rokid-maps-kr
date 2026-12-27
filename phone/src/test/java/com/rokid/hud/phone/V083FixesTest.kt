@@ -119,7 +119,8 @@ class V083FixesTest {
     // ── #3 DEMO-SIGNAL-ONLY-CAM-FIX-01 ──────────────────────────────────────
     @Test
     fun `V083_3 모의주행 카메라는 과속단속 카메라만 방향 필터 후 cameraKind 를 싣는다`() {
-        assertTrue(svc.contains("if (!c.hasSpeedEnforcement) continue"))
+        // v0.84 #7: 신호전용 카메라도 실주행처럼 포함(cameraKind=SIGNAL_ONLY)하되 과속 제한·차임에서 제외
+        assertTrue(svc.contains("limitKmh = if (c.hasSpeedEnforcement) c.maxspeedKmh else -1"))
         assertTrue(svc.contains("CameraForwardDirPolicy.isForward(c, p.latitude, p.longitude, routeBearing, nearCams)"))
         assertTrue(svc.contains("cameraKind = com.rokid.hud.shared.guide.CameraKindPolicy.of(c.typeMask, c.sectionPos, c.isMobile)"))
         assertTrue(demo.contains("hazard.cameraKind.ifBlank { com.rokid.hud.shared.guide.CameraKindPolicy.SPEED }"))
@@ -223,7 +224,8 @@ class V083FixesTest {
     // ── #11 LANES-PER-DIR-PASS-01 / #12 OVERPASS-CONDITIONAL-TIME-01 ────────
     @Test
     fun `V083_11 차로수와 conditional 시각을 넘긴다`() {
-        assertTrue(overpass.contains("parseOverpassCandidates(body, lat, lng, hour)"))
+        // v0.84 #18: 요일 인자 추가
+        assertTrue(overpass.contains("parseOverpassCandidates(body, lat, lng, hour, dow)"))
         assertTrue(overpass.contains("getCachedLanesPerDirection"))
         assertTrue(svc.contains("lanesPerDirection ="))
         // lanes 4 양방향 → 편도 2
@@ -237,7 +239,8 @@ class V083FixesTest {
     // ── #13·#14 · #9 · #36 · #35 ────────────────────────────────────────────
     @Test
     fun `V083_13_14_9_35_36 문맥·보호구역·모의주행 필드가 정합하다`() {
-        assertTrue(svc.contains("(navigationManager?.upcomingStepTexts() ?: emptyList()).take(4)"))
+        // v0.84 #17: 필드 수 take(4) → 스텝 단위 슬라이싱
+        assertTrue(svc.contains("navigationManager?.upcomingStepTextsByStep(4) ?: emptyList()"))
         assertTrue(svc.contains("private fun schoolZoneEffectiveLimitKmh(): Int"))
         assertTrue(svc.contains("inSchoolZone = true,"))
         assertTrue(svc.contains("private fun demoHighwayAheads(player: NavigationDemoPlayer?, frame: DemoFrame): String"))
@@ -343,7 +346,8 @@ class V083FixesTest {
         assertTrue(svc.contains("private fun refreshWakeLockIfGuidanceActive()"))
         assertTrue(svc.contains("private fun refreshSensorsOnDemand()"))
         assertTrue(svc.contains("SENSOR_DELAY_NORMAL"))
-        assertTrue(svc.contains("private val tileBase64Cache = object : android.util.LruCache<String, String>(96) {}"))
+        // v0.84 #23: 개수(96) → 바이트 용량 상한 + 공급자 키
+        assertTrue(svc.contains("private val tileBase64Cache = object : android.util.LruCache<String, String>(TILE_LRU_MAX_BYTES)"))
         assertTrue(svc.contains("private fun tileApiKeys(): RouteApiKeys?"))
         assertTrue(svc.contains("ByteArrayOutputStream(minOf(32 * 1024, maxBytes))"))
     }
@@ -381,12 +385,8 @@ class V083FixesTest {
         assertEquals("subway_m", MapPoiIconPolicy.glyph("station", "부평역"))
         assertEquals("gov_pillar", MapPoiIconPolicy.glyph("police", "서부경찰서"))
         assertEquals("landmark_star", MapPoiIconPolicy.glyph("famous", "인천타워"))
-        val thinned = MapPoiIconPolicy.thin(listOf(
-            Triple(10f, 10f, MapPoiIconPolicy.SUBWAY),
-            Triple(12f, 12f, MapPoiIconPolicy.SUBWAY),
-            Triple(80f, 80f, MapPoiIconPolicy.GOV)
-        ))
-        assertEquals(2, thinned.size)
+        // v0.84 #21: 미사용 thin() 정리(겹침 회피는 HudView/MainActivity 사각형 검사)
+        assertTrue(MapPoiIconPolicy::class.java.declaredMethods.none { it.name == "thin" })
         assertTrue(svc.contains("fun landmarkPoisNow()"))
         assertTrue(main.contains("private fun updateLandmarkPoiMarkers()"))
         assertTrue(main.contains("private fun buildLandmarkPoiMarkerIcon(category: String, name: String): BitmapDrawable"))

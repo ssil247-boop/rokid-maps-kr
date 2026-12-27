@@ -562,6 +562,25 @@ class NavigationManager(
     }
 
     /**
+     * v0.84 (CSV-NEXT-STEP-TEXT-01): 지금부터 다음 [stepsLimit]개 **스텝 단위**로 안내문을 모은다.
+     * 기존 `upcomingStepTexts().take(4)` 는 필드 수 기준이라 현재 스텝의 필드만으로 4개가 채워져
+     * 다음 스텝 지명이 문맥에 들어가지 않았다 — 스텝 단위로 잘라 고속 공식 CSV 구간 매칭에 쓴다.
+     */
+    fun upcomingStepTextsByStep(stepsLimit: Int = 4): List<String> {
+        val list = steps
+        if (list.isEmpty()) return emptyList()
+        val start = StepIndexGuard.indexOrNull(currentStepIndex, list.size) ?: 0
+        val out = ArrayList<String>()
+        for (i in start until minOf(list.size, start + stepsLimit)) {
+            val st = list[i]
+            for (f in listOf(st.guideName, st.guideText, st.instruction, st.landmark, st.facilityName)) {
+                if (f.isNotBlank()) out.add(f)
+            }
+        }
+        return out
+    }
+
+    /**
      * v6.7 (7): **전방 주요 IC/JC/TG 최대 3개 + 남은 거리** — 고속도로 이정표.
      * 지금 안내 스텝부터 앞으로의 실제 경로 스텝(guideName·guideText·instruction·landmark·facilityName)에서만 뽑는다.
      * 해당 언급이 없으면 빈 목록을 돌려주고, 지명을 지어내지 않는다.
@@ -2854,7 +2873,16 @@ class NavigationManager(
         lastVoiceInstruction = target.instruction
         lastVoiceManeuver = target.maneuver
         if (text != null) {
-            mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(text) }
+            // v0.84 (NATIONAL-BYPASS-TOKEN-01): 국도 우회로·측도 진입은 StepVoice 회전 안내와 융합해 한 번에 읽는다
+            val bypassKind = NationalBypassPolicy.kindOf(target.instruction, target.roadName)
+            val fusedText = if (bypassKind == NationalBypassPolicy.KIND_BYPASS || bypassKind == NationalBypassPolicy.KIND_SIDE) {
+                val bt = structureVoice.announce(
+                    stepIndex = index, instruction = target.instruction, roadName = target.roadName,
+                    distM = dist, facilityName = target.facilityName
+                )
+                if (bt != null) "$text $bt" else text
+            } else text
+            mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(fusedText) }
             return
         }
         // v0.73 (LANE-01): 교차로 진입 전 차선별 안내 — **공개 차선 자료가 있는 교차로에서만**, 스텝당 1회·쿨다운.

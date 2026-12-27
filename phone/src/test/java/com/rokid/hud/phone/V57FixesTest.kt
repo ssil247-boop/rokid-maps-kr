@@ -105,8 +105,8 @@ class V57FixesTest {
         // 좌우 10m — 인정
         val (okLat, okLng) = northOf(lat0, lng0, 200.0, 10.0)
         assertEquals(50, resolver.cameraAheadLimit(listOf(SpeedCamera(okLat, okLng, 50)), lat0, lng0, 0f))
-        // 소스 계약: 거리 비례 측방 허용 제거 + best 우선
-        assertTrue(resolverSrc.contains("lateral <= CAMERA_LATERAL_BASE_M\n"))
+        // v0.84 #6: 전방 카메라 제한속도 판정도 CameraForwardDirPolicy 로 통일(옛 사인 없는 lateral 기준 제거)
+        assertTrue(resolverSrc.contains("CameraForwardDirPolicy.isForward(cam, lat, lng, headingDeg, cameras)"))
         // v6.2 S-14: 과속 단속 비트가 있는 카메라만 제한속도 후보로
         assertTrue(svc.contains("if (bestDist <= CAMERA_LIMIT_RANGE_M && best.maxspeedKmh > 0 && best.hasSpeedEnforcement) best.maxspeedKmh else cameraAhead"))
     }

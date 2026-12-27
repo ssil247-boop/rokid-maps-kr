@@ -107,7 +107,9 @@ class V077GlassesTest {
         val top = hudView.substringAfter("private fun drawTopRightBattery(").substringBefore("private fun drawTripleLeftZone(")
         assertTrue(top.contains("HudRenderPolicy.phoneBatteryLabel(state.phoneBatteryPct, phoneStale)"))
         assertTrue(top.contains("Typeface.BOLD"))
-        assertTrue(top.contains("textSize = HudRenderPolicy.TRIPLE_PHONE_BATTERY_TEXT_SIZE * batScale"))
+        // v0.84 #29: 기본은 상단(13px), 하단 설정일 때만 TRIPLE_PHONE_BATTERY_TEXT_SIZE * batScale
+        assertTrue(top.contains("val phoneTextSize = if (topMode) HudRenderPolicy.TOP_PHONE_BATTERY_TEXT_SIZE"))
+        assertTrue(top.contains("else HudRenderPolicy.TRIPLE_PHONE_BATTERY_TEXT_SIZE * batScale"))
         assertFalse("if (state.phoneBatteryPct in 0..100) {", top.contains("if (state.phoneBatteryPct in 0..100) {"))
         // 3분할 외 레이아웃 상태줄에도 폰 배터리를 그린다
         val status = hudView.substringAfter("private fun drawStatusBar(").substringBefore("private fun drawModeIndicator(")

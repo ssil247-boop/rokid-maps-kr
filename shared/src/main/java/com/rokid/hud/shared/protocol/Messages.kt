@@ -253,6 +253,8 @@ data class StateMessage(
     val laneOffset: Int = 0,
     /** v0.83 (MAP-HEADING-UP-TOGGLE-01): 안내방향 위쪽 지도회전 ON/OFF — false 면 지도고정(북쪽 위), 기본 true */
     val headingUpMap: Boolean = true,
+    /** v0.84 (HUD-BATTERY-BACK-TOP-01): 배터리 위치 하단(3분할 우측 상단) — 기본 false(화면 맨 상단) */
+    val batteryBottom: Boolean = false,
     /**
      * v0.73 (CENTER-01): 가운데 화면 보조 줄에 표시할 **중간 경유 지점** 문구 — 예: `가정교차로 · 계산역`.
      * 폰이 실제 경로 스텝(도로명·IC/JC·시설물·랜드마크)에서만 만들며, 없으면 빈 문자열(프로토콜 `viaP`).

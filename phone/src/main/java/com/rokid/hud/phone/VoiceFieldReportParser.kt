@@ -436,6 +436,8 @@ object VoiceFieldReportParser {
         val cameraCtx = t.contains("카메라") || t.contains("카몌라") || t.contains("캠") || t.contains("단속")
         if (!cameraCtx) return false
         if (t.contains("만안내") || t.contains("카메라만") || t.contains("단속카메라만")) return true
+        // v0.84 (VOICE-GUIDE-ONLY-TOKEN-01): `"단속카메라 안내만 해줘"`(정규화 안내만) 같은 변형 추가
+        if (listOf("안내만", "알림만", "표시만", "음성만", "안내는", "알림은", "표시는").any { t.contains(it) }) return true
         if ((t.contains("진행방면") || t.contains("진행방향")) && t.contains("안내")) return true
         if (listOf("안내할것", "안내해줘", "안내하게", "안내하도록", "안내좀", "안내해라").any { t.contains(it) }) return true
         if (Regex("(음성|소리|음향|안내음|알림음)(제거|삭제|없애|빼|줄|꺼|끄|off)").containsMatchIn(t)) return true

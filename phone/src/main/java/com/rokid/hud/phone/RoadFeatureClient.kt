@@ -138,11 +138,18 @@ object RoadFeatureClient {
         executor.execute {
             for ((la, ln) in cells) {
                 try {
-                    if (cached(la, ln) == null) {
+                    // v0.84 (OVERPASS-GATE-REWORK-01): 선조회도 공유 게이트를 통과한다 — 다른 클라이언트가 방금 성공 조회한 격자는 건넌다
+                    if (cached(la, ln) == null && !OverpassSharedGate.recentlyQueriedByOther("road", la, ln)) {
                         val feature = fetch(la, ln)
-                        if (feature != null) cache[keyOf(la, ln)] = feature
+                        if (feature != null) {
+                            cache[keyOf(la, ln)] = feature
+                            OverpassSharedGate.mark("road", la, ln)
+                        } else {
+                            OverpassSharedGate.revoke("road", la, ln)
+                        }
                     }
                 } catch (e: Exception) {
+                    OverpassSharedGate.revoke("road", la, ln)
                     Log.d(TAG, "경로 선조회 실패: ${e.message}")
                 }
                 try { Thread.sleep(PREFETCH_GAP_MS) } catch (_: InterruptedException) { return@execute }
@@ -184,10 +191,16 @@ object RoadFeatureClient {
         lastRequestAtMs = now
         executor.execute {
             try {
-                OverpassSharedGate.mark("road", lat, lng)
                 val feature = fetch(lat, lng)
-                if (feature != null) cache[keyOf(lat, lng)] = feature
+                if (feature != null) {
+                    cache[keyOf(lat, lng)] = feature
+                    // v0.84 (OVERPASS-GATE-REWORK-01): 성공한 뒤에만 mark — 실패한 호출은 철회하고 재시도 가능하게 둔다
+                    OverpassSharedGate.mark("road", lat, lng)
+                } else {
+                    OverpassSharedGate.revoke("road", lat, lng)
+                }
             } catch (e: Exception) {
+                OverpassSharedGate.revoke("road", lat, lng)
                 Log.d(TAG, "주변 도로 구조물 조회 실패: ${e.message}")
                 backoffUntilMs = System.currentTimeMillis() + 60_000L
             } finally {
