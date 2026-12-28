@@ -13,7 +13,9 @@ package com.rokid.hud.phone
  *  1. 길안내가 끝났거나 주행이 아니면 해제.
  *  2. 새 구조물이 감지되면 그 구간으로 전환(중첩 시 새 감지 우선, [priority] 높은 종류 우선).
  *  3. **도로명이 진입 때와 달라지면** 진출로 보고 해제(단, 진입 직후 [MIN_HOLD_MS] 는 유지).
- *  4. 최대 유지 [MAX_HOLD_MS] 를 넘으면 해제(센서·스텝 누락 시 무한 잔류 방지).
+ *  4. **같은 도로명 안에서도** 구조물이 더 이상 감지되지 않은 채 [EXIT_GRACE_MS] 가 지나면 진출로 보고 해제한다
+ *     (v0.87 TUNNEL-PERSIST-EXIT-FIX-01 — `원이시루 터널` 이후 같은 `만수로` 구간에서 터널 그림이 도착까지 남던 버그).
+ *  5. 최대 유지 [MAX_HOLD_MS] 를 넘으면 해제(센서·스텝 누락 시 무한 잔류 방지).
  *
  * 실주행·모의주행 공통으로 쓴다.
  */
@@ -23,6 +25,11 @@ object LongSectionNamePolicy {
     const val MIN_HOLD_MS = 1_500L
     /** 한 구간을 최대 이만큼까지 유지한다(안전 상한). */
     const val MAX_HOLD_MS = 300_000L
+    /**
+     * v0.87: 구조물이 **더 이상 감지되지 않을 때** 진출로 보는 유예(ms).
+     * 같은 도로명이 이어져도 이 시간 넘게 감지가 없으면 해제한다(진출 직후 1~2프레임 누락은 유지).
+     */
+    const val EXIT_GRACE_MS = 2_000L
     /** 표시 이름 최대 글자 수(짧은 폭 말줄임 기준). */
     const val MAX_NAME_CHARS = 12
 
@@ -56,9 +63,11 @@ object LongSectionNamePolicy {
         seenName: String?,
         roadName: String?,
         nowMs: Long,
-        active: Boolean
+        active: Boolean,
+        /** v0.87: 명시적 진출 신호(예: 모의주행 다음 구간이 구조물 아님·터널 끝) — 즉시 해제 */
+        exitNow: Boolean = false
     ): Active {
-        if (!active) return Active()
+        if (!active || exitNow) return Active()
         val k = seenKind?.trim()?.lowercase().orEmpty()
         val n = seenName?.trim().orEmpty()
         val r = roadName?.trim().orEmpty()
@@ -70,6 +79,8 @@ object LongSectionNamePolicy {
             return Active(kind = k, name = n, roadName = r, sinceMs = nowMs, seenAtMs = nowMs)
         }
         if (!prev.active) return Active()
+        // v0.87: 감지가 끊긴 지 [EXIT_GRACE_MS] 가 지나면 같은 도로명이어도 진출 처리
+        if (nowMs - prev.seenAtMs > EXIT_GRACE_MS) return Active()
         // 진출: 도로명이 진입 때와 달라졌으면 해제(진입 직후 짧은 유예)
         if (prev.roadName.isNotBlank() && r.isNotBlank() && r != prev.roadName && nowMs - prev.sinceMs > MIN_HOLD_MS) {
             return Active()

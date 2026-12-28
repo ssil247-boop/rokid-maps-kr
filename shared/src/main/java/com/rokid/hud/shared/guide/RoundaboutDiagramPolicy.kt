@@ -55,4 +55,75 @@ object RoundaboutDiagramPolicy {
 
     /** 출구 번호 i 가 내 출구인가. */
     fun isTarget(index: Int, exitNumber: Int): Boolean = exitNumber > 0 && index == exitNumber
+
+    // ── v0.87 (ROUNDABOUT-SMALL-DIAGRAM-GUARD-01): 480×380 소형 화면 반지름·출구번호 넘침 가드 ──
+
+    data class Layout(
+        /** 링 반지름(px) */
+        val radius: Float,
+        /** 링 바깥 출구 눈금 길이(px) */
+        val tickLen: Float,
+        /** 번호 글자 중심 거리(반지름 기준, px) */
+        val numberRadius: Float,
+        /** 번호 글자 크기(px) */
+        val numberTextPx: Float,
+        /** 링 선 두께(px) */
+        val ringStrokePx: Float,
+        /** 내 출구 호 두께(px) */
+        val arcStrokePx: Float,
+        /** 중심 라벨 글자 크기(px) */
+        val centerTextPx: Float
+    )
+
+    /**
+     * 도식 영역(zoneW × zoneH)과 출구 수에 맞춘 반지름·번호 거리·글자 크기.
+     * 하단에 라벨 줄을 남기고, **번호 글자(반높이 포함)가 영역 안을 벗어나지 않도록** 계산한다.
+     * 480×380(구역 174px ≈ 배율 0.882)에서는 v0.78 고정값보다 링·번호를 줄여 넘침 0px 를 만든다.
+     */
+    fun layout(zoneW: Float, zoneH: Float, exitCount: Int = 4): Layout {
+        val count = exitCount.coerceIn(3, MAX_EXITS)
+        // 아래 여백을 조금 남기고(중심을 살짝 위로) 영역 안에 번호 글자 반높이까지 들어가게 계산한다
+        val cyShift = zoneH * 0.02f
+        val usableH = zoneH * 0.92f
+        val usableW = zoneW * 0.88f
+        val numberText = (zoneH * 0.052f).coerceIn(5.5f, 8.5f)
+        val halfText = numberText * 0.5f + 0.8f
+        val maxHalf = maxOf(4f, minOf(usableW / 2f, usableH / 2f) - halfText)
+        var tick = (zoneH * 0.03f).coerceIn(1.5f, 6f)
+        var gap = (zoneH * 0.06f).coerceIn(2.5f, 12f)
+        if (count > 6) { tick *= 0.8f; gap *= 0.8f }
+        val inner = (maxHalf - tick - gap).coerceAtLeast(3f)
+        val base = minOf(zoneH * 0.30f, zoneW * 0.24f)
+        val radius = minOf(base, inner).coerceAtLeast(3f)
+        val numberRadius = radius + tick + gap
+        val scale = (zoneH / 197.33334f).coerceIn(0.7f, 1f)
+        return Layout(
+            radius = radius,
+            tickLen = tick,
+            numberRadius = numberRadius,
+            numberTextPx = numberText,
+            ringStrokePx = maxOf(1.4f, 2.0f * scale),
+            arcStrokePx = maxOf(2.4f, 4.0f * scale),
+            centerTextPx = maxOf(7f, 9f * scale)
+        )
+    }
+
+    /** 번호 텍스트 중심·반높이까지 도식 영역 안에 들어가는가(480×380 넘침 0 검증). */
+    fun numbersFitInside(zoneW: Float, zoneH: Float, exitNumber: Int): Boolean {
+        if (exitNumber !in 1..MAX_EXITS) return true
+        val count = exitCount(exitNumber)
+        val lay = layout(zoneW, zoneH, count)
+        val cx = zoneW / 2f
+        val cy = zoneH / 2f - zoneH * 0.02f
+        val half = lay.numberTextPx * 0.5f
+        for (i in 1..count) {
+            val deg = exitAngleDeg(i, count)
+            val rad = Math.toRadians(deg.toDouble())
+            val tx = cx + kotlin.math.cos(rad).toFloat() * lay.numberRadius
+            val ty = cy + kotlin.math.sin(rad).toFloat() * lay.numberRadius
+            if (tx - half < 0.5f || tx + half > zoneW - 0.5f) return false
+            if (ty - half < 0.5f || ty + half > zoneH - 0.5f) return false
+        }
+        return true
+    }
 }

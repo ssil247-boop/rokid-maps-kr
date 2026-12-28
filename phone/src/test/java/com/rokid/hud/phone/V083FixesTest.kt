@@ -255,8 +255,12 @@ class V083FixesTest {
     // ── #17·#18 · #22·#26 · #8 · #39 · #42 ──────────────────────────────────
     @Test
     fun `V083_17_18_26 OSM 구조물·선조회·방향 가드·동시성·Overpass 게이트`() {
-        assertTrue(svc.contains("demoStructureKind = \"overpass\""))
-        assertTrue(svc.contains("demoStructureKind = \"bridge\""))
+        // v0.87 (DEMO-STRUCTURE-ROUTE-ONLY-01): 모의주행 주변 OSM 구조물 폴백 제거 — 경로 스텝 구조물만
+        assertFalse(svc.contains("demoStructureKind = \"overpass\""))
+        assertFalse(svc.contains("demoStructureKind = \"bridge\""))
+        val demoStateFn = svc.substringAfter("private fun demoStateMessage(frame: DemoFrame): StateMessage {")
+            .substringBefore("private fun demoRemainingDestDistM")
+        assertFalse("demoStateMessage 안 RoadFeatureClient 폴백 0", demoStateFn.contains("RoadFeatureClient.refresh(pos.latitude"))
         assertTrue(roadFeature.contains("fun prefetchAlong(points: List<Waypoint>, maxCells: Int = 6)"))
         assertTrue(roadFeature.contains("private const val MIN_INTERVAL_MS = 6_000L"))
         assertTrue(roadFeature.contains("private val cache = ConcurrentHashMap<String, RoadFeature>()"))
@@ -378,12 +382,13 @@ class V083FixesTest {
     fun `V083_44 지하철역 관공서 랜드마크를 분류하고 겹침을 회피한다`() {
         assertEquals(MapPoiIconPolicy.SUBWAY, MapPoiIconPolicy.category("station", "부평역"))
         assertEquals(MapPoiIconPolicy.SUBWAY, MapPoiIconPolicy.category("", "인천지하철"))
-        assertEquals(MapPoiIconPolicy.GOV, MapPoiIconPolicy.category("police", "서부경찰서"))
+        assertEquals(MapPoiIconPolicy.POLICE, MapPoiIconPolicy.category("police", "서부경찰서"))
         assertEquals(MapPoiIconPolicy.GOV, MapPoiIconPolicy.category("", "가정동행정복지센터"))
         assertEquals(MapPoiIconPolicy.LANDMARK, MapPoiIconPolicy.category("famous", "인천타워"))
         assertEquals(MapPoiIconPolicy.NONE, MapPoiIconPolicy.category("junction", "가정역 사거리"))
         assertEquals("subway_m", MapPoiIconPolicy.glyph("station", "부평역"))
-        assertEquals("gov_pillar", MapPoiIconPolicy.glyph("police", "서부경찰서"))
+        assertEquals("police_cap", MapPoiIconPolicy.glyph("police", "서부경찰서"))
+        assertEquals("gov_pillar", MapPoiIconPolicy.glyph("", "가정동행정복지센터"))
         assertEquals("landmark_star", MapPoiIconPolicy.glyph("famous", "인천타워"))
         // v0.84 #21: 미사용 thin() 정리(겹침 회피는 HudView/MainActivity 사각형 검사)
         assertTrue(MapPoiIconPolicy::class.java.declaredMethods.none { it.name == "thin" })

@@ -331,6 +331,25 @@ class NavigationManager(
     var transitStopInfo: String = ""
         private set
 
+    /**
+     * v0.87 (TRANSIT-RIGHT-PANEL-STOPS-01): 안경 우측 칸 슬라이딩 정류장 타임라인 직렬화 —
+     * `TransitTimelinePolicy.encode` 형식(`현재|하차|이름;이름;…`). 승차 중이 아니면 빈 문자열.
+     */
+    @Volatile
+    var transitStopsInfo: String = ""
+        private set
+
+    /** v0.87 (REROUTE-OFFROUTE-HEADING-UP-01): 재경로 계산 중인가 — 이 동안 지도는 실제 이동방위 Heading-Up 을 유지한다. */
+    @Volatile
+    var isRerouting: Boolean = false
+        private set
+
+    private fun updateTransitStopsInfo(stops: List<TransitStop>, cursor: Int, alightIndex: Int) {
+        transitStopsInfo = try {
+            com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(stops.map { it.name }, cursor, alightIndex)
+        } catch (_: Exception) { "" }
+    }
+
     /** v3.5: 대중교통 실시간 도착 HUD 한 줄 (예: "72번 · 3분 후 도착", "1호선 인천행 · 2분 후") — 없으면 빈 문자열 */
     @Volatile
     var transitArrivalText: String = ""
@@ -914,6 +933,8 @@ class NavigationManager(
     private val stepVoice = StepVoiceTracker()
     /** v0.73 (LANE-01): 교차로 진입 전 차선별 안내 음성 — 공개 차선 자료가 있는 교차로마다 1회(쿨다운 6초). */
     private val laneVoice = com.rokid.hud.shared.guide.LaneVoiceTracker()
+    /** v0.87 (INTERSECTION-LANE-GUIDANCE-01): 헷갈리는 차선 간결 음성 cue 발화 이력(스텝당 1회) */
+    private val confusingLaneAnnounced = HashSet<Int>()
     /** v4.6: 고가·터널·진출·합류 구조물 사전 안내 — 스텝마다 1회(지하차도는 [StepVoiceTracker] 가 맡는다) */
     private val structureVoice = StructureAdvanceTracker()
     /** v5.3: 고속도로 진입·진출·IC/JC·요금소 방면 안내(카카오내비식) — 스텝마다 사전 1회·잠시 후 1회 */
@@ -1034,6 +1055,7 @@ class NavigationManager(
         walkVoice.reset()
         stepVoice.reset()
         laneVoice.reset()
+        confusingLaneAnnounced.clear()
         preArrivalAnnounced = false
         arrivalHandledForTrip = false
         arrivalGate.reset()
@@ -1085,6 +1107,7 @@ class NavigationManager(
         walkVoice.reset()
         stepVoice.reset()
         laneVoice.reset()
+        confusingLaneAnnounced.clear()
         preArrivalAnnounced = false
         arrivalHandledForTrip = false
         arrivalGate.reset()
@@ -1151,6 +1174,7 @@ class NavigationManager(
         walkVoice.reset()
         stepVoice.reset()
         laneVoice.reset()
+        confusingLaneAnnounced.clear()
         preArrivalAnnounced = false
         arrivalHandledForTrip = false
         arrivalGate.reset()
@@ -1813,6 +1837,7 @@ class NavigationManager(
     private fun calculateRoute(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double) {
         // v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 도착 잠금·안내 중 아님 → 경로 계산 자체를 하지 않는다
         if (!com.rokid.hud.shared.guide.ArrivalNoReroutePolicy.allowReroute(arrivalLocked, isNavigating)) return
+        if (isNavigating) isRerouting = true
         routeGen++
         val gen = routeGen
         val via = viaWaypoints
@@ -1864,6 +1889,7 @@ class NavigationManager(
 
     /** 계산되었거나 사용자가 고른 경로를 내비게이션 상태에 반영하고 콜백으로 알린다 (백그라운드 스레드에서 호출). */
     private fun applyRouteCalculationResult(result0: RouteResult, gen: Int, fromLat: Double, fromLng: Double) {
+        isRerouting = false
         if (gen != routeGen) return
         // v0.72 (V072-ARRIVE-01): 도착으로 안내가 끝난 뒤(재탐색 응답이 늦게 도착) 새 경로를 덮어쓰지 않는다
         // v0.80 (ARRIVAL-NO-REROUTE-EXIT-01): 도착 잠금이 걸렸으면 늦게 온 경로 결과도 버린다
@@ -1896,6 +1922,7 @@ class NavigationManager(
         val carryKeys = stepVoice.spokenKeys()
         stepVoice.reset()
         laneVoice.reset()
+        confusingLaneAnnounced.clear()
         if (StepVoiceCarry.canCarry(carryKeys) && carryInstruction.isNotBlank()) {
             val sameIdx = StepVoiceCarry.findSameStep(result.steps, carryInstruction, carryManeuver)
             if (sameIdx >= 0) stepVoice.markSpoken(sameIdx, *carryKeys.toTypedArray())
@@ -2195,6 +2222,8 @@ class NavigationManager(
 
         val cursor = transitCursor.coerceIn(0, alightIndex)
         val stopsLeft = (alightIndex - cursor).coerceAtLeast(0)
+        // v0.87 (TRANSIT-RIGHT-PANEL-STOPS-01): 슬라이딩 타임라인 자료 갱신
+        updateTransitStopsInfo(stops, cursor, alightIndex)
         val timeIntoSeg = elapsedSec - cursor * segSec
         val dwellSec = (segSec * 0.4).coerceIn(5.0, TRANSIT_STOP_DWELL_MAX_SEC)
         val atStop = cursor >= alightIndex || timeIntoSeg <= dwellSec
@@ -2352,6 +2381,7 @@ class NavigationManager(
             transitStopInfo = ""
             mainHandler.post { callback.onTransitProgress("", null) }
         }
+        transitStopsInfo = ""
         // v5.3: 승차 배너도 초기화
         transitBoardText = ""
     }
@@ -2517,6 +2547,8 @@ class NavigationManager(
         }
 
         val current = stops[transitCursor]
+        // v0.87 (TRANSIT-RIGHT-PANEL-STOPS-01): 슬라이딩 타임라인 자료 갱신
+        updateTransitStopsInfo(stops, transitCursor, alightIndex)
         val distToCurrent = haversineM(lat, lng, current.lat, current.lon)
         val atStop = distToCurrent <= TRANSIT_STOP_RADIUS_M
         val stopsLeft = (alightIndex - transitCursor).coerceAtLeast(0)
@@ -2907,6 +2939,18 @@ class NavigationManager(
             )
             if (laneText != null) {
                 mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(laneText) }
+                return
+            }
+            // v0.87 (INTERSECTION-LANE-GUIDANCE-01): 헷갈리는 차선 구간(직진 중 좌회전 전용차선 등)은 간결한 음성 cue 병행
+            val laneTurnsForCue = com.rokid.hud.shared.guide.LaneGuidePolicy.encode(
+                com.rokid.hud.shared.guide.LaneGuidePolicy.laneCells(target.maneuver, lanesForVoice)
+            )
+            val cue = com.rokid.hud.shared.guide.LaneVoiceGuidancePolicy.confusingLaneCue(laneTurnsForCue, target.maneuver)
+            if (cue != null && index !in confusingLaneAnnounced &&
+                com.rokid.hud.shared.guide.ElasticDisplayPolicy.withinLaneRange(speedKmhForLaneVoice.toDouble(), dist)
+            ) {
+                confusingLaneAnnounced.add(index)
+                mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(cue) }
                 return
             }
         }

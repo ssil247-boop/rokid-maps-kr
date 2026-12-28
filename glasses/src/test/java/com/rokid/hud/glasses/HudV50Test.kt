@@ -151,7 +151,8 @@ class HudV50Test {
         val start = view.indexOf("private fun drawTripleTunnelPortal")
         assertTrue(start > 0)
         val body = view.substring(start, minOf(view.length, start + 3500))
-        assertTrue(body.contains("hudMapGreen"))
+        // v0.87 (CONFUSING-TWO-LAYER-ICON-01): 터널은 C · 솔리드 실루엣(녹색 면 + 검정 컷아웃)로 그린다
+        assertTrue(body.contains("solidGreen()") || body.contains("hudMapGreen"))
         assertFalse("터널 포털에 다른 색상 금지", body.contains("Color.parseColor(\"#") && body.contains("hudBrightGreen"))
     }
 

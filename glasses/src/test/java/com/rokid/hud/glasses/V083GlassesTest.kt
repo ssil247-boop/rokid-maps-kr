@@ -74,10 +74,12 @@ class V083GlassesTest {
         // 아이콘은 회전 밖 좌표계(투영된 화면 좌표)에서 그려 항상 똑바로 — drawLandmarkLabels 안에서 sx, sy 로 그린다
         val fn = hudView.substringAfter("private fun drawLandmarkLabels(").substringBefore("private fun warningBanner()")
         assertTrue(fn.contains("drawPoiGlyphSmall(canvas, sx, sy, poiCat)"))
-        assertTrue(fn.contains("canvas.drawText(lm.name, textLeft"))
+        // v0.87 (MAP-SCHOOL-ICONS-LABELS-01): 지도 시설 아이콘은 글자 없이 그림만
+        assertFalse(fn.contains("canvas.drawText(lm.name, textLeft"))
+        assertFalse(MapPoiIconPolicy.showsLabel(MapPoiIconPolicy.SUBWAY))
         // 정책: 종류 분류와 겹침 회피
         assertEquals(MapPoiIconPolicy.SUBWAY, MapPoiIconPolicy.category("station", "부평역"))
-        assertEquals(MapPoiIconPolicy.GOV, MapPoiIconPolicy.category("police", "서부경찰서"))
+        assertEquals(MapPoiIconPolicy.POLICE, MapPoiIconPolicy.category("police", "서부경찰서"))
         assertEquals(MapPoiIconPolicy.LANDMARK, MapPoiIconPolicy.category("famous", "인천타워"))
         val items = listOf(LandmarkItem(37.5, 126.7, "부평역", "station"), LandmarkItem(37.5, 126.7, "서부경찰서", "police"))
         assertTrue(items.all { MapPoiIconPolicy.category(it.kind, it.name).isNotEmpty() })

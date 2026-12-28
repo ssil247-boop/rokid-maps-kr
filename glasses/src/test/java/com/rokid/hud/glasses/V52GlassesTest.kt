@@ -139,7 +139,7 @@ class V52GlassesTest {
     fun `안경 미니맵 - Heading-Up 자동 회전이 유지된다`() {
         val act = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudActivity.kt").readText()
         val view = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudView.kt").readText()
-        assertTrue(act.contains("smoothBearingDeg") || view.contains("smoothBearingDeg"))
+        assertTrue(act.contains("smoothBearingDeg") || view.contains("smoothBearingDeg") || view.contains("OffRouteHeadingPolicy.stepDisplayBearing"))
         // v0.83: 회전각은 설정(Heading-Up ON/OFF)을 거친 mapRotationDeg 로 그린다
         assertTrue(view.contains("rotate(-mapRotationDeg") || view.contains("mapRotationDeg"))
     }

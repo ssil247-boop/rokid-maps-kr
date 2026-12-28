@@ -55,6 +55,48 @@ object LaneVoiceGuidancePolicy {
         }
     }
 
+    private fun targetCode(maneuver: String?): String {
+        val m = maneuver?.trim()?.lowercase().orEmpty()
+        if (m.isEmpty()) return ""
+        return when {
+            m.contains("uturn") || m.contains("u turn") || m.contains("u_turn") -> "U"
+            m.contains("left") -> "L"
+            m.contains("right") -> "R"
+            m.contains("straight") -> "S"
+            else -> ""
+        }
+    }
+
+    /**
+     * v0.87 (INTERSECTION-LANE-GUIDANCE-01): **헷갈리는 차선 구간 간결 음성 cue** — 공개 차선 자료(`turn:lanes` 등)가 있을 때만.
+     * 직진 안내인데 좌회전 전용차선이 섞여 있는 등, 내 진행 차선과 전용 회전 차선이 뒤섞인 경우에만
+     * `좌회전 전용차선 주의. 직진은 1·2차선입니다.` 처럼 짧게 안내한다.
+     * 자료가 없거나 섞임이 없으면 null(지어내지 않음).
+     */
+    fun confusingLaneCue(laneTurns: String?, maneuver: String?): String? {
+        val raw = laneTurns?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val codes = raw.split(",").map { LaneGuidePolicy.normalizeCell(it.trim()) }
+        if (codes.size < 2) return null
+        val target = targetCode(maneuver)
+        // v0.87: 직진 안내 중 전용 회전차선(L/R/U)이 섞인 경우만 헷갈리는 구간으로 본다(일반적인 좌회전+직진 차선은 기존 안내로 충분)
+        if (target != "S") return null
+        val emph = codes.map { LaneGuidePolicy.emphasizedCell(it, maneuver) }
+        val runs = LaneGuidePolicy.recommendedRuns(emph)
+        if (runs.isEmpty()) return null
+        fun recommended(i: Int): Boolean = runs.any { i in it }
+        val exclusiveOther = codes.indices.firstOrNull { i ->
+            val c = LaneGuidePolicy.normalizeCell(codes[i])
+            !recommended(i) && c.length == 1 && c in listOf("L", "R", "U") && c != target
+        } ?: return null
+        val run = runs.first()
+        val lanesWord = if (run.first == run.last) "${run.first + 1}차선" else "${run.first + 1}·${run.last + 1}차선"
+        val otherWord = directionWord(codes[exclusiveOther][0])
+        val targetWord = directionWord(target[0])
+        if (otherWord.isEmpty() || targetWord.isEmpty()) return null
+        return "${otherWord} 전용차선 주의. ${targetWord}은 ${lanesWord}입니다."
+    }
+
     /**
      * v0.76 (DEMO-EVENT-01): 칸 코드 문자열(`L,L,-,-` · `S,S,R`)로 차선별 안내 문장을 만든다 — 모의주행 이벤트 안내용.
      * 유효한 칸이 하나도 없으면 null(추측 금지).

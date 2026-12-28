@@ -194,6 +194,8 @@ object ProtocolConstants {
     const val FIELD_TRANSIT_POIS = "trPoi"
     /** v0.76 (TRANSIT-BOARD-ICON-01): 대중교통 승차 중 수단 `bus`|`subway`|`train` (없으면 생략) */
     const val FIELD_TRANSIT_VEHICLE = "trVh"
+    /** v0.87 (TRANSIT-RIGHT-PANEL-STOPS-01): 슬라이딩 정류장 타임라인 `현재|하차|이름;이름;…` (없으면 생략) */
+    const val FIELD_TRANSIT_STOPS = "trSt"
     /** v0.77 (TURN-SPEED-LOOKAHEAD-01): 속도별 탄력 거리 안에서 미리 보여 줄 다가오는 회전 — 방향·남은 거리(m)·안내문 */
     const val FIELD_TURN_AHEAD_MANEUVER = "taMv"
     const val FIELD_TURN_AHEAD_DIST = "taD"

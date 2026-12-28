@@ -42,19 +42,44 @@ object SignBoardPolicy {
     const val FIELD_MAX_CHARS = 220
     const val BADGE_TEXT = "내방향"
 
-    /** 교차로 임박(중앙 회전 표시 거리 안) + 방향을 알 수 있는 회전 안내인가. */
-    fun approaching(maneuver: String, distM: Double, speedKmh: Double): Boolean {
+    /**
+     * 교차로 임박(중앙 회전 표시 거리 안) + 방향을 알 수 있는 회전 안내인가.
+     * v0.87 (GANTRY-STRAIGHT-BRANCH-01): 분기(`ramp/fork/exit/merge`)는 `highwayGuideSide`(left/right)로
+     * 좌/우 칸을 정하고, 본선 직진(`straight`)은 **분기 문맥**(다른 갈래·IC/JC 출구·방향 표지)이 있을 때만 `S` 칸을 만든다.
+     * 평범한 직진 도로에서는 문형(갠트리)이 상시 점등되지 않는다.
+     */
+    fun approaching(
+        maneuver: String,
+        distM: Double,
+        speedKmh: Double,
+        highwayGuideSide: String = "",
+        branchContext: Boolean = false
+    ): Boolean {
         if (!distM.isFinite() || distM < 0.0) return false
-        if (dirOf(maneuver).isEmpty()) return false
+        if (dirOf(maneuver, highwayGuideSide, branchContext).isEmpty()) return false
         return ElasticDisplayPolicy.withinCenterTurnRange(speedKmh, distM)
     }
 
-    /** 회전 방향 → 칸 방향 키(`L`·`S`·`R`·`U`). 직진·분기·회전교차로 등 모호한 것은 빈 문자열. */
-    fun dirOf(maneuver: String): String = when (CenterManeuverPolicy.key(maneuver)) {
-        "left", "sharp_left", "slight_left" -> "L"
-        "right", "sharp_right", "slight_right" -> "R"
-        "uturn" -> "U"
-        else -> ""
+    /**
+     * 회전 방향 → 칸 방향 키(`L`·`S`·`R`·`U`).
+     * - 좌/우/유턴: 기존 그대로.
+     * - v0.87: `ramp/fork/exit/merge` 는 `highwaySide`(left/right) 를 해석해 L/R 로 (모르면 빈 문자열 — 지어내지 않음).
+     * - v0.87: `straight` 는 [branchContext] 가 참일 때만 `S`(본선 직진 vs IC 출구 같은 2~3갈래 문형).
+     */
+    fun dirOf(maneuver: String, highwaySide: String = "", branchContext: Boolean = false): String {
+        val key = CenterManeuverPolicy.key(maneuver)
+        return when (key) {
+            "left", "sharp_left", "slight_left" -> "L"
+            "right", "sharp_right", "slight_right" -> "R"
+            "uturn" -> "U"
+            "ramp", "fork", "exit", "merge" -> when (highwaySide.trim().lowercase()) {
+                "left" -> "L"
+                "right" -> "R"
+                else -> ""
+            }
+            "straight" -> if (branchContext) "S" else ""
+            else -> ""
+        }
     }
 
     /** `○○ 방면` 문지에서 방면 지명을 뽑는다 — (대표 지명, 보조 지명). 없으면 빈 값. */
@@ -130,10 +155,18 @@ object SignBoardPolicy {
         destinationLanesRaw: String = "",
         destinationTag: String = "",
         distM: Double,
-        speedKmh: Double
+        speedKmh: Double,
+        /** v0.87: 고속도로 안내 좌/우(`left`|`right`) — ramp/fork/exit/merge 의 갈래 방향 */
+        highwayGuideSide: String = "",
+        /** v0.87: 분기 문맥(다른 갈래·IC/JC 안내·방면 표지가 있는가) — 없으면 일반 직진에서 문형을 띄우지 않는다 */
+        branchContext: Boolean = false
     ): SignBoard? {
-        if (!approaching(maneuver, distM, speedKmh)) return null
-        val ourDir = dirOf(maneuver)
+        // 분기 문맥 자동 판정: 좌우 안내·turn:lanes·방면 표지·안내문의 IC/JC/출구/분기 언급
+        val branchCtx = branchContext || highwayGuideSide.isNotBlank() ||
+            turnLanesRaw.isNotBlank() || destinationLanesRaw.isNotBlank() || destinationTag.isNotBlank() ||
+            Regex("(IC|JC|TG|출구|분기|램프|합류|진출|분기점)").containsMatchIn(instruction.orEmpty())
+        if (!approaching(maneuver, distM, speedKmh, highwayGuideSide, branchCtx)) return null
+        val ourDir = dirOf(maneuver, highwayGuideSide, branchCtx)
         if (ourDir.isEmpty()) return null
         val phrase = parseDirectionPhrase(instruction)
         val tagTitle = destinationTag.split(';', ',').map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()

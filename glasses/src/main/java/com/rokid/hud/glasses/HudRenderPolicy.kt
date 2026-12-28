@@ -1859,6 +1859,190 @@ object HudRenderPolicy {
     /** v3.2: 예고 문구 중 화살표 글자를 뺀 글자(`이어서 110m`) — 안경 HudView 는 화살표를 도형으로 그린다. */
     fun tripleNextTurnText(distM: Int): String = if (distM < 0) "" else "이어서 ${tripleNextTurnDistance(distM)}"
 
+    // ── v0.87 (GANTRY-LAYOUT-ZONE-01 · GANTRY-OVERHEAD-SIGN-01): 문형(갠트리) 전용 레이아웃 ──
+    /** 문형 헤더(거리·화살표) 줄 — 회전 줄·도로 줄 자리(52~131)를 대체한다 */
+    const val TRIPLE_GANTRY_HEADER_TOP = 52f
+    const val TRIPLE_GANTRY_HEADER_H = 18f
+    /** 갈래 패널 줄(2~3갈래) */
+    const val TRIPLE_GANTRY_PANEL_TOP = 70f
+    const val TRIPLE_GANTRY_PANEL_H = 46f
+    /** 보조줄(`이어서 Nm` · `우측 1차로 유지`) — 단일 소유자(v0.87 GANTRY-SUBROW-01) */
+    const val TRIPLE_GANTRY_SUB_TOP = 116f
+    const val TRIPLE_GANTRY_SUB_H = 15f
+    /** 문형 갈래가 50~150m 안 연속 갈림길이면 2단 선화 모드 */
+    const val TRIPLE_GANTRY_CHAIN_MIN_M = 50
+    const val TRIPLE_GANTRY_CHAIN_MAX_M = 150
+
+    fun tripleGantryHeaderRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
+        val s = tripleCenterScale(w, h)
+        val top = z[1] + TRIPLE_GANTRY_HEADER_TOP * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_GANTRY_HEADER_H * s)
+    }
+
+    fun tripleGantryPanelRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
+        val s = tripleCenterScale(w, h)
+        val top = z[1] + TRIPLE_GANTRY_PANEL_TOP * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_GANTRY_PANEL_H * s)
+    }
+
+    fun tripleGantrySubRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
+        val s = tripleCenterScale(w, h)
+        val top = z[1] + TRIPLE_GANTRY_SUB_TOP * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_GANTRY_SUB_H * s)
+    }
+
+    /**
+     * v0.87: 문형(갠트리)이 활성인가 — **2갈래 이상** 이정표지판이 있고 차량 길안내 중이며
+     * 도착 화면·눈피로 최소표시·주차장 내·도보가 아닐 때만. (`!arrived && !eyeMinimal && isDriving`)
+     */
+    fun tripleGantryActive(
+        signBoardEncoded: String?,
+        isDriving: Boolean,
+        arrived: Boolean,
+        eyeMinimal: Boolean,
+        indoorParking: Boolean,
+        walking: Boolean
+    ): Boolean {
+        if (!isDriving || arrived || eyeMinimal || indoorParking || walking) return false
+        val board = com.rokid.hud.shared.guide.SignBoardPolicy.decode(signBoardEncoded) ?: return false
+        return board.slots.size >= 2
+    }
+
+    /** v0.87 (GANTRY-CHAIN-DIAGRAM-01): 문형 2단 선화 — 다음 회전이 50~150m 안에 이어질 때. */
+    fun tripleGantryChainActive(
+        signBoardEncoded: String?,
+        isDriving: Boolean,
+        arrived: Boolean,
+        eyeMinimal: Boolean,
+        indoorParking: Boolean,
+        walking: Boolean,
+        nextTurnManeuver: String?,
+        nextTurnDistM: Int
+    ): Boolean {
+        if (!tripleGantryActive(signBoardEncoded, isDriving, arrived, eyeMinimal, indoorParking, walking)) return false
+        if (nextTurnManeuver.isNullOrBlank()) return false
+        return nextTurnDistM in TRIPLE_GANTRY_CHAIN_MIN_M..TRIPLE_GANTRY_CHAIN_MAX_M
+    }
+
+    /** 문형 rect 3종이 가이드 구역 안에 있고 서로·배지·지도·상태줄과 겹치지 않는가. */
+    fun tripleGantryNoOverlap(w: Float, h: Float, mapOnRight: Boolean = false, batteryBottom: Boolean = true): Boolean {
+        val rects = listOf(
+            "header" to tripleGantryHeaderRect(w, h, mapOnRight),
+            "panel" to tripleGantryPanelRect(w, h, mapOnRight),
+            "sub" to tripleGantrySubRect(w, h, mapOnRight)
+        )
+        val z = tripleGuideZone(w, h, mapOnRight)
+        for ((_, r) in rects) {
+            if (r[0] < z[0] - 0.01f || r[2] > z[2] + 0.01f || r[1] < z[1] - 0.01f || r[3] > z[3] + 0.01f) return false
+        }
+        for (i in rects.indices) for (j in i + 1 until rects.size) {
+            if (rectsIntersect(rects[i].second, rects[j].second)) return false
+        }
+        val others = listOf(
+            "badge" to tripleBadgeRect(w, h, mapOnRight),
+            "map" to tripleMapRect(w, h, mapOnRight),
+            "status" to tripleStatusRect(w, h),
+            "laneLabel" to tripleLaneLabelRect(w, h, mapOnRight, batteryBottom)
+        )
+        return others.none { (_, o) -> rects.any { (_, r) -> rectsIntersect(r, o) } }
+    }
+
+    // ── v0.87 (TRANSIT-RIGHT-PANEL-STOPS-01): 대중교통 우측 칸 — 아이콘+역명 헤더 + 슬라이딩 타임라인 ──
+    /** v0.87: 상단 우측(유지) 배터리 하단 자리(19s) 아래에서 시작해 겹침 0 — 헤더 20~48(28px) */
+    const val TRIPLE_TRANSIT_HEADER_TOP = 20f
+    const val TRIPLE_TRANSIT_HEADER_H = 28f
+    const val TRIPLE_TRANSIT_TIMELINE_TOP = 52f
+    const val TRIPLE_TRANSIT_TIMELINE_H = 80f
+
+    fun tripleTransitHeaderRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
+        val s = tripleCenterScale(w, h)
+        val top = z[1] + TRIPLE_TRANSIT_HEADER_TOP * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_TRANSIT_HEADER_H * s)
+    }
+
+    fun tripleTransitTimelineRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
+        val s = tripleCenterScale(w, h)
+        val top = z[1] + TRIPLE_TRANSIT_TIMELINE_TOP * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_TRANSIT_TIMELINE_H * s)
+    }
+
+    /** 타임라인 [rowCount] 행을 세로 균등 분할한 사각형 목록. */
+    fun tripleTransitRowRects(w: Float, h: Float, rowCount: Int, mapOnRight: Boolean = false): List<FloatArray> {
+        val r = tripleTransitTimelineRect(w, h, mapOnRight)
+        val n = rowCount.coerceAtLeast(1)
+        val rowH = (r[3] - r[1]) / n
+        return (0 until n).map { i ->
+            floatArrayOf(r[0], r[1] + i * rowH, r[2], r[1] + (i + 1) * rowH)
+        }
+    }
+
+    /** 대중교통 타임라인 헤더·타임라인이 가이드 구역 안에 있고 배지·지도·상태줄과 겹치지 않는가. */
+    fun tripleTransitTimelineNoOverlap(w: Float, h: Float, mapOnRight: Boolean = false): Boolean {
+        val z = tripleGuideZone(w, h, mapOnRight)
+        val header = tripleTransitHeaderRect(w, h, mapOnRight)
+        val timeline = tripleTransitTimelineRect(w, h, mapOnRight)
+        for (r in listOf(header, timeline)) {
+            if (r[0] < z[0] - 0.01f || r[2] > z[2] + 0.01f || r[1] < z[1] - 0.01f || r[3] > z[3] + 0.01f) return false
+        }
+        if (rectsIntersect(header, timeline)) return false
+        val others = listOf(
+            tripleBadgeRect(w, h, mapOnRight),
+            tripleMapRect(w, h, mapOnRight),
+            tripleStatusRect(w, h),
+            tripleCameraChipRect(w, h, mapOnRight)
+        )
+        return others.none { o -> rectsIntersect(header, o) || rectsIntersect(timeline, o) }
+    }
+
+    // ── v0.87 (TOP-BOARD-CROSS-OVERLAP-01): 상단 v0.71 이정표 ↔ v6.7 고속 이정표 교차 겹침 0 + 문형 활성 시 중복 억제 ──
+    data class TopBoardRects(
+        val signBoard: FloatArray?,
+        val highway: FloatArray?
+    )
+
+    /**
+     * 상단 두 이정표의 배치를 한 곳에서 정한다.
+     *  - 문형(하단 갠트리)이 활성이면 상단 v0.71 이정표지판은 그리지 않는다(같은 갈래 정보 중복 억제).
+     *  - 둘 다 있으면 고속 이정표를 이정표지판 **아래**로 내려 교차 겹침을 0으로 만든다.
+     */
+    fun topBoardsLayout(w: Float, h: Float, signBoardSlots: Int, highwayLines: Int, gantryActive: Boolean): TopBoardRects {
+        val sb: FloatArray? = if (!gantryActive && signBoardSlots > 0) tripleSignBoardRect(w, h, signBoardSlots) else null
+        var hw: FloatArray? = null
+        if (highwayLines > 0) {
+            val width = minOf(HIGHWAY_SIGNBOARD_WIDTH, w - 16f)
+            val right = w - HIGHWAY_SIGNBOARD_RIGHT_MARGIN
+            val top = if (sb != null) sb[3] + 4f else HIGHWAY_SIGNBOARD_TOP
+            // v0.87: 상단 3분할 띠 위에 들어갈 수 있는 줄 수로 제한(480×380 가로형 등 소형 화면 넘침 0)
+            val bandTop = tripleBandTop(w, h)
+            val fitLines = ((bandTop - top - HIGHWAY_SIGNBOARD_BOTTOM_PAD) / HIGHWAY_SIGNBOARD_LINE_H).toInt()
+            val n = minOf(highwayLines, com.rokid.hud.shared.guide.HighwaySignboardPolicy.MAX_ITEMS, fitLines)
+            if (n > 0) hw = floatArrayOf(right - width, top, right, top + n * HIGHWAY_SIGNBOARD_LINE_H + HIGHWAY_SIGNBOARD_BOTTOM_PAD)
+        }
+        return TopBoardRects(sb, hw)
+    }
+
+    /** 상단 이정표지판·고속 이정표가 서로 겹치지 않고 상단 3분할 띠·화면 안에 들어가는가. */
+    fun topBoardsNoOverlap(w: Float, h: Float, signBoardSlots: Int, highwayLines: Int, gantryActive: Boolean): Boolean {
+        val l = topBoardsLayout(w, h, signBoardSlots, highwayLines, gantryActive)
+        val bandTop = tripleBandTop(w, h)
+        val all = listOfNotNull(l.signBoard, l.highway)
+        for (r in all) {
+            if (r[0] < -0.01f || r[2] > w + 0.01f || r[1] < -0.01f || r[3] > bandTop + 0.01f) return false
+        }
+        if (l.signBoard != null && l.highway != null && rectsIntersect(l.signBoard, l.highway)) return false
+        val battery = tripleBatteryRect(w, h)
+        val alert = roadAlertChipRect(w, h)
+        for (r in all) {
+            if (rectsIntersect(r, battery) || rectsIntersect(r, alert)) return false
+        }
+        return true
+    }
+
     /**
      * 가운데 아래에 한 줄로 띄울 **도로/진입 안내명**.
      * 지하차도·고속도로 진입 배지가 있으면 그 문구(`문학지하차도 진입`, `고속도로 진입`),
@@ -2403,9 +2587,13 @@ object HudRenderPolicy {
         signalBadge: Boolean = false,
         // v0.86 (KEY-TEST-HARNESS-380-01): 배터리 하단 배치(batteryBottom ON) 조합까지 겹침 0px 검사
         //   기본 true = v0.83~v0.85 배터리 하단 배치 기준(차선 라벨이 배터리 자리를 비워 두는 좁은 폭). 상단 배치는 false 로 검사한다.
-        batteryBottom: Boolean = true
+        batteryBottom: Boolean = true,
+        // v0.87 (GANTRY-LAYOUT-ZONE-01): 문형 활성 시 회전·도로 줄 대신 문형 rect 3종을 상호배타 등록한다
+        gantry: Boolean = false,
+        // v0.87 (TRANSIT-RIGHT-PANEL-STOPS-01): 대중교통 타임라인 활성 시 차선·회전·도로·예고 줄 대신 헤더+타임라인
+        transitTimeline: Boolean = false
     ): List<Pair<String, FloatArray>> {
-        val out = ArrayList<Pair<String, FloatArray>>(18)
+        val out = ArrayList<Pair<String, FloatArray>>(20)
         out.add("gauge" to tripleGaugeRect(w, h))
         out.add("limit" to tripleLimitRect(w, h))
         out.add("eta" to tripleEtaRect(w, h))
@@ -2417,21 +2605,38 @@ object HudRenderPolicy {
         }
         // v0.80 (REMAINING-KM-DISPLAY-01): 목적지까지 남은 거리 줄(상시 표시)
         out.add("remain" to tripleRemainRect(w, h))
-        out.add("laneLabel" to tripleLaneLabelRect(w, h, mapOnRight, batteryBottom))
         // v0.86: 배터리가 하단(우측 구역 상단)에 있을 때는 배터리 사각형도 요소로 포함해 겹침을 검사한다
         if (batteryBottom) out.add("batteryBottom" to tripleBatteryRect(w, h))
+        if (transitTimeline) {
+            // v0.87: 대중교통 승차 중 우측 칸 — 아이콘+역명 헤더 + 슬라이딩 타임라인
+            out.add("transitHeader" to tripleTransitHeaderRect(w, h, mapOnRight))
+            out.add("transitTimeline" to tripleTransitTimelineRect(w, h, mapOnRight))
+            out.add("badge" to tripleBadgeRect(w, h, mapOnRight))
+            if (cameraAlert) out.add("cameraChip" to tripleCameraChipRect(w, h, mapOnRight))
+            out.add("map" to tripleMapRect(w, h, mapOnRight))
+            out.add("status" to tripleStatusRect(w, h))
+            return out
+        }
+        out.add("laneLabel" to tripleLaneLabelRect(w, h, mapOnRight, batteryBottom))
         if (laneCount > 0) {
             val row = tripleLaneRowRect(w, h, laneCount, mapOnRight)
             val n = laneCount.coerceIn(0, TRIPLE_LANE_MAX)
             for (i in 0 until n) out.add("lane$i" to tripleLaneCellRect(row, i, n))
         }
-        out.add("maneuver" to tripleManeuverRect(w, h, mapOnRight))
-        out.add("road" to tripleRoadRect(w, h, mapOnRight))
+        if (gantry) {
+            // v0.87: 문형 3종이 회전·도로·다다음 예고 줄을 대신한다(상호배타 등록 — 같은 자리를 두 번 등록하지 않는다)
+            out.add("gantryHeader" to tripleGantryHeaderRect(w, h, mapOnRight))
+            out.add("gantryPanel" to tripleGantryPanelRect(w, h, mapOnRight))
+            out.add("gantrySub" to tripleGantrySubRect(w, h, mapOnRight))
+        } else {
+            out.add("maneuver" to tripleManeuverRect(w, h, mapOnRight))
+            out.add("road" to tripleRoadRect(w, h, mapOnRight))
+        }
         out.add("badge" to tripleBadgeRect(w, h, mapOnRight))
         if (cameraAlert) {
             // v0.81 (CAM-ICON-VISIBLE-BANNER-01): 카메라 경고 칩이 다다음 예고·대중교통 도착 줄 자리를 대체한다
             out.add("cameraChip" to tripleCameraChipRect(w, h, mapOnRight))
-        } else {
+        } else if (!gantry) {
             out.add("nextTurn" to tripleNextTurnRect(w, h, mapOnRight))
             // v3.5: 대중교통 실시간 도착 한 줄 (가운데 구역 맨 아래 — 다다음 회전 예고 아래)
             out.add("transitArrival" to tripleTransitArrivalRect(w, h, mapOnRight))
@@ -2461,9 +2666,11 @@ object HudRenderPolicy {
         mapOnRight: Boolean = false,
         cameraAlert: Boolean = false,
         signalBadge: Boolean = false,
-        batteryBottom: Boolean = true
+        batteryBottom: Boolean = true,
+        gantry: Boolean = false,
+        transitTimeline: Boolean = false
     ): Boolean {
-        val rects = tripleElementRects(w, h, laneCount, mapOnRight, cameraAlert, signalBadge, batteryBottom)
+        val rects = tripleElementRects(w, h, laneCount, mapOnRight, cameraAlert, signalBadge, batteryBottom, gantry, transitTimeline)
         for (i in rects.indices) {
             val a = rects[i].second
             if (a[0] < -0.01f || a[2] > w + 0.01f || a[1] < -0.01f || a[3] > h + 0.01f) return false

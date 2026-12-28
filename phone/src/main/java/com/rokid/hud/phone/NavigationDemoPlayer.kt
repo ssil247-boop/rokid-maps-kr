@@ -104,6 +104,8 @@ data class DemoSegment(
     val transitLine: String = "",
     val boardStop: String = "",
     val alightStop: String = "",
+    /** v0.87 (TRANSIT-RIGHT-PANEL-STOPS-01): 승차 구간 슬라이딩 정류장 타임라인 직렬화 */
+    val transitStops: String = "",
     /** 이 구간에 들어설 때 한 번 읽는 문장(없으면 null) */
     val voice: String? = null,
     /** 이 구간에 들어설 때 울리는 경고음 */
@@ -227,7 +229,9 @@ data class DemoFrame(
     val highwayGuideKind: String = "",
     val highwayGuideSide: String = "",
     val cameraKind: String = "",
-    val cameraIsMobile: Boolean = false
+    val cameraIsMobile: Boolean = false,
+    /** v0.87 (TRANSIT-RIGHT-PANEL-STOPS-01): 슬라이딩 정류장 타임라인 직렬화 */
+    val transitStops: String = ""
 ) {
     /** 폰·안경 과속 판정과 같은 식(제한속도 + 허용). */
     fun overSpeed(toleranceKmh: Int = 3): Boolean =
@@ -486,7 +490,8 @@ class NavigationDemoPlayer(
             highwayGuideKind = if (finished) "" else seg.highwayGuideKind,
             highwayGuideSide = if (finished) "" else seg.highwayGuideSide,
             cameraKind = if (finished) "" else seg.cameraKind,
-            cameraIsMobile = seg.cameraIsMobile && !finished
+            cameraIsMobile = seg.cameraIsMobile && !finished,
+            transitStops = if (finished) "" else seg.transitStops
         )
     }
 
@@ -1600,6 +1605,7 @@ class NavigationDemoPlayer(
                 distStartM = 0.0, distEndM = 0.0,
                 speedStartKmh = 2.0f, speedEndKmh = 0f,
                 transitStopInfo = busWaitInfo,
+                transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(stops, 0, alightIndex),
                 iconMode = "bus", transitArrivalText = busHud,
                 transitType = "bus", transitLine = "72",
                 boardStop = stops.first(), alightStop = stops.last(),
@@ -1616,6 +1622,7 @@ class NavigationDemoPlayer(
                 distStartM = 0.0, distEndM = 0.0,
                 speedStartKmh = 0f, speedEndKmh = 0f,
                 transitStopInfo = busWaitInfo,
+                transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(stops, 0, alightIndex),
                 iconMode = "bus", transitArrivalText = busHud,
                 transitType = "bus", transitLine = "72",
                 boardStop = stops.first(), alightStop = stops.last(),
@@ -1632,6 +1639,7 @@ class NavigationDemoPlayer(
                 distStartM = 0.0, distEndM = 0.0,
                 speedStartKmh = 0f, speedEndKmh = 28f,
                 transitStopInfo = busWaitInfo,
+                transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(stops, 0, alightIndex),
                 iconMode = "bus", transitArrivalText = busSoonHud,
                 transitType = "bus", transitLine = "72",
                 boardStop = stops.first(), alightStop = stops.last(),
@@ -1651,6 +1659,7 @@ class NavigationDemoPlayer(
                     distStartM = 0.0, distEndM = 0.0,
                     speedStartKmh = 28f, speedEndKmh = 28f,
                     transitStopInfo = demoTransitInfo("72번 버스 이동 중", TRANSIT_UNIT, stops[j - 1], stops.last(), remainingBefore),
+                    transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(stops, (j - 1).coerceAtLeast(0), alightIndex),
                     iconMode = "bus", transitType = "bus", transitLine = "72",
                     boardStop = stops.first(), alightStop = stops.last(),
                     voice = TransitStopVoiceRules.beforeText(TRANSIT_UNIT, stops[j], remainingBefore, stops.last())
@@ -1664,6 +1673,7 @@ class NavigationDemoPlayer(
                     distStartM = 0.0, distEndM = 0.0,
                     speedStartKmh = 28f, speedEndKmh = 28f,
                     transitStopInfo = demoTransitInfo("72번 버스 이동 중", TRANSIT_UNIT, stops[j], stops.last(), remainingAfter),
+                    transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(stops, j, alightIndex),
                     iconMode = "bus", transitType = "bus", transitLine = "72",
                     boardStop = stops.first(), alightStop = stops.last(),
                     voice = TransitStopVoiceRules.afterText(TRANSIT_UNIT, stops[j], remainingAfter, stops.last())
@@ -1678,6 +1688,7 @@ class NavigationDemoPlayer(
                 distStartM = 0.0, distEndM = 0.0,
                 speedStartKmh = 28f, speedEndKmh = 4.5f,
                 transitStopInfo = "이번 정류장: ${stops[alightIndex]} · 여기서 하차",
+                transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(stops, alightIndex, alightIndex),
                 iconMode = "bus", transitType = "bus", transitLine = "72",
                 boardStop = stops.first(), alightStop = stops.last(),
                 voice = TransitStopVoiceRules.alightText(TRANSIT_UNIT, stops[alightIndex])
@@ -1707,6 +1718,7 @@ class NavigationDemoPlayer(
                 distStartM = 0.0, distEndM = 0.0,
                 speedStartKmh = 4.5f, speedEndKmh = 0f,
                 transitStopInfo = subwayWaitInfo,
+                transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(subwayStops, 0, subwayAlight),
                 iconMode = "subway", transitArrivalText = subwayHud,
                 transitType = "subway", transitLine = "1호선",
                 boardStop = subwayStops.first(), alightStop = subwayStops.last(),
@@ -1722,6 +1734,7 @@ class NavigationDemoPlayer(
                 distStartM = 0.0, distEndM = 0.0,
                 speedStartKmh = 0f, speedEndKmh = 0f,
                 transitStopInfo = subwayWaitInfo,
+                transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(subwayStops, 0, subwayAlight),
                 iconMode = "subway", transitArrivalText = subwayHud,
                 transitType = "subway", transitLine = "1호선",
                 boardStop = subwayStops.first(), alightStop = subwayStops.last(),
@@ -1740,6 +1753,7 @@ class NavigationDemoPlayer(
                 distStartM = 0.0, distEndM = 0.0,
                 speedStartKmh = 0f, speedEndKmh = 24f,
                 transitStopInfo = subwayWaitInfo,
+                transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(subwayStops, 0, subwayAlight),
                 iconMode = "subway", transitArrivalText = subwaySoonHud,
                 transitType = "subway", transitLine = "1호선",
                 boardStop = subwayStops.first(), alightStop = subwayStops.last(),
@@ -1759,6 +1773,7 @@ class NavigationDemoPlayer(
                     distStartM = 0.0, distEndM = 0.0,
                     speedStartKmh = 24f, speedEndKmh = 24f,
                     transitStopInfo = demoTransitInfo("1호선 지하철 이동 중", subwayUnit, subwayStops[j - 1], subwayStops.last(), remainingBefore),
+                    transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(subwayStops, (j - 1).coerceAtLeast(0), subwayAlight),
                     iconMode = "subway", transitType = "subway", transitLine = "1호선",
                     boardStop = subwayStops.first(), alightStop = subwayStops.last(),
                     voice = TransitStopVoiceRules.beforeText(subwayUnit, subwayStops[j], remainingBefore, subwayStops.last())
@@ -1772,6 +1787,7 @@ class NavigationDemoPlayer(
                     distStartM = 0.0, distEndM = 0.0,
                     speedStartKmh = 24f, speedEndKmh = 24f,
                     transitStopInfo = demoTransitInfo("1호선 지하철 이동 중", subwayUnit, subwayStops[j], subwayStops.last(), remainingAfter),
+                    transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(subwayStops, j, subwayAlight),
                     iconMode = "subway", transitType = "subway", transitLine = "1호선",
                     boardStop = subwayStops.first(), alightStop = subwayStops.last(),
                     voice = TransitStopVoiceRules.afterText(subwayUnit, subwayStops[j], remainingAfter, subwayStops.last())
@@ -1786,6 +1802,7 @@ class NavigationDemoPlayer(
                 distStartM = 0.0, distEndM = 0.0,
                 speedStartKmh = 24f, speedEndKmh = 4.5f,
                 transitStopInfo = "이번 역: ${subwayStops[subwayAlight]} · 여기서 하차",
+                transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(subwayStops, subwayAlight, subwayAlight),
                 iconMode = "subway", transitType = "subway", transitLine = "1호선",
                 boardStop = subwayStops.first(), alightStop = subwayStops.last(),
                 voice = TransitStopVoiceRules.alightText(subwayUnit, subwayStops[subwayAlight])

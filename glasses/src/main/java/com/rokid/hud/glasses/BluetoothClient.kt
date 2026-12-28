@@ -350,6 +350,7 @@ class BluetoothClient(
                     turnCleared = parsed.msg.turnCleared,
                     transitPois = parsed.msg.transitPois,
                     transitVehicle = parsed.msg.transitVehicle,
+                    transitStops = parsed.msg.transitStops,
                     underpass = parsed.msg.underpass,
                     underpassName = parsed.msg.underpassName,
                     highwayEntry = parsed.msg.highwayEntry,

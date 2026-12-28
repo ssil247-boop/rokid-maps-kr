@@ -200,6 +200,8 @@ data class HudState(
     val transitPois: String = "",
     /** v0.76 (TRANSIT-BOARD-ICON-01): 대중교통 승차 중 수단 — `bus` | `subway` | `train` */
     val transitVehicle: String = "",
+    /** v0.87 (TRANSIT-RIGHT-PANEL-STOPS-01): 슬라이딩 정류장 타임라인 — `TransitTimelinePolicy.decode` 로 읽는다 */
+    val transitStops: String = "",
     /**
      * v2.28: 지하차도 안내 — `enter`(지하차도 진입) | `side`(우측 옆길) | `side_left`(좌측 옆길).
      * 빈 문자열이면 지하차도와 무관한 구간이다.

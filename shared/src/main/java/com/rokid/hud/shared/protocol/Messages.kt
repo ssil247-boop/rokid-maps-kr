@@ -301,7 +301,13 @@ data class StateMessage(
      * v0.76 (TRANSIT-BOARD-ICON-01): 대중교통 승차 중인 수단 — `bus`(버스) | `subway`(지하철) | `train`(기차).
      * 승차 중이 아니면 빈 문자열(프로토콜 `trVh`).
      */
-    val transitVehicle: String = ""
+    val transitVehicle: String = "",
+    /**
+     * v0.87 (TRANSIT-RIGHT-PANEL-STOPS-01): 대중교통 승차 중 슬라이딩 정류장 타임라인 자료 —
+     * `TransitTimelinePolicy.encode` 형식(`현재인덱스|하차인덱스|정류장1;정류장2;…`, 프로토콜 `trSt`).
+     * 승차 중이 아니거나 정류장 목록이 없으면 빈 문자열(지어내지 않음).
+     */
+    val transitStops: String = ""
 )
 
 data class Waypoint(

@@ -83,6 +83,7 @@ object ProtocolCodec {
         if (msg.turnCleared) put(ProtocolConstants.FIELD_TURN_CLEARED, true)
         if (msg.transitPois.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_POIS, msg.transitPois)
         if (msg.transitVehicle.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_VEHICLE, msg.transitVehicle)
+        if (msg.transitStops.isNotEmpty()) put(ProtocolConstants.FIELD_TRANSIT_STOPS, msg.transitStops)
         if (msg.underpass.isNotEmpty()) put(ProtocolConstants.FIELD_UNDERPASS, msg.underpass)
         if (msg.underpassName.isNotEmpty()) put(ProtocolConstants.FIELD_UNDERPASS_NAME, msg.underpassName)
         if (msg.highwayEntry.isNotEmpty()) put(ProtocolConstants.FIELD_HIGHWAY_ENTRY, msg.highwayEntry)
@@ -541,6 +542,7 @@ object ProtocolCodec {
                         turnCleared = json.optBoolean(ProtocolConstants.FIELD_TURN_CLEARED, false),
                         transitPois = json.optString(ProtocolConstants.FIELD_TRANSIT_POIS, ""),
                         transitVehicle = json.optString(ProtocolConstants.FIELD_TRANSIT_VEHICLE, ""),
+                        transitStops = json.optString(ProtocolConstants.FIELD_TRANSIT_STOPS, ""),
                         underpass = json.optString(ProtocolConstants.FIELD_UNDERPASS, ""),
                         underpassName = json.optString(ProtocolConstants.FIELD_UNDERPASS_NAME, ""),
                         highwayEntry = json.optString(ProtocolConstants.FIELD_HIGHWAY_ENTRY, ""),

@@ -312,9 +312,10 @@ class V085FixesTest {
         assertTrue(svc.contains("private fun finishArrivalExitSequence()"))
         assertTrue(svc.contains("mainHandler.postDelayed(arrivalExitSignalRunnable, ArrivalExitTimingPolicy.bannerShownBeforeExitMs())"))
         assertTrue(svc.contains("mainHandler.postDelayed({ finishArrivalExitSequence() }, ArrivalExitTimingPolicy.stopGraceMs())"))
-        // 모의주행도 같은 종료 시퀀스
-        assertTrue(svc.contains("scheduleDemoArrivalExit()"))
-        assertTrue(svc.contains("private fun scheduleDemoArrivalExit()"))
+        // v0.87 (ARRIVAL-EXIT-REAL-ONLY-01): 모의주행 도착은 앱을 닫지 않는다 — 종료 시퀀스는 실주행 전용
+        val finishedBlock = svc.substringAfter("if (frame.finished) {").substringBefore("demoHandler.postDelayed(this, DEMO_TICK_MS)")
+        assertFalse("모의주행 도착은 자동 종료 예약을 호출하지 않는다", finishedBlock.contains("scheduleDemoArrivalExit"))
+        assertFalse("모의주행 도착은 자동 종료 시퀀스를 시작하지 않는다", finishedBlock.contains("startArrivalExitSequence"))
         assertTrue(svc.contains("startArrivalExitSequence(grace)"))
         // 종료 시퀀스 정리(좀비 서비스·중복 종료 방지) — 시작·연결 해제 때 취소
         assertTrue(svc.contains("arrivalExitPending = false"))

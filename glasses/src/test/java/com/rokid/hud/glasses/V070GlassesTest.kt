@@ -61,10 +61,11 @@ class V070GlassesTest {
         // 07 지하차도 옆길 좌우: 지하차도 입구 = cx + side*gap, 내 경로 = cx - side*gap
         val under = hudView.substring(hudView.indexOf("private fun drawTripleUnderpassSideGraphic("))
             .substringBefore("private fun drawTripleHighwaySignboard")
-        assertTrue(under.contains("val ux = cx + side * gap"))
-        assertTrue(under.contains("val gx = cx - side * gap"))
-        // 12 옆길 반대편 입구 화살표는 위(▲)
-        assertTrue(under.contains("forkArrowHead(canvas, ux, bottom - 6f, 0f, -1f"))
+        // v0.87 (CONFUSING-TWO-LAYER-ICON-01): C · 솔리드 실루엣 — 반대편 지하차도 실루엣과 지상 옆길 화살표 좌우가 엇갈린다
+        assertTrue(under.contains("val ux = cx - side * 24f"))
+        assertTrue(under.contains("val gx = cx + side * 22f"))
+        // 옆길 화살표는 위(▲) 방향 솔리드 화살표
+        assertTrue(under.contains("drawSolidGreenArrow(canvas, gx"))
         // 08 출구 도형 화살촉 ▲ — v0.82 (#7): 본선 가장자리 아래에서 위 바깥으로 발산(진입/합류 모양 반전 수정)
         val exit = hudView.substring(hudView.indexOf("private fun drawTripleHighwayExitGraphic("))
             .substringBefore("private fun drawTripleMergeGraphic")

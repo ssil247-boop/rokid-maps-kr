@@ -127,13 +127,13 @@ class V084GlassesTest {
         assertTrue(hudView.contains("val ordered = items.sortedBy { poiPriority(it) }"))
         assertTrue(hudView.contains("for (lm in ordered.take(MAX_LANDMARK_LABELS))"))
         assertTrue(hudView.contains("val r = 5.0f"))
-        assertTrue(hudView.contains("strokeWidth = 1.5f"))
+        assertTrue(hudView.contains("strokePx(1.5f"))
         assertEquals(MapPoiIconPolicy.SUBWAY, MapPoiIconPolicy.category("station", "검단오류역"))
-        assertEquals(MapPoiIconPolicy.GOV, MapPoiIconPolicy.category("police", "서부경찰서"))
+        assertEquals(MapPoiIconPolicy.POLICE, MapPoiIconPolicy.category("police", "서부경찰서"))
         assertEquals(MapPoiIconPolicy.LANDMARK, MapPoiIconPolicy.category("famous", "인천타워"))
         assertEquals(MapPoiIconPolicy.NONE, MapPoiIconPolicy.category("", "대교사거리"))
         // 겹침 회피: 기존 라벨 사각형 검사 유지
         val fn = hudView.substringAfter("private fun drawLandmarkLabels(").substringBefore("private fun drawPoiGlyphSmall(")
-        assertTrue(fn.contains("if (occupied.any { RectF.intersects(it, labelRect) }) continue"))
+        assertTrue(fn.contains("if (occupied.any { RectF.intersects(it, iconRect) }) continue"))
     }
 }

@@ -1416,10 +1416,11 @@ class HudStreamingService : Service() {
         maneuver: String,
         instruction: String,
         distM: Double,
-        speedKmh: Double
+        speedKmh: Double,
+        highwayGuideSide: String = ""
     ): String {
         return try {
-            if (!com.rokid.hud.shared.guide.SignBoardPolicy.approaching(maneuver, distM, speedKmh)) return ""
+            if (!com.rokid.hud.shared.guide.SignBoardPolicy.approaching(maneuver, distM, speedKmh, highwayGuideSide)) return ""
             val step = navigationManager?.currentStep
             val info = turn?.let {
                 com.rokid.hud.phone.TurnLandmarkClient.cached(it.step.locationLat, it.step.locationLng)
@@ -1433,7 +1434,8 @@ class HudStreamingService : Service() {
                 destinationLanesRaw = info?.destinationLanesRaw.orEmpty(),
                 destinationTag = info?.destinationTag.orEmpty(),
                 distM = distM,
-                speedKmh = speedKmh
+                speedKmh = speedKmh,
+                highwayGuideSide = highwayGuideSide
             ) ?: return ""
             com.rokid.hud.shared.guide.SignBoardPolicy.encode(board)
         } catch (_: Exception) { "" }
@@ -2121,14 +2123,11 @@ class HudStreamingService : Service() {
 
     /**
      * v0.85 (ARRIVAL-EXIT-BOTH-APPS-01): 모의주행 도착 뒤 실주행과 같은 종료 시퀀스를 시작한다 —
-     * 안내종료 문구·음성 완료 → 배너 표출 → 안경 종료 → 폰 종료.
+     * 안내종료 문구·음성 완료 → 배너 → 안경 종료 → 폰 종료.
+     * v0.87 (ARRIVAL-EXIT-REAL-ONLY-01): 모의주행은 앱을 닫지 않는다 — 이 함수는 더 이상 호출되지 않는다(실주행 전용).
      */
     private fun scheduleDemoArrivalExit() {
-        if (!autoExitSettingOn()) return
-        val ttsOn = try { uiCallback?.isTtsEnabledForExit() ?: true } catch (_: Exception) { true }
-        val grace = ArrivalExitTimingPolicy.speechGraceMs("", GuidanceVoice.ARRIVAL_END_TEXT, ttsOn)
-        Log.i(TAG, "모의주행 도착 — 안내종료 문구 표출·발화 완료 뒤 양쪽 앱 종료 예약 (음성 유예 ${grace}ms)")
-        startArrivalExitSequence(grace)
+        // v0.87: 모의주행 자동 종료 금지 — 실주행 도착([executeArrivalImmediateExit])만 종료 시퀀스를 실행한다.
     }
 
     /** 250ms 마다 가상 체험 한 장면을 안경·폰에 흘려보낸다. */
@@ -2183,11 +2182,10 @@ class HudStreamingService : Service() {
                 }
             }
             if (frame.finished) {
-                // 도착 4초 뒤 — "안내를 종료합니다." 를 읽고, 안내종료 문구·음성이 끝난 뒤 양쪽 앱을 종료한다
-                // v0.85 (ARRIVAL-EXIT-BOTH-APPS-01): 실주행과 같은 도착 종료 시퀀스(배너 → 안경 종료 → 폰 종료)
+                // v0.87 (ARRIVAL-EXIT-REAL-ONLY-01): **모의주행 도착은 앱을 닫지 않는다** — 안내 종료 음성만 읽고
+                //   안경·폰 앱과 화면은 열어 둔다(자동 종료는 실주행 전 모드 도착에만).
                 announceGuidance(GuidanceVoice.ARRIVAL_END_TEXT)
                 stopNavigationDemo(announce = false)
-                scheduleDemoArrivalExit()
                 return
             }
             demoHandler.postDelayed(this, DEMO_TICK_MS)
@@ -2227,17 +2225,24 @@ class HudStreamingService : Service() {
         return try {
             val maneuver = if (nextTurnManeuver.isNotBlank() && nextTurnDistM in 0..450) nextTurnManeuver else frame.maneuver
             val dist = if (nextTurnManeuver.isNotBlank() && nextTurnDistM in 0..450) nextTurnDistM.toDouble() else frame.distToNextStep
-            if (!com.rokid.hud.shared.guide.SignBoardPolicy.approaching(maneuver, dist, frame.speedKmh.toDouble())) return ""
+            // v0.87 (DEMO-SIGNBOARD-OSM-PARITY-01): 실주행과 같은 OSM 차선·방면·ref 배선 — **이미 캐시된 값만** 읽는다
+            //   (모의주행 중 추가 네트워크 호출 0 — 오프라인·결정적 동작. GPS 프리페치가 채운 캐시만 활용한다).
+            val player = demoPlayer
+            val turn = player?.turnPointAt(frame.elapsedMs)
+            val info = turn?.let { TurnLandmarkClient.cached(it.latitude, it.longitude) }
+            val side = frame.highwayGuideSide
+            if (!com.rokid.hud.shared.guide.SignBoardPolicy.approaching(maneuver, dist, frame.speedKmh.toDouble(), side)) return ""
             val board = com.rokid.hud.shared.guide.SignBoardPolicy.build(
                 maneuver = maneuver,
                 instruction = frame.instruction,
                 landmark = "",
                 roadName = frame.roadName,
-                turnLanesRaw = "",
-                destinationLanesRaw = "",
-                destinationTag = "",
+                turnLanesRaw = info?.turnLanesRaw.orEmpty(),
+                destinationLanesRaw = info?.destinationLanesRaw.orEmpty(),
+                destinationTag = info?.destinationTag.orEmpty(),
                 distM = dist,
-                speedKmh = frame.speedKmh.toDouble()
+                speedKmh = frame.speedKmh.toDouble(),
+                highwayGuideSide = side
             ) ?: return ""
             com.rokid.hud.shared.guide.SignBoardPolicy.encode(board)
         } catch (_: Exception) {
@@ -2322,33 +2327,13 @@ class HudStreamingService : Service() {
             secondManeuver = nextTurnManeuver, gapM = nextTurnDistM.toDouble()
         ) else null
         // v0.83 (DEMO-OSM-STRUCTURE-01): 모의주행에도 OSM 구조물 판정(RoadFeatureClient 캐시)을 연계한다 —
-        //   경로 스텝에 지하차도·고가·교량 정보가 없어도 주변 OSM 구조물이 가까우면 그 종류를 싣는다.
+        // v0.87 (DEMO-STRUCTURE-ROUTE-ONLY-01): **주변 60m OSM 구조물 폴백 제거** — 실주행과 동일하게
+        //   현재 안내 중인 경로 스텝(frame.structureKind·underpass·이름)만 표시한다(진행 방향 무관 옆 구조물 혼입 차단).
         var demoUnderpass = if (demoDriving) frame.underpass else ""
         var demoUnderpassName = if (demoDriving) frame.underpassName else ""
         var demoStructureKind = frame.structureKind
         var demoStructureName = frame.structureName
-        if (demoDriving) {
-            try {
-                RoadFeatureClient.refresh(pos.latitude, pos.longitude)
-                val feat = RoadFeatureClient.cached(pos.latitude, pos.longitude)
-                if (feat != null) {
-                    if (demoUnderpass.isBlank() && feat.hasUnderpass && feat.underpassDistM <= 60.0) {
-                        val side = RoadFeatureClient.underpassSide(feat, demoHeading.toDouble())
-                        demoUnderpass = if (feat.underpassDistM <= 25.0) UnderpassState.ENTER.key else side.key
-                        demoUnderpassName = feat.underpassName.ifBlank { demoUnderpassName }
-                    }
-                    if (demoStructureKind.isBlank() && feat.hasOverpass && feat.overpassDistM <= 40.0) {
-                        demoStructureKind = "overpass"
-                        demoStructureName = feat.overpassName
-                    }
-                    if (demoStructureKind.isBlank() && feat.hasBridge && feat.bridgeDistM <= 40.0) {
-                        demoStructureKind = "bridge"
-                        demoStructureName = feat.bridgeName
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-        // v0.84 (LONG-SECTION-NAME-PERSIST-01): 모의주행도 진입한 긴 구간 이름을 진출(도로명 변경·새 구조물)까지 유지
+        // v0.84 (LONG-SECTION-NAME-PERSIST-01): 모의주행도 진입한 긴 구간 이름을 진출까지 유지
         if (demoDriving) {
             val detKind = when {
                 demoStructureKind.isNotBlank() -> demoStructureKind
@@ -2356,7 +2341,9 @@ class HudStreamingService : Service() {
                 else -> ""
             }
             val detName = if (detKind == "underpass") demoUnderpassName else demoStructureName
-            demoSection = LongSectionNamePolicy.update(demoSection, detKind, detName, frame.roadName, System.currentTimeMillis(), true)
+            // v0.87 (TUNNEL-PERSIST-EXIT-FIX-01): 모의주행은 구간이 바뀌어 구조물이 사라지면 **즉시** 진출 처리
+            val exitNow = demoSection.active && detKind.isBlank()
+            demoSection = LongSectionNamePolicy.update(demoSection, detKind, detName, frame.roadName, System.currentTimeMillis(), true, exitNow)
             if (demoSection.active) {
                 if (demoSection.kind == "underpass") {
                     if (demoUnderpass.isBlank()) demoUnderpass = "enter"
@@ -2490,7 +2477,9 @@ class HudStreamingService : Service() {
             transitPois = com.rokid.hud.shared.guide.TransitMapIconPolicy.encode(
                 player?.transitPoisAt(frame.elapsedMs).orEmpty()
             ),
-            transitVehicle = frame.transitVehicle
+            transitVehicle = frame.transitVehicle,
+            // v0.87 (TRANSIT-RIGHT-PANEL-STOPS-01): 모의주행도 슬라이딩 정류장 타임라인 자료를 싣는다
+            transitStops = frame.transitStops
         ))
     }
 
@@ -4989,7 +4978,7 @@ class HudStreamingService : Service() {
             restAreaDistM = restAreaDistM,
             restAreaText = restAreaText,
         // v0.71 (SIGN-01 / EYE-01): 방면 이정표지판 · 배터리 절약+눈 피로 방지 모드
-            signBoard = if (driving) signBoardEncoded(turn, rawManeuver, nav?.currentInstruction.orEmpty(), distToNext, speedKmh.toDouble()) else "",
+            signBoard = if (driving) signBoardEncoded(turn, rawManeuver, nav?.currentInstruction.orEmpty(), distToNext, speedKmh.toDouble(), highwaySideKey(highwayGuide)) else "",
             eyeMode = eyeModeNow(),
             eyeBadge = eyeBadgeNow(),
             // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
@@ -5000,6 +4989,8 @@ class HudStreamingService : Service() {
             turnAheadInstruction = turnAhead?.step?.instruction.orEmpty(),
             transitPois = transitPoisEncoded(lat, lng),
             transitVehicle = nav?.currentTransitVehicle.orEmpty(),
+            // v0.87 (TRANSIT-RIGHT-PANEL-STOPS-01): 슬라이딩 정류장 타임라인
+            transitStops = nav?.transitStopsInfo.orEmpty(),
             // v0.78: 회전교차로 출구 번호 · 고속 2연속 분기 도식 · 터널 데드레커닝 추정
             roundaboutExit = roundaboutExitNow,
             // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 노선번호(OSM ref) — 없으면 빈 문자열(안경 방패 생략)
@@ -5488,7 +5479,7 @@ class HudStreamingService : Service() {
                 restAreaDistM = restAreaDistM,
                 restAreaText = restAreaText,
                 // v0.71 (SIGN-01 / EYE-01): 방면 이정표지판 · 배터리 절약+눈 피로 방지 모드
-                signBoard = if (driving) signBoardEncoded(turn, rawManeuver, navigationManager?.currentInstruction.orEmpty(), distToNext, speedKmh.toDouble()) else "",
+                signBoard = if (driving) signBoardEncoded(turn, rawManeuver, navigationManager?.currentInstruction.orEmpty(), distToNext, speedKmh.toDouble(), highwaySideKey(highwayGuide)) else "",
                 eyeMode = eyeModeNow(),
                 eyeBadge = eyeBadgeNow(),
                 // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
@@ -5499,6 +5490,7 @@ class HudStreamingService : Service() {
                 turnAheadInstruction = turnAhead?.step?.instruction.orEmpty(),
                 transitPois = transitPoisNow,
                 transitVehicle = transitVehicleNow,
+                transitStops = navigationManager?.transitStopsInfo.orEmpty(),
                 roundaboutExit = roundaboutExitNow,
                 // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 노선번호(OSM ref) — 없으면 빈 문자열(방패 생략)
                 roadRef = roadRefNow,
@@ -6752,12 +6744,19 @@ class HudStreamingService : Service() {
      */
     private fun resolveDisplayBearing(pos: NavDisplay?, rawLocBearing: Float, speedMps: Float): Float {
         val posB = if (pos != null && pos.bearingDeg.isFinite() && pos.bearingDeg >= 0.0) pos.bearingDeg.toFloat() else -1f
-        val candidate = when {
-            posB >= 0f -> posB
-            !isDemoRunning() && rawLocBearing.isFinite() && rawLocBearing >= 0f && speedMps >= 2.0f -> rawLocBearing
-            else -> -1f
-        }
-        val resolved = HeadingUpPolicy.resolveBearing(lastValidHeadingDeg, candidate, speedMps, deadbandHeld = false)
+        val gpsB = if (!isDemoRunning() && rawLocBearing.isFinite() && rawLocBearing >= 0f) rawLocBearing else -1f
+        // v0.87 (REROUTE-OFFROUTE-HEADING-UP-01): 경로이탈·재경로 중에는 경로 접선 대신 **실제 이동 방위(GPS/IMU)** 를 우선한다.
+        //   정지·저속에서는 큰 방위 점프를 히스테리시스로 막는다(OffRouteHeadingPolicy).
+        val offRoute = pos?.offRoute == true
+        val rerouting = try { navigationManager?.isRerouting == true } catch (_: Exception) { false }
+        val resolved = com.rokid.hud.shared.guide.OffRouteHeadingPolicy.selectBearing(
+            routeBearing = posB,
+            movementBearing = gpsB,
+            speedMps = speedMps,
+            previousValid = lastValidHeadingDeg,
+            offRoute = offRoute,
+            rerouting = rerouting
+        )
         if (resolved >= 0f) lastValidHeadingDeg = resolved
         return resolved
     }

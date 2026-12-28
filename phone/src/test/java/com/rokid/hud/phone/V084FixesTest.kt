@@ -71,15 +71,19 @@ class V084FixesTest {
         var a = p.update(LongSectionNamePolicy.Active(), "bridge", "서해대교", "서해안고속도로", t0, active = true)
         assertTrue(a.active)
         assertEquals("서해대교", a.name)
-        // 감지가 끊겨도 유지
-        a = p.update(a, null, null, "서해안고속도로", t0 + 30_000L, active = true)
+        // v0.87: 감지가 짧게 끊겨도 EXIT_GRACE_MS 동안은 유지, 넘으면 같은 도로명이어도 진출 해제
+        a = p.update(a, null, null, "서해안고속도로", t0 + 1_000L, active = true)
         assertTrue(a.active)
         assertEquals("서해대교", a.name)
+        val graceExit = p.update(a, null, null, "서해안고속도로", t0 + 1_000L + p.EXIT_GRACE_MS + 1L, active = true)
+        assertFalse("같은 도로명이어도 감지 끊김 유예를 넘으면 해제", graceExit.active)
         // 도로명이 바뀌면(진출) 해제 — 단 진입 직후 MIN_HOLD_MS 유예
-        val early = p.update(a, null, null, "국도34호선", t0 + 500L, active = true)
+        val fresh = p.update(LongSectionNamePolicy.Active(), "bridge", "서해대교", "서해안고속도로", t0, active = true)
+        val early = p.update(fresh, null, null, "국도34호선", t0 + 500L, active = true)
         assertTrue(early.active)
-        val exited = p.update(a, null, null, "국도34호선", t0 + 60_000L, active = true)
+        val exited = p.update(fresh, null, null, "국도34호선", t0 + 60_000L, active = true)
         assertFalse(exited.active)
+        a = fresh
         // 새 구조물이면 전환
         val switched = p.update(a, "tunnel", "문학터널", "서해안고속도로", t0 + 10_000L, active = true)
         assertEquals("tunnel", switched.kind)
@@ -400,8 +404,9 @@ class V084FixesTest {
         assertEquals(MapPoiIconPolicy.LANDMARK, MapPoiIconPolicy.category("", "경복궁"))
         assertEquals(MapPoiIconPolicy.NONE, MapPoiIconPolicy.category("", "별빛마을"))
         assertEquals(MapPoiIconPolicy.NONE, MapPoiIconPolicy.category("", "타운하우스"))
-        assertEquals(MapPoiIconPolicy.NONE, MapPoiIconPolicy.category("hospital", "가천대길병원"))
-        assertEquals(MapPoiIconPolicy.GOV, MapPoiIconPolicy.category("police", "서부경찰서"))
+        // v0.87 (MAP-SCHOOL-ICONS-LABELS-01): 병원=십자가, 경찰서=경찰모로 분리
+        assertEquals(MapPoiIconPolicy.HOSPITAL, MapPoiIconPolicy.category("hospital", "가천대길병원"))
+        assertEquals(MapPoiIconPolicy.POLICE, MapPoiIconPolicy.category("police", "서부경찰서"))
         assertEquals(MapPoiIconPolicy.SUBWAY, MapPoiIconPolicy.category("station", "부평역"))
         assertEquals(MapPoiIconPolicy.LANDMARK, MapPoiIconPolicy.category("famous", "인천타워"))
         assertTrue(MapPoiIconPolicy::class.java.declaredMethods.none { it.name == "thin" })
@@ -470,7 +475,8 @@ class V084FixesTest {
         assertTrue(view.contains("fun poiPriority(lm: com.rokid.hud.shared.protocol.LandmarkItem): Int"))
         assertTrue(view.contains("val ordered = items.sortedBy { poiPriority(it) }"))
         assertTrue(view.contains("for (lm in ordered.take(MAX_LANDMARK_LABELS))"))
-        assertTrue(view.contains("strokeWidth = 1.5f\n            strokeCap = Paint.Cap.ROUND\n            strokeJoin = Paint.Join.ROUND\n        }\n        val r = 5.0f"))
+        // v0.87: 선 굵기는 눈피로·야간·터널 하한 정책을 거친다(최소 1.5px 유지)
+        assertTrue(view.contains("HudReadabilityFloorPolicy.strokePx(1.5f"))
         // 교량 그림·지하철 아이콘은 실제 좌표 기준(투영 좌표)
         assertTrue(view.contains("private fun drawTripleBridgeGraphic(canvas: Canvas, w: Float, h: Float)"))
         assertTrue(view.contains("drawPoiGlyphSmall(canvas, sx, sy, poiCat)"))

@@ -2,50 +2,63 @@ package com.rokid.hud.shared.guide
 
 /**
  * v0.83 (MAP-SUBWAY-GOV-ICON-01): 지도 위 **지하철역 · 관공서 · 랜드마크 작은 아이콘 + 작은 이름** 정책 — 순수 Kotlin.
+ * v0.87 (MAP-SCHOOL-ICONS-LABELS-01): 발니님 지시(2026-12-28 13:01) *"교명·시설명 텍스트 라벨은 빼고 미니 아이콘만 표시"* —
+ *   지도 장소 아이콘은 **그림(아이콘)만** 그린다([showsLabel] 항상 false). 시설 성격별로 직관적인 선화 아이콘을 구분한다:
+ *   - 초·중·고 → 학교(건물+깃발)
+ *   - 경찰서·지구대·파출소 → 경찰모(모자)
+ *   - 소방서 → 소방헬멧
+ *   - 시청·구청·행정복지센터·우체국 등 관공서 → 청사 기둥
+ *   - 병원 → 십자가
+ *   - 지하철역 → 전철
+ *   - 랜드마크 → 별
  *
- * 발니님 요청(2026-12-27 17:45 · 17:58): *"지도에 지하철역·관공서·랜드마크를 작은 아이콘(그림) + 작은 이름과 함께 표시"*.
- *
- * - 지하철역: 열차/M 마크 (역명)
- * - 관공서: 청사 기둥 아이콘 (시청·구청·동행정복지센터·경찰서·소방서·우체국 등)
- * - 랜드마크: 별/타워/기념물 (별 모양)
- *
- * 폰 지도(osmdroid 마커)와 안경 HUD(단색 `#00FF66` 미니맵·전체지도)가 같은 분류를 쓴다.
- * 아이콘·이름은 화면 크기에 맞춘 **작은 고정 크기**이며, 회전(Heading-Up) 중에도 똑바로(upright) 그린다 —
- * 안경은 회전 밖 좌표계에서 그리고, 폰은 osmdroid 마커가 항상 upright 다.
+ * 폰 지도(osmdroid 마커)와 안경 HUD(단색 `#00FF66` 미니맵·전체지도)가 같은 분류·그림 키를 쓴다.
+ * 회전(Heading-Up) 중에도 똑바로(upright) 그린다.
  */
 object MapPoiIconPolicy {
 
     const val SUBWAY = "subway"
+    const val POLICE = "police"
+    const val FIRE = "fire"
+    const val SCHOOL = "school"
+    const val HOSPITAL = "hospital"
     const val GOV = "gov"
     const val LANDMARK = "landmark"
     const val NONE = ""
 
-    /** 글자 크기(px) — 폰·안경 공통 기준(작게) */
+    /** 글자 크기(px) — v0.87: 지도 아이콘에는 글자를 쓰지 않는다(참고용 상수 유지). */
     const val ICON_SIZE_DP = 9f
     const val LABEL_TEXT_SIZE_PX = 9f
 
+    private val SCHOOL_WORDS = listOf("초등학교", "중학교", "고등학교", "특수학교", "학교")
+    private val POLICE_WORDS = listOf("경찰서", "지구대", "파출소", "경찰청")
+    private val FIRE_WORDS = listOf("소방서", "소방본부", "119안전센터", "소방")
+    private val HOSPITAL_WORDS = listOf("병원", "의료원", "보건소", "응급실", "의원")
     private val GOV_WORDS = listOf(
-        "시청", "구청", "군청", "동행정복지센터", "행정복지센터", "주민센터", "경찰서", "지구대", "파출소",
-        "소방서", "우체국", "법원", "검찰", "세무서", "국민센터", "정부", "출입국", "병무청", "교육청"
+        "시청", "구청", "군청", "동행정복지센터", "행정복지센터", "주민센터",
+        "우체국", "법원", "검찰", "세무서", "국민센터", "정부", "출입국", "병무청", "교육청"
     )
-    // v0.84 (MAP-POI-TOKEN-PRECISION-01): 광범위 부분일치 토큰(대교·별·궁·타운·아이파크) 정리 —
-    //   `대교사거리` 같은 교차로명이 랜드마크로 오분류되지 않게 접미사 규칙으로 바꾼다.
     private val LANDMARK_WORDS = listOf(
         "타워", "전망대", "기념관", "기념비", "기념탑", "성문", "박물관", "미술관", "광장",
         "스타디움", "경기장", "랜드마크"
     )
     private val LANDMARK_SUFFIX = listOf("대교", "궁", "타운")
 
-    /** 랜드마크 아이콘을 그릴 분류인가 — 그림만 있는 곳(교차로·정류장 등)은 [NONE]. */
+    /**
+     * 아이콘 분류 — 그림이 있는 곳만. 교차로·일반 상점 등은 [NONE].
+     * v0.87: 경찰·소방·학교·병원을 관공서/랜드마크와 분리해 직관적인 그림을 그린다.
+     */
     fun category(kind: String?, name: String?): String {
         val k = kind?.trim()?.lowercase().orEmpty()
         val n = name?.trim().orEmpty()
         if (k == "station" || k == "subway") return SUBWAY
-        // v0.84: hospital 은 관공서 청사가 아니다 — GOV 목록에서 뺐다
-        if (k == "townhall" || k == "police" || k == "fire" || k == "government" || k == "post_office") return GOV
+        if (k == "police" || POLICE_WORDS.any { n.contains(it) }) return POLICE
+        if (k == "fire" || FIRE_WORDS.any { n.contains(it) }) return FIRE
+        if (k == "school" || (n.contains("학교") && !n.contains("대학교") && !n.contains("학교앞"))) return SCHOOL
+        if (k == "hospital" || HOSPITAL_WORDS.any { n.contains(it) }) return HOSPITAL
+        if (k == "townhall" || k == "government" || k == "post_office" || GOV_WORDS.any { n.contains(it) }) return GOV
         if (k == "famous") return LANDMARK
         if (n.contains("지하철") || n.endsWith("역") && n.length in 2..10 && !n.endsWith("기차역") && !n.contains("초등학교")) return SUBWAY
-        if (GOV_WORDS.any { n.contains(it) }) return GOV
         if (LANDMARK_WORDS.any { n.contains(it) }) return LANDMARK
         if (LANDMARK_SUFFIX.any { n.endsWith(it) } && n.length in 2..10) return LANDMARK
         return NONE
@@ -54,10 +67,19 @@ object MapPoiIconPolicy {
     /** 그림 모양 키 — HudView·폰 마커가 같은 이름으로 도형을 고른다. */
     fun glyph(kind: String?, name: String?): String = when (category(kind, name)) {
         SUBWAY -> "subway_m"
+        POLICE -> "police_cap"
+        FIRE -> "fire_helmet"
+        SCHOOL -> "school_flag"
+        HOSPITAL -> "hospital_cross"
         GOV -> "gov_pillar"
         LANDMARK -> "landmark_star"
         else -> ""
     }
 
+    /**
+     * v0.87 (MAP-SCHOOL-ICONS-LABELS-01): 지도 시설 아이콘 옆에 **이름 글자를 달지 않는다**.
+     * (호출부 호환용 — 모든 분류에서 false)
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun showsLabel(category: String?): Boolean = false
 }
-

@@ -9,9 +9,9 @@ import org.junit.Test
 import kotlin.math.cos
 
 /**
- * v0.86.1 긴급 핫픽스 회귀 테스트.
+ * v0.87 긴급 핫픽스 회귀 테스트.
  *
- * 1. `v0.86.1-VOICE-SCHOOLZONE-CMD-CLASSIFY-01` — 실주행에서 `command="SetSchoolZone", applied=true` 로 오분류된 3문장.
+ * 1. `v0.87-VOICE-SCHOOLZONE-CMD-CLASSIFY-01` — 실주행에서 `command="SetSchoolZone", applied=true` 로 오분류된 3문장.
  *    - `"고속도로 내 어린이 보호구역 안내"` → Unknown(recorded_only)
  *    - `"고속도로 어린이 보호구역 오류"` → Unknown(recorded_only)
  *    - `"방금 입력한 어린이 보호구역 삭제"` → SetSchoolZone(false) 삭제·억제 경로 + 실제로 인근 사용자 제보 보호구역 제거

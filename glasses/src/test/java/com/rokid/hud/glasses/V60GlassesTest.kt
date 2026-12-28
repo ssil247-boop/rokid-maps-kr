@@ -58,7 +58,7 @@ class V60GlassesTest {
     @Test
     fun `P3_6 HudView 방위 평활은 dt 기반이다`() {
         val view = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudView.kt").readText()
-        assertTrue(view.contains("HeadingUpPolicy.smoothBearingDegDt("))
+        assertTrue(view.contains("OffRouteHeadingPolicy.stepDisplayBearing(") || view.contains("HeadingUpPolicy.smoothBearingDegDt("))
         assertTrue(view.contains("drawDtMs"))
     }
 
