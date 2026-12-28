@@ -176,9 +176,14 @@ object ProtocolConstants {
     /** v6.7: 전방 주요 IC/JC 최대 3개 + 남은 거리(직렬화: `JC|공항신도시JC|9800` 줄바꿈). 없으면 생략 */
     const val FIELD_HIGHWAY_AHEADS = "hwAhead"
     // v0.70 (휴게소-01): 고속도로 휴게소 사전 안내
+    // v0.86 (PROTOCOL-RA-KEY-COLLISION-01): 도로 알림(`raT`/`raD`)과 키가 겹쳐 서로를 덮어쓰던 것을
+    //   휴게소 전용 `rsaT`/`rsaD` 로 분리했다(구 키는 읽기 하위호환으로만 남긴다).
     const val FIELD_REST_AREA_NAME = "raN"
-    const val FIELD_REST_AREA_DIST = "raD"
-    const val FIELD_REST_AREA_TEXT = "raT"
+    const val FIELD_REST_AREA_DIST = "rsaD"
+    const val FIELD_REST_AREA_TEXT = "rsaT"
+    /** v0.86: 구버전 폰(v0.85 이하)이 `raT`/`raD` 에 실어 보낸 휴게소 값 — 읽기 하위호환 전용(새 FIELD_ 아님) */
+    const val LEGACY_REST_AREA_DIST = "raD"
+    const val LEGACY_REST_AREA_TEXT = "raT"
     // v0.71 (SIGN-01 / EYE-01): 방면 이정표지판 · 배터리 절약/눈 피로 방지 모드
     const val FIELD_SIGN_BOARD = "sgnB"
     const val FIELD_EYE_MODE = "eyeM"
@@ -195,6 +200,8 @@ object ProtocolConstants {
     const val FIELD_TURN_AHEAD_INSTRUCTION = "taIn"
     /** v0.78 (ROUNDABOUT-DIAGRAM-01): 회전교차로 출구 번호(1~20, 모르면 생략) */
     const val FIELD_ROUNDABOUT_EXIT = "rndEx"
+    /** v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 현재 안내 도로의 OSM 노선번호(`ref`, 예: `120`·`42`) — 없으면 생략(방패 생략) */
+    const val FIELD_ROAD_REF = "rdRef"
     /** v0.78 (DOUBLE-JCT-DIAGRAM-01): 고속도로 2연속 분기 도식 상태 `1단계방향|2단계방향|간격m|1단계거리m|출구1|출구2` */
     const val FIELD_DOUBLE_JCT = "dblJct"
     /** v0.78 (TUNNEL-DR-01): 터널 데드레커닝 추정 중 — true 일 때만 싣는다(안경 `GPS 끊김 · 추정`) */

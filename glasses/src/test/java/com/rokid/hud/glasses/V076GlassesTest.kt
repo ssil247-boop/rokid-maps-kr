@@ -69,7 +69,7 @@ class V076GlassesTest {
             val r = HudRenderPolicy.tripleTransitVehicleRect(w, h)
             val z = HudRenderPolicy.tripleGuideZone(w, h)
             assertTrue("${w}x$h 우측 안내 구역 안", r[0] >= z[0] && r[2] <= z[2] && r[1] >= z[1] && r[3] <= z[3])
-            assertTrue("${w}x$h 상단 2/3 비움", r[1] >= HudRenderPolicy.tripleBandTop(h) - 0.01f)
+            assertTrue("${w}x$h 상단 2/3 비움", r[1] >= HudRenderPolicy.tripleBandTop(w, h) - 0.01f)
         }
     }
 

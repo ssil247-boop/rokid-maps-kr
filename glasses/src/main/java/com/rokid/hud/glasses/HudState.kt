@@ -224,6 +224,8 @@ data class HudState(
     val turnAheadInstruction: String = "",
     /** v0.78 (ROUNDABOUT-DIAGRAM-01): 회전교차로 출구 번호(1~20, 모르면 -1) — 링 + 출구 번호 도식 */
     val roundaboutExit: Int = -1,
+    /** v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 현재 안내 도로의 노선번호(OSM `ref`) — 없으면 빈 문자열(방패 생략) */
+    val roadRef: String = "",
     /** v0.78 (DOUBLE-JCT-DIAGRAM-01): 고속도로 2연속 분기 도식 상태(`DoubleJctPolicy.decode` 로 읽는다) */
     val doubleJct: String = "",
     /** v0.78 (TUNNEL-DR-01): 터널 데드레커닝 추정 중 — 상태줄 `GPS 끊김 · 추정` */

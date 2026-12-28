@@ -101,6 +101,8 @@ object ProtocolCodec {
         if (msg.turnAheadInstruction.isNotEmpty()) put(ProtocolConstants.FIELD_TURN_AHEAD_INSTRUCTION, msg.turnAheadInstruction)
         // v0.78: 회전교차로 출구 번호 도식 · 고속 2연속 분기 도식 · 터널 데드레커닝 추정
         if (msg.roundaboutExit > 0) put(ProtocolConstants.FIELD_ROUNDABOUT_EXIT, msg.roundaboutExit)
+        // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 노선번호(OSM ref) — 없으면 생략(방패 생략)
+        if (msg.roadRef.isNotEmpty()) put(ProtocolConstants.FIELD_ROAD_REF, msg.roadRef)
         if (msg.doubleJct.isNotEmpty()) put(ProtocolConstants.FIELD_DOUBLE_JCT, msg.doubleJct)
         if (msg.gpsEstimate) put(ProtocolConstants.FIELD_GPS_ESTIMATE, true)
         // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
@@ -556,6 +558,8 @@ object ProtocolCodec {
                         turnAheadInstruction = json.optString(ProtocolConstants.FIELD_TURN_AHEAD_INSTRUCTION, ""),
                         // v0.78: 회전교차로 출구 번호 도식 · 고속 2연속 분기 도식 · 터널 데드레커닝 추정
                         roundaboutExit = json.optInt(ProtocolConstants.FIELD_ROUNDABOUT_EXIT, -1),
+                        // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 노선번호(OSM ref) — 없으면 빈 문자열
+                        roadRef = json.optString(ProtocolConstants.FIELD_ROAD_REF, ""),
                         doubleJct = json.optString(ProtocolConstants.FIELD_DOUBLE_JCT, ""),
                         gpsEstimate = json.optBoolean(ProtocolConstants.FIELD_GPS_ESTIMATE, false),
                         // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄 — 없으면 빈 문자열
@@ -592,8 +596,14 @@ object ProtocolCodec {
                         // v6.1 N-03: 탄력 게이트 전 원래 방향(차선 강조·요약 전용)
                         rawManeuver = json.optString(ProtocolConstants.FIELD_RAW_MANEUVER, ""),
                         roadAlertKind = json.optString(ProtocolConstants.FIELD_ROAD_ALERT_KIND, ""),
-                        roadAlertText = json.optString(ProtocolConstants.FIELD_ROAD_ALERT_TEXT, ""),
-                        roadAlertDistM = json.optInt(ProtocolConstants.FIELD_ROAD_ALERT_DIST, -1),
+                        // v0.86 (PROTOCOL-RA-KEY-COLLISION-01): 구버전 폰의 휴게소 전용 메시지(`raN`+`raT`/`raD`, `raK` 없음,
+                        //   새 `rsaT`/`rsaD` 없음)는 `raT`/`raD` 가 휴게소 값이므로 도로 알림으로 읽지 않는다.
+                        roadAlertText = if (!json.has(ProtocolConstants.FIELD_ROAD_ALERT_KIND) &&
+                            json.has(ProtocolConstants.FIELD_REST_AREA_NAME) && !json.has(ProtocolConstants.FIELD_REST_AREA_TEXT)
+                        ) "" else json.optString(ProtocolConstants.FIELD_ROAD_ALERT_TEXT, ""),
+                        roadAlertDistM = if (!json.has(ProtocolConstants.FIELD_ROAD_ALERT_KIND) &&
+                            json.has(ProtocolConstants.FIELD_REST_AREA_NAME) && !json.has(ProtocolConstants.FIELD_REST_AREA_DIST)
+                        ) -1 else json.optInt(ProtocolConstants.FIELD_ROAD_ALERT_DIST, -1),
                         phoneBatteryPct = json.optInt(ProtocolConstants.FIELD_PHONE_BATTERY, -1),
                         signalEstimated = json.optBoolean(ProtocolConstants.FIELD_SIGNAL_ESTIMATED, false),
                         signalSource = json.optString(ProtocolConstants.FIELD_SIGNAL_SOURCE, ""),
@@ -619,10 +629,23 @@ object ProtocolCodec {
                         destDetail = json.optString(ProtocolConstants.FIELD_DEST_DETAIL, ""),
                         originOutline = json.optString(ProtocolConstants.FIELD_ORIGIN_OUTLINE, ""),
                         destOutline = json.optString(ProtocolConstants.FIELD_DEST_OUTLINE, ""),
-                        // v0.70 (휴게소-01)
+                        // v0.70 (휴게소-01) → v0.86 (PROTOCOL-RA-KEY-COLLISION-01): 새 키(`rsaT`/`rsaD`) 우선,
+                        //   구버전 폰은 도로 알림(`raK`)이 없을 때만 구 키(`raT`/`raD`)를 휴게소 값으로 읽는다.
                         restAreaName = json.optString(ProtocolConstants.FIELD_REST_AREA_NAME, ""),
-                        restAreaDistM = json.optInt(ProtocolConstants.FIELD_REST_AREA_DIST, -1),
-                        restAreaText = json.optString(ProtocolConstants.FIELD_REST_AREA_TEXT, ""),
+                        restAreaDistM = when {
+                            json.has(ProtocolConstants.FIELD_REST_AREA_DIST) ->
+                                json.optInt(ProtocolConstants.FIELD_REST_AREA_DIST, -1)
+                            !json.has(ProtocolConstants.FIELD_ROAD_ALERT_KIND) ->
+                                json.optInt(ProtocolConstants.LEGACY_REST_AREA_DIST, -1)
+                            else -> -1
+                        },
+                        restAreaText = when {
+                            json.has(ProtocolConstants.FIELD_REST_AREA_TEXT) ->
+                                json.optString(ProtocolConstants.FIELD_REST_AREA_TEXT, "")
+                            !json.has(ProtocolConstants.FIELD_ROAD_ALERT_KIND) ->
+                                json.optString(ProtocolConstants.LEGACY_REST_AREA_TEXT, "")
+                            else -> ""
+                        },
                         // v0.71 (SIGN-01 / EYE-01)
                         signBoard = json.optString(ProtocolConstants.FIELD_SIGN_BOARD, ""),
                         eyeMode = json.optInt(ProtocolConstants.FIELD_EYE_MODE, 0),

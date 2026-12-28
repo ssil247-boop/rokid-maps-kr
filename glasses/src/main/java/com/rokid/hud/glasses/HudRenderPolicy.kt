@@ -1040,8 +1040,18 @@ object HudRenderPolicy {
     //  **밝기(#00FF66 ↔ #2A7A45)와 선 굵기**로 하고, 화살표·자동차 아이콘은 글자가 아니라 도형으로 그린다.
     //  모든 좌표는 아래 순수 함수가 정하고 HudView 는 그 값을 그대로 그린다(겹침 검사·단위 테스트 대상).
 
-    /** 하단 3분할 띠가 시작하는 높이 비율 — 위 2/3 는 완전히 검정(비움). */
+    /** 하단 3분할 띠가 시작하는 높이 비율 — 세로형(로키드 1 480×640)은 위 2/3 를 완전히 검정(비움). */
     const val TRIPLE_TOP_FRACTION = 2f / 3f
+    /**
+     * v0.86 (ROKID-GEN1-GEN2-AUTO-LAYOUT-01): 가로형(로키드 2 480×380, `w > h`)은 띠 위쪽 비율을 0.50 으로 자동 인식한다.
+     * 480×380 → 띠 190~364(구역 174px, 세로 배율 0.882)로 내용이 화면 안에 정확히 들어간다.
+     * 세로형·정사각형(`w <= h`)은 기존 2/3(480×640 → 띠 426.67~624) 그대로다.
+     */
+    const val TRIPLE_TOP_FRACTION_LANDSCAPE = 0.50f
+    fun tripleTopFraction(w: Float, h: Float): Float =
+        if (w > h) TRIPLE_TOP_FRACTION_LANDSCAPE else TRIPLE_TOP_FRACTION
+    /** v0.86: 화면 크기에 맞춘 하단 3분할 띠 위쪽 y — 가로형은 0.50, 세로형은 2/3. */
+    fun tripleBandTop(w: Float, h: Float): Float = h * tripleTopFraction(w, h)
     /** 왼쪽 구역(속도·도착) 폭 비율 */
     const val TRIPLE_LEFT_FRACTION = 0.28f
     /**
@@ -1058,18 +1068,18 @@ object HudRenderPolicy {
     /** 맨 아래 최소 상태줄(1줄) 높이 */
     const val TRIPLE_STATUS_LINE_H = 16f
 
-    /** 하단 3분할 띠의 위쪽 y(= 화면 2/3). 이보다 위에는 아무것도 그리지 않는다. */
+    /** 세로형 기준 하단 3분할 띠의 위쪽 y(= 화면 2/3) — 화면 폭을 모르는 호출 호환용(가로형은 [tripleBandTop] w,h 사용). */
     fun tripleBandTop(h: Float): Float = h * TRIPLE_TOP_FRACTION
     /** 구역들이 끝나는 아래쪽 y(= 상태줄 위). */
     fun tripleBandBottom(h: Float): Float = h - TRIPLE_STATUS_LINE_H
 
     /** 왼쪽 구역 (left, top, right, bottom) — 속도 게이지·제한속도 표지·자동차+도착 시각 */
     fun tripleLeftZone(w: Float, h: Float): FloatArray =
-        floatArrayOf(0f, tripleBandTop(h), w * TRIPLE_LEFT_FRACTION, tripleBandBottom(h))
+        floatArrayOf(0f, tripleBandTop(w, h), w * TRIPLE_LEFT_FRACTION, tripleBandBottom(h))
 
     /** 가운데 구역 (left, top, right, bottom) — v0.79: **초미니 경로 지도** (40%, 기존 우측 지도와 위치 교환) */
     fun tripleCenterZone(w: Float, h: Float): FloatArray =
-        floatArrayOf(w * TRIPLE_LEFT_FRACTION, tripleBandTop(h), w * (1f - TRIPLE_RIGHT_FRACTION), tripleBandBottom(h))
+        floatArrayOf(w * TRIPLE_LEFT_FRACTION, tripleBandTop(w, h), w * (1f - TRIPLE_RIGHT_FRACTION), tripleBandBottom(h))
 
     /** v0.79: 미니맵 구역 — 가운데(40%). [tripleCenterZone] 과 같은 사각형. */
     fun tripleMapZone(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray =
@@ -1089,7 +1099,7 @@ object HudRenderPolicy {
 
     /** 우측 구역 (left, top, right, bottom) — v0.79: **차선안내·방향·회전교차로/2중분기/비교 도식 등** (32%) */
     fun tripleRightZone(w: Float, h: Float): FloatArray =
-        floatArrayOf(w * (1f - TRIPLE_RIGHT_FRACTION), tripleBandTop(h), w, tripleBandBottom(h))
+        floatArrayOf(w * (1f - TRIPLE_RIGHT_FRACTION), tripleBandTop(w, h), w, tripleBandBottom(h))
 
     /** 맨 아래 최소 상태줄 (left, top, right, bottom) — BT·WiFi·배터리·GPS·모드를 1줄로. */
     fun tripleStatusRect(w: Float, h: Float): FloatArray =
@@ -1192,7 +1202,7 @@ object HudRenderPolicy {
 
     /** v0.74 (LEFT-ETA-01): 왼쪽 구역 세로 배율 — 좁은 폭(tripleLeftScale)과 짧은 화면(tripleCenterScale) 중 작은 쪽.
      *  도착 시각·소요시간 두 줄이 게이지·상태줄과 겹치지 않게 왼쪽 열 전체에 쓴다(480x640 에서는 1.0 그대로). */
-    fun tripleLeftVScale(w: Float, h: Float): Float = minOf(tripleLeftScale(w), tripleCenterScale(h))
+    fun tripleLeftVScale(w: Float, h: Float): Float = minOf(tripleLeftScale(w), tripleCenterScale(w, h))
 
     /** 자동차 아이콘 + 도착 예정 시각 줄의 사각형 (left, top, right, bottom). */
     fun tripleEtaRect(w: Float, h: Float): FloatArray {
@@ -1330,7 +1340,7 @@ object HudRenderPolicy {
 
     fun tripleTransitArrivalRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
         val z = tripleGuideZone(w, h, mapOnRight)
-        val s = tripleCenterScale(h)
+        val s = tripleCenterScale(w, h)
         val top = z[1] + TRIPLE_TRANSIT_ARRIVAL_TOP * s
         return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_TRANSIT_ARRIVAL_H * s)
     }
@@ -1562,7 +1572,7 @@ object HudRenderPolicy {
     /** 이정표지판이 화면 안에 있고 상단 배터리·알림 칩·중앙 AR·3분할 띠와 겹치지 않는가. */
     fun tripleSignBoardNoOverlap(w: Float, h: Float): Boolean {
         val r = tripleSignBoardRect(w, h, 3)
-        if (r[0] < 0f || r[1] < 0f || r[2] > w || r[3] > tripleBandTop(h)) return false
+        if (r[0] < 0f || r[1] < 0f || r[2] > w || r[3] > tripleBandTop(w, h)) return false
         if (rectsIntersect(r, tripleBatteryRect(w, h))) return false
         if (rectsIntersect(r, roadAlertChipRect(w, h))) return false
         return true
@@ -1586,7 +1596,7 @@ object HudRenderPolicy {
     }
 
     private fun tripleBandRect(w: Float, h: Float): FloatArray =
-        floatArrayOf(0f, tripleBandTop(h), w, h)
+        floatArrayOf(0f, tripleBandTop(w, h), w, h)
 
     /**
      * v5.0: 터널 아치 포털 그래픽 자리 — 차선 라벨·차선 화살표 줄과 같은 높이(가운데 구역 맨 위).
@@ -1594,7 +1604,7 @@ object HudRenderPolicy {
      */
     fun tripleTunnelPortalRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
         val z = tripleGuideZone(w, h, mapOnRight)
-        val s = tripleCenterScale(h)
+        val s = tripleCenterScale(w, h)
         val top = z[1] + TRIPLE_LANE_LABEL_TOP * s
         return floatArrayOf(z[0] + 4f, top, z[2] - 4f, z[1] + (TRIPLE_LANE_TOP + TRIPLE_LANE_ROW_H) * s)
     }
@@ -1638,10 +1648,20 @@ object HudRenderPolicy {
         return (zoneH / 197.33333f).coerceIn(0.70f, 1f)
     }
 
+    /**
+     * v0.86 (ROKID-GEN1-GEN2-AUTO-LAYOUT-01): 화면 비율 자동 인식 세로 배율 —
+     * 가로형 480×380 은 띠가 190~364(174px)라 배율 0.882 로 줄어 내용이 화면 안에 들어간다.
+     * 세로형 480×640 은 197.33px → 1.0 그대로다.
+     */
+    fun tripleCenterScale(w: Float, h: Float): Float {
+        val zoneH = tripleBandBottom(h) - tripleBandTop(w, h)
+        return (zoneH / 197.33333f).coerceIn(0.70f, 1f)
+    }
+
     /** v3.2: 차선 요약 라벨 줄의 사각형 (left, top, right, bottom) — 가운데 구역 맨 위. */
     fun tripleLaneLabelRect(w: Float, h: Float, mapOnRight: Boolean = false, batteryBottom: Boolean = true): FloatArray {
         val z = tripleGuideZone(w, h, mapOnRight)
-        val s = tripleCenterScale(h)
+        val s = tripleCenterScale(w, h)
         val top = z[1] + TRIPLE_LANE_LABEL_TOP * s
         // v0.83 (HUD-TRIPLE-BATTERY-POS-01): 우측 구역 상단 배터리 자리를 피해 라벨 오른쪽을 당긴다
         // v0.84 (TRIPLE-LANE-LABEL-WIDTH-01): 배터리가 상단(기본)이면 그 자리가 비어 라벨이 구역 전체 폭을 쓴다
@@ -1689,7 +1709,7 @@ object HudRenderPolicy {
         val n = count.coerceIn(0, TRIPLE_LANE_MAX)
         val rowW = n * tripleLaneCellWidth(w, mapOnRight)
         val cx = (z[0] + z[2]) / 2f
-        val s = tripleCenterScale(h)
+        val s = tripleCenterScale(w, h)
         val top = z[1] + TRIPLE_LANE_TOP * s
         return floatArrayOf(cx - rowW / 2f, top, cx + rowW / 2f, top + TRIPLE_LANE_ROW_H * s)
     }
@@ -1732,7 +1752,7 @@ object HudRenderPolicy {
     const val TRIPLE_TRANSIT_VEHICLE_SIZE = 30f
     fun tripleTransitVehicleRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
         val z = tripleGuideZone(w, h, mapOnRight)
-        val s = tripleCenterScale(h)
+        val s = tripleCenterScale(w, h)
         val cx = (z[0] + z[2]) / 2f
         val half = 26f * tripleCenterWidthScale(w)
         val top = z[1] + TRIPLE_TRANSIT_VEHICLE_TOP * s
@@ -1771,7 +1791,7 @@ object HudRenderPolicy {
     const val TRIPLE_DIST_TEXT_SIZE = 32f
     fun tripleManeuverRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
         val z = tripleGuideZone(w, h, mapOnRight)
-        val s = tripleCenterScale(h)
+        val s = tripleCenterScale(w, h)
         val top = z[1] + TRIPLE_MANEUVER_TOP * s
         return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_MANEUVER_H * s)
     }
@@ -1782,7 +1802,7 @@ object HudRenderPolicy {
     const val TRIPLE_ROAD_TEXT_SIZE = 20f
     fun tripleRoadRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
         val z = tripleGuideZone(w, h, mapOnRight)
-        val s = tripleCenterScale(h)
+        val s = tripleCenterScale(w, h)
         val top = z[1] + TRIPLE_ROAD_TOP * s
         return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_ROAD_H * s)
     }
@@ -1794,7 +1814,7 @@ object HudRenderPolicy {
     const val TRIPLE_BADGE_PAD_X = 5f
     fun tripleBadgeRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
         val z = tripleGuideZone(w, h, mapOnRight)
-        val s = tripleCenterScale(h)
+        val s = tripleCenterScale(w, h)
         val top = z[1] + TRIPLE_BADGE_TOP * s
         return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_BADGE_H * s)
     }
@@ -1815,7 +1835,7 @@ object HudRenderPolicy {
     /** v3.2: 다다음 회전 예고 줄의 사각형 (left, top, right, bottom). */
     fun tripleNextTurnRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
         val z = tripleGuideZone(w, h, mapOnRight)
-        val s = tripleCenterScale(h)
+        val s = tripleCenterScale(w, h)
         val top = z[1] + TRIPLE_NEXT_TURN_TOP * s
         return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_NEXT_TURN_H * s)
     }
@@ -2151,7 +2171,7 @@ object HudRenderPolicy {
      */
     fun tripleCameraChipRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray {
         val z = tripleGuideZone(w, h, mapOnRight)
-        val s = tripleCenterScale(h)
+        val s = tripleCenterScale(w, h)
         val top = z[1] + TRIPLE_CAMERA_CHIP_TOP * s
         return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + TRIPLE_CAMERA_CHIP_H * s)
     }
@@ -2380,9 +2400,12 @@ object HudRenderPolicy {
         laneCount: Int = 4,
         mapOnRight: Boolean = false,
         cameraAlert: Boolean = false,
-        signalBadge: Boolean = false
+        signalBadge: Boolean = false,
+        // v0.86 (KEY-TEST-HARNESS-380-01): 배터리 하단 배치(batteryBottom ON) 조합까지 겹침 0px 검사
+        //   기본 true = v0.83~v0.85 배터리 하단 배치 기준(차선 라벨이 배터리 자리를 비워 두는 좁은 폭). 상단 배치는 false 로 검사한다.
+        batteryBottom: Boolean = true
     ): List<Pair<String, FloatArray>> {
-        val out = ArrayList<Pair<String, FloatArray>>(16)
+        val out = ArrayList<Pair<String, FloatArray>>(18)
         out.add("gauge" to tripleGaugeRect(w, h))
         out.add("limit" to tripleLimitRect(w, h))
         out.add("eta" to tripleEtaRect(w, h))
@@ -2394,7 +2417,9 @@ object HudRenderPolicy {
         }
         // v0.80 (REMAINING-KM-DISPLAY-01): 목적지까지 남은 거리 줄(상시 표시)
         out.add("remain" to tripleRemainRect(w, h))
-        out.add("laneLabel" to tripleLaneLabelRect(w, h, mapOnRight))
+        out.add("laneLabel" to tripleLaneLabelRect(w, h, mapOnRight, batteryBottom))
+        // v0.86: 배터리가 하단(우측 구역 상단)에 있을 때는 배터리 사각형도 요소로 포함해 겹침을 검사한다
+        if (batteryBottom) out.add("batteryBottom" to tripleBatteryRect(w, h))
         if (laneCount > 0) {
             val row = tripleLaneRowRect(w, h, laneCount, mapOnRight)
             val n = laneCount.coerceIn(0, TRIPLE_LANE_MAX)
@@ -2421,9 +2446,11 @@ object HudRenderPolicy {
     fun tripleViaLabel(via: String?): String = via?.trim().orEmpty()
 
     /** 하단 3분할 요소가 모두 상단 2/3 아래(하단 1/3)에 있는가 — 위 2/3 완전 비움 검증. */
-    fun tripleKeepsTopTwoThirdsEmpty(w: Float, h: Float, laneCount: Int = 4, mapOnRight: Boolean = false): Boolean {
-        val top = tripleBandTop(h)
-        return tripleElementRects(w, h, laneCount, mapOnRight).all { (_, r) -> r[1] >= top - 0.01f }
+    fun tripleKeepsTopTwoThirdsEmpty(
+        w: Float, h: Float, laneCount: Int = 4, mapOnRight: Boolean = false, batteryBottom: Boolean = true
+    ): Boolean {
+        val top = tripleBandTop(w, h)
+        return tripleElementRects(w, h, laneCount, mapOnRight, batteryBottom = batteryBottom).all { (_, r) -> r[1] >= top - 0.01f }
     }
 
     /** 하단 3분할 요소끼리 겹치는 쌍이 하나도 없는가(요소는 모두 화면 안). */
@@ -2433,9 +2460,10 @@ object HudRenderPolicy {
         laneCount: Int = 4,
         mapOnRight: Boolean = false,
         cameraAlert: Boolean = false,
-        signalBadge: Boolean = false
+        signalBadge: Boolean = false,
+        batteryBottom: Boolean = true
     ): Boolean {
-        val rects = tripleElementRects(w, h, laneCount, mapOnRight, cameraAlert, signalBadge)
+        val rects = tripleElementRects(w, h, laneCount, mapOnRight, cameraAlert, signalBadge, batteryBottom)
         for (i in rects.indices) {
             val a = rects[i].second
             if (a[0] < -0.01f || a[2] > w + 0.01f || a[1] < -0.01f || a[3] > h + 0.01f) return false
@@ -2586,7 +2614,7 @@ object HudRenderPolicy {
         // v0.83 (HUD-TRIPLE-BATTERY-POS-01): 폰·안경 배터리 표시를 '하단 3분할 우측 화면 상단'으로 이동
         //   — 우측 구역(32%) 안 오른쪽 위 모서리. 작은 화면에서는 세로 배율(s)만큼 줄인다.
         val z = tripleRightZone(w, h)
-        val s = tripleCenterScale(h)
+        val s = tripleCenterScale(w, h)
         val width = minOf(86f, (z[2] - z[0]) - 8f)
         val height = 18f * s
         return floatArrayOf(z[2] - 4f - width, z[1] + 1f, z[2] - 4f, z[1] + 1f + height)
@@ -2621,13 +2649,49 @@ object HudRenderPolicy {
     fun tripleBatteryNoOverlap(w: Float, h: Float, laneCount: Int = 4, mapOnRight: Boolean = false): Boolean {
         val bat = tripleBatteryRect(w, h)
         if (bat[0] < -0.01f || bat[2] > w + 0.01f || bat[1] < -0.01f || bat[3] > h + 0.01f) return false
-        val others = tripleElementRects(w, h, laneCount, mapOnRight).map { it.second }
+        val others = tripleElementRects(w, h, laneCount, mapOnRight, batteryBottom = true)
+            .filter { it.first != "batteryBottom" }.map { it.second }
         return others.none { rectsIntersect(bat, it) }
     }
 
     /** v5.6: 도착 후 자동 종료 5초 카운트다운 배너 사각형 — 상단 2/3 의 칩 아래·분기 박스 위. */
     fun autoExitBannerRect(w: Float, h: Float): FloatArray =
         floatArrayOf(24f, 128f, w - 24f, 168f)
+
+    /**
+     * v0.86 (BT-DISCONNECT-CLEAR-HUD-01): BT 연결 끊김 안내 배너 사각형 — 화면 가로 가운데, 위쪽 빈 영역(0.30h).
+     * 길안내 요소를 비운 뒤 그 자리에 표출하므로 다른 요소와 겹치지 않는다.
+     */
+    fun btDisconnectBannerRect(w: Float, h: Float): FloatArray {
+        val bw = minOf(w - 32f, 320f)
+        val bh = 36f
+        val left = (w - bw) / 2f
+        val top = h * 0.30f
+        return floatArrayOf(left, top, left + bw, top + bh)
+    }
+
+    /**
+     * v0.86 (ROKID-GEN1-GEN2-AUTO-LAYOUT-01): 20분 휴식 배지 사각형 — 3분할 띠 위쪽 짧은 테두리 배지.
+     * 가로형(480×380)에서 띠 위쪽이 190px 로 올라오면 기본 자리(190-18-6=166)가 자동 종료 배너(128~168)와
+     * 2px 겹치므로, 배너 아래 끝 + 2px 아래로 밀어 겹침 0px 을 보장한다(세로형 480×640 은 기존 자리 그대로).
+     */
+    fun eyeBreakBadgeRect(w: Float, h: Float, badgeW: Float, badgeH: Float = 18f): FloatArray {
+        val bandTop = tripleBandTop(w, h)
+        val preferred = bandTop - badgeH - 6f
+        val belowBanner = autoExitBannerRect(w, h)[3] + 2f
+        val top = maxOf(preferred, belowBanner).coerceAtMost(bandTop - badgeH)
+        val cx = w / 2f
+        return floatArrayOf(cx - badgeW / 2f, top, cx + badgeW / 2f, top + badgeH)
+    }
+
+    /** v0.86: 20분 휴식 배지가 자동 종료 배너·3분할 띠와 겹치지 않는가(480×380 포함 전 해상도 0px 검사). */
+    fun eyeBreakBadgeNoOverlap(w: Float, h: Float, badgeW: Float = 92f, badgeH: Float = 18f): Boolean {
+        val r = eyeBreakBadgeRect(w, h, badgeW, badgeH)
+        if (r[0] < -0.01f || r[2] > w + 0.01f || r[1] < -0.01f || r[3] > h + 0.01f) return false
+        if (r[3] > tripleBandTop(w, h) + 0.01f) return false
+        if (rectsIntersect(r, autoExitBannerRect(w, h))) return false
+        return true
+    }
 
     // ── v6.3 지시 2: 도착 완료 화면 전용 레이아웃(480×640 기준, 겹침 0 검사용) ──
 
@@ -2715,6 +2779,20 @@ object HudRenderPolicy {
     /** v0.78: 회전교차로 출구 도식을 그리는가 — 출구 번호(1~20)가 있을 때만(없으면 지어내지 않는다). */
     fun tripleShowsRoundaboutDiagram(maneuver: String?, roundaboutExit: Int): Boolean =
         roundaboutExit in 1..20 && (isRoundaboutManeuver(maneuver) || roundaboutExit > 0)
+
+    /** v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 번호 없는 회전교차로 도식 가운데 글자 */
+    const val ROUNDABOUT_NUMBERLESS_LABEL = "회전"
+
+    /**
+     * v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): **번호 없는 회전교차로 도식 폴백** —
+     * 회전교차로 안내인데 출구 번호(1~20)가 없을 때, 없는 번호를 `max(3, N)` 처럼 지어내지 않고
+     * 번호·목표 출구 강조 없이 링과 진입 화살표만 그린다.
+     */
+    fun tripleShowsRoundaboutNumberlessDiagram(maneuver: String?, instruction: String?, roundaboutExit: Int): Boolean {
+        if (roundaboutExit in 1..20) return false
+        val instr = instruction.orEmpty()
+        return isRoundaboutManeuver(maneuver) || instr.contains("회전교차로") || instr.contains("로터리")
+    }
 
     /** v0.78: 회전교차로 도식 자리 — 가운데 맨 위 그림 자리(터널 포털과 같은 영역). */
     fun tripleRoundaboutRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray = tripleTunnelPortalRect(w, h, mapOnRight)

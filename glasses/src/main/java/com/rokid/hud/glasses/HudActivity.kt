@@ -354,6 +354,8 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 runOnUiThread {
                     // v5.6: 도착 후 자동 종료 신호 — 폰이 5초 유예 뒤 보낸다. 안경 HUD 앱을 깔끔히 종료한다.
                     if (newState.autoExitNow) {
+                        // v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): 종료 신호를 받았음을 폰에 먼저 알린다(폰은 이 ack 뒤 소켓 정리)
+                        try { btClient.sendHudAction("auto_exit_ack") } catch (_: Exception) {}
                         finishFromAutoExit()
                         return@runOnUiThread
                     }
@@ -377,8 +379,6 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     )
                     // v6.0 2단계 → v6.3: 밝기 자동 커브 — 터널·야간·주변광 센서 보조
                     applyBrightnessProfile(displayState.structureKind)
-                    // v6.3 지시 6·8: 폰은 길안내 중인데 경로·안내가 비었으면 resync 요청
-                    maybeRequestResync(displayState)
                     // v6.3 지시 11①: 안경 앱이 막 폰과 연결되면 폰 앱을 깨우고(알림·전경 시도) 경로·안내 재동기화를 무장한다.
                     if (newState.btConnected && !wasBtConnected) {
                         lastResyncRequestAtMs = 0L
@@ -386,6 +386,9 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         lastResyncGuideSeq = com.rokid.hud.shared.guide.GuideResyncPolicy.GUIDE_SEQ_UNKNOWN
                         try { btClient.sendHudAction("wake_phone") } catch (_: Exception) {}
                     }
+                    // v6.3 지시 6·8 → v0.86 (BT-DISCONNECT-CLEAR-HUD-01): 폰은 길안내 중인데 경로·안내가 비었으면 resync 요청.
+                    //   재연결이면 바로 위에서 시도 횟수를 0 으로 되돌린 뒤 즉시 판정하므로 바로 resync 가 나간다.
+                    maybeRequestResync(displayState)
                     // v6.2 (#9): 연결되면(또는 첫 상태 수신 시) 안경 배터리를 즉시 1회 보낸다
                     if (newState.btConnected && (!wasBtConnected || lastBatterySentPct < 0)) {
                         val pct = glassesBatteryPct

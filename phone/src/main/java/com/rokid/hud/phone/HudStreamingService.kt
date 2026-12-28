@@ -664,6 +664,12 @@ class HudStreamingService : Service() {
     @Volatile private var arrivalEndBannerText: String = ""
     /** 도착 종료 시퀀스 진행 중 — 중복·취소 가드 */
     @Volatile private var arrivalExitPending = false
+    /** v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): onDone 기반 종료 유예 — 안내종료 발화 완료를 이미 반영했는지 */
+    @Volatile private var arrivalExitSpeechDone = false
+    /** v0.86: `axX` State 를 실제 write+flush 한 시각(elapsedRealtime ms) — 그 뒤에만 소켓을 닫는다 */
+    @Volatile private var arrivalExitFlushAtMs = 0L
+    /** v0.86: 안경이 종료 신호를 받고 보낸 ack(`auto_exit_ack`)를 받았는지 */
+    @Volatile private var arrivalExitAckReceived = false
     private val arrivalExitBannerRunnable = object : Runnable {
         override fun run() {
             if (!arrivalExitPending) return
@@ -679,18 +685,44 @@ class HudStreamingService : Service() {
             if (!autoExitSettingOn()) { finishArrivalExitSequence(); return }
             Log.i(TAG, "도착 종료 3단계 — 안경 종료 신호(autoExitNow) → 폰 종료")
             autoExitNowFlag = true
-            try { broadcastState(force = true) } catch (_: Exception) {}
-            mainHandler.postDelayed({ finishArrivalExitSequence() }, ArrivalExitTimingPolicy.stopGraceMs())
+            // v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): axX 를 송신 큐(txExecutor)에서 실제 write+flush 한 뒤에만
+            //   소켓을 닫는다 — 예전에는 400ms 뒤 바로 닫아 큐에 밀린 axX 가 유실되면 안경만 남았다.
+            broadcastStateAwaitFlush {
+                arrivalExitFlushAtMs = android.os.SystemClock.elapsedRealtime()
+                arrivalExitAckReceived = false
+                mainHandler.postDelayed({ finishArrivalExitSequence() }, ArrivalExitTimingPolicy.stopGraceMs())
+            }
         }
     }
     private fun finishArrivalExitSequence() {
         if (!arrivalExitPending) return
         arrivalExitPending = false
         arrivalEndBannerText = ""
+        arrivalExitSpeechDone = false
+        arrivalExitAckReceived = false
+        arrivalExitFlushAtMs = 0L
         try { SessionStateStore.clear(applicationContext) } catch (_: Exception) {}
         try { arrivalPolicy.onNavigationStopped() } catch (_: Exception) {}
         try { disconnectAndStop() } catch (_: Exception) {}
         try { uiCallback?.onAutoExitFinished() } catch (_: Exception) {}
+    }
+
+    /**
+     * v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): **onDone 기반 종료 유예** — TTS 가 `안내를 종료합니다.` 발화를
+     * 실제로 끝내면(onDone·onError·onStop) 추정 글자 수 타이머를 기다리지 않고 배너 단계로 넘어간다.
+     * (추정 시간 [ArrivalExitTimingPolicy.speechGraceMs] 는 상한 타임아웃으로만 남는다.)
+     */
+    fun onTtsUtteranceFinished(utteranceId: String) {
+        try {
+            if (!ArrivalExitTimingPolicy.shouldFinishSpeechWaitOnUtterance(
+                    arrivalExitPending, arrivalExitSpeechDone, utteranceId
+                )
+            ) return
+            arrivalExitSpeechDone = true
+            Log.i(TAG, "도착 종료 1단계 — 안내종료 발화 완료($utteranceId) → 배너로 진행")
+            mainHandler.removeCallbacks(arrivalExitBannerRunnable)
+            mainHandler.postDelayed(arrivalExitBannerRunnable, ArrivalExitTimingPolicy.utteranceDoneDelayMs())
+        } catch (_: Exception) {}
     }
 
     /**
@@ -699,8 +731,12 @@ class HudStreamingService : Service() {
      */
     private fun startArrivalExitSequence(speechGraceMs: Long) {
         arrivalExitPending = true
+        arrivalExitSpeechDone = false
+        arrivalExitAckReceived = false
+        arrivalExitFlushAtMs = 0L
         mainHandler.removeCallbacks(arrivalExitBannerRunnable)
         mainHandler.removeCallbacks(arrivalExitSignalRunnable)
+        // v0.86: speechGraceMs 는 이제 상한 타임아웃 — 평소에는 onDone([onTtsUtteranceFinished])이 먼저 배너로 넘긴다
         mainHandler.postDelayed(arrivalExitBannerRunnable, speechGraceMs.coerceAtLeast(0L))
     }
     /** 안경이 알려 준 배터리 잔량(%) — 폰 화면 표시용 */
@@ -1700,6 +1736,15 @@ class HudStreamingService : Service() {
     fun stopNavigation(announce: Boolean = true) {
         // v2.23: 안내가 진행 중이었으면 "길안내를 마칩니다."를 한 번 읽는다(announce=false면 소리 없이).
         // v2.24: 도착으로 예약된 자동 정리도 함께 취소한다(중복 정리 방지).
+        // v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): 사용자가 중지하면 예약된 도착 종료 시퀀스(배너·종료 신호)도 취소한다
+        //   — 중지 후 종료 배너가 뒤따르거나 안경만 남는 레이스를 막는다.
+        arrivalExitPending = false
+        arrivalExitSpeechDone = false
+        arrivalExitAckReceived = false
+        arrivalExitFlushAtMs = 0L
+        arrivalEndBannerText = ""
+        mainHandler.removeCallbacks(arrivalExitBannerRunnable)
+        mainHandler.removeCallbacks(arrivalExitSignalRunnable)
         arrivalPolicy.onNavigationStopped()
         arrivalSpeechLatch.reset()
         arrivalUiLatch.reset()
@@ -2201,6 +2246,10 @@ class HudStreamingService : Service() {
         val pos = player?.positionAt(frame.elapsedMs) ?: com.rokid.hud.shared.protocol.Waypoint(0.0, 0.0)
         val turn = player?.turnPointAt(frame.elapsedMs)
         val demoDriving = frame.mode.key == TravelMode.DRIVING.key
+        // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 모의주행도 캐시된 OSM ref 만 싣는다(추가 호출 0, 실주행과 동일 규칙)
+        val demoRoadRef = if (demoDriving) {
+            turn?.let { TurnLandmarkClient.cached(it.latitude, it.longitude)?.ref }.orEmpty()
+        } else ""
         val demoHeading = player?.headingAt(frame.elapsedMs) ?: 0f
         demoHeadingDeg = demoHeading
         // v5.0: 모의주행 확장 — 신호등 배지 · 자동 확대 · 주의 배지 · 확장 안내 스위치
@@ -2429,6 +2478,8 @@ class HudStreamingService : Service() {
             turnAheadInstruction = "",
             // v0.78: 모의주행 회전교차로 출구 번호(있으면) — 출구 도식 시험용
             roundaboutExit = if (demoDriving) com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(frame.instruction) ?: -1 else -1,
+            // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 모의주행 노선번호(OSM ref) — 없으면 방패 생략
+            roadRef = demoRoadRef,
             doubleJct = doubleJctEncoded,
             gpsEstimate = false,
             transitPois = com.rokid.hud.shared.guide.TransitMapIconPolicy.encode(
@@ -3385,6 +3436,36 @@ class HudStreamingService : Service() {
         lastEncodedState = json
         if (enqueueState(json) > 0) {
             lastStateBroadcastMs = System.currentTimeMillis()
+        }
+    }
+
+    /**
+     * v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): State 1건을 송신 단일 큐(txExecutor) 맨 뒤에 넣어 **실제 write+flush 가
+     * 끝난 뒤** [onFlushed] 를 메인 스레드로 알린다. 종료 신호(`axX`)를 보내고 소켓을 닫는 순서를 보장하는 데 쓴다.
+     * (txExecutor 는 FIFO 단일 스레드라 앞선 타일·경로·State 전송이 모두 끝난 뒤에 이 State 가 나간다.)
+     */
+    private fun broadcastStateAwaitFlush(onFlushed: () -> Unit) {
+        val base = currentStateMessage()
+        val banner = currentAutoExitBannerText()
+        val msg = when {
+            base != null -> base.copy(autoExitText = banner, autoExitNow = autoExitNowFlag)
+            autoExitNowFlag || banner.isNotEmpty() -> StateMessage(
+                lastLat, lastLng, lastBearing, lastSpeed, lastAccuracy,
+                autoExitText = banner, autoExitNow = autoExitNowFlag
+            )
+            else -> { onFlushed(); return }
+        }
+        val json = ProtocolCodec.encodeState(msg)
+        lastEncodedState = json
+        lastStateBroadcastMs = System.currentTimeMillis()
+        if (clients.isEmpty() || txExecutor.isShutdown) { onFlushed(); return }
+        try {
+            txExecutor.execute {
+                try { broadcastNow(json) } catch (_: Exception) {}
+                mainHandler.post { try { onFlushed() } catch (_: Exception) {} }
+            }
+        } catch (_: Exception) {
+            onFlushed()
         }
     }
 
@@ -4724,6 +4805,11 @@ class HudStreamingService : Service() {
         val roundaboutExitNow = if (driving) {
             com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(nav?.currentInstruction) ?: -1
         } else -1
+        // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 노선번호 방패용 OSM ref — 이미 조회해 캐시된 회전 지점 값만 읽는다(추가 호출 0)
+        val roadRefNow = if (driving) {
+            val cs = nav?.steps?.getOrNull(nav.currentStepIndex)
+            (turn?.step ?: cs)?.let { TurnLandmarkClient.cached(it.locationLat, it.locationLng)?.ref }.orEmpty()
+        } else ""
         // v0.78 (DOUBLE-JCT-DIAGRAM-01): 고속도로 400m 안 2연속 분기 도식 상태 — rawManeuver 를 쓴다(아래에서 계산)
         // v0.78 (TUNNEL-DR-01): 터널 안 GPS 끊김(>5초) → 마지막 유효 속도로 남은 거리 추정 · 상태줄 `GPS 끊김 · 추정`
         val nowForTunnel = System.currentTimeMillis()
@@ -4911,6 +4997,8 @@ class HudStreamingService : Service() {
             transitVehicle = nav?.currentTransitVehicle.orEmpty(),
             // v0.78: 회전교차로 출구 번호 · 고속 2연속 분기 도식 · 터널 데드레커닝 추정
             roundaboutExit = roundaboutExitNow,
+            // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 노선번호(OSM ref) — 없으면 빈 문자열(안경 방패 생략)
+            roadRef = roadRefNow,
             doubleJct = doubleJctEncoded,
             gpsEstimate = tunnelEstActive
         ).let { WalkGuidanceFilter.suppressVehicleOnly(it) }
@@ -5216,6 +5304,12 @@ class HudStreamingService : Service() {
         val roundaboutExitNow = if (driving) {
             com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(navigationManager?.currentInstruction) ?: -1
         } else -1
+        // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 노선번호 방패용 OSM ref — 캐시된 값만 읽는다(추가 호출 0)
+        val roadRefNow = if (driving) {
+            val nm = navigationManager
+            val cs = nm?.steps?.getOrNull(nm.currentStepIndex)
+            (turn?.step ?: cs)?.let { TurnLandmarkClient.cached(it.locationLat, it.locationLng)?.ref }.orEmpty()
+        } else ""
         val doubleJctEncoded = if (driving) {
             val nextStep = navigationManager?.nextTurnStep(outLat, outLng)
             com.rokid.hud.shared.guide.DoubleJctPolicy.encode(
@@ -5398,6 +5492,8 @@ class HudStreamingService : Service() {
                 transitPois = transitPoisNow,
                 transitVehicle = transitVehicleNow,
                 roundaboutExit = roundaboutExitNow,
+                // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 노선번호(OSM ref) — 없으면 빈 문자열(방패 생략)
+                roadRef = roadRefNow,
                 doubleJct = doubleJctEncoded,
                 gpsEstimate = tunnelEstActive
         )))
@@ -5899,6 +5995,14 @@ class HudStreamingService : Service() {
             "menu_open", "menu_close" -> { /* 메뉴는 안경이 직접 그린다 */ }
             // v6.3 지시 11①: 안경 앱 실행 → BT SPP 로 들어온 깨우기 요청 → 포그라운드 유지 + 알림/전경 시도
             "wake_phone" -> handleWakeFromGlasses()
+            // v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): 안경이 autoExitNow 를 받고 보낸 종료 확인 — flush 뒤 소켓을 닫는다
+            "auto_exit_ack" -> {
+                if (arrivalExitPending && arrivalExitFlushAtMs > 0L) {
+                    arrivalExitAckReceived = true
+                    Log.i(TAG, "도착 종료 ack 수신 — ${ArrivalExitTimingPolicy.ackFinishDelayMs()}ms 뒤 소켓 정리")
+                    mainHandler.postDelayed({ finishArrivalExitSequence() }, ArrivalExitTimingPolicy.ackFinishDelayMs())
+                }
+            }
             else -> Log.d(TAG, "알 수 없는 안경 동작: $action")
         }
     }

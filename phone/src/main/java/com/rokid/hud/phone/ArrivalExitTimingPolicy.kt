@@ -47,4 +47,35 @@ object ArrivalExitTimingPolicy {
 
     /** 안경 종료 신호 뒤 서비스 정리까지의 시간(ms). */
     fun stopGraceMs(): Long = STOP_GRACE_MS
+
+    // ── v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): onDone 기반 종료 유예 + axX 전송 완료(flush/ack) 후 소켓 종료 ──
+
+    /** v0.86: 발화 완료(onDone) 콜백에서 배너로 넘어가기까지의 짧은 여유(ms) */
+    const val UTTERANCE_DONE_DELAY_MS = 150L
+    /** v0.86: 안경 종료 ack(`auto_exit_ack`) 를 받은 뒤 서비스 정리까지의 유예(ms) */
+    const val ACK_FINISH_DELAY_MS = 150L
+    /** v0.86: 안내 notice 발화 id 접두사 — `안내를 종료합니다.` 발화 완료 판별에 쓴다 */
+    const val NOTICE_UTTERANCE_PREFIX = "guidance_notice_"
+
+    /** v0.86: 이 발화 id 가 안내 notice(시작·종료·도착 종료 문장)인가. */
+    fun isGuidanceNoticeUtterance(utteranceId: String?): Boolean =
+        utteranceId != null && utteranceId.startsWith(NOTICE_UTTERANCE_PREFIX)
+
+    /**
+     * v0.86: **onDone 기반 종료 유예** — 도착 종료 대기 중이고, 아직 완료 처리 전이며,
+     * 끝난 발화가 안내 notice(`안내를 종료합니다.`)이면 추정 타이머를 기다리지 않고 배너로 넘어간다.
+     * (추정 시간 [speechGraceMs] 는 상한 타임아웃으로만 남는다.)
+     */
+    fun shouldFinishSpeechWaitOnUtterance(pending: Boolean, speechDone: Boolean, utteranceId: String?): Boolean =
+        pending && !speechDone && isGuidanceNoticeUtterance(utteranceId)
+
+    fun utteranceDoneDelayMs(): Long = UTTERANCE_DONE_DELAY_MS
+    fun ackFinishDelayMs(): Long = ACK_FINISH_DELAY_MS
+
+    /**
+     * v0.86: `axX` 를 flush 한 뒤 소켓을 닫아도 되는가 — 안경 ack 를 받았거나 유예([stopGraceMs])가 지났을 때.
+     * (flush 자체는 txExecutor 단일 큐에서 write+flush 완료 뒤 콜백이 오므로, 이 판정은 flush 이후에만 쓰인다.)
+     */
+    fun shouldCloseSocket(ackReceived: Boolean, elapsedSinceFlushMs: Long): Boolean =
+        ackReceived || elapsedSinceFlushMs >= STOP_GRACE_MS
 }

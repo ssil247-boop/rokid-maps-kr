@@ -73,7 +73,7 @@ class HudV50Test {
             val portal = HudRenderPolicy.tripleTunnelPortalRect(sw, sh)
             val z = HudRenderPolicy.tripleGuideZone(sw, sh)
             assertTrue("구역 안", portal[0] >= z[0] && portal[2] <= z[2])
-            assertTrue("띠 안", portal[1] >= HudRenderPolicy.tripleBandTop(sh) && portal[3] <= HudRenderPolicy.tripleBandBottom(sh))
+            assertTrue("띠 안", portal[1] >= HudRenderPolicy.tripleBandTop(sw, sh) && portal[3] <= HudRenderPolicy.tripleBandBottom(sh))
             for (other in listOf(
                 HudRenderPolicy.tripleManeuverRect(sw, sh),
                 HudRenderPolicy.tripleRoadRect(sw, sh),

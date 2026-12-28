@@ -50,9 +50,10 @@ class V085GlassesTest {
                 val badge = HudRenderPolicy.tripleBadgeRect(w, h, mapOnRight)
                 assertTrue(r[0] >= z[0] - 0.01f && r[2] <= z[2] + 0.01f)
                 assertTrue("상자 아래가 배지 줄을 넘지 않는다", r[3] <= badge[1] + 0.01f)
-                // 상자 높이가 23~24px(480×640)면 2줄, 작은 화면은 1줄
+                // 상자 높이가 21px 이상(480×640 · v0.86 가로형 640×480)이면 2줄, 작은 화면(0.73·0.882 배율)은 1줄
                 val boxH = r[3] - r[1]
-                if (h >= 640f) assertTrue(TripleRoadSignPolicy.twoLineMode(boxH)) else assertFalse(TripleRoadSignPolicy.twoLineMode(boxH))
+                if (boxH >= TripleRoadSignPolicy.TWO_LINE_MIN_BOX_H) assertTrue(TripleRoadSignPolicy.twoLineMode(boxH))
+                else assertFalse(TripleRoadSignPolicy.twoLineMode(boxH))
             }
         }
         // 상자는 tripleRoadRect 를 그대로 받아 그 안에(STROKE) 그린다 — 별도 사각형을 새로 만들지 않는다

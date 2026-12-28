@@ -278,6 +278,11 @@ data class StateMessage(
      */
     val roundaboutExit: Int = -1,
     /**
+     * v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 현재 안내 도로의 노선번호(OSM `ref`, 예: `120`·`42`).
+     * 없으면 빈 문자열이고 안경은 방패를 그리지 않는다(지어내지 않음, 프로토콜 `rdRef`).
+     */
+    val roadRef: String = "",
+    /**
      * v0.78 (DOUBLE-JCT-DIAGRAM-01): 고속도로 2연속 분기(JCT/IC) 도식 상태 — `DoubleJctPolicy.encode` 문자열.
      * 400m 안 연속 분기가 있을 때만 싣는다(프로토콜 `dblJct`).
      */

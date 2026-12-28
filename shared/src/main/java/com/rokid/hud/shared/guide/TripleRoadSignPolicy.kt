@@ -37,7 +37,9 @@ object TripleRoadSignPolicy {
         /** 거리 글자 — `180m` · `1.2km` · `바로 앞` · 빈 문자열 */
         val distance: String,
         /** 짧은 방면명 1~2줄 (빈 목록이면 이름 없음) */
-        val nameLines: List<String>
+        val nameLines: List<String>,
+        /** v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 노선번호(OSM ref) — 없으면 빈 문자열(방패 생략) */
+        val ref: String = ""
     ) {
         fun hasContent(): Boolean = distance.isNotBlank() || nameLines.isNotEmpty()
     }
@@ -99,14 +101,17 @@ object TripleRoadSignPolicy {
         distanceText: String?,
         dirLabel: String?,
         roadName: String?,
-        fallbackText: String?
+        fallbackText: String?,
+        /** v0.86: OSM `ref` 노선번호 — 없으면 빈 문자열(방패 생략) */
+        ref: String = ""
     ): SignSpec {
         val name = sequenceOf(cleanName(dirLabel), cleanName(roadName), cleanName(fallbackText))
             .firstOrNull { it.isNotBlank() }.orEmpty()
         return SignSpec(
             arrowManeuver = arrowManeuver(maneuver),
             distance = distanceText?.trim().orEmpty(),
-            nameLines = nameLines(name)
+            nameLines = nameLines(name),
+            ref = ref.trim().take(8)
         )
     }
 

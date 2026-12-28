@@ -20,10 +20,12 @@ data class TurnPointInfo(
     /** v0.71 (SIGN-01): OSM `turn:lanes`(진행 방향 정렬) · `destination:lanes`(정렬) · `destination` 태그 */
     val turnLanesRaw: String = "",
     val destinationLanesRaw: String = "",
-    val destinationTag: String = ""
+    val destinationTag: String = "",
+    /** v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): OSM way `ref` 노선번호(예: `120`·`42`) — 없으면 빈 문자열(방패 생략) */
+    val ref: String = ""
 ) {
     val isEmpty: Boolean get() = landmark.isBlank() && lanes.isEmpty() &&
-        turnLanesRaw.isBlank() && destinationLanesRaw.isBlank() && destinationTag.isBlank()
+        turnLanesRaw.isBlank() && destinationLanesRaw.isBlank() && destinationTag.isBlank() && ref.isBlank()
 
     /**
      * v5.7: 차량 진행 방위에 맞춰 차선 순서를 돌려준다.
@@ -73,8 +75,14 @@ object TurnLandmarkClient {
     @Volatile private var backoffMs = INITIAL_BACKOFF_MS
     private val EMPTY = TurnPointInfo()
 
-    /** 좌표키 → 조회 결과. 빈 결과도 캐시해 같은 지점을 반복 조회하지 않는다. */
-    private val cache = ConcurrentHashMap<String, TurnPointInfo>()
+    /**
+     * v0.86 (TURN-OSM-GATE-TTL-ENCODE-01): 캐시 유효 시간 20분 — 성공 응답만 TTL 안에서 재사용하고
+     * 실패(전 엔드포인트 오류·백오프·게이트 스킵) 응답은 캐시하지 않는다(예전에는 실패한 빈 결과가 세션 내내 고정됐다).
+     */
+    private const val CACHE_TTL_MS = 20L * 60L * 1000L
+    private data class CacheEntry(val info: TurnPointInfo, val atMs: Long)
+    /** 좌표키 → 성공 조회 결과(TTL 20분). 실패 응답은 넣지 않는다. */
+    private val cache = ConcurrentHashMap<String, CacheEntry>()
 
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "turn-info").apply { isDaemon = true }
@@ -82,8 +90,24 @@ object TurnLandmarkClient {
 
     private fun key(lat: Double, lon: Double): String = String.format(java.util.Locale.US, "%.4f,%.4f", lat, lon)
 
-    /** 이미 조회된 결과(없으면 null). 어느 스레드에서 읽어도 된다. */
-    fun cached(lat: Double, lon: Double): TurnPointInfo? = cache[key(lat, lon)]
+    /** 이미 조회된 결과(없으면 null · TTL 20분 지난 항목도 없음으로 본다). 어느 스레드에서 읽어도 된다. */
+    fun cached(lat: Double, lon: Double): TurnPointInfo? {
+        val k = key(lat, lon)
+        val e = cache[k] ?: return null
+        if (System.currentTimeMillis() - e.atMs > CACHE_TTL_MS) {
+            cache.remove(k, e)
+            return null
+        }
+        return e.info
+    }
+
+    /** v0.86: 테스트용 캐시 초기화. */
+    internal fun clearCacheForTests() {
+        cache.clear()
+        backoffUntil = 0L
+        backoffMs = INITIAL_BACKOFF_MS
+        OverpassSharedGate.clearForTests()
+    }
 
     /** 회전 스텝들의 좌표를 미리 조회해 둔다(경로 계산 직후 호출). v3.6: 직진 차선 안내용 스텝도 미리 조회한다. */
     fun prefetch(context: Context, steps: List<NavigationStep>) {
@@ -92,7 +116,7 @@ object TurnLandmarkClient {
             if (!isLaneStep(s)) return@mapIndexedNotNull null
             if (s.locationLat == 0.0 && s.locationLng == 0.0) return@mapIndexedNotNull null
             Target(s.locationLat, s.locationLng, s.maneuver, approachHeading(steps, i))
-        }.filter { cache[key(it.lat, it.lon)] == null }
+        }.filter { cached(it.lat, it.lon) == null }
         // 회전 스텝을 먼저, 그 다음 직진 스텝을 조회한다(직진이 많아 회전 조회를 굶기지 않게).
         val turns = all.filter { isTurnManeuver(it.maneuver) }.distinctBy { it.lat to it.lon }.take(MAX_PREFETCH)
         val straights = all.filter { !isTurnManeuver(it.maneuver) }.distinctBy { it.lat to it.lon }.take(MAX_PREFETCH_STRAIGHT)
@@ -155,10 +179,12 @@ object TurnLandmarkClient {
         /** v5.7: 차량 진행 방위(도) — way 와 방향이 어긋나면 차선 순서를 뒤집고 후보 정렬에 쓴다. 모르면 NaN. */
         headingDeg: Double = Double.NaN
     ): TurnPointInfo {
-        val k = key(lat, lon)
-        cache[k]?.let { return it }
+        cached(lat, lon)?.let { return it }
         // v0.83 (LANE-PREFETCH-LATENCY-01): 백오프 중에는 빈 결과를 캐시하지 않는다 — 잠시면 다시 조회한다.
         if (System.currentTimeMillis() < backoffUntil) return TurnPointInfo()
+        // v0.86 (TURN-OSM-GATE-TTL-ENCODE-01): 공용 Overpass 게이트에 `turn` 등록 — 다른 클라이언트가 같은 격자를
+        //   방금 성공 조회했으면 중복 호출을 건넌다(스킵은 캐시하지 않아 다음 조회에서 다시 시도).
+        if (OverpassSharedGate.recentlyQueriedByOther("turn", lat, lon)) return TurnPointInfo()
 
         val keys = try { RouteApiSettings.load(context) } catch (_: Exception) { null }
         val naverBuilding = if (keys != null && keys.hasNaver) {
@@ -167,13 +193,19 @@ object TurnLandmarkClient {
 
         val osm = overpassInfo(lat, lon, maneuver, headingDeg)
         val landmark = when {
-            osm.landmark.isNotBlank() -> osm.landmark
+            osm.info.landmark.isNotBlank() -> osm.info.landmark
             naverBuilding != null -> naverBuilding
             else -> ""
         }
-        val info = TurnPointInfo(landmark, osm.lanes, osm.wayBearingDeg, osm.turnLanesRaw, osm.destinationLanesRaw, osm.destinationTag)
-        cache[k] = info
-        if (!info.isEmpty) Log.i(TAG, "회전 지점 $k → ${info.landmark} / ${info.lanes.size}차선")
+        val info = TurnPointInfo(
+            landmark, osm.info.lanes, osm.info.wayBearingDeg, osm.info.turnLanesRaw,
+            osm.info.destinationLanesRaw, osm.info.destinationTag, osm.info.ref
+        )
+        // v0.86: OSM 조회가 성공했을 때만 캐시한다 — 실패(전 엔드포인트 오류·해석 실패)는 빈 값을 영구 캐시하지 않는다.
+        if (osm.ok) {
+            cache[key(lat, lon)] = CacheEntry(info, System.currentTimeMillis())
+        }
+        if (!info.isEmpty) Log.i(TAG, "회전 지점 ${key(lat, lon)} → ${info.landmark} / ${info.lanes.size}차선 / ref=${info.ref}")
         return info
     }
 
@@ -225,8 +257,10 @@ object TurnLandmarkClient {
 
     // ── OpenStreetMap Overpass (주변 상점·건물 + turn:lanes) ──────────────
 
-    private fun overpassInfo(lat: Double, lng: Double, maneuver: String, headingDeg: Double = Double.NaN): TurnPointInfo {
-        if (System.currentTimeMillis() < backoffUntil) return TurnPointInfo()
+    private data class OsmLookup(val info: TurnPointInfo, val ok: Boolean)
+
+    private fun overpassInfo(lat: Double, lng: Double, maneuver: String, headingDeg: Double = Double.NaN): OsmLookup {
+        if (System.currentTimeMillis() < backoffUntil) return OsmLookup(TurnPointInfo(), false)
         val r = SEARCH_RADIUS_M
         val lr = LANE_SEARCH_RADIUS_M
         val query = buildString {
@@ -241,33 +275,69 @@ object TurnLandmarkClient {
             // v0.71 (SIGN-01): 방면 이정표지판용 OSM 도로 방면 태그
             append("way(around:$lr,$lat,$lng)[\"destination:lanes\"];")
             append("way(around:$lr,$lat,$lng)[\"destination\"];")
+            // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 노선번호 방패용 OSM `ref` — 같은 쿼리에 병합(추가 호출 0)
+            append("way(around:$lr,$lat,$lng)[\"highway\"][\"ref\"];")
             // v5.7: 중심(center) 대신 도로 geometry 를 받아 차량 위치 주변 선분 거리·방위로 고른다.
             append(");out geom 80;")
         }
         for (endpoint in OVERPASS_URLS) {
             val body = postOverpass(endpoint, query) ?: continue
-            backoffMs = INITIAL_BACKOFF_MS // v0.83: 성공하면 백오프 초기화
-            return try {
+            try {
                 val json = JSONObject(body)
                 val pick = pickLanes(json, lat, lng, maneuver, headingDeg)
-                TurnPointInfo(
+                val info = TurnPointInfo(
                     landmark = pickBestName(json, lat, lng, headingDeg) ?: "",
                     lanes = pick.lanes,
                     wayBearingDeg = pick.wayBearingDeg,
                     turnLanesRaw = pick.turnLanesRaw,
                     destinationLanesRaw = pick.destinationLanesRaw,
-                    destinationTag = pick.destinationTag
+                    destinationTag = pick.destinationTag,
+                    ref = pickRoadRef(json, lat, lng, headingDeg)
                 )
+                backoffMs = INITIAL_BACKOFF_MS // v0.83: 성공하면 백오프 초기화
+                OverpassSharedGate.mark("turn", lat, lng) // v0.86: 성공 후에만 게이트 기록
+                return OsmLookup(info, true)
             } catch (e: Exception) {
                 Log.d(TAG, "Overpass 응답 해석 실패: ${e.message}")
-                TurnPointInfo()
+                continue // 해석 실패는 다음 미러로 시도(실패를 성공으로 캐시하지 않는다)
             }
         }
         // 모든 엔드포인트가 실패 — 잠시 쉬었다가 다시 시도한다(안내는 기존 문구로 계속).
         // v0.83: 첫 실패 15초 → 성공하면 초기화, 연속 실패하면 2배씩 늘려 최대 60초
         backoffUntil = System.currentTimeMillis() + backoffMs
         backoffMs = (backoffMs * 2).coerceAtMost(BACKOFF_MS)
-        return TurnPointInfo()
+        OverpassSharedGate.revoke("turn", lat, lng) // v0.86: 실패한 호출은 기록 철회
+        return OsmLookup(TurnPointInfo(), false)
+    }
+
+    /**
+     * v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 회전 지점 주변 `highway` way 중 차량 위치·진행 방향에 가장 맞는
+     * way 의 `ref`(노선번호)를 고른다. 없으면 빈 문자열(방패 생략 — 지어내지 않는다).
+     */
+    private fun pickRoadRef(json: JSONObject, lat: Double, lng: Double, headingDeg: Double = Double.NaN): String {
+        val elements = json.optJSONArray("elements") ?: return ""
+        data class RefCandidate(val ref: String, val score: Double)
+        val candidates = ArrayList<RefCandidate>()
+        for (i in 0 until elements.length()) {
+            val el = elements.getJSONObject(i)
+            val tags = el.optJSONObject("tags") ?: continue
+            if (tags.optString("highway", "").isBlank()) continue
+            val raw = tags.optString("ref", "").trim()
+            if (raw.isBlank()) continue
+            // `120;42` 처럼 여러 노선이 함께 적힌 ref 는 첫 노선만 방패에 쓴다(길이 제한).
+            val ref = raw.split(';').firstOrNull()?.trim().orEmpty().take(8)
+            if (ref.isBlank()) continue
+            val geometry = geometryOf(el)
+            val (segDist, segBearing) = if (geometry.size >= 2) {
+                nearestOnGeometry(lat, lng, geometry)
+            } else {
+                val (elLat, elLng) = centerOf(el) ?: continue
+                haversineM(lat, lng, elLat, elLng) to Double.NaN
+            }
+            val score = segDist + headingPenalty(segBearing, if (headingDeg.isFinite()) headingDeg else null)
+            candidates.add(RefCandidate(ref, score))
+        }
+        return candidates.minByOrNull { it.score }?.ref.orEmpty()
     }
 
     private fun postOverpass(endpoint: String, query: String): String? {
@@ -282,7 +352,9 @@ object TurnLandmarkClient {
                 doOutput = true
             }
             try {
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write("data=$query") }
+                // v0.86 (TURN-OSM-GATE-TTL-ENCODE-01): 폼 본문 URL 인코딩 — `&`·`+`·공백이 섞여도 깨지지 않게
+                val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write("data=$encoded") }
                 val code = conn.responseCode
                 if (code != 200) {
                     Log.d(TAG, "Overpass HTTP $code ($endpoint)")

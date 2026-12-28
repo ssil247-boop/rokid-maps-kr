@@ -59,4 +59,36 @@ object GuidanceAudioPolicy {
      * 끊지 않도록 **항상 `QUEUE_ADD`** 로 이어 읽는다.
      */
     fun autoBoardingQueue(): Queue = Queue.ADD
+
+    /**
+     * v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): 임박 회전 안내 문장인가 — `잠시 후`·`곧`·`지금` 또는
+     * 거리 문구가 150m 이하(`약 100미터 앞…`)인 회전 안내. 이런 안내가 읽히는 중에는 경고가 끊지 않는다.
+     */
+    fun isImminentTurnAnnouncement(text: String): Boolean {
+        val t = text.trim()
+        if (t.isEmpty()) return false
+        if (t.contains("잠시 후") || t.contains("곧 ") || t.contains("지금 ")) return true
+        val m = Regex("(\\d{1,4})\\s*(?:미터|m)").find(t) ?: return false
+        val d = m.groupValues[1].toIntOrNull() ?: return false
+        return d <= IMMINENT_TURN_M
+    }
+
+    /** v0.86: 임박 회전 안내로 보는 거리 상한(m) */
+    const val IMMINENT_TURN_M = 150
+
+    /**
+     * v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): **경고(카메라·과속 등) 발화의 선점(queue) 규칙**.
+     *  - 시작·종료 안내(notice)나 임박 회전 안내가 발화 중이면 → `ADD`(끝나고 이어 읽어 중간 절단·미재낭독 방지)
+     *  - 그 밖(멀리 있는 회전 안내·조용한 상태) → `FLUSH`(경고를 즉시 읽는다)
+     */
+    fun alertPreemptQueue(noticePlaying: Boolean, imminentTurnSpeaking: Boolean): Queue =
+        if (noticePlaying || imminentTurnSpeaking) Queue.ADD else Queue.FLUSH
+
+    /** v0.86: 도착 안내(도착하였습니다·집/회사 도착·안내를 종료합니다) — 절대 뒤로 밀리면 안 되므로 항상 FLUSH. */
+    fun isArrivalVoice(text: String?): Boolean {
+        val t = text?.trim().orEmpty()
+        if (t.isEmpty()) return false
+        return t.contains("도착하였습니다") || t.contains("도착했습니다") ||
+            t == GuidanceVoice.ARRIVAL_END_TEXT || t == ArrivalSpeechPolicy.END_TEXT
+    }
 }

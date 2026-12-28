@@ -42,6 +42,33 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     var scoConnected = false; private set
 
     private var lastSpokenInstruction = ""
+    /** v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): 지금 회전 안내(`nav_step`)가 발화 중인지 · 그 문장이 임박 회전(≤150m·잠시 후)인지 */
+    @Volatile private var navAnnouncementSpeaking = false
+    @Volatile private var navImminentSpeaking = false
+
+    /**
+     * v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): 발화 1건이 끝났을 때(onDone·onError·onStop) 알려 준다 —
+     * 도착 종료 유예를 글자 수 추정 타이머가 아니라 **실제 발화 완료** 기준으로 넘기는 데 쓴다.
+     * 콜백은 메인 스레드(handler)로 전달된다.
+     */
+    var onUtteranceFinished: ((String) -> Unit)? = null
+
+    private fun notifyUtteranceFinished(utteranceId: String?) {
+        val cb = onUtteranceFinished ?: return
+        val id = utteranceId.orEmpty()
+        try { handler.post { try { cb(id) } catch (_: Exception) {} } } catch (_: Exception) {}
+    }
+
+    /** v0.86: 경고(카메라·과속·보호구역 등) 발화의 큐 방식 — notice·임박 회전 안내를 끊지 않는다(도착 안내는 항상 FLUSH). */
+    private fun alertQueueMode(text: String?): Int {
+        if (GuidanceAudioPolicy.isArrivalVoice(text)) return TextToSpeech.QUEUE_FLUSH
+        val notice = isGuidanceNoticePlaying() || pendingSpeech.hasPendingNotice()
+        val imminent = speaking && navImminentSpeaking
+        return when (GuidanceAudioPolicy.alertPreemptQueue(notice, imminent)) {
+            GuidanceAudioPolicy.Queue.ADD -> TextToSpeech.QUEUE_ADD
+            else -> TextToSpeech.QUEUE_FLUSH
+        }
+    }
 
     /** v2.23: "길안내를 시작하겠습니다." 같은 안내 음성을 읽는 중인지 — 그동안은 뒤따르는 안내를 끊지 않고 큐에 쌓는다. */
     @Volatile private var noticePlaying = false
@@ -97,6 +124,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         speakingSinceMs = 0L
         ttsErrorStreak = 0
         lastSpokenInstruction = ""
+        navAnnouncementSpeaking = false
+        navImminentSpeaking = false
         pendingSpeech.clear()
         ensureTtsAlive()
         ensureAudibleVolume()
@@ -394,17 +423,21 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
                 override fun onDone(utteranceId: String?) {
                     if (utteranceId?.startsWith(NOTICE_ID_PREFIX) == true) noticePlaying = false
                     if (utteranceId == CAMERA_ALERT_ID) cameraAlertSpeaking = false
+                    if (utteranceId == null || utteranceId == "nav_step") { navAnnouncementSpeaking = false; navImminentSpeaking = false }
                     speaking = false
                     speakingSinceMs = 0L
                     if (ttsErrorStreak > 0) ttsErrorStreak = 0
+                    notifyUtteranceFinished(utteranceId) // v0.86: 실제 발화 완료 통지(도착 종료 유예 onDone 기반)
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     if (utteranceId?.startsWith(NOTICE_ID_PREFIX) == true) noticePlaying = false
                     if (utteranceId == CAMERA_ALERT_ID) cameraAlertSpeaking = false
+                    if (utteranceId == null || utteranceId == "nav_step") { navAnnouncementSpeaking = false; navImminentSpeaking = false }
                     speaking = false
                     speakingSinceMs = 0L
+                    notifyUtteranceFinished(utteranceId) // v0.86: 오류로 끝나도 종료 유예를 막지 않는다
                     // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 오류 누적 → 일정 횟수 넘으면 엔진 재초기화
                     ttsErrorStreak++
                     Log.w(TAG, "TTS utterance error (streak=$ttsErrorStreak id=$utteranceId)")
@@ -417,7 +450,9 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
                 override fun onStop(utteranceId: String?, interrupted: Boolean) {
                     if (utteranceId?.startsWith(NOTICE_ID_PREFIX) == true) noticePlaying = false
                     if (utteranceId == CAMERA_ALERT_ID) cameraAlertSpeaking = false
+                    if (utteranceId == null || utteranceId == "nav_step") { navAnnouncementSpeaking = false; navImminentSpeaking = false }
                     speaking = false
+                    notifyUtteranceFinished(utteranceId) // v0.86: 중단도 완료로 통지
                     speakingSinceMs = 0L
                 }
             })
@@ -511,20 +546,40 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         }
         if (text.isBlank()) return
         lastSpokenInstruction = text
+        // v0.86: 발화 중인 회전 안내가 임박(≤150m·잠시 후)이면 경고가 끊지 않는다
+        navAnnouncementSpeaking = true
+        navImminentSpeaking = GuidanceAudioPolicy.isImminentTurnAnnouncement(text)
         ensureAudioRouted()
         tts?.speak(text, followUpQueueMode(), null, "nav_step")
     }
 
-    /** Speaks an alert (e.g. overspeed warning) immediately, interrupting the previous utterance. */
+    /**
+     * Speaks an alert (e.g. overspeed warning or school zone).
+     * v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): notice 나 임박 회전 안내가 발화 중이면 `QUEUE_ADD` 로 이어 읽어
+     * 회전 안내의 중간 절단·미재낭독을 막는다(도착 안내는 항상 FLUSH).
+     */
     fun speakAlert(text: String) {
         // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
+        val queue = alertQueueMode(text)
         if (!prepareSpeech("speak")) {
-            if (deferIfInitializing(text, "overspeed_alert", TextToSpeech.QUEUE_FLUSH)) return
+            if (deferIfInitializing(text, "overspeed_alert", queue)) return
             return
         }
         ensureAudioRouted()
         cameraAlertSpeaking = false
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "overspeed_alert")
+        tts?.speak(text, queue, null, "overspeed_alert")
+    }
+
+    /** v0.86: 도착 안내 전용 발화 — 항상 즉시 읽고(FLUSH), 발화 id 를 `arrival_voice` 로 남긴다. */
+    fun speakArrivalAnnouncement(text: String) {
+        if (!prepareSpeech("speak")) {
+            if (deferIfInitializing(text, "arrival_voice", TextToSpeech.QUEUE_FLUSH)) return
+            return
+        }
+        if (text.isBlank()) return
+        ensureAudioRouted()
+        cameraAlertSpeaking = false
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "arrival_voice")
     }
 
     /** v0.81: 카메라 경고 전용 발화 id — 통과 시 이 발화만 골라 중단한다 */
@@ -538,13 +593,15 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      * 별도 utterance id([CAMERA_ALERT_ID])로 읽는다. 카메라를 통과하면 [stopCameraAlertSpeech] 가 이 발화만 멈춘다.
      */
     fun speakCameraAlert(text: String) {
+        // v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): notice·임박 회전 안내 중이면 QUEUE_ADD(끝나고 이어 읽기), 아니면 FLUSH
+        val queue = alertQueueMode(text)
         if (!prepareSpeech("speak")) {
-            if (deferIfInitializing(text, CAMERA_ALERT_ID, TextToSpeech.QUEUE_FLUSH)) return
+            if (deferIfInitializing(text, CAMERA_ALERT_ID, queue)) return
             return
         }
         ensureAudioRouted()
         cameraAlertSpeaking = true
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, CAMERA_ALERT_ID)
+        tts?.speak(text, queue, null, CAMERA_ALERT_ID)
     }
 
     /** 지금 재생 중인 것이 카메라 경고 TTS 이면 즉시 멈춘다 — 다른 길안내 발화는 건드리지 않는다. */
@@ -595,6 +652,8 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         noticeUntilMs = 0L
         lastSpokenInstruction = ""
         cameraAlertSpeaking = false
+        navAnnouncementSpeaking = false
+        navImminentSpeaking = false
         pendingSpeech.clear()
         // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 발화가 비정상적으로 오래(≥25초) 멈춰 있었다면 다음 발화 전에 엔진을 재초기화한다
         if (stuck) {

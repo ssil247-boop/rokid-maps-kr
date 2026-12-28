@@ -59,6 +59,10 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val TAG = "MainActivity"
         private const val RC_PERMISSIONS = 100
+        /** v0.86 (PERMISSION-SPLIT-REQUIRED-OPTIONAL-01): 선택 권한(마이크·알림) 요청 코드 */
+        private const val RC_OPTIONAL_PERMISSIONS = 101
+        /** v0.86: 음성 기능 진입 시 마이크 재요청 코드 */
+        private const val RC_VOICE_MIC = 102
         private const val RC_WIFI_PERM = 101
         /** v4.0: 코너 카메라 보조 AR 스위치를 켜려고 요청하는 카메라 권한 */
         private const val RC_CAMERA_ASSIST = 102
@@ -1618,7 +1622,8 @@ class MainActivity : AppCompatActivity() {
                 // v3.6: 도착 안내 — `도착하였습니다.`(집·회사는 전용 문구) 이어서 `안내를 종료합니다.`를 읽는다
                 //        (종료 문장은 onGuidanceAnnouncement 로 큐에 이어 붙는다).
                 if (getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) {
-                    btAudioRouter.speakAlert(arrivalText)
+                    // v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): 도착 안내 전용 발화 id(`arrival_voice`) — 항상 FLUSH
+                    btAudioRouter.speakArrivalAnnouncement(arrivalText)
                 }
                 Toast.makeText(this@MainActivity, arrivalText, Toast.LENGTH_SHORT).show()
                 refreshHomeWorkShortcuts()
@@ -1983,6 +1988,8 @@ class MainActivity : AppCompatActivity() {
         recentSearchesManager = RecentSearchesManager(this)
         btAudioRouter = BluetoothAudioRouter(applicationContext)
         btAudioRouter.init()
+        // v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): 발화 완료(onDone)를 서비스에 넘겨 도착 종료 유예를 실제 발화 기준으로
+        btAudioRouter.onUtteranceFinished = { id -> try { service?.onTtsUtteranceFinished(id) } catch (_: Exception) {} }
         // v6.3 N-P1-01: 폰 TTS 준비가 끝나면 phoneTtsActive 를 다시 알려 안경 자체 TTS 폴백을 맞춘다
         btAudioRouter.onTtsReadyChanged = { ready ->
             runOnUiThread { if (ready) try { sendCurrentSettings() } catch (_: Exception) {} }
@@ -2537,6 +2544,12 @@ class MainActivity : AppCompatActivity() {
     private fun startVoiceFieldReportFromUi(button: Button? = null) {
         val btn = button ?: (if (::btnOverlayVoiceReport.isInitialized) btnOverlayVoiceReport else null)
         haptic(btn)
+        // v0.86 (PERMISSION-SPLIT-REQUIRED-OPTIONAL-01): 마이크는 선택 권한 — 음성 기능을 쓸 때만 다시 묻는다
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, "음성 제보를 쓰려면 마이크 권한이 필요합니다", Toast.LENGTH_SHORT).show()
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), RC_VOICE_MIC)
+            return
+        }
         val svc = service
         if (svc == null) {
             flashReportButton(btn, false, "연결 필요", 1600L)
@@ -6044,27 +6057,58 @@ class MainActivity : AppCompatActivity() {
 
     // ── Permissions & streaming ────────────────────────────────────────────
 
+    private fun missingPermissions(perms: List<String>): List<String> = perms.filter {
+        ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+    }
+
+    /**
+     * v0.86 (PERMISSION-SPLIT-REQUIRED-OPTIONAL-01): **필수(위치·블루투스)만 먼저 요청**하고, 필수가 허용되면
+     * 스트리밍을 시작한 뒤 **선택(마이크·알림)을 따로 요청**한다. 예전에는 5종을 한 번에 요청해 마이크 하나만
+     * 거부해도 스트리밍·자동연결·길안내가 전면 차단됐다(사유 안내도 없음).
+     */
     private fun checkPermissionsAndStart() {
-        val needed = mutableListOf<String>()
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
-            != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT)
-                != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.BLUETOOTH_CONNECT)
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN)
-                != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.BLUETOOTH_SCAN)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        // 안경에서 말한 목적지를 듣기 위한 마이크 권한
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.RECORD_AUDIO)
+        val needed = missingPermissions(PermissionSplitPolicy.requiredPermissions(Build.VERSION.SDK_INT))
         if (needed.isNotEmpty()) {
             ActivityCompat.requestPermissions(this, needed.toTypedArray(), RC_PERMISSIONS)
         } else {
             startStreaming()
+            requestOptionalPermissionsIfNeeded()
+        }
+    }
+
+    /** v0.86: 선택 권한(마이크·알림)은 필수 권한 뒤에 따로 요청한다 — 거부해도 길안내는 계속 동작한다. */
+    private fun requestOptionalPermissionsIfNeeded() {
+        val needed = missingPermissions(PermissionSplitPolicy.optionalPermissions(Build.VERSION.SDK_INT))
+        if (needed.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, needed.toTypedArray(), RC_OPTIONAL_PERMISSIONS)
+        }
+    }
+
+    /** v0.86: 필수 권한 거부 사유 안내 — 무엇이 왜 필요하고 거부하면 무엇이 안 되는지 + 설정 이동. */
+    private fun showRequiredPermissionDenied(perms: Array<out String>, results: IntArray) {
+        val denied = perms.filterIndexed { i, _ -> results.getOrElse(i) { PackageManager.PERMISSION_DENIED } != PackageManager.PERMISSION_GRANTED }
+        val rationale = denied.associateWith { perm ->
+            try { ActivityCompat.shouldShowRequestPermissionRationale(this, perm) } catch (_: Exception) { false }
+        }
+        val needsSettings = PermissionSplitPolicy.needsSettingsShortcut(denied, rationale)
+        try {
+            val builder = android.app.AlertDialog.Builder(this)
+                .setTitle("권한이 필요합니다")
+                .setMessage(PermissionSplitPolicy.requiredDenialMessage(denied))
+                .setPositiveButton(if (needsSettings) "설정 열기" else "다시 시도") { _, _ ->
+                    if (needsSettings) {
+                        try {
+                            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:$packageName")))
+                        } catch (_: Exception) {}
+                    } else {
+                        checkPermissionsAndStart()
+                    }
+                }
+                .setNegativeButton("닫기", null)
+            builder.show()
+        } catch (_: Exception) {
+            Toast.makeText(this, PermissionSplitPolicy.requiredDenialMessage(denied), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -6072,9 +6116,31 @@ class MainActivity : AppCompatActivity() {
         super.onRequestPermissionsResult(rc, perms, results)
         when (rc) {
             RC_PERMISSIONS -> {
-                if (results.all { it == PackageManager.PERMISSION_GRANTED }) startStreaming()
-                // v3.4: 권한을 거부했으면 대기 중이던 가상 테스트 시작을 취소한다(나중에 스트리밍할 때 저절로 시작하지 않게).
-                else pendingDemoStart = false
+                // v0.86: 필수 권한(위치·블루투스)만으로 시작한다 — 선택 권한은 아래에서 따로 묻는다
+                val requiredOk = PermissionSplitPolicy.canStartStreaming(results.map { it == PackageManager.PERMISSION_GRANTED })
+                if (requiredOk) {
+                    startStreaming()
+                    requestOptionalPermissionsIfNeeded()
+                } else {
+                    // v3.4: 권한을 거부했으면 대기 중이던 가상 테스트 시작을 취소한다(나중에 스트리밍할 때 저절로 시작하지 않게).
+                    pendingDemoStart = false
+                    // v0.86: 거부 사유 안내(무슨 권한이 왜 필요하고, 거부하면 무엇이 안 되는지 + 설정 이동)
+                    showRequiredPermissionDenied(perms, results)
+                }
+            }
+            RC_OPTIONAL_PERMISSIONS -> {
+                // v0.86: 선택 권한 거부는 차단하지 않고 사유만 알린다 — 길안내·안경 연결은 정상 동작
+                val denied = perms.filterIndexed { i, _ -> results.getOrElse(i) { PackageManager.PERMISSION_DENIED } != PackageManager.PERMISSION_GRANTED }
+                val msg = PermissionSplitPolicy.optionalDenialMessage(denied)
+                if (msg.isNotBlank()) Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+            RC_VOICE_MIC -> {
+                // v0.86: 음성 기능 진입 시 마이크를 재요청 — 거부하면 사유만 알린다
+                if (results.all { it == PackageManager.PERMISSION_GRANTED }) {
+                    startVoiceFieldReportFromUi()
+                } else {
+                    Toast.makeText(this, PermissionSplitPolicy.optionalDenialMessage(listOf(PermissionSplitPolicy.PERM_RECORD_AUDIO)), Toast.LENGTH_LONG).show()
+                }
             }
             RC_WIFI_PERM -> {
                 if (results.all { it == PackageManager.PERMISSION_GRANTED }) {
@@ -6141,17 +6207,14 @@ class MainActivity : AppCompatActivity() {
 
     // ── Misc ───────────────────────────────────────────────────────────────
 
+    /**
+     * v0.86 (PERMISSION-SPLIT-REQUIRED-OPTIONAL-01): 스트리밍·자동연결·길안내에 필요한 **필수 권한(위치·블루투스)만** 확인한다.
+     * 마이크·알림(선택)을 거부해도 자동 연결과 길안내가 막히지 않는다.
+     */
     private fun hasStreamingPermissions(): Boolean {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) return false
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) return false
+        return PermissionSplitPolicy.requiredPermissions(Build.VERSION.SDK_INT).all {
+            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
-        }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
-        return true
     }
 
     /**

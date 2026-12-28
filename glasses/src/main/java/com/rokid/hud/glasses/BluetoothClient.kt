@@ -163,7 +163,9 @@ class BluetoothClient(
                     writer = null
                     socket = null
                     btConnected = false
-                    currentState = currentState.copy(btConnected = false)
+                    // v0.86 (BT-DISCONNECT-CLEAR-HUD-01): 연결이 끊기면 마지막 회전 안내·거리·차선·경로를 숨긴다
+                    //   (guideActive 는 남겨 두어 재연결 즉시 resync 로 복원한다).
+                    currentState = BtDisconnectHudPolicy.clearGuidanceOnDisconnect(currentState)
                     onStateUpdate(currentState)
                     // v6.1 N-20: 끊김 시 대기 중 타일을 비워 재연결 후 즉시 재요청되게 한다
                     try { onDisconnected?.invoke() } catch (_: Exception) {}
@@ -285,7 +287,7 @@ class BluetoothClient(
     /** v6.4.1: 핸드셰이크 실패를 HUD 에 알린다 — `서버 미응답` 표시 근거 */
     private fun notifyHandshakeFailed() {
         if (currentState.btHandshakeFailed && !currentState.btConnected) return
-        currentState = currentState.copy(btConnected = false, btHandshakeFailed = true)
+        currentState = BtDisconnectHudPolicy.clearGuidanceOnDisconnect(currentState).copy(btHandshakeFailed = true)
         onStateUpdate(currentState)
     }
 
@@ -365,6 +367,8 @@ class BluetoothClient(
                     turnAheadInstruction = parsed.msg.turnAheadInstruction,
                     // v0.78: 회전교차로 출구 번호 도식 · 고속 2연속 분기 도식 · 터널 데드레커닝 추정
                     roundaboutExit = parsed.msg.roundaboutExit,
+                    // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 노선번호 방패(OSM ref) — 없으면 빈 문자열
+                    roadRef = parsed.msg.roadRef,
                     doubleJct = parsed.msg.doubleJct,
                     gpsEstimate = parsed.msg.gpsEstimate,
                     nextTurnCaution = parsed.msg.nextTurnCaution,

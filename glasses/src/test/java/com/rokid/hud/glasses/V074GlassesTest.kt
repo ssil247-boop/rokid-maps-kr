@@ -82,7 +82,11 @@ class V074GlassesTest {
         assertEquals(1f, HudRenderPolicy.tripleLeftVScale(480f, 640f), 1e-4f)
         // 320x480 은 좁은 폭 배율 그대로(0.667 — 기존과 같다)
         assertEquals(2f / 3f, HudRenderPolicy.tripleLeftVScale(320f, 480f), 0.01f)
-        assertTrue(HudRenderPolicy.tripleLeftVScale(640f, 480f) < 0.8f)
+        // v0.86 (ROKID-GEN1-GEN2-AUTO-LAYOUT-01): 가로형(640×480·480×380)은 띠를 0.50 까지 올려 세로 배율이 커진다
+        //   — 480×380 은 구역 174px → 배율 0.882
+        assertEquals(0.882f, HudRenderPolicy.tripleCenterScale(480f, 380f), 0.01f)
+        assertEquals(1f, HudRenderPolicy.tripleLeftVScale(640f, 480f), 0.01f)
+        assertEquals(1f, HudRenderPolicy.tripleLeftVScale(480f, 640f), 0.01f)
         // 왼쪽 칸 폭(28%) — 480px 134.4px · 320px 89.6px
         val z480 = HudRenderPolicy.tripleLeftZone(480f, 640f)
         val z320 = HudRenderPolicy.tripleLeftZone(320f, 480f)

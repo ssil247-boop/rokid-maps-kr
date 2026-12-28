@@ -525,6 +525,8 @@ class HudView @JvmOverloads constructor(
             // v3.0: 하단 3분할 HUD — 상단 2/3 는 완전히 비우고 하단 1/3 만 3열로 (v0.75: AR 오버레이 삭제)
             MapLayoutMode.BOTTOM_TRIPLE -> drawTripleLayout(canvas, w, h)
         }
+        // v0.86 (BT-DISCONNECT-CLEAR-HUD-01): BT 끊김 — 옛 길안내를 숨긴 자리에 `폰 연결 끊김 — 안내 멈춤` 배너
+        drawBtDisconnectNotice(canvas, w, h)
         // v0.81 (CAM-ICON-VISIBLE-BANNER-01): 전방 단속카메라 — 화면 하단 우측에 큰 카메라 그림 + 작은 종류 글자 + `N m` 거리
         drawCameraAlertChip(canvas, w, h, mode)
         // v2.20: 차량 내비 — 안내 교차로 300m 안에서만 화면 하단에 작은 테두리 박스로 회전 화살표만.
@@ -556,6 +558,32 @@ class HudView @JvmOverloads constructor(
         drawVoiceOverlay(canvas, w, h)
         drawTouchMenu(canvas, w, h)
         if (shifted) canvas.restore()
+    }
+
+    /**
+     * v0.86 (BT-DISCONNECT-CLEAR-HUD-01): **BT 연결 끊김 안내 배너** — 길안내 중 폰과의 연결이 끊기면
+     * 옛 회전 안내를 지운 자리 위쪽에 `폰 연결 끊김 — 안내 멈춤` 카드를 띄운다(재연결되면 사라지고 resync 로 복원).
+     */
+    private fun drawBtDisconnectNotice(canvas: Canvas, w: Float, h: Float) {
+        if (!BtDisconnectHudPolicy.shouldShowBanner(state)) return
+        val r = HudRenderPolicy.btDisconnectBannerRect(w, h)
+        val fill = ringPaint().apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 232 }
+        canvas.drawRoundRect(r[0], r[1], r[2], r[3], 8f, 8f, fill)
+        val border = ringPaint().apply {
+            style = Paint.Style.STROKE; strokeWidth = 2.0f; color = hudBrightGreen
+        }
+        canvas.drawRoundRect(r[0], r[1], r[2], r[3], 8f, 8f, border)
+        val tp = ringPaint().apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 15f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(
+            truncateText(BtDisconnectHudPolicy.DISCONNECT_TEXT, tp, r[2] - r[0] - 14f),
+            (r[0] + r[2]) / 2f,
+            (r[1] + r[3]) / 2f - (tp.descent() + tp.ascent()) / 2f, tp
+        )
     }
 
     /**
@@ -3179,13 +3207,15 @@ class HudView @JvmOverloads constructor(
         val bw = tw + 16f
         val bh = 18f
         val cx = w / 2f
-        val top = HudRenderPolicy.tripleBandTop(h) - bh - 6f
+        // v0.86 (ROKID-GEN1-GEN2-AUTO-LAYOUT-01): 가로형(480×380)에서 자동 종료 배너와 2px 겹치지 않게 정책이 자리를 정한다
+        val r = HudRenderPolicy.eyeBreakBadgeRect(w, h, bw, bh)
+        val top = r[1]
         val edge = ringPaint().apply {
             style = Paint.Style.STROKE; strokeWidth = 1.2f; color = hudBrightGreen
         }
         val bg = ringPaint().apply { style = Paint.Style.FILL; color = Color.BLACK; alpha = 230 }
-        canvas.drawRoundRect(cx - bw / 2f, top, cx + bw / 2f, top + bh, 5f, 5f, bg)
-        canvas.drawRoundRect(cx - bw / 2f, top, cx + bw / 2f, top + bh, 5f, 5f, edge)
+        canvas.drawRoundRect(r[0], r[1], r[2], r[3], 5f, 5f, bg)
+        canvas.drawRoundRect(r[0], r[1], r[2], r[3], 5f, 5f, edge)
         canvas.drawText(text, cx, top + bh - 4.5f, p)
     }
 
@@ -3219,7 +3249,7 @@ class HudView @JvmOverloads constructor(
             state.batteryBottom -> HudRenderPolicy.tripleBatteryRect(w, height.toFloat())
             else -> HudRenderPolicy.topBatteryRect(w, height.toFloat())
         }
-        val batScale = if (topMode) 1f else HudRenderPolicy.tripleCenterScale(height.toFloat())
+        val batScale = if (topMode) 1f else HudRenderPolicy.tripleCenterScale(w, height.toFloat())
         val batTextSize = if (topMode) HudRenderPolicy.TOP_BATTERY_TEXT_SIZE
             else HudRenderPolicy.TRIPLE_BATTERY_TEXT_SIZE * batScale
         val phoneTextSize = if (topMode) HudRenderPolicy.TOP_PHONE_BATTERY_TEXT_SIZE
@@ -3623,6 +3653,10 @@ class HudView @JvmOverloads constructor(
             HudRenderPolicy.isRoundaboutManeuver(activeManeuver()) ||
                 state.instruction.contains("회전교차로") || state.instruction.contains("로터리")
             )
+        // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 출구 번호가 없으면 번호 없는 회전교차로 도식 폴백(번호를 지어내지 않는다)
+        val roundaboutNumberless = isDriving() && HudRenderPolicy.tripleShowsRoundaboutNumberlessDiagram(
+            activeManeuver(), state.instruction, state.roundaboutExit
+        )
         val compareKind = if (isDriving()) HudRenderPolicy.tripleJunctionCompareKind(
             state.underpass, state.structureKind, activeManeuver(), activeInstruction(), state.highwayGuideKind
         ) else ""
@@ -3647,6 +3681,7 @@ class HudView @JvmOverloads constructor(
         } else if (isDriving() && !state.indoorParking && !eyeMinimal) {
             if (doubleJct != null) drawTripleDoubleJctDiagram(canvas, w, h, doubleJct)
             else if (roundaboutShown) drawTripleRoundaboutDiagram(canvas, w, h, state.roundaboutExit)
+            else if (roundaboutNumberless) drawTripleRoundaboutNumberlessDiagram(canvas, w, h)
             else if (confusingFork != null) drawTripleConfusingForkDiagram(canvas, w, h, confusingFork)
             else if (compareKind.isNotEmpty()) drawTripleJunctionCompare(canvas, w, h, compareKind)
             else if (HudRenderPolicy.tripleShowsTollCue(state.tollName, state.tollDistM)) drawTripleTollCueBanner(canvas, w, h)
@@ -3859,7 +3894,8 @@ class HudView @JvmOverloads constructor(
         val roadSignSpec = if (isDriving() && !isWalkingHud() && !arrived && !transitStopLabelShown && !eyeMinimal) {
             com.rokid.hud.shared.guide.TripleRoadSignPolicy.build(
                 maneuver = centerManeuver, distanceText = signDistance,
-                dirLabel = dirLabel, roadName = state.roadName, fallbackText = roadText
+                dirLabel = dirLabel, roadName = state.roadName, fallbackText = roadText,
+                ref = state.roadRef
             )
         } else null
         if (roadSignSpec != null && roadSignSpec.hasContent()) {
@@ -3967,7 +4003,7 @@ class HudView @JvmOverloads constructor(
         val r = HudRenderPolicy.tripleTransitVehicleRect(w, h, state.mapOnRight)
         val cx = (r[0] + r[2]) / 2f
         val cy = (r[1] + r[3]) / 2f
-        val size = HudRenderPolicy.TRIPLE_TRANSIT_VEHICLE_SIZE * HudRenderPolicy.tripleCenterScale(h)
+        val size = HudRenderPolicy.TRIPLE_TRANSIT_VEHICLE_SIZE * HudRenderPolicy.tripleCenterScale(w, h)
         when (kind) {
             "subway" -> drawTripleSubwayIcon(canvas, cx, cy, size)
             "train" -> drawTripleTrainIcon(canvas, cx, cy, size)
@@ -3984,7 +4020,7 @@ class HudView @JvmOverloads constructor(
         val text = HudRenderPolicy.tripleViaLabel(state.viaPoints)
         if (text.isBlank()) return false
         val r = HudRenderPolicy.tripleTransitArrivalRect(w, h, state.mapOnRight)
-        val scale = HudRenderPolicy.tripleCenterScale(h)
+        val scale = HudRenderPolicy.tripleCenterScale(w, h)
         val p = ringPaint().apply {
             color = hudGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -4007,7 +4043,7 @@ class HudView @JvmOverloads constructor(
         val text = HudRenderPolicy.tripleTransitBannerText(state.transitBoardText, state.transitArrivalText)
         if (!HudRenderPolicy.tripleShowsTransitArrival(text)) return
         val r = HudRenderPolicy.tripleTransitArrivalRect(w, h, state.mapOnRight)
-        val scale = HudRenderPolicy.tripleCenterScale(h)
+        val scale = HudRenderPolicy.tripleCenterScale(w, h)
         val p = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -4705,6 +4741,33 @@ class HudView @JvmOverloads constructor(
     }
 
     /**
+     * v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): **번호 없는 회전교차로 도식 폴백** —
+     * 출구 번호를 모르면 `max(3, N)` 처럼 출구 수·번호를 지어내지 않고, 링 + 진입 화살표 + `회전` 글자만 그린다.
+     * (출구 번호 1~20 이 있으면 기존 [drawTripleRoundaboutDiagram] 이 번호·목표 출구 강조를 그린다.)
+     */
+    private fun drawTripleRoundaboutNumberlessDiagram(canvas: Canvas, w: Float, h: Float) {
+        val r = HudRenderPolicy.tripleRoundaboutRect(w, h, state.mapOnRight)
+        val cx = (r[0] + r[2]) / 2f
+        val cy = (r[1] + r[3]) / 2f - 1f
+        val radius = minOf((r[3] - r[1]) * 0.34f, (r[2] - r[0]) * 0.26f)
+        val ring = ringPaint().apply {
+            color = hudMapGreen; style = Paint.Style.STROKE; strokeWidth = 2.0f; strokeCap = Paint.Cap.ROUND
+        }
+        canvas.drawCircle(cx, cy, radius, ring)
+        // 진입 화살표(아래 → 링)만 — 출구 번호·목표 출구 호는 그리지 않는다
+        val entry = ringPaint().apply { color = hudBrightGreen; style = Paint.Style.FILL }
+        forkArrowHead(canvas, cx, cy + radius - 1f, 0f, -1f, 7f, entry)
+        val lp = ringPaint().apply {
+            color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 9f; textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(
+            fitTextToWidth(HudRenderPolicy.ROUNDABOUT_NUMBERLESS_LABEL, lp, radius * 1.9f, 0.7f),
+            cx, cy - (lp.descent() + lp.ascent()) / 2f, lp
+        )
+    }
+
+    /**
      * v0.78 (DOUBLE-JCT-DIAGRAM-01): **고속 2연속 분기(JCT/IC) 도식** — 굵은 경로가 첫 진출을 지나
      * 이어서 N m 뒤 두 번째 분기로 꺾이는 2단 도식 + 출구·거리 라벨 + 흐린 대안 경로.
      */
@@ -5054,7 +5117,7 @@ class HudView @JvmOverloads constructor(
     /** v6.7 (5): 톨게이트 500m 안 — 가운데 구역 맨 아래 줄에 차종별 예상 통행료 + 출처 꼬리표를 그린다. */
     private fun drawTripleTollLine(canvas: Canvas, w: Float, h: Float, text: String) {
         val r = HudRenderPolicy.tripleTransitArrivalRect(w, h, state.mapOnRight)
-        val scale = HudRenderPolicy.tripleCenterScale(h)
+        val scale = HudRenderPolicy.tripleCenterScale(w, h)
         val p = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -5515,6 +5578,36 @@ class HudView @JvmOverloads constructor(
     }
 
     /**
+     * v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): **노선번호 방패** — 작은 방패 테두리 안에 OSM `ref` 숫자(예: `120`).
+     * 폰이 보낸 `state.roadRef` 가 있을 때만 도로표지판 상자 오른쪽에 그린다(없으면 그리지 않는다).
+     */
+    private fun drawRouteRefShield(canvas: Canvas, cx: Float, cy: Float, size: Float, ref: String) {
+        val half = size / 2f
+        val stroke = ringPaint().apply {
+            color = hudGreen; style = Paint.Style.STROKE
+            strokeWidth = kotlin.math.max(1.1f, size * 0.09f)
+            strokeJoin = Paint.Join.ROUND
+        }
+        val shield = ringPath().apply {
+            moveTo(cx, cy - half)
+            cubicTo(cx + half * 0.9f, cy - half * 0.8f, cx + half, cy - half * 0.1f, cx + half, cy + half * 0.1f)
+            cubicTo(cx + half * 0.8f, cy + half * 0.7f, cx + half * 0.3f, cy + half * 0.9f, cx, cy + half)
+            cubicTo(cx - half * 0.3f, cy + half * 0.9f, cx - half * 0.8f, cy + half * 0.7f, cx - half, cy + half * 0.1f)
+            cubicTo(cx - half, cy - half * 0.1f, cx - half * 0.9f, cy - half * 0.8f, cx, cy - half)
+            close()
+        }
+        canvas.drawPath(shield, stroke)
+        val tp = ringPaint().apply {
+            color = hudBrightGreen
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = size * 0.52f
+            textAlign = Paint.Align.CENTER
+        }
+        val fitted = fitTextToWidth(ref, tp, size * 0.86f, 0.55f)
+        canvas.drawText(fitted, cx, cy - (tp.descent() + tp.ascent()) / 2f, tp)
+    }
+
+    /**
      * v0.85 (TRIPLE-ROAD-SIGN-BOX-01): **하단 3분할 우측 안내 글자 — 도로표지판 스타일 상자**.
      *
      * [HudRenderPolicy.tripleRoadRect] 안에만 그린다(겹침 0px).
@@ -5547,8 +5640,12 @@ class HudView @JvmOverloads constructor(
         drawManeuverArrow(canvas, ax, cy, arrowSize, spec.arrowManeuver, color = hudBrightGreen, weight = 0.85f)
         // 글자 줄 — 화살표 오른쪽 ~ 상자 오른쪽 안쪽
         val textLeft = ax + arrowSize / 2f + 2.5f
-        val textRight = right - 3f
+        // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 노선번호(OSM ref)가 있을 때만 상자 오른쪽에 작은 방패를 그린다(없으면 생략)
+        val refText = spec.ref.trim()
+        val shieldSize = if (refText.isBlank()) 0f else (boxH - 5f).coerceIn(11f, 18f)
+        val textRight = right - 3f - if (refText.isBlank()) 0f else shieldSize + 2f
         val maxW = (textRight - textLeft).coerceAtLeast(10f)
+        if (refText.isNotBlank()) drawRouteRefShield(canvas, right - 3f - shieldSize / 2f, cy, shieldSize, refText)
         val rows = com.rokid.hud.shared.guide.TripleRoadSignPolicy.textRows(spec, boxH)
         if (rows.isEmpty()) return
         val cwScale = HudRenderPolicy.tripleCenterWidthScale(width.toFloat(), state.mapOnRight).coerceIn(0.75f, 1f)
@@ -5603,7 +5700,7 @@ class HudView @JvmOverloads constructor(
         val tp = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            textSize = 8.5f * HudRenderPolicy.tripleCenterScale(height.toFloat()).coerceIn(0.8f, 1f)
+            textSize = 8.5f * HudRenderPolicy.tripleCenterScale(width.toFloat(), height.toFloat()).coerceIn(0.8f, 1f)
         }
         for (p in pois) {
             val s = projectToScreen(p.lat, p.lng, gpxX, gpxY, n, scale, cx, cy)
@@ -5668,7 +5765,7 @@ class HudView @JvmOverloads constructor(
             state.landmarks, state.latitude, state.longitude
         )
         if (items.isEmpty()) return
-        val s = HudRenderPolicy.tripleCenterScale(height.toFloat()).coerceIn(0.8f, 1f)
+        val s = HudRenderPolicy.tripleCenterScale(width.toFloat(), height.toFloat()).coerceIn(0.8f, 1f)
         val tp = ringPaint().apply {
             color = hudBrightGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
