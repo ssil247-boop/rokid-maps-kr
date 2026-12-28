@@ -1052,6 +1052,8 @@ class NavigationDemoPlayer(
                     schoolZoneDistStartM = hazard.schoolStartM,
                     schoolZoneDistEndM = hazard.schoolEndM,
                     schoolZoneName = hazard.schoolName,
+                    // v0.86.1: 모의주행 구간에도 도로명을 실어 고속도로 스쿨존 차단·도로 구분 표시를 실주행과 맞춘다
+                    roadName = leg.roadName,
                     transitStopInfo = transitInfo,
                     iconMode = segIconMode,
                     transitArrivalText = arrivalHud,
@@ -1168,11 +1170,14 @@ class NavigationDemoPlayer(
         val startM = leg.startM
         val endM = leg.endM
         val mid = (startM + endM) / 2.0
-        val zone = hazards.filter { it.kind == RouteHazard.KIND_SCHOOL_ZONE }
+        // v0.86.1 (v0.87-HIGHWAY-SCHOOLZONE-SUPPRESS-01 선반영): 모의주행도 고속도로·도시고속도로·자동차전용도로에서는
+        // 스쿨존(공식 DB·사용자 제보) 안내를 모두 차단한다 — 실주행과 같은 SchoolZoneHighwayGuard 를 쓴다.
+        val highwaySuppressed = SchoolZoneHighwayGuard.suppress(leg.roadClass, leg.roadName, -1, resolvedLimit)
+        val zone = if (highwaySuppressed) null else hazards.filter { it.kind == RouteHazard.KIND_SCHOOL_ZONE }
             .minByOrNull { kotlin.math.abs(it.distAlongM - mid) }
         val zoneRadius = zone?.radiusM?.takeIf { it > 0 } ?: RouteHazard.DEFAULT_ZONE_RADIUS_M
         val inZone = zone != null && kotlin.math.abs(zone.distAlongM - mid) <= zoneRadius
-        val schoolAhead = hazards.filter { it.kind == RouteHazard.KIND_SCHOOL_ZONE }
+        val schoolAhead = if (highwaySuppressed) null else hazards.filter { it.kind == RouteHazard.KIND_SCHOOL_ZONE }
             .map { it.distAlongM }
             .filter { it > mid }
             .minOrNull()

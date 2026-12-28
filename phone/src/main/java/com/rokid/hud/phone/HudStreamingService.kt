@@ -545,6 +545,9 @@ class HudStreamingService : Service() {
     @Volatile private var schoolZoneDistM: Int = -1
     @Volatile private var schoolZoneName: String = ""
     @Volatile private var inSchoolZone: Boolean = false
+    /** v0.86.1 (v0.87-HIGHWAY-SCHOOLZONE-SUPPRESS-01 선반영): 실주행에서 해석된 현재 도로 구분·도로명 — 고속 스쿨존 차단 판정용 */
+    @Volatile private var currentRoadClassKey: String = ""
+    @Volatile private var currentRoadNameResolved: String = ""
     /** v6.0 2단계: 제한속도 하향 예고 코치 1회 래치 키 */
     private var limitDropCoachKey: String = ""
     @Volatile private var lastSchoolZoneAtMs: Long = 0L
@@ -1776,6 +1779,8 @@ class HudStreamingService : Service() {
         schoolZoneDistM = -1
         schoolZoneName = ""
         inSchoolZone = false
+        currentRoadClassKey = ""
+        currentRoadNameResolved = ""
         sectionTracker.clear()
         sectionRemainingM = -1
         sectionLimitKmh = -1
@@ -5143,6 +5148,9 @@ class HudStreamingService : Service() {
         ) else RoadClassDecision(roadClassRaw, roadNameRaw, false)
         val roadClass = roadDecision.roadClass
         val roadName = roadDecision.roadName
+        // v0.86.1: 스쿨존 고속 차단 판정이 같은 틱의 도로 구분·도로명을 쓰게 한다
+        currentRoadClassKey = roadClass.key
+        currentRoadNameResolved = roadName
         // v0.75 (REROUTE-HWY-01): 실제 도로 관측(고속도로 판정·속도 추세·램프 이력·방위·정확도)을 내비에 넘겨
         //   경로이탈·도로 불일치(국도 안내 중 고속도로 진입 등)면 즉시 최적경로로 재탐색한다.
         if (isDrivingGuidance()) {
@@ -5520,6 +5528,19 @@ class HudStreamingService : Service() {
      * v2.22: 어린이보호구역 진입 전 경고와 구역 안 상태를 갱신한다.
      * 내장 공식 표준데이터만 쓰고(네트워크 없음), 구역마다 한 번만 음성으로 알린다.
      */
+    /**
+     * v0.86.1 (v0.87-HIGHWAY-SCHOOLZONE-SUPPRESS-01 선반영): 지금 주행 도로가 고속도로·도시고속도로·자동차전용도로라서
+     * 스쿨존 안내를 모두 차단해야 하는가. 도로 구분·도로명은 같은 틱의 해석 결과를 쓰고, 도로 등급은 유효 창으로 거른다.
+     */
+    private fun isSchoolZoneSuppressedOnHighway(loc: Location): Boolean {
+        val roadName = currentRoadNameResolved.ifBlank { currentRoadNameForReport() }
+        val roadClass = currentRoadClassKey.ifBlank {
+            try { navigationManager?.displayState()?.roadClass?.key.orEmpty() } catch (_: Exception) { "" }
+        }
+        val category = try { effectiveTmapCategory(loc.latitude, loc.longitude) } catch (_: Exception) { -1 }
+        return SchoolZoneHighwayGuard.suppress(roadClass, roadName, category, currentLimitKmh)
+    }
+
     /** v3.9: 내장 어린이보호구역 DB + 사용자 음성 제보 오버라이드(등록/해제)를 합친 주변 보호구역. */
     private fun effectiveSchoolZonesNear(lat: Double, lng: Double, radiusM: Double): List<SchoolZone> {
         val db = try {
@@ -5540,6 +5561,17 @@ class HudStreamingService : Service() {
             schoolZoneName = ""
             inSchoolZone = false
             schoolZoneTracker.clear()
+            return
+        }
+        // v0.86.1 (v0.87-HIGHWAY-SCHOOLZONE-SUPPRESS-01 선반영): 고속도로·도시고속도로·자동차전용도로 주행 중에는
+        // 공식 스쿨존 DB·POI·사용자/음성 제보 스쿨존까지 모두 음성·아이콘·배지·zoneDist 표시를 차단한다.
+        // (경인고속도로 64km/h·limit=100 주행 중 zoneDist=99 가 잡힌 실주행 제보)
+        if (isSchoolZoneSuppressedOnHighway(loc)) {
+            schoolZoneDistM = -1
+            schoolZoneName = ""
+            inSchoolZone = false
+            schoolZoneTracker.clear()
+            limitDropCoachKey = ""
             return
         }
         // v5.7: warnedKeys 재무장을 1000m 거리 기준으로 판정할 수 있게 요청 반경을 재무장 거리보다 조금 크게(1200m) 넓혔다.
@@ -5622,12 +5654,18 @@ class HudStreamingService : Service() {
         val lng = loc.longitude
         RoadSignClient.refresh(lat, lng)
         val features = ArrayList<RoadSignFeature>()
-        features.addAll(RoadSignClient.cached(lat, lng, 320.0))
-        try {
-            for (z in effectiveSchoolZonesNear(lat, lng, 320.0)) {
-                features.add(RoadSignFeature("school_zone:${z.key}", RoadSignKind.SCHOOL_ZONE, z.lat, z.lng, z.name))
+        // v0.86.1: 고속도로·도시고속도로 주행 중에는 OSM 표지(POI) 스쿨존도 표지·음성에 싣지 않는다
+        val highwayZoneSuppressed = isSchoolZoneSuppressedOnHighway(loc)
+        features.addAll(RoadSignClient.cached(lat, lng, 320.0).filter {
+            !(highwayZoneSuppressed && it.kind == RoadSignKind.SCHOOL_ZONE)
+        })
+        if (!highwayZoneSuppressed) {
+            try {
+                for (z in effectiveSchoolZonesNear(lat, lng, 320.0)) {
+                    features.add(RoadSignFeature("school_zone:${z.key}", RoadSignKind.SCHOOL_ZONE, z.lat, z.lng, z.name))
+                }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
         }
         val heading = lastHeadingDeg
         val now = System.currentTimeMillis()
@@ -6315,7 +6353,13 @@ class HudStreamingService : Service() {
                     "현재 위치를 확인하지 못해 어린이보호구역 설정을 반영하지 못했습니다."
                 } else {
                     try {
-                        userSchoolZoneStore.add(p.first, p.second, cmd.add)
+                        if (cmd.add) {
+                            userSchoolZoneStore.add(p.first, p.second, true)
+                        } else {
+                            // v0.86.1 (VOICE-SCHOOLZONE-CMD-CLASSIFY-01): 삭제·해제 경로 — 방금 추가한/인근 사용자 제보
+                            // 보호구역을 실제로 지우고(최대 1km) 현재 자리에 해제(억제) 오버라이드를 남긴다.
+                            userSchoolZoneStore.removeAddedAndSuppress(p.first, p.second)
+                        }
                     } catch (_: Exception) {
                     }
                     // 보호구역 추적 상태를 즉시 다시 계산하도록 초기화
@@ -6326,7 +6370,7 @@ class HudStreamingService : Service() {
                     lastSchoolZoneAtMs = 0L
                     broadcastStateNow()
                     submitRoadReport("school_zone", if (cmd.add) "add" else "remove", p.first, p.second)
-                    if (cmd.add) "여기 어린이보호구역으로 등록했습니다." else "여기 어린이보호구역 지정을 해제했습니다."
+                    if (cmd.add) "여기 어린이보호구역으로 등록했습니다." else "어린이보호구역 삭제를 반영했습니다."
                 }
             }
             is FieldReportCommand.SetElderlyZone -> {

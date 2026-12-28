@@ -30,6 +30,8 @@ class UserSchoolZoneOverrideStore(
         const val DEDUPE_RADIUS_M = 40.0
         const val MAX_OVERRIDES = 200
         const val KEY_OVERRIDES = "user_school_zone_overrides_v1"
+        /** v0.86.1 (VOICE-SCHOOLZONE-CMD-CLASSIFY-01): 삭제 명령이 방금 추가한/인근 사용자 제보 보호구역을 찾는 반경(m). */
+        const val DELETE_NEAREST_RADIUS_M = 1000.0
     }
 
     fun all(): List<UserSchoolZoneOverride> {
@@ -84,6 +86,39 @@ class UserSchoolZoneOverrideStore(
         return all()
             .filter { AheadGeometry.haversineM(lat, lng, it.lat, it.lng) <= it.radiusM }
             .minByOrNull { AheadGeometry.haversineM(lat, lng, it.lat, it.lng) }
+    }
+
+    /**
+     * v0.86.1 (VOICE-SCHOOLZONE-CMD-CLASSIFY-01): 삭제 명령 — 가장 가까운(반경 [radiusM]) **사용자 등록**(add=true)
+     * 오버라이드를 지운다. `"방금 입력한 어린이 보호구역 삭제"` 처럼 추가한 뒤 40m 넘게 이동한 위치에서도 지울 수 있게
+     * 기본 반경을 1km 로 둔다. 지운 항목이 없으면 null.
+     */
+    fun removeNearestAdded(lat: Double, lng: Double, radiusM: Double = DELETE_NEAREST_RADIUS_M): UserSchoolZoneOverride? {
+        if (lat == 0.0 && lng == 0.0) return null
+        val list = all().toMutableList()
+        val target = list.filter { it.add && AheadGeometry.haversineM(lat, lng, it.lat, it.lng) <= radiusM }
+            .minByOrNull { AheadGeometry.haversineM(lat, lng, it.lat, it.lng) } ?: return null
+        list.remove(target)
+        save(list.sortedByDescending { it.createdAtMs })
+        return target
+    }
+
+    /**
+     * v0.86.1: 음성 삭제·해제 명령의 처리 경로.
+     * ① 인근(가장 가까운) 사용자 등록 보호구역을 지우고 ② 현재 자리에 해제(억제) 오버라이드를 남겨
+     * 내장 DB 보호구역도 반경 안에서 안내하지 않게 한다.
+     * @return 지운 사용자 등록 오버라이드(없으면 null)
+     */
+    fun removeAddedAndSuppress(
+        lat: Double,
+        lng: Double,
+        radiusM: Double = DELETE_NEAREST_RADIUS_M,
+        nowMs: Long = clock()
+    ): UserSchoolZoneOverride? {
+        if (lat == 0.0 && lng == 0.0) return null
+        val removed = removeNearestAdded(lat, lng, radiusM)
+        add(lat, lng, add = false, nowMs = nowMs)
+        return removed
     }
 
     /** 같은 자리 오버라이드를 지운다. */

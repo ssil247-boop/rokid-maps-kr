@@ -105,7 +105,14 @@ object VoiceFieldReportParser {
 
         // 1) 보호구역 등록/해제 — 어린이 · 노인 (v6.0 P5-11: 부정어를 그 구역 문구 뒤에서만 판정)
         if (isElderlyZoneMention(text)) return FieldReportCommand.SetElderlyZone(isAffirmativeForZone(text, listOf("노인보호구역", "노인보호", "노인구역", "실버존", "실버구역")))
-        if (isSchoolZoneMention(text)) return FieldReportCommand.SetSchoolZone(isAffirmativeForZone(text, listOf("어린이보호구역", "어린이보호", "보호구역", "스쿨존")))
+        if (isSchoolZoneMention(text)) {
+            // v0.86.1 (VOICE-SCHOOLZONE-CMD-CLASSIFY-01): `"고속도로 내 어린이 보호구역 안내"`·
+            // `"고속도로 어린이 보호구역 오류"` 같은 **안내 요청·오류 신고** 문장은 SetSchoolZone 추가로 실행하지 않고
+            // Unknown(기록 전용 recorded_only)으로 보낸다. 삭제 표현(`"방금 입력한 어린이 보호구역 삭제"`)은
+            // isAffirmativeForZone 이 false 로 판정해 삭제·억제 경로(SetSchoolZone(false))로 간다.
+            if (isSchoolZoneErrorOrGuidanceText(text)) return FieldReportCommand.Unknown(raw.trim())
+            return FieldReportCommand.SetSchoolZone(isAffirmativeForZone(text, listOf("어린이보호구역", "어린이보호", "보호구역", "스쿨존")))
+        }
 
         // 1.2) v5.8 (6): 안경 원터치 + 음성 AR 방향 수정 — "좌회전 방향으로 바꿔" · "우회전으로 수정" · "직진으로 정정"
 
@@ -218,6 +225,14 @@ object VoiceFieldReportParser {
 
     private fun isSchoolZoneMention(t: String): Boolean =
         listOf("어린이보호구역", "어린이보호", "보호구역", "스쿨존").any { t.contains(it) }
+
+    /**
+     * v0.86.1 (VOICE-SCHOOLZONE-CMD-CLASSIFY-01): 보호구역 문장에 섞인 **오류·신고·안내·부재** 표현.
+     * 이런 문장은 추가(등록) 명령이 아니다 — 오안내 신고·오류 제보·안내 방식 요청이 스쿨존을 새로 등록하던 문제를 막는다.
+     * (부정·해제 표현 `아냐`·`아니야`·`아니고`·`삭제`·`해제` 는 여전히 SetSchoolZone(false) 해제·삭제 경로다.)
+     */
+    fun isSchoolZoneErrorOrGuidanceText(t: String): Boolean =
+        listOf("오류", "오안내", "잘못", "틀렸", "틀려", "안내", "제보", "신고", "아님", "없음").any { t.contains(it) }
 
     /**
      * v6.7 (2): 이동식 카메라 제보 — "이동식 카메라"·"이동카메라"·"이동단속"·"이동식 단속카메라"·
