@@ -79,14 +79,27 @@ object StructureAdvancePolicy {
      * 안내문구·도로명에서 구조물 종류를 판정한다.
      * 우선순위: 지하차도 → 고가도로 → 터널 → 진출 → 합류.
      */
-    fun kindOf(instruction: String?, roadName: String? = null, turnType: Int = 0): StructureKind {
+    fun kindOf(
+        instruction: String?,
+        roadName: String? = null,
+        turnType: Int = 0,
+        /** v0.90 (W-02): TMAP LineString 시설물 구분 — `tunnel` · `overpass` · `underpass` · `bridge` */
+        facilityKind: String? = null
+    ): StructureKind {
         // v0.69 (4): TMAP 공식 turnType — 120 고가도로(진입), 124 고가도로옆(지상 옆길)
         if (turnType == 124) return StructureKind.OVERPASS_SIDE
         if (turnType == 120) return StructureKind.OVERPASS
         // v0.83 (TMAP-BRIDGE-KIND-01): TMAP turnType 122 = 교량
         if (turnType == 122) return StructureKind.BRIDGE
         val text = listOf(instruction.orEmpty(), roadName.orEmpty()).joinToString(" ").trim()
-        if (text.isEmpty()) return StructureKind.NONE
+        // v0.90 (W-02): 문구에 이름(예: `광안대로`)만 있어 토큰이 없을 때 TMAP facilityKind 를 근거로 삼는다
+        if (text.isEmpty()) return when (facilityKind?.trim()?.lowercase()) {
+            "tunnel" -> StructureKind.TUNNEL
+            "overpass" -> StructureKind.OVERPASS
+            "underpass" -> StructureKind.UNDERPASS
+            "bridge" -> StructureKind.BRIDGE
+            else -> StructureKind.NONE
+        }
         if (UNDERPASS_TOKENS.any { text.contains(it) }) return StructureKind.UNDERPASS
         // `고가` 는 단독보다 `고가도로`·`고가로`·`고가 진입` 같은 복합 표기를 우선한다.
         if (OVERPASS_TOKENS.any { text.contains(it) } || Regex("(^|[\\s—\\-])고가($|[\\s—\\-])").containsMatchIn(text)) {
@@ -100,7 +113,14 @@ object StructureAdvancePolicy {
             BRIDGE_TOKENS.any { text.contains(it) }) return StructureKind.BRIDGE
         if (EXIT_TOKENS.any { text.contains(it) }) return StructureKind.EXIT
         if (MERGE_TOKENS.any { text.contains(it) }) return StructureKind.MERGE
-        return StructureKind.NONE
+        // v0.90 (W-02): 문구 토큰으로 못 가린 구조물은 공식 facilityKind 로 판정한다
+        return when (facilityKind?.trim()?.lowercase()) {
+            "tunnel" -> StructureKind.TUNNEL
+            "overpass" -> StructureKind.OVERPASS
+            "underpass" -> StructureKind.UNDERPASS
+            "bridge" -> StructureKind.BRIDGE
+            else -> StructureKind.NONE
+        }
     }
 
     /** 구조물 이름을 안내문구·시설물 이름에서 짧게 뽑는다 — 예: `원이시루 터널`, `문학지하차도`. 모르면 빈 문자열. */

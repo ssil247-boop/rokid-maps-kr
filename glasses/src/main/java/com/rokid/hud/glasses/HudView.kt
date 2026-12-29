@@ -3745,13 +3745,15 @@ class HudView @JvmOverloads constructor(
         // v0.78: 고속 2연속 분기 · 회전교차로 출구 도식 · 교차로 비교 도식 · 요금소 하이패스 큐
         // v0.87 (GANTRY-CHAIN-DIAGRAM-01): 문형 2단 선화가 활성이면 doubleJct/confusingFork 도식을 이중 표시하지 않는다
         val doubleJct = if (isDriving() && !gantryChainOn) com.rokid.hud.shared.guide.DoubleJctPolicy.decode(state.doubleJct) else null
+        // v0.90 (S2-N01): 지난 회전 문구(state.instruction) 대신 **화면이 가리키는 문구**(activeInstruction()) 로 판정 —
+        //   회전교차로를 빠져나온 직후 최대 345m 동안 출구 도식이 남던 문제 수정
         val roundaboutShown = isDriving() && state.roundaboutExit in 1..20 && (
             HudRenderPolicy.isRoundaboutManeuver(activeManeuver()) ||
-                state.instruction.contains("회전교차로") || state.instruction.contains("로터리")
+                activeInstruction().contains("회전교차로") || activeInstruction().contains("로터리")
             )
         // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 출구 번호가 없으면 번호 없는 회전교차로 도식 폴백(번호를 지어내지 않는다)
         val roundaboutNumberless = isDriving() && HudRenderPolicy.tripleShowsRoundaboutNumberlessDiagram(
-            activeManeuver(), state.instruction, state.roundaboutExit
+            activeManeuver(), activeInstruction(), state.roundaboutExit
         )
         val compareKind = if (isDriving()) HudRenderPolicy.tripleJunctionCompareKind(
             state.underpass, state.structureKind, activeManeuver(), activeInstruction(), state.highwayGuideKind
@@ -3946,9 +3948,11 @@ class HudView @JvmOverloads constructor(
         // v0.81 (TURN-ARROW-DIRECTION-LABEL-01): 화살표로 방향 안내 중이면 어느 방향인지 방면 글자를 함께 — `가정역 사거리 방면`·`봉오대로`
         //   (안내문 → 교차로명 → 랜드마크 → 도로명 → 목적지 순 폴백, 없으면 지어내지 않는다).
         // v0.89 (#3 RIGHT-PANEL-DIRECTION-TEXT-01): 화면은 항상 `○○ 방향` (음성은 `○○ 방면` — 접미만 다름)
+        // v0.90 (S2-N01): 회전 통과(turnCleared) 뒤에는 지나온 스텝 랜드마크(state.landmark)를 쓰지 않고
+        //   다음 회전 랜드마크(state.nextLandmark)로 폴백한다 — 지난 지명이 방면 글자에 남던 문제 수정
         val dirLabel = if (isDriving()) com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.screenLabel(
             activeInstruction(), state.roadName,
-            state.landmark.ifBlank { state.nextLandmark }, state.destName
+            (if (state.turnCleared) "" else state.landmark).ifBlank { state.nextLandmark }, state.destName
         ) else ""
         turnDirectionLabelNow = dirLabel
         val isTurnArrow = centerManeuver.isNotBlank() &&
@@ -4274,6 +4278,43 @@ class HudView @JvmOverloads constructor(
         canvas.drawPath(p, solidDimGreen())
     }
 
+    /**
+     * v0.90 (#4 UNDERPASS-OVERPASS-SIDE-CLARITY-01): 진입 그림 옆의 **흐린 옆길 힌트 화살표** —
+     * 진입 시 옆길 화살표를 생략하지 않고 흐리게만 표시한다(흑·녹 2색만 사용).
+     */
+    private fun drawSolidSideHintArrow(canvas: Canvas, cx: Float, cy: Float, h: Float) {
+        val pts = com.rokid.hud.shared.guide.StructureSolidIconPolicy.cutoutArrowPoints()
+        val half = h / 2f
+        val p = ringPath()
+        var i = 0
+        while (i < pts.size) {
+            val x = cx + pts[i] * half * 0.78f
+            val y = cy + pts[i + 1] * half
+            if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+            i += 2
+        }
+        p.close()
+        val paint = ringPaint().apply {
+            style = Paint.Style.FILL
+            color = com.rokid.hud.shared.guide.StructureSolidIconPolicy.SOLID_FILL_COLOR
+            alpha = com.rokid.hud.shared.guide.StructureSolidIconPolicy.SIDE_HINT_ALPHA
+        }
+        canvas.drawPath(p, paint)
+    }
+
+    /** v0.90 (#4): 금지(비진행) 갈래 X 표시 — **검정 컷아웃만** 사용(별도 경고색 금지, 흑·녹 2색). */
+    private fun drawSolidCutoutX(canvas: Canvas, cx: Float, cy: Float, size: Float) {
+        val paint = ringPaint().apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (size * 0.24f).coerceAtLeast(1.6f)
+            strokeCap = Paint.Cap.ROUND
+            color = com.rokid.hud.shared.guide.StructureSolidIconPolicy.CUTOUT_COLOR
+        }
+        val hh = size / 2f
+        canvas.drawLine(cx - hh, cy - hh, cx + hh, cy + hh, paint)
+        canvas.drawLine(cx + hh, cy - hh, cx - hh, cy + hh, paint)
+    }
+
     private fun drawTripleTunnelPortal(canvas: Canvas, w: Float, h: Float) {
         val r = HudRenderPolicy.tripleTunnelPortalRect(w, h, state.mapOnRight)
         val cx = (r[0] + r[2]) / 2f
@@ -4344,6 +4385,10 @@ class HudView @JvmOverloads constructor(
         // 3) 가운데 검정 컷아웃 화살표(위)
         val arrowH = (bottom - bodyTop) * 0.82f
         drawSolidCutoutArrow(canvas, cx, bodyTop + (bottom - bodyTop) * 0.52f, arrowH)
+        // 4) v0.90 (#4): 진입 그림에도 옆길 화살표를 **흐리게** 표시 — 진입(밝은 본선 화살표) vs 옆길(흐린 화살표) 구분
+        if (com.rokid.hud.shared.guide.StructureSolidIconPolicy.entryShowsDimSideArrow(solidStructureSpec())) {
+            drawSolidSideHintArrow(canvas, cx + halfW * 1.30f, bodyTop + (bottom - bodyTop) * 0.52f, arrowH * 0.62f)
+        }
     }
 
     /**
@@ -4707,6 +4752,10 @@ class HudView @JvmOverloads constructor(
             val ay = bottom - (bottom - deckY) * (0.20f + k * 0.20f)
             canvas.drawLine(ax, ay, ax + 9f, ay - 6f, ch)
             canvas.drawLine(ax + 9f, ay - 6f, ax + 1f, ay - 10f, ch)
+        }
+        // 6) v0.90 (#4): 고가 진입 그림에도 옆길(지상) 화살표를 **흐리게** 표시
+        if (com.rokid.hud.shared.guide.StructureSolidIconPolicy.entryShowsDimSideArrow(solidStructureSpec())) {
+            drawSolidSideHintArrow(canvas, cx + halfW * 1.26f, bottom - (bottom - top) * 0.30f, (bottom - top) * 0.40f)
         }
     }
 
@@ -5115,6 +5164,10 @@ class HudView @JvmOverloads constructor(
         }
         canvas.drawPath(body, solidDimGreen())
         drawSolidCutoutArrow(canvas, ux, bodyTop + (bottom - bodyTop) * 0.52f, (bottom - bodyTop) * 0.86f)
+        // v0.90 (#4): 금지(비진행) 갈래 — 검정 컷아웃 X 만(흑·녹 2색). 별도 경고색을 쓰지 않는다.
+        if (com.rokid.hud.shared.guide.StructureSolidIconPolicy.forbiddenUsesOnlyTwoColorCutout()) {
+            drawSolidCutoutX(canvas, ux, top + hgt * 0.20f, 7.5f)
+        }
         // 2) 우리 경로 — 지상 옆길: 밝은 녹색 솔리드 화살표 + 지면 막대
         val gx = cx + side * 28f
         canvas.drawRoundRect(gx - 16f, bottom - 3f, gx + 16f, bottom, 1.5f, 1.5f, solidGreen())
@@ -5159,6 +5212,10 @@ class HudView @JvmOverloads constructor(
         if (highlightTop) {
             canvas.drawRoundRect(gx - 13f, bottom - 2.5f, gx + 13f, bottom, 1.2f, 1.2f, solidDimGreen())
             drawSolidDimGreenArrow(canvas, gx, arrowCy, groundH)
+            // v0.90 (#4): 비진행(금지) 지상 갈래 — 검정 컷아웃 X 만
+            if (com.rokid.hud.shared.guide.StructureSolidIconPolicy.forbiddenUsesOnlyTwoColorCutout()) {
+                drawSolidCutoutX(canvas, gx, arrowCy, 7.5f)
+            }
         } else {
             canvas.drawRoundRect(gx - 13f, bottom - 2.5f, gx + 13f, bottom, 1.2f, 1.2f, solidGreen())
             drawSolidGreenArrow(canvas, gx, arrowCy, groundH)
@@ -5874,6 +5931,10 @@ class HudView @JvmOverloads constructor(
                 val path = ringPath()
                 path.moveTo(xs[0], ys[0])
                 for (i in 1 until wps.size) path.lineTo(xs[i], ys[i])
+                // v0.90 (#15): 회전 임박(≤80m)이면 경로 리본을 더 굵게 강조(밝은 #00FF66 유지)
+                val turnBold = isDriving() && HudRenderPolicy.tripleTurnImminentBold(state.distToNextStep)
+                tripleRouteCasingPaint.strokeWidth = HudRenderPolicy.tripleRouteCasingStroke(turnBold)
+                tripleRouteCorePaint.strokeWidth = HudRenderPolicy.tripleRouteCoreStroke(turnBold)
                 // v4.6: 이중 리본 — 낮은 알파 케이싱 + 밝은 코어
                 canvas.drawPath(path, tripleRouteCasingPaint)
                 canvas.drawPath(path, tripleRouteCorePaint)
@@ -6265,17 +6326,39 @@ class HudView @JvmOverloads constructor(
             else -> 9
         }
         val half = 6.5f
+        // v0.90 (#15): 운전 중에는 시설 아이콘 밀도를 줄여 **최대 1개**만 — 경로·자차·회전 화살표가 주인공
+        val maxIcons = if (isDriving()) 1 else items.size
+        var placed = 0
         for (lm in items.sortedBy { prio(it) }) {
+            if (placed >= maxIcons) break
             val cat = com.rokid.hud.shared.guide.MapPoiIconPolicy.category(lm.kind, lm.name)
             if (cat.isEmpty()) continue
             val pos = projectToScreen(lm.lat, lm.lng, gpxX, gpxY, n, scale, cx, cy)
+            // v0.90 (#2 MAP-LANDMARK-SHORT-LABEL-01): 헷갈리는 분류(경찰·소방·학교·병원·관공서)만 약칭 라벨을 단다
+            val label = com.rokid.hud.shared.guide.MapPoiIconPolicy.shortLabel(cat, lm.name)
+            val labelPaint = ringPaint().apply {
+                color = hudBrightGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = 9.5f
+                textAlign = Paint.Align.LEFT
+            }
+            val labelW = if (label.isNotEmpty()) labelPaint.measureText(label) else 0f
             val spot = avoid.chooseSpot(
                 routeScreen, pos[0], pos[1], half = half, occupied = occupied,
                 egoCx = cx, egoCy = cy, turnCx = turnCx, turnCy = turnCy,
-                left = left, top = top, right = left + mw, bottom = top + mh
+                left = left, top = top,
+                right = left + mw - (if (label.isNotEmpty()) labelW + half + 2f else 0f),
+                bottom = top + mh
             ) ?: continue
             occupied.add(avoid.iconRect(spot[0], spot[1], half))
             drawPoiGlyphSmall(canvas, spot[0], spot[1], cat)
+            if (label.isNotEmpty()) {
+                val tx = spot[0] + half + 1.5f
+                canvas.drawText(label, tx, spot[1] - (labelPaint.descent() + labelPaint.ascent()) / 2f, labelPaint)
+                // 라벨 박스도 충돌 영역에 넣어 다른 아이콘·라벨이 겹치지 않게 한다
+                occupied.add(com.rokid.hud.shared.guide.PoiCorridorAvoidPolicy.Rect(tx - 1f, spot[1] - 5.5f, tx + labelW + 1f, spot[1] + 5.5f))
+            }
+            placed++
         }
     }
 

@@ -235,7 +235,11 @@ data class DemoFrame(
     /** v0.89 (#12 DEMO-PARITY-TOLL-UNDERPASS-TRANSIT-01): 승차 배너(승차 전·대기) */
     val transitBoardText: String = "",
     /** v0.89 (#12): 지하철 남은 역 ≤1 내리세요 알림 */
-    val alightAlert: String = ""
+    val alightAlert: String = "",
+    /** v0.90 (W-08): 모의주행(기본·fromRoute) 다가오는 회전 탄력 예고 — 실주행 turnAhead 와 같은 필드 */
+    val turnAheadManeuver: String = "",
+    val turnAheadDistM: Int = -1,
+    val turnAheadInstruction: String = ""
 ) {
     /** 폰·안경 과속 판정과 같은 식(제한속도 + 허용). */
     fun overSpeed(toleranceKmh: Int = 3): Boolean =
@@ -423,6 +427,28 @@ class NavigationDemoPlayer(
         return "" to -1
     }
 
+    /**
+     * v0.90 (W-08): 모의주행 **다가오는 회전(탄력 예고)** — 지금 구간이 회전이 아닐 때 다음 회전 스텝의
+     * 방향·남은 거리(현재 스텝까지 남은 거리 + 다음 회전까지 간격)·안내문. 실주행 `NavigationManager.turnAhead` 와 같은 값.
+     */
+    fun turnAheadAt(elapsedMs: Int): Triple<String, Int, String> {
+        val i = segmentIndexAt(elapsedMs)
+        val cur = segments.getOrNull(i) ?: return Triple("", -1, "")
+        if (cur.arrived || isDemoTurnStep(cur.maneuver)) return Triple("", -1, "")
+        val curDist = cur.distAt(elapsedMs.coerceAtMost(cur.endMs - 1))
+        for (j in (i + 1) until segments.size) {
+            val s = segments[j]
+            if (s.arrived) return Triple("", -1, "")
+            if (!isDemoTurnStep(s.maneuver)) continue
+            var gap = 0.0
+            for (k in (i + 1)..j) gap += segments[k].distStartM.coerceAtLeast(0.0)
+            val dist = curDist + gap
+            if (dist < 5.0) return Triple("", -1, "")
+            return Triple(s.maneuver, dist.roundToInt(), s.instruction)
+        }
+        return Triple("", -1, "")
+    }
+
     /** v0.89 (#6): 다음 회전 스텝의 안내문 — `ramp/fork` 좌우 판독·2연속 분기 도식 라벨용. 없으면 빈 문자열. */
     fun nextTurnInstruction(elapsedMs: Int): String {
         val i = segmentIndexAt(elapsedMs)
@@ -480,6 +506,8 @@ class NavigationDemoPlayer(
             val alightName = stopsNow.names.getOrNull(stopsNow.alight).orEmpty()
             com.rokid.hud.shared.guide.SubwayHudPolicy.alightAlert(true, left, alightName)
         } else ""
+        // v0.90 (W-08): 모의주행(기본·fromRoute)도 실주행처럼 다가오는 회전 탄력 예고를 싣는다
+        val aheadNow = if (!finished) turnAheadAt(t) else Triple("", -1, "")
         return DemoFrame(
             elapsedMs = t,
             mode = mode,
@@ -529,7 +557,10 @@ class NavigationDemoPlayer(
             cameraIsMobile = seg.cameraIsMobile && !finished,
             transitStops = if (finished) "" else seg.transitStops,
             transitBoardText = transitBoardNow,
-            alightAlert = alightNow
+            alightAlert = alightNow,
+            turnAheadManeuver = aheadNow.first,
+            turnAheadDistM = aheadNow.second,
+            turnAheadInstruction = aheadNow.third
         )
     }
 

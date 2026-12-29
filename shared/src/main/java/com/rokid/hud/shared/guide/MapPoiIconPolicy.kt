@@ -77,9 +77,41 @@ object MapPoiIconPolicy {
     }
 
     /**
-     * v0.87 (MAP-SCHOOL-ICONS-LABELS-01): 지도 시설 아이콘 옆에 **이름 글자를 달지 않는다**.
-     * (호출부 호환용 — 모든 분류에서 false)
+     * v0.90 (#2 MAP-LANDMARK-SHORT-LABEL-01): 지도 시설 아이콘 옆 **약칭 라벨**을 다는 분류.
+     * v0.87 의 "그림만" 원칙은 유지하되, 그림만으로는 구분이 헷갈리는 분류(경찰·소방·학교·병원·관공서)만
+     * 짧은 이름을 붙인다. 지하철(전철 그림)·랜드마크(별)는 그림이 분명하므로 글자를 달지 않는다.
+     * (현재 데이터 분류는 이 7종뿐 — 주유소·충전소·약국·주차장·편의점·카페·대학교·도서관은 데이터가 없다)
      */
-    @Suppress("UNUSED_PARAMETER")
-    fun showsLabel(category: String?): Boolean = false
+    fun showsLabel(category: String?): Boolean = when (category?.trim()?.lowercase()) {
+        POLICE, FIRE, SCHOOL, HOSPITAL, GOV -> true
+        else -> false
+    }
+
+    /** 약칭 라벨 최대 글자 수(px 아님, 글자 수) */
+    const val SHORT_LABEL_MAX_CHARS = 5
+
+    /**
+     * v0.90 (#2): 지도 아이콘 옆에 쓸 **약칭 이름** — 시설 종류 접미사를 줄여 5자 안으로 맞춘다.
+     * 예: `삼산초등학교` → `삼산초`, `삼산경찰서` → `삼산경찰`, `계산1동행정복지센터` → `계산1동`.
+     * 분류가 [showsLabel] 대상이 아니거나 이름이 비면 빈 문자열(지어내지 않는다).
+     */
+    fun shortLabel(category: String?, name: String?): String {
+        if (!showsLabel(category)) return ""
+        val raw = name?.trim().orEmpty()
+        if (raw.isEmpty()) return ""
+        var s = raw
+        // 1) 긴 접미사를 짧은 말로 줄인다(초·중·고교는 학교 이름을 가장 앞 글자로 남긴다)
+        val repl = listOf(
+            "초등학교" to "초", "중학교" to "중", "고등학교" to "고", "특수학교" to "특수",
+            "경찰청" to "경찰", "경찰서" to "경찰", "지구대" to "", "파출소" to "",
+            "소방본부" to "소방", "소방서" to "소방", "119안전센터" to "119",
+            "행정복지센터" to "", "주민센터" to "", "보건소" to "보건", "의료원" to "병원"
+        )
+        for ((k, v) in repl) {
+            if (s.endsWith(k) && s.length > k.length) { s = s.removeSuffix(k) + v; break }
+        }
+        s = s.trim()
+        if (s.isEmpty()) return ""
+        return if (s.length <= SHORT_LABEL_MAX_CHARS) s else s.take(SHORT_LABEL_MAX_CHARS)
+    }
 }

@@ -186,9 +186,10 @@ class V073GlassesTest {
                 OutlineFilter.ROAD_LINE_COLOR_MINOR -> minorPx++
             }
         }
-        assertEquals(0x00FF66, OutlineFilter.ROAD_LINE_COLOR_MAIN and 0xFFFFFF)
-        assertEquals(0x00AA44, OutlineFilter.ROAD_LINE_COLOR_MEDIUM and 0xFFFFFF)
-        assertEquals(0x006629, OutlineFilter.ROAD_LINE_COLOR_MINOR and 0xFFFFFF)
+        // v0.90 (#15): 3층 밝기 위계 — 배경 본선은 #00AA44, 최고 밝기 #00FF66 은 경로·자차 전용
+        assertEquals(0x00AA44, OutlineFilter.ROAD_LINE_COLOR_MAIN and 0xFFFFFF)
+        assertEquals(0x007733, OutlineFilter.ROAD_LINE_COLOR_MEDIUM and 0xFFFFFF)
+        assertEquals(0x004422, OutlineFilter.ROAD_LINE_COLOR_MINOR and 0xFFFFFF)
         assertTrue("본선 선 $mainPx", mainPx > 150)
         assertTrue("보조 선 $mediumPx", mediumPx > 60)
         assertTrue("측도 선 $minorPx", minorPx in 30..150)

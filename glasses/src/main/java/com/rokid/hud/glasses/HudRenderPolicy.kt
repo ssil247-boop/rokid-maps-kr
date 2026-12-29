@@ -2305,8 +2305,28 @@ object HudRenderPolicy {
         val combined = com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.combineWithJunction(
             if (speedZoomFactor.isFinite()) speedZoomFactor else 1f, junctionZoom
         )
-        return withApproach * combined
+        // v0.90 (#15 MAP-BRIGHTNESS-HIERARCHY-01): 차량 미니맵 줌 상한 2.25배(base 0.7 × 1.45 × 1.20 × 1.85) → 1.9배
+        //   (동적·접근·교차로 확대가 겹칠 때 지도가 너무 당겨져 경로 주변을 잃던 문제). 도보·자전거는 기존 배율 유지.
+        return (withApproach * combined).coerceAtMost(base * TRIPLE_MAP_MAX_ZOOM_FACTOR)
     }
+
+    /** v0.90 (#15): 차량 미니맵 배율 상한(기준 배율 대비) — 기존 최대 2.25배 → 1.9배 */
+    const val TRIPLE_MAP_MAX_ZOOM_FACTOR = 1.9f
+
+    /** v0.90 (#15): 회전 임박 기준 거리(m) — 이 안에서 경로선을 굵게 강조 */
+    const val TRIPLE_TURN_BOLD_DIST_M = 80.0
+
+    /** v0.90 (#15): 회전 임박(≤80m)인가 — 경로 리본 굵기 강조 판정 */
+    fun tripleTurnImminentBold(distM: Double): Boolean =
+        distM.isFinite() && distM in 0.0..TRIPLE_TURN_BOLD_DIST_M
+
+    /** v0.90 (#15): 경로선 코어 굵기 — 회전 임박이면 더 굵게(밝기는 #00FF66 유지) */
+    fun tripleRouteCoreStroke(turnImminent: Boolean): Float =
+        if (turnImminent) TRIPLE_MAP_ROUTE_CORE_STROKE + 1.8f else TRIPLE_MAP_ROUTE_CORE_STROKE
+
+    /** v0.90 (#15): 경로선 케이싱 굵기 — 회전 임박이면 함께 굵게 */
+    fun tripleRouteCasingStroke(turnImminent: Boolean): Float =
+        if (turnImminent) TRIPLE_MAP_ROUTE_CASING_STROKE + 2.4f else TRIPLE_MAP_ROUTE_CASING_STROKE
 
     /**
      * v3.8: 초미니 지도가 덮는 실제 반경(m) — 지도 사각형 짧은 변의 절반이 나타내는 거리(위도 보정).

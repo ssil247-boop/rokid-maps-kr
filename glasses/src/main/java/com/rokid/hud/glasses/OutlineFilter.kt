@@ -130,12 +130,16 @@ object OutlineFilter {
 
     // ── v0.73 (MINIMAP-01): 도로 위계 3단 ──────────────────────────────
     //  본선(고속·간선) 굵은 실선 #00FF66 · 진입로·보조간선 실선 #00AA44 · 측도·골목 얋은 점선 #006629
-    /** 본선(고속도로·간선) — 밝은 #00FF66 (G=255, B=102) */
-    const val ROAD_LINE_COLOR_MAIN = 0xFF00FF66.toInt()
-    /** 진입로·분기·보조간선 — 중간 밝기 #00AA44 (G=170, B=68) */
-    const val ROAD_LINE_COLOR_MEDIUM = 0xFF00AA44.toInt()
-    /** 측도·골목(흰 도로) — 어두운 #006629 (G=102, B=41), 가로·세로로 점선 처리 */
-    const val ROAD_LINE_COLOR_MINOR = 0xFF006629.toInt()
+    /**
+     * v0.90 (#15 MAP-BRIGHTNESS-HIERARCHY-01): 3층 밝기 위계 — 지도 배경 도로의 **일반 본선은 #00AA44**.
+     * 최고 밝기 `#00FF66` 은 **우리 경로·자차·회전 강조 원·진행 차선** 전용으로 남겨, 배경 도로가 경로선을 이기지 않게 한다.
+     */
+    /** 본선(고속도로·간선) — 중간 밝기 #00AA44 (G=170, B=68) */
+    const val ROAD_LINE_COLOR_MAIN = 0xFF00AA44.toInt()
+    /** 진입로·분기·보조간선 — 더 어두운 #007733 (G=119, B=51) */
+    const val ROAD_LINE_COLOR_MEDIUM = 0xFF007733.toInt()
+    /** 측도·골목(흰 도로) — 가장 어두운 #004422 (G=68, B=34), 가로·세로로 점선 처리 */
+    const val ROAD_LINE_COLOR_MINOR = 0xFF004422.toInt()
     /** 도로 위계 구분값 — 2 본선 · 1 보조·진입로 · 0 측도·골목 · -1 도로 아님 */
     const val TIER_MAIN = 2
     const val TIER_MEDIUM = 1

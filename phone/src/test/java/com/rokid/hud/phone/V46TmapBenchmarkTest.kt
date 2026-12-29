@@ -381,7 +381,8 @@ class V46TmapBenchmarkTest {
         assertTrue(nav.contains("structureVoice.reset()"))
         assertTrue(nav.contains("fun structureAt(lat: Double, lng: Double): Pair<StructureKind, String>"))
         // 구조물은 안경 주소 상태와 같은 기준(450m)으로만 강조
-        assertTrue(nav.contains("if (turn.distanceM > 450.0) return Pair(StructureKind.NONE, \"\")"))
+        assertTrue(nav.contains("if (turn.distanceM <= 450.0) {"))
+        assertTrue("W-01 장대 구간 유지", nav.contains("turn.distanceM <= len + 80.0"))
         // 안경으로 보내는 상태에 structureKind/structureName 포함
         val svc = repoFile("phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt").readText()
         // v0.84 #2: 진입한 긴 구간 이름 유지 정책을 거친다

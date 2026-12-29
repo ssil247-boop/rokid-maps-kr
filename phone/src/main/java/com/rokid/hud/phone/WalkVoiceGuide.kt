@@ -61,6 +61,38 @@ object WalkVoiceRules {
         return "지금 횡단보도를 $tail"
     }
 
+    /**
+     * v0.90 (#10 WALK-CROSSWALK-OVERPASS-SPLIT-01): 육교·지하보도·건널목·계단·경사로·엘리베이터 —
+     * 횡단보도 문구(`횡단보도를 건너세요`)와 구분되는 도보 구조물 안내.
+     */
+    fun walkStructureFarText(kind: String, distM: Double, imperial: Boolean = false): String {
+        val dist = distancePhrase(distM, imperial)
+        val what = when (kind) {
+            "overpass" -> "육교입니다. 육교로 건너세요"
+            "underpass_walk" -> "지하보도입니다. 지하보도로 지나가세요"
+            "rail_crossing" -> "건널목입니다. 좌우를 확인하고 건너세요"
+            "stairs" -> "계단입니다"
+            "stairs_ramp" -> "계단과 경사로입니다"
+            "ramp" -> "경사로입니다"
+            "elevator" -> "엘리베이터입니다"
+            else -> ""
+        }
+        if (what.isEmpty()) return ""
+        return "${dist} 앞 $what"
+    }
+
+    /** v0.90 (#10): 도보 구조물 직전 안내 — `지금 육교로 건너세요` 등. */
+    fun walkStructureNowText(kind: String): String = when (kind) {
+        "overpass" -> "지금 육교로 건너세요"
+        "underpass_walk" -> "지금 지하보도로 지나가세요"
+        "rail_crossing" -> "지금 건널목을 건너세요. 좌우를 확인하세요"
+        "stairs" -> "지금 계단을 이용하세요"
+        "stairs_ramp" -> "지금 계단과 경사로를 이용하세요"
+        "ramp" -> "지금 경사로를 이용하세요"
+        "elevator" -> "지금 엘리베이터를 이용하세요"
+        else -> ""
+    }
+
     /** 방향 표기(OSRM·TMAP·네이버·구글)를 한국어 회전 이름으로 바꾼다. */
     fun turnWord(maneuver: String): String {
         val m = normalize(maneuver)
@@ -299,6 +331,24 @@ class WalkVoiceAnnouncer {
             }
             // 30m 밖 — 횡단보도 안내는 기다린다. 회전이 함께 있으면 회전 사전 안내(120m)만 진행한다.
             if (!turn) return null
+        }
+
+        // 1-c) v0.90 (#10): 육교·지하보도·건널목·계단·경사로·엘리베이터 — 횡단보도와 다른 문구로 안내한다.
+        val structKind = WalkEventPolicy.walkStructureKind(instruction, landmark)
+        if (structKind.isNotEmpty() && !WalkEventPolicy.isCrosswalkStep(instruction, maneuver, landmark)) {
+            val turnS = WalkVoiceRules.isTurnManeuver(maneuver)
+            if (distM <= WalkVoiceRules.CROSSWALK_NOW_M) {
+                val first = spoken.add("struct_now")
+                spoken.add("struct_far")
+                if (turnS) { spoken.add("now"); spoken.add("far") }
+                return if (first) WalkVoiceRules.walkStructureNowText(structKind) else null
+            }
+            if (distM <= WalkVoiceRules.CROSSWALK_FAR_M) {
+                val first = spoken.add("struct_far")
+                if (turnS) spoken.add("far")
+                return if (first) WalkVoiceRules.walkStructureFarText(structKind, distM, imperial) else null
+            }
+            if (!turnS) return null
         }
 
         // 2) 회전 — v3.6: 한 회전당 **최대 2회**만. 미리(120m 안) 1회 + 지금(18m 안) 1회.

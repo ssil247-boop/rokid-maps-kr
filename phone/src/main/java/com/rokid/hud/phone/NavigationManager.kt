@@ -177,6 +177,8 @@ class NavigationManager(
 ) {
     companion object {
         private const val TAG = "NavManager"
+        /** v0.90 (#8): 하차 안내의 하차 후 문구와 도보 진입 안내를 같은 말로 보고 합치는 시간 창(ms) */
+        private const val ALIGHT_SUFFIX_MERGE_WINDOW_MS = 30_000L
         private const val STEP_ADVANCE_RADIUS_M = 150.0
         /** 도보는 걷는 속도에 맞춰 훨씬 촘촘하게 다음 안내 지점으로 넘긴다 (12~15m). */
         private const val WALK_STEP_ADVANCE_RADIUS_M = 15.0
@@ -305,6 +307,9 @@ class NavigationManager(
      * GPS 기반 추적과 시간 기반 추정이 이 상태를 공유한다.
      */
     private val transitVoice = TransitStopVoiceTracker()
+    /** v0.90 (#8): 하차 안내에서 이미 읽은 "하차 후 환승·도보" 문구와 시각 — 도보 스텝 진입 때 같은 문장을 또 읽지 않는다. */
+    @Volatile private var lastAlightSpokenSuffix: String = ""
+    @Volatile private var lastAlightSpokenAtMs: Long = 0L
     /** v3.1: 다음 정류장에 가장 가까웠던 거리 — 통과 판정(가까웠다가 멀어짐)에 쓴다. */
     private var minDistToNextStop = Double.MAX_VALUE
     /** 이미 안내한 정류장 순번 — 경유 정류장 목록이 없는 승차 구간(근사 추적)의 하차 안내 1회용. */
@@ -508,7 +513,12 @@ class NavigationManager(
             if (candidates.isNotEmpty()) {
                 val pick = com.rokid.hud.shared.guide.UnderpassDirectionGuardPolicy.chooseGuideable(candidates, lat, lng, bearing)
                 if (pick != null && pick.distM <= 150.0) {
-                    underpass = if (pick.bearingDeg < 0.0) UnderpassState.SIDE else UnderpassClassifier.sideFromBearings(bearing, pick.bearingDeg)
+                    // v0.90 (W-02): OSM 폴백도 구간 축과 진행 방향이 정렬(≤20°)이고 포털 150m 전이면 **진입**(ENTER),
+                    //   측방이면 기존처럼 옆길(SIDE/SIDE_LEFT) 로 구분한다.
+                    val delta = angleDeltaDeg(bearing, pick.bearingDeg)
+                    underpass = if (delta >= 0.0 && delta <= 20.0) UnderpassState.ENTER
+                    else if (pick.bearingDeg < 0.0) UnderpassState.SIDE
+                    else UnderpassClassifier.sideFromBearings(bearing, pick.bearingDeg)
                 }
             } else if (com.rokid.hud.shared.guide.UnderpassDirectionGuardPolicy.shouldGuide(
                     lat, lng, bearing,
@@ -688,13 +698,75 @@ class NavigationManager(
             return Pair(StructureKind.NONE, "")
         }
         val turn = currentGuidanceTurn(lat, lng) ?: return Pair(StructureKind.NONE, "")
-        if (turn.distanceM > 450.0) return Pair(StructureKind.NONE, "")
-        val step = turn.step
-        // v0.69 (4): TMAP turnType(120 고가도로 / 124 고가도로옆)도 함께 본다 — 고가 진입 vs 옆길 구분
-        val kind = StructureAdvancePolicy.kindOf(step.instruction, step.roadName, step.turnType)
-        if (kind == StructureKind.NONE || kind == StructureKind.UNDERPASS) return Pair(StructureKind.NONE, "")
-        val name = StructureAdvancePolicy.nameOf(kind, step.instruction, step.facilityName, step.roadName)
-        return Pair(kind, name)
+        val feature = RoadFeatureClient.cached(lat, lng)
+        val fixBearing = lastFix?.bearingDeg?.takeIf { it.isFinite() && it >= 0f }?.toDouble() ?: Double.NaN
+        val bearing = RoadFeatureClient.travelBearing(routeWaypoints, lat, lng, fixBearing)
+        if (turn.distanceM <= 450.0) {
+            val step = turn.step
+            // v0.69 (4): TMAP turnType(120 고가도로 / 124 고가도로옆)도 함께 본다 — 고가 진입 vs 옆길 구분
+            // v0.90 (W-02): TMAP facilityKind(tunnel/overpass/underpass/bridge)도 판정 근거에 넣는다
+            val kind = StructureAdvancePolicy.kindOf(step.instruction, step.roadName, step.turnType, step.facilityKind)
+            if (kind != StructureKind.NONE && kind != StructureKind.UNDERPASS) {
+                val name = StructureAdvancePolicy.nameOf(kind, step.instruction, step.facilityName, step.roadName)
+                return Pair(kind, name)
+            }
+            // v0.90 (W-02): OSM 터널·교량 폴백 — `광안대로` 같은 이름만 있는 도로·OSM tunnel=yes/bridge=yes 를 실제로 쓴다
+            osmStructureAt(feature, bearing)?.let { return it }
+            return Pair(StructureKind.NONE, "")
+        }
+        // v0.90 (W-01): 장대터널·대교 — 진입 스텝을 지나 다음 스텝이 450m 밖이어도 **구간 안이면 이름을 유지**한다.
+        //   (기존: 통과 직후 NONE → LongSectionNamePolicy 가 2초 뒤 해제 → 수정터널 등 진입 2~3초 만에 이름 소실)
+        val prevIdx = minOf(turn.index, currentStepIndex) - 1
+        val prev = steps.getOrNull(prevIdx)
+        if (prev != null) {
+            val kind = StructureAdvancePolicy.kindOf(prev.instruction, prev.roadName, prev.turnType, prev.facilityKind)
+            val len = prev.distance
+            if (kind != StructureKind.NONE && kind != StructureKind.UNDERPASS && len > 0.0 &&
+                turn.distanceM <= len + 80.0
+            ) {
+                val name = StructureAdvancePolicy.nameOf(kind, prev.instruction, prev.facilityName, prev.roadName)
+                return Pair(kind, name)
+            }
+            osmStructureAt(feature, bearing)?.let { return it }
+        }
+        return Pair(StructureKind.NONE, "")
+    }
+
+    /**
+     * v0.90 (W-02): OSM 구조물로 터널·교량을 판정한다(차량 진행 방향과 정렬된 것만).
+     * - 터널: 150m 안 + 구간 축과 진행 방향 델타 ≤ 20° (또는 way 방향 모름) → TUNNEL + OSM 이름
+     * - 교량: 150m 안 + 축 정렬 델타 ≤ 30° (또는 모름) → BRIDGE + OSM 이름(`광안대로` 등)
+     */
+    private fun osmStructureAt(feature: RoadFeature?, travelBearingDeg: Double): Pair<StructureKind, String>? {
+        if (feature == null) return null
+        if (feature.hasTunnel && feature.tunnelDistM <= 150.0) {
+            val delta = angleDeltaDeg(travelBearingDeg, feature.tunnelBearingDeg)
+            if (delta < 0.0 || delta <= 20.0) {
+                val nm = feature.tunnelName.ifBlank {
+                    StructureAdvancePolicy.nameOf(StructureKind.TUNNEL, null, null, null)
+                }
+                return Pair(StructureKind.TUNNEL, nm)
+            }
+        }
+        if (feature.hasBridge && feature.bridgeDistM <= 150.0) {
+            val delta = angleDeltaDeg(travelBearingDeg, feature.bridgeBearingDeg)
+            if (delta < 0.0 || delta <= 30.0) {
+                val nm = feature.bridgeName.ifBlank {
+                    StructureAdvancePolicy.nameOf(StructureKind.BRIDGE, null, null, null)
+                }
+                return Pair(StructureKind.BRIDGE, nm)
+            }
+        }
+        return null
+    }
+
+    /** 두 방위 차이(0~180°). 어느 쪽이 비정상이면 -1(모름). */
+    private fun angleDeltaDeg(a: Double, b: Double): Double {
+        if (!a.isFinite() || !b.isFinite() || a < 0.0 || b < 0.0) return -1.0
+        var d = (a - b) % 360.0
+        if (d > 180.0) d -= 360.0
+        if (d < -180.0) d += 360.0
+        return kotlin.math.abs(d)
     }
 
     /** v5.7: 마지막으로 stepVoice.announce 를 부른 스텝의 안내문구·방향 — 재탐색 시 발화 이력 이관용. */
@@ -706,6 +778,20 @@ class NavigationManager(
      * 회전 지점 조회([TurnLandmarkClient])로 모은 OSM `turn:lanes` 가 있으면 그것을 쓰고,
      * 없으면 [LaneGuidePolicy] 의 한국 도로 표준 기본값을 쓴다.
      */
+    /**
+     * v0.90 (#13 TURN-LANE-FETCH-THROTTLE-01): 회전 지점의 차선 목록 — OSM `turn:lanes`(기본)에
+     * 경로 API(OSRM·TMAP) 차선(보조)을 **같은 칸 수일 때만** 빈 칸에 한해 병합한다(자리 보존).
+     */
+    private fun laneListFor(step: NavigationStep, idx: Int, headingDeg: Double?): List<com.rokid.hud.shared.protocol.LaneInfo> {
+        val osm = turnPoints[idx]?.lanesForHeading(headingDeg).orEmpty()
+        val route = step.lanes
+        return when {
+            route.isEmpty() -> osm
+            osm.isEmpty() -> route
+            else -> TurnLandmarkClient.mergeLaneAssist(osm, route)
+        }
+    }
+
     fun laneTurnsAt(lat: Double, lng: Double): String = laneTurnsInternal(lat, lng, gated = true)
 
     /**
@@ -726,7 +812,7 @@ class NavigationManager(
         if (!com.rokid.hud.shared.guide.ElasticDisplayPolicy.withinLaneRange(speedKmhForLane, turn.distanceM)) return 0
         val idx = turn.index
         val step = stepList.getOrNull(idx) ?: return 0
-        val lanes = step.lanes.ifEmpty { turnPoints[idx]?.lanesForHeading(lastFix?.bearingDeg)?.ifEmpty { null }.orEmpty() }
+        val lanes = laneListFor(step, idx, lastFix?.bearingDeg)
         val overrides = try { UserLaneOverridePrefs.get(context).find(lat, lng) } catch (_: Exception) { emptyList() }
         if (overrides.isNotEmpty()) return 0
         // v0.89 (#1): 화면에 보내는 칸(원본 방향 유지)과 같은 창을 쓴다
@@ -745,7 +831,7 @@ class NavigationManager(
         if (!com.rokid.hud.shared.guide.ElasticDisplayPolicy.withinLaneRange(speedKmhForLane, turn.distanceM)) return false
         val idx = turn.index
         val step = stepList.getOrNull(idx) ?: return false
-        val lanes = step.lanes.ifEmpty { turnPoints[idx]?.lanesForHeading(lastFix?.bearingDeg).orEmpty() }
+        val lanes = laneListFor(step, idx, lastFix?.bearingDeg)
         // v0.89 (#1 LANE-REAL-ARROW-DIRECTION-01): 실제 directions 가 1개 이상 있고 이번 안내에 쓸 칸이 있을 때만 공개.
         //   사용자 1회 터치 보정(override)은 실제 정정이므로 추측 기본값과 달리 반드시 유지한다.
         val exact = LaneGuidePolicy.laneCellsExact(step.maneuver, lanes)
@@ -865,7 +951,7 @@ class NavigationManager(
         val idx = turn?.index
             ?: StepIndexGuard.indexOrNull(currentStepIndex, stepList.size) ?: return ""
         val step = stepList.getOrNull(idx) ?: return ""
-        val lanes = step.lanes.ifEmpty { turnPoints[idx]?.lanesForHeading(lastFix?.bearingDeg)?.ifEmpty { null }.orEmpty() }
+        val lanes = laneListFor(step, idx, lastFix?.bearingDeg)
         // v0.89 (#1): 실제 차선 방향 코드를 그대로 보낸다 — 비추천 차선도 원본 화살표(흐린 선)로 그려진다
         val baseCells = LaneGuidePolicy.laneCellsExact(step.maneuver, lanes).cells
         // v3.9: 안경테 1회 터치 음성 보정("4차선 마지막 차선 직좌 표시로 변경")이 있으면 그 교차로에서 우선 적용한다.
@@ -1797,40 +1883,39 @@ class NavigationManager(
         val headingNow = lastFix?.bearingDeg
 
         if (info == null && TurnLandmarkClient.isLaneStep(step) && turnPointRequested.add(index)) {
-            val stepLat = step.locationLat
-            val stepLng = step.locationLng
             val maneuver = step.maneuver
             val headingForLookup = headingNow ?: Double.NaN
-            Thread {
-                val found = try {
-                    TurnLandmarkClient.lookupBlocking(context, stepLat, stepLng, maneuver, headingForLookup)
-                } catch (e: Exception) {
-                    Log.d(TAG, "회전 지점 조회 실패: ${e.message}")
-                    null
-                }
-                if (found != null && !found.isEmpty && isNavigating) {
+            // v0.90 (#13 TURN-LANE-FETCH-THROTTLE-01): raw Thread 대신 단일 스레드 대기열([TurnLandmarkClient.requestLookup])
+            //   — 조회는 하나씩 순차 실행되고 같은 좌표는 중복 조회하지 않는다.
+            TurnLandmarkClient.requestLookup(context, step.locationLat, step.locationLng, maneuver, headingForLookup) { found ->
+                if (!found.isEmpty && isNavigating) {
                     turnPoints[index] = found
-                    val current = steps.getOrNull(index) ?: return@Thread
+                    val current = steps.getOrNull(index) ?: return@requestLookup
                     // v3.6: 직진 스텝은 차선 자료만 붙인다(상점·건물 이름은 회전 스텝에만).
                     // v0.83 (STRAIGHT-LANDMARK-01): 주요 직진 스텝도 랜드마크를 붙인다
                     val updateLandmark = TurnLandmarkClient.isTurnStep(current) || TurnLandmarkClient.isStraightLaneStep(current)
+                    val osmLanes = found.lanesForHeading(lastFix?.bearingDeg ?: headingForLookup)
+                    val mergedLanes = if (current.lanes.isEmpty()) osmLanes
+                        else if (osmLanes.isEmpty()) current.lanes
+                        else TurnLandmarkClient.mergeLaneAssist(osmLanes, current.lanes)
                     val updated = current.copy(
                         landmark = if (updateLandmark) found.landmark.ifBlank { current.landmark } else current.landmark,
-                        lanes = current.lanes.ifEmpty { found.lanesForHeading(lastFix?.bearingDeg ?: headingForLookup) }
+                        lanes = mergedLanes
                     )
                     steps = steps.toMutableList().also { if (index < it.size) it[index] = updated }
                     mainHandler.post {
                         if (isNavigating && index == currentStepIndex) callback.onStepLandmark(updated)
                     }
                 }
-            }.start()
+            }
         }
 
         if (info == null) return step
         val useLandmark = TurnLandmarkClient.isTurnStep(step) || TurnLandmarkClient.isStraightLaneStep(step)
         return step.copy(
             landmark = if (useLandmark) info.landmark.ifBlank { step.landmark } else step.landmark,
-            lanes = step.lanes.ifEmpty { info.lanesForHeading(headingNow) }
+            lanes = if (step.lanes.isEmpty()) info.lanesForHeading(headingNow)
+                else TurnLandmarkClient.mergeLaneAssist(info.lanesForHeading(headingNow), step.lanes)
         )
     }
 
@@ -2032,9 +2117,8 @@ class NavigationManager(
                         updateTransitProgress(refLat, refLng)
                     }
                 } else if (startedWithWalk || isWalkStep(cur)) {
+                    // v0.90 (#8): onWalkStepEntered 가 진입 안내 + 도보 시작 안내를 **한 문장으로 합쳐** 보낸다(중복 호출 제거)
                     onWalkStepEntered(idx, announce = true)
-                    // v2.21: 도보 경로면 첫 회전까지 거리를 읽어 주며 안내를 시작한다.
-                    announceWalkLegStart()
                 }
             }
         }
@@ -2268,6 +2352,11 @@ class NavigationManager(
             nextStopEtaSec = secToNextStop,
             alightSuffix = alightSuffix
         )
+        // v0.90 (#8): 하차 안내에서 하차 후 문구를 실제로 읽었으면 기억해 둔다(도보 진입 때 중복 방지)
+        if (announcement != null && alightSuffix.isNotBlank() && announcement.contains(alightSuffix)) {
+            lastAlightSpokenSuffix = alightSuffix
+            lastAlightSpokenAtMs = System.currentTimeMillis()
+        }
         return emitTransitProgress(info, announcement, info != lastTransitInfo || info != transitStopInfo)
     }
 
@@ -2604,6 +2693,11 @@ class NavigationManager(
             nextStopDistanceM = approachDist,
             alightSuffix = alightSuffix
         )
+        // v0.90 (#8): 하차 안내에서 하차 후 문구를 실제로 읽었으면 기억해 둔다(도보 진입 때 중복 방지)
+        if (announcement != null && alightSuffix.isNotBlank() && announcement.contains(alightSuffix)) {
+            lastAlightSpokenSuffix = alightSuffix
+            lastAlightSpokenAtMs = System.currentTimeMillis()
+        }
 
         if (announcement != null || info != lastTransitInfo) {
             lastTransitInfo = info
@@ -2742,20 +2836,36 @@ class NavigationManager(
 
     // ── 대중교통 도보 구간: 자동 도보 내비 ──────────────────────────────────
 
-    /** 도보 스텝이 현재 스텝이 됐을 때: HUD 안내 줄 설정 + 구간 진입 안내 음성. */
+    /**
+     * 도보 스텝이 현재 스텝이 됐을 때: HUD 안내 줄 설정 + 구간 진입 안내 음성.
+     *
+     * v0.90 (#8 TRANSIT-TRANSFER-VOICE-MERGE-01):
+     *  - 하차 안내에서 이미 읽은 "도보 OO미터 이동해 …승차입니다" 문구는 도보 스텝 진입 때 **다시 읽지 않는다**.
+     *  - 환승 도보 진입 안내와 "도보 안내를 시작합니다…" 가 연달아 `QUEUE_FLUSH` 되어 앞 문장이 끊기던 문제 —
+     *    두 문장을 **한 문장으로 합쳐 1회**만 보낸다.
+     */
     private fun onWalkStepEntered(index: Int, announce: Boolean) {
         val step = steps.getOrNull(index) ?: return
         if (!isWalkStep(step)) return
         val info = walkStatusInfo(index, step)
-        val ann = if (announce) buildWalkEntryAnnouncement(index, step) else null
+        val entryAnn = if (announce) buildWalkEntryAnnouncement(index, step) else null
+        val nowMs = System.currentTimeMillis()
+        val dupAlight = entryAnn != null && entryAnn == lastAlightSpokenSuffix &&
+            nowMs - lastAlightSpokenAtMs in 0..ALIGHT_SUFFIX_MERGE_WINDOW_MS
+        val entryText = if (entryAnn != null && !dupAlight) entryAnn else null
+        val legStart = if (announce) prepareWalkLegStart() else null
+        val merged = listOfNotNull(entryText, legStart?.first).joinToString(" ").trim()
+        val ann = if (merged.isNotEmpty()) merged else null
         if (info != transitStopInfo || ann != null) {
             transitStopInfo = info
             lastTransitInfo = info
             mainHandler.post { callback.onTransitProgress(info, ann) }
         }
-        // v2.21: 환승 등으로 도보 구간에 새로 들어가면 도보 음성 안내를 다시 시작한다.
-        if (announce) announceWalkLegStart()
+        // 합쳐 보낸 뒤에는 도보 시작 안내를 따로 발행하지 않는다(QUEUE_FLUSH 2연타 방지) — 같은 문장을 다시 읽지 않게 표시만 해 둔다.
+        if (announce) legStart?.second?.invoke()
     }
+
+
 
     // ── v2.21: 도보 음성 안내 문장 고르기 ──────────────────────────────────
 
@@ -2763,17 +2873,22 @@ class NavigationManager(
      * 도보 구간을 시작할 때 한 번 — "도보 안내를 시작합니다. 직진 80미터 후 우회전입니다".
      * 길게 걷기 시작하는 순간이라, 앞으로 갈 회전까지 거리를 함께 알려 준다.
      */
-    private fun announceWalkLegStart() {
-        if (!isWalkingGuidance) return
-        val next = nextStep ?: return
-        walkVoice.reset()
+    /**
+     * v0.90 (#8): 도보 시작 안내 문장과 "읽음 표시" 동작을 만들어 돌려준다(발행은 호출부가 합친 문장으로 1회).
+     * @return (문장, prime 동작) — 도보 안내 중이 아니거나 다음 스텝이 없으면 null
+     */
+    private fun prepareWalkLegStart(): Pair<String, () -> Unit>? {
+        if (!isWalkingGuidance) return null
+        val next = nextStep ?: return null
         val dist = if (lastLat != 0.0 || lastLng != 0.0) {
             haversineM(lastLat, lastLng, next.locationLat, next.locationLng)
         } else next.distance
         val text = WalkVoiceRules.legStartText(next.maneuver, dist, next.landmark, useImperialForVoice, next.instruction)
-        // 방금 읽은 거리를 다시 읽지 않도록(“직진 200미터 후 우회전” 바로 뒤에 “직진 200미터 가세요”) 미리 표시한다.
-        walkVoice.primeLegStart(next.maneuver, dist, useImperialForVoice, currentStepIndex, next.instruction)
-        mainHandler.post { if (isNavigating) callback.onWalkAnnouncement(text) }
+        return text to {
+            walkVoice.reset()
+            // 방금 읽은 거리를 다시 읽지 않도록(“직진 200미터 후 우회전” 바로 뒤에 “직진 200미터 가세요”) 미리 표시한다.
+            walkVoice.primeLegStart(next.maneuver, dist, useImperialForVoice, currentStepIndex, next.instruction)
+        }
     }
 
     /**
@@ -2829,7 +2944,8 @@ class NavigationManager(
     private fun alongRouteDistanceTo(turnLat: Double, turnLng: Double, straightM: Double): Double {
         val fix = lastFix ?: return straightM
         if (fix.progressM < 0.0 || !matcher.snapper.hasRoute()) return straightM
-        val turnProgress = matcher.snapper.progressOf(turnLat, turnLng) ?: return straightM
+        // v0.90 (S2-N03): 유턴·P턴·왕복에서 같은 좌표를 두 번 지날 때 **앞쪽 방문**의 progress 를 쓴다
+        val turnProgress = matcher.snapper.progressOfAhead(turnLat, turnLng, fix.progressM) ?: return straightM
         val d = turnProgress - fix.progressM
         return if (d >= 0.0) d else straightM
     }
@@ -2841,7 +2957,8 @@ class NavigationManager(
     private fun alongRouteSignedDistanceTo(turnLat: Double, turnLng: Double, straightM: Double): Double {
         val fix = lastFix ?: return Double.NaN
         if (fix.progressM < 0.0 || !matcher.snapper.hasRoute()) return Double.NaN
-        val turnProgress = matcher.snapper.progressOf(turnLat, turnLng) ?: return Double.NaN
+        // v0.90 (S2-N03): 재방문 좌표에서 지나온 outbound progress 가 아니라 앞쪽 방문을 고른다
+        val turnProgress = matcher.snapper.progressOfAhead(turnLat, turnLng, fix.progressM) ?: return Double.NaN
         return turnProgress - fix.progressM
     }
 
@@ -2960,7 +3077,7 @@ class NavigationManager(
             return
         }
         // v0.73 (LANE-01): 교차로 진입 전 차선별 안내 — **공개 차선 자료가 있는 교차로에서만**, 스텝당 1회·쿨다운.
-        val lanesForVoice = target.lanes.ifEmpty { turnPoints[index]?.lanesForHeading(lastFix?.bearingDeg).orEmpty() }
+        val lanesForVoice = laneListFor(target, index, lastFix?.bearingDeg)
         if (lanesForVoice.isNotEmpty()) {
             val speedKmhForLaneVoice = ((lastFix?.speedMps ?: lastSpeed).coerceAtLeast(0f)) * 3.6f
             val laneText = laneVoice.announce(

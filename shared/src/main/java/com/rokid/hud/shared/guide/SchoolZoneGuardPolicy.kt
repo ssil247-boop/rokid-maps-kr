@@ -34,4 +34,12 @@ object SchoolZoneGuardPolicy {
             else -> zoneEvidence
         }
     }
+
+    /**
+     * v0.90 (W-03): **이 도로 등급에서 보호구역 제한속도가 실제로 적용되는가** —
+     * 접근 중(!inZone) 하향 예고 코치([com.rokid.hud.phone.SchoolZoneCoachPolicy])의 배선 조건.
+     * [effective] 에 구역 안·중심 거리 0 을 넣어 등급 판정만 꺼낸다(고속·도시고속 0/1 은 false).
+     */
+    fun zoneAppliesOn(roadCategory: Int, zoneEvidence: Boolean = false): Boolean =
+        effective(true, 0, roadCategory, zoneEvidence)
 }

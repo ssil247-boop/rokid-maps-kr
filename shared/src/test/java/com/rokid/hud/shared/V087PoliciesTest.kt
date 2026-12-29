@@ -185,11 +185,18 @@ class V087PoliciesTest {
         assertEquals("hospital_cross", MapPoiIconPolicy.glyph("hospital", "가천대길병원"))
         assertEquals("gov_pillar", MapPoiIconPolicy.glyph("townhall", "인천광역시청"))
         assertEquals("subway_m", MapPoiIconPolicy.glyph("station", "부평역"))
-        // 글자 없이 그림만
-        for (cat in listOf(
-            MapPoiIconPolicy.SUBWAY, MapPoiIconPolicy.POLICE, MapPoiIconPolicy.FIRE,
-            MapPoiIconPolicy.SCHOOL, MapPoiIconPolicy.HOSPITAL, MapPoiIconPolicy.GOV, MapPoiIconPolicy.LANDMARK
-        )) assertFalse("${cat} 글자 라벨 금지", MapPoiIconPolicy.showsLabel(cat))
+        // v0.90 (#2): 헷갈리는 분류(경찰·소방·학교·병원·관공서)만 약칭 라벨 — 지하철·랜드마크는 그림만
+        for (cat in listOf(MapPoiIconPolicy.POLICE, MapPoiIconPolicy.FIRE, MapPoiIconPolicy.SCHOOL, MapPoiIconPolicy.HOSPITAL, MapPoiIconPolicy.GOV)) {
+            assertTrue("${cat} 약칭 라벨", MapPoiIconPolicy.showsLabel(cat))
+        }
+        for (cat in listOf(MapPoiIconPolicy.SUBWAY, MapPoiIconPolicy.LANDMARK)) {
+            assertFalse("${cat} 그림만", MapPoiIconPolicy.showsLabel(cat))
+        }
+        assertEquals("삼산초", MapPoiIconPolicy.shortLabel(MapPoiIconPolicy.SCHOOL, "삼산초등학교"))
+        assertEquals("삼산경찰", MapPoiIconPolicy.shortLabel(MapPoiIconPolicy.POLICE, "삼산경찰서"))
+        assertEquals("부평소방", MapPoiIconPolicy.shortLabel(MapPoiIconPolicy.FIRE, "부평소방서"))
+        assertEquals("계산1동", MapPoiIconPolicy.shortLabel(MapPoiIconPolicy.GOV, "계산1동행정복지센터"))
+        assertEquals("", MapPoiIconPolicy.shortLabel(MapPoiIconPolicy.SUBWAY, "부평역"))
     }
 
     // ── 11. POI-LABEL-CORRIDOR-AVOID-01 ──

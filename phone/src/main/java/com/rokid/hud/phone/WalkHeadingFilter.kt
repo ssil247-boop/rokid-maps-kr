@@ -38,6 +38,23 @@ object HeadingSensorMath {
             normalizeDeg(Math.toDegrees(atan2(yEast, yNorth)))
         }
     }
+
+    /**
+     * v0.90 (W-09 IMU-FORWARD-PROJECTION-01): 가속도 센서 (ax, ay) 에서 **차량 전방 성분**을 뽑는다.
+     * 주행 중에는 회전벡터 리스너를 해지해 `deviceAzimuthDeg` 가 NaN 이 되는데, 예전에는 그때 기기 y축(세로)을
+     * 그대로 전방으로 써서 거치 방향(가로/세로·각도)에 따라 전방·횡·수직 가속이 섞였다.
+     * 기기 방위가 유효하면 그 방위로, 아니면 **차량 진행 방위**([headingDeg], 0 이상 유효)로 투영한다.
+     * 둘 다 모르면 기존처럼 ay.
+     */
+    fun forwardAccelMps2(ax: Float, ay: Float, deviceAzimuthDeg: Float, headingDeg: Float): Float {
+        val az = when {
+            deviceAzimuthDeg.isFinite() -> deviceAzimuthDeg.toDouble()
+            headingDeg.isFinite() && headingDeg >= 0f -> headingDeg.toDouble()
+            else -> return ay
+        }
+        val a = Math.toRadians(az)
+        return (ax * kotlin.math.sin(a) + ay * kotlin.math.cos(a)).toFloat()
+    }
 }
 
 /**

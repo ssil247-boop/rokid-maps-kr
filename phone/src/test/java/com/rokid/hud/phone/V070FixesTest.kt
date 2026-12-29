@@ -363,7 +363,8 @@ class V070FixesTest {
         assertTrue(src.contains("if (forwardRaw.isBlank()) continue"))
         assertTrue(src.contains("orientedDeg = if (segBearing.isNaN()) Double.NaN else ((segBearing + 180.0) % 360.0)"))
         val nav = repoFile("phone/src/main/java/com/rokid/hud/phone/NavigationManager.kt").readText()
-        assertTrue(nav.contains("lanesForHeading(lastFix?.bearingDeg)"))
+        assertTrue(nav.contains("lanesForHeading(headingDeg)"))
+        assertTrue(nav.contains("laneListFor(step, idx, lastFix?.bearingDeg)"))
     }
 
     @Test

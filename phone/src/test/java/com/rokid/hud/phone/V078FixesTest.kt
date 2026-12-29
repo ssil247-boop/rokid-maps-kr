@@ -126,7 +126,7 @@ class V078FixesTest {
     @Test
     fun `V078_4 회전교차로 출구 번호와 고속 2연속 분기를 폰이 파싱해 안경에 싣는다`() {
         // 회전교차로: RoundaboutPolicy.exitNumber 로 출구 번호를 파싱
-        assertTrue(svc.contains("com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(nav?.currentInstruction) ?: -1"))
+        assertTrue(svc.contains("com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(guidanceInstr) ?: -1"))
         assertTrue(svc.contains("roundaboutExit = roundaboutExitNow"))
         assertTrue(svc.contains("roundaboutExit = roundaboutExitNow,"))
         // 2연속 분기: DoubleJctPolicy.build + encode, NavigationManager.nextTurnStep

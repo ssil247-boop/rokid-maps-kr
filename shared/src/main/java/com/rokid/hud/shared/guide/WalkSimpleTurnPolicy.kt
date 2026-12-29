@@ -66,6 +66,16 @@ object WalkSimpleTurnPolicy {
         if (WalkEventPolicy.isCrosswalkStep(instruction, maneuver, landmark)) CROSSWALK else ""
 
     /**
+     * v0.90 (#10): 횡단보도가 아닌 도보 구조물 안내 — 육교·지하보도·건널목·계단·경사로·엘리베이터.
+     * 횡단보도가 함께면 횡단보도 문구가 우선한다(기존 동작 유지).
+     */
+    fun structureCue(maneuver: String?, instruction: String?, landmark: String? = null): String {
+        if (WalkEventPolicy.isCrosswalkStep(instruction, maneuver, landmark)) return ""
+        val cue = WalkEventPolicy.walkStructureCue(instruction, landmark)
+        return if (cue.isEmpty()) "" else "$cue."
+    }
+
+    /**
      * 도보 화면에 보여 줄 짧은 안내문.
      *  - 횡단보도 + 방향 전환: `횡단보도 건너고 오른쪽` / `횡단보도 건너고 왼쪽`
      *  - 횡단보도만(직진): `횡단보도 건너세요.`
@@ -74,12 +84,16 @@ object WalkSimpleTurnPolicy {
     fun displayText(maneuver: String?, instruction: String?, landmark: String? = null): String {
         val key = directionKey(maneuver, instruction)
         val cross = WalkEventPolicy.isCrosswalkStep(instruction, maneuver, landmark)
+        val struct = structureCue(maneuver, instruction, landmark)
         return when {
             key == "arrive" -> ARRIVE
             key == "depart" -> if (cross) CROSSWALK else DEPART
             cross && key == "left" -> "횡단보도 건너고 $LEFT"
             cross && key == "right" -> "횡단보도 건너고 $RIGHT"
             cross -> CROSSWALK
+            // v0.90 (#10): 육교·지하보도·건널목·계단·경사로·엘리베이터는 전용 문구로 구분
+            struct.isNotEmpty() && key == "straight" -> struct
+            struct.isNotEmpty() -> "$struct · " + when (key) { "left" -> LEFT; "right" -> RIGHT; else -> STRAIGHT }
             key == "left" -> LEFT
             key == "right" -> RIGHT
             else -> STRAIGHT

@@ -488,6 +488,51 @@ class RouteSnapper(waypoints: List<Waypoint>) {
         return bestProgress
     }
 
+    /**
+     * v0.90 (S2-N03): **진행 방향 aware** 경로 누적 거리 — 현재 진행거리 [hintM] 보다 앞쪽(뒤로 [backToleranceM]
+     * 까지만 허용)에 있는 같은 좌표 후보 중 **가장 가까운(작은 progress)** 것을 고른다.
+     *
+     * 유턴·P턴·왕복처럼 같은 좌표를 두 번 지나는 경로에서 기존 [progressOf] 는 첫 번째 최소값(지나온 outbound
+     * progress)을 돌려줘 두 번째 회전이 "이미 통과"로 오판됐다. 앞쪽 후보가 없으면 기존 [progressOf] 와 같은 값.
+     */
+    fun progressOfAhead(lat: Double, lng: Double, hintM: Double, backToleranceM: Double = 30.0, tieToleranceM: Double = 3.0): Double? {
+        if (waypoints.isEmpty()) return null
+        if (waypoints.size == 1) return 0.0
+        val cosLat = cos(Math.toRadians(lat))
+        var bestDist = Double.MAX_VALUE
+        val dists = DoubleArray(waypoints.size - 1)
+        val progs = DoubleArray(waypoints.size - 1)
+        for (i in 0 until waypoints.size - 1) {
+            val a = waypoints[i]
+            val b = waypoints[i + 1]
+            val ax = (a.longitude - lng) * 111_320.0 * cosLat
+            val ay = (a.latitude - lat) * 111_320.0
+            val bx = (b.longitude - lng) * 111_320.0 * cosLat
+            val by = (b.latitude - lat) * 111_320.0
+            val dx = bx - ax
+            val dy = by - ay
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 <= 0.0) 0.0 else ((-ax * dx - ay * dy) / len2).coerceIn(0.0, 1.0)
+            val px = ax + dx * t
+            val py = ay + dy * t
+            val d = sqrt(px * px + py * py)
+            dists[i] = d
+            progs[i] = cum[i] + t * (cum[i + 1] - cum[i])
+            if (d < bestDist) bestDist = d
+        }
+        val minAllowed = hintM - backToleranceM
+        var aheadProgress = Double.MAX_VALUE
+        var fallback = progs[0]
+        var fallbackDist = dists[0]
+        for (i in dists.indices) {
+            if (dists[i] <= bestDist + tieToleranceM) {
+                if (progs[i] >= minAllowed && progs[i] < aheadProgress) aheadProgress = progs[i]
+                if (dists[i] < fallbackDist) { fallbackDist = dists[i]; fallback = progs[i] }
+            }
+        }
+        return if (aheadProgress < Double.MAX_VALUE) aheadProgress else fallback
+    }
+
     private fun distanceM(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
         val dLat = (lat2 - lat1) * 111_320.0
         val dLng = (lng2 - lng1) * 111_320.0 * cos(Math.toRadians((lat1 + lat2) / 2.0))

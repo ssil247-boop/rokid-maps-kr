@@ -130,6 +130,14 @@ class IndoorParkingGuard {
         return isActive
     }
 
+    /**
+     * v0.90 (W-05): 화면(안경 HUD) 안내를 가릴 "주차장·건물 내" 판정인가 —
+     * OSM 주차장/건물 근거(parking·building)일 때만 true. GPS 정확도만 나쁜 `indoor_gps` 추정
+     * (장대터널·고층빌딩 정체)은 안내를 가리지 않는다.
+     */
+    val indoorPlaceActive: Boolean
+        get() = isActive && lastReason != "indoor_gps"
+
     /** 이 음성 문장을 지금 막아야 하는가 — v6.2: indoor_gps 추정만으로는 턴 안내를 막지 않는다. */
     fun shouldBlockSpeech(text: String): Boolean =
         isActive && lastReason != "indoor_gps" && isTurnGuidance(text)

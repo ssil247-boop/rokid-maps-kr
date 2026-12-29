@@ -1421,14 +1421,15 @@ class HudStreamingService : Service() {
     ): String {
         return try {
             if (!com.rokid.hud.shared.guide.SignBoardPolicy.approaching(maneuver, distM, speedKmh, highwayGuideSide)) return ""
-            val step = navigationManager?.currentStep
+            // v0.90 (S2-N01): 제목·랜드마크는 **화면이 가리키는 스텝**(turn.step) 기준 — 지나온 스텝 랜드마크가 남지 않게
+            val step = turn?.step ?: navigationManager?.currentStep
             val info = turn?.let {
                 com.rokid.hud.phone.TurnLandmarkClient.cached(it.step.locationLat, it.step.locationLng)
             }
             val board = com.rokid.hud.shared.guide.SignBoardPolicy.build(
                 maneuver = maneuver,
                 instruction = instruction,
-                landmark = step?.landmark.orEmpty(),
+                landmark = step?.landmark.orEmpty().ifBlank { info?.landmark.orEmpty() },
                 roadName = navigationManager?.currentRoadName.orEmpty(),
                 turnLanesRaw = info?.turnLanesRaw.orEmpty(),
                 destinationLanesRaw = info?.destinationLanesRaw.orEmpty(),
@@ -2314,7 +2315,8 @@ class HudStreamingService : Service() {
         val doubleJctEncoded = if (demoDriving) com.rokid.hud.shared.guide.DoubleJctPolicy.encode(
             com.rokid.hud.shared.guide.DoubleJctPolicy.build(
                 highway = demoHighway,
-                firstManeuver = frame.maneuver,
+                // v0.90 (S2-N02): 실주행과 같이 고속 분기 좌/우(highwayGuideSide)를 firstManeuver 에 합친다
+                firstManeuver = (frame.maneuver + " " + frame.highwayGuideSide).trim(),
                 firstDistM = frame.distToNextStep,
                 firstInstruction = frame.instruction,
                 secondManeuver = nextTurnManeuver,
@@ -2417,7 +2419,9 @@ class HudStreamingService : Service() {
             etaMinutes = player?.remainingEtaMinutes(frame.elapsedMs) ?: -1,
             nextTurnManeuver = nextTurnManeuver,
             nextTurnDistM = nextTurnDistM,
-            nextTurnCaution = confusingDemo != null,
+            // v0.90 (S2-N02): 실주행과 같은 규칙 — 회전교차로·유턴·램프/분기·간격 ≤80m 이면 주의요망
+            nextTurnCaution = confusingDemo != null ||
+                com.rokid.hud.phone.NextTurnPreviewPolicy.isCaution(nextTurnManeuver, nextTurnDistM.toDouble()),
             locationLabel = if (demoDriving) computeLocationLabel(pos.latitude, pos.longitude, demoRoadClass, frame.roadName,
                 player?.highwayGuideAt(frame.elapsedMs), demo = true) else "",
             originDetail = originDetail,
@@ -2491,9 +2495,10 @@ class HudStreamingService : Service() {
             viaPoints = "",
             // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
             turnCleared = frame.turnCleared,
-            turnAheadManeuver = "",
-            turnAheadDistM = -1,
-            turnAheadInstruction = "",
+            // v0.90 (W-08): 모의주행(기본·fromRoute)도 실주행처럼 회전 통과 후 다음 회전 탄력 예고를 싣는다
+            turnAheadManeuver = if (demoDriving) frame.turnAheadManeuver else "",
+            turnAheadDistM = if (demoDriving) frame.turnAheadDistM else -1,
+            turnAheadInstruction = if (demoDriving) frame.turnAheadInstruction else "",
             // v0.78: 모의주행 회전교차로 출구 번호(있으면) — 출구 도식 시험용
             roundaboutExit = if (demoDriving) com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(frame.instruction) ?: -1 else -1,
             // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 모의주행 노선번호(OSM ref) — 없으면 방패 생략
@@ -4240,11 +4245,9 @@ class HudStreamingService : Service() {
                                     for (i in 0..2) gravity[i] = gravity[i] * 0.9f + v[i] * 0.1f
                                     ax = v[0] - gravity[0]; ay = v[1] - gravity[1]
                                 } else { ax = v[0]; ay = v[1] }
-                                // 진행 방향(전방) 성분만 쓴다 — 방위를 모르면 기기 y축(세로)을 전방으로 본다.
-                                val f = if (deviceAzimuthDeg.isFinite()) {
-                                    val a = Math.toRadians(deviceAzimuthDeg.toDouble())
-                                    ax * Math.sin(a).toFloat() + ay * Math.cos(a).toFloat()
-                                } else ay
+                                // 진행 방향(전방) 성분만 쓴다 — v0.90 (W-09): 주행 중 deviceAzimuthDeg(NaN)이면
+                                //   기기 y축 대신 **차량 진행 방위**(lastValidHeadingDeg)로 투영한다(거치 방향 무관).
+                                val f = HeadingSensorMath.forwardAccelMps2(ax, ay, deviceAzimuthDeg, lastValidHeadingDeg)
                                 linearAccelForwardMps2 = f
                                 sensorFusion.updateImu(linearAccelForwardMps2, gyroZRadPerSec, now)
                             }
@@ -4821,9 +4824,13 @@ class HudStreamingService : Service() {
         val nextTurn = if (driving && hasFix) nav?.nextTurnPreview(lat, lng) else null
         // v0.77 (TURN-SPEED-LOOKAHEAD-01): 속도별 탄력 거리 안에서 미리 보여 줄 다가오는 회전(지금 스텝과 다를 때만)
         val turnAhead = if (driving && hasFix) nav?.turnAhead(lat, lng) else null
+        // v0.90 (S2-N01): HUD 가 가리키는 **안내 스텝** 기준 문구 — 회전 통과 직후엔 다음 스텝(turn.step),
+        //   150m 전진 후엔 그 스텝(= currentStep). 지나온 스텝 문구가 다음 회전 도식·제목에 섞이지 않게 한다.
+        val guidanceStep = turn?.step ?: nav?.currentStep
+        val guidanceInstr = guidanceStep?.instruction.orEmpty()
         // v0.78 (ROUNDABOUT-DIAGRAM-01): 회전교차로 출구 번호 — 실제 안내문에서만 파싱(없으면 -1)
         val roundaboutExitNow = if (driving) {
-            com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(nav?.currentInstruction) ?: -1
+            com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(guidanceInstr) ?: -1
         } else -1
         // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 노선번호 방패용 OSM ref — 이미 조회해 캐시된 회전 지점 값만 읽는다(추가 호출 0)
         val roadRefNow = if (driving) {
@@ -4834,7 +4841,7 @@ class HudStreamingService : Service() {
         // v0.78 (TUNNEL-DR-01): 터널 안 GPS 끊김(>5초) → 마지막 유효 속도로 남은 거리 추정 · 상태줄 `GPS 끊김 · 추정`
         val nowForTunnel = System.currentTimeMillis()
         val inTunnelNow = driving && com.rokid.hud.shared.guide.TunnelDeadReckoningPolicy.isInTunnel(
-            structure?.first?.key, structure?.second, nav?.currentInstruction.orEmpty()
+            structure?.first?.key, structure?.second, guidanceInstr
         )
         val gpsAgeNow = if (lastFixWallMs > 0) nowForTunnel - lastFixWallMs else 0L
         val tunnelEst = if (inTunnelNow) com.rokid.hud.shared.guide.TunnelDeadReckoningPolicy.estimate(
@@ -4869,7 +4876,7 @@ class HudStreamingService : Service() {
                     ),
                     firstManeuver = (rawManeuver + " " + highwaySideKey(highwayGuide)).trim(),
                     firstDistM = distToNext,
-                    firstInstruction = nav?.currentInstruction.orEmpty(),
+                    firstInstruction = guidanceInstr,
                     secondManeuver = nextTurn?.maneuver,
                     secondInstruction = nextStep?.instruction.orEmpty(),
                     gapM = nextTurn?.distanceM?.toDouble() ?: -1.0
@@ -4892,7 +4899,7 @@ class HudStreamingService : Service() {
                 roadClass.key, roadName, highwayGuide?.kind?.key.orEmpty(), highwayGuide?.kind?.key.orEmpty()
             ),
             structureKind = structure?.first?.key, underpass = entry?.underpass?.key, highwayEntry = entry?.highway?.key,
-            instruction = nav?.currentInstruction.orEmpty(), firstManeuver = (rawManeuver + " " + highwaySideKey(highwayGuide)).trim(),
+            instruction = guidanceInstr, firstManeuver = (rawManeuver + " " + highwaySideKey(highwayGuide)).trim(),
             secondManeuver = nextTurn?.maneuver, gapM = nextTurn?.distanceM?.toDouble() ?: -1.0,
             secondInstruction = nav?.nextTurnStep(lat, lng)?.instruction.orEmpty(),
             highwaySide = highwaySideKey(highwayGuide)
@@ -4910,7 +4917,7 @@ class HudStreamingService : Service() {
         val outlinePair = outlineBudgetPair(originOutline, destOutline)
         // v0.79 (JUNCTION-AUTO-ZOOM-01): 좌회전·우회전 등 교차로 진입 전 자동 확대 강도(0..1) — 통과하면 0(원래 축척 복귀)
         val junctionZoomNow = if (driving) com.rokid.hud.shared.guide.JunctionAutoZoomPolicy.zoomLevel(
-            distToNext, rawManeuver, nav?.currentInstruction.orEmpty(), speedKmh
+            distToNext, rawManeuver, guidanceInstr, speedKmh
         ) else 0f
         return StateMessage(
             lat, lng, bearing, lastSpeed, lastAccuracy,
@@ -5006,7 +5013,7 @@ class HudStreamingService : Service() {
             restAreaDistM = restAreaDistM,
             restAreaText = restAreaText,
         // v0.71 (SIGN-01 / EYE-01): 방면 이정표지판 · 배터리 절약+눈 피로 방지 모드
-            signBoard = if (driving) signBoardEncoded(turn, rawManeuver, nav?.currentInstruction.orEmpty(), distToNext, speedKmh.toDouble(), highwaySideKey(highwayGuide)) else "",
+            signBoard = if (driving) signBoardEncoded(turn, rawManeuver, guidanceInstr, distToNext, speedKmh.toDouble(), highwaySideKey(highwayGuide)) else "",
             eyeMode = eyeModeNow(),
             eyeBadge = eyeBadgeNow(),
             // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
@@ -5318,6 +5325,9 @@ class HudStreamingService : Service() {
         val nextTurn = if (driving) navigationManager?.nextTurnPreview(outLat, outLng) else null
         // v0.77 (TURN-SPEED-LOOKAHEAD-01): 속도별 탄력 거리 안에서 미리 보여 줄 다가오는 회전
         val turnAhead = if (driving) navigationManager?.turnAhead(outLat, outLng) else null
+        // v0.90 (S2-N01): HUD 가 가리키는 안내 스텝 기준 문구(회전 통과 직후엔 다음 스텝)
+        val guidanceStep2 = turn?.step ?: navigationManager?.currentStep
+        val guidanceInstr2 = guidanceStep2?.instruction.orEmpty()
         val rawManeuver = if (driving) {
             if (turnClearedNow) com.rokid.hud.shared.guide.CenterTurnClearPolicy.effectiveNextManeuver(
                 true, turnAhead?.step?.maneuver ?: nextTurn?.maneuver,
@@ -5329,7 +5339,7 @@ class HudStreamingService : Service() {
         } else ""
         // v0.78: 회전교차로 출구 번호 · 고속 2연속 분기 도식 · 터널 데드레커닝 추정
         val roundaboutExitNow = if (driving) {
-            com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(navigationManager?.currentInstruction) ?: -1
+            com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(guidanceInstr2) ?: -1
         } else -1
         // v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): 노선번호 방패용 OSM ref — 캐시된 값만 읽는다(추가 호출 0)
         val roadRefNow = if (driving) {
@@ -5346,7 +5356,7 @@ class HudStreamingService : Service() {
                     ),
                     firstManeuver = (rawManeuver + " " + highwaySideKey(highwayGuide)).trim(),
                     firstDistM = distToNext,
-                    firstInstruction = navigationManager?.currentInstruction.orEmpty(),
+                    firstInstruction = guidanceInstr2,
                     secondManeuver = nextTurn?.maneuver,
                     secondInstruction = nextStep?.instruction.orEmpty(),
                     gapM = nextTurn?.distanceM?.toDouble() ?: -1.0
@@ -5355,7 +5365,7 @@ class HudStreamingService : Service() {
         } else ""
         val nowForTunnel = System.currentTimeMillis()
         val inTunnelNow = driving && com.rokid.hud.shared.guide.TunnelDeadReckoningPolicy.isInTunnel(
-            structure?.first?.key, structure?.second, navigationManager?.currentInstruction.orEmpty()
+            structure?.first?.key, structure?.second, guidanceInstr2
         )
         val gpsAgeNow = if (lastFixWallMs > 0) nowForTunnel - lastFixWallMs else 0L
         val tunnelEst = if (inTunnelNow) com.rokid.hud.shared.guide.TunnelDeadReckoningPolicy.estimate(
@@ -5387,7 +5397,7 @@ class HudStreamingService : Service() {
                 roadClass.key, roadName, highwayGuide?.kind?.key.orEmpty(), highwayGuide?.kind?.key.orEmpty()
             ),
             structureKind = structure?.first?.key, underpass = entry?.underpass?.key, highwayEntry = entry?.highway?.key,
-            instruction = navigationManager?.currentInstruction.orEmpty(), firstManeuver = rawManeuver,
+            instruction = guidanceInstr2, firstManeuver = rawManeuver,
             secondManeuver = nextTurn?.maneuver, gapM = nextTurn?.distanceM?.toDouble() ?: -1.0
         ) else null
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
@@ -5410,7 +5420,7 @@ class HudStreamingService : Service() {
         val outlinePair = outlineBudgetPair(originOutline, destOutline)
         // v0.79 (JUNCTION-AUTO-ZOOM-01): 좌회전·우회전 등 교차로 진입 전 자동 확대 강도(0..1) — 통과하면 0(원래 축척 복귀)
         val junctionZoomNow = if (driving) com.rokid.hud.shared.guide.JunctionAutoZoomPolicy.zoomLevel(
-            distToNext, rawManeuver, navigationManager?.currentInstruction.orEmpty(), speedKmh
+            distToNext, rawManeuver, guidanceInstr2, speedKmh
         ) else 0f
         // v0.70 (opt P1-4): 안경이 없으면 State 인코딩을 하지 않는다
         if (clients.isNotEmpty()) {
@@ -5507,7 +5517,7 @@ class HudStreamingService : Service() {
                 restAreaDistM = restAreaDistM,
                 restAreaText = restAreaText,
                 // v0.71 (SIGN-01 / EYE-01): 방면 이정표지판 · 배터리 절약+눈 피로 방지 모드
-                signBoard = if (driving) signBoardEncoded(turn, rawManeuver, navigationManager?.currentInstruction.orEmpty(), distToNext, speedKmh.toDouble(), highwaySideKey(highwayGuide)) else "",
+                signBoard = if (driving) signBoardEncoded(turn, rawManeuver, guidanceInstr2, distToNext, speedKmh.toDouble(), highwaySideKey(highwayGuide)) else "",
                 eyeMode = eyeModeNow(),
                 eyeBadge = eyeBadgeNow(),
                 // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
@@ -5621,13 +5631,18 @@ class HudStreamingService : Service() {
         //   도로 등급(tmapRoadCategory)과 중심 거리로 실제 보호구역 도로 구간 안일 때만 30을 적용한다.
         val zoneEvidence = cameraAheadLimitKmh in 20..30 || cameraLimitKmh in 20..30
         // v0.71 (DG-06): 게이트되지 않은 raw tmapRoadCategory 대신 유효 창으로 걸러진 등급을 넘긴다
+        val roadCategoryNow = effectiveTmapCategory(loc.latitude, loc.longitude)
         val guardedInZone = com.rokid.hud.shared.guide.SchoolZoneGuardPolicy.effective(
-            st.inZone, st.distanceM, effectiveTmapCategory(loc.latitude, loc.longitude), zoneEvidence
+            st.inZone, st.distanceM, roadCategoryNow, zoneEvidence
         )
         inSchoolZone = guardedInZone
         // v6.1 N-06: 제한속도 하향 예고 코치 — distanceM 은 구역 **중심**까지 거리라 경계까지 남은 거리로 판정
         //            (실DB 반경 150m → 중심 151~300m 접근 구간에서 1회 발동)
-        if (guardedInZone && SchoolZoneCoachPolicy.shouldCoach(st.inZone, st.distanceM, st.zone.radiusM)) {
+        // v0.90 (W-03): 기존 `guardedInZone && shouldCoach(...)` 는 guardedInZone(inZone=true) 과
+        //   shouldCoach(inZone=true→false) 의 교집합이 공집합이라 항상 꺼져 있었다.
+        //   접근 중(!st.inZone)이고 **이 도로 등급에서 보호구역이 실제 적용되는 등급**일 때만 코치한다.
+        val zoneAppliesHere = com.rokid.hud.shared.guide.SchoolZoneGuardPolicy.zoneAppliesOn(roadCategoryNow, zoneEvidence)
+        if (!st.inZone && zoneAppliesHere && SchoolZoneCoachPolicy.shouldCoach(st.inZone, st.distanceM, st.zone.radiusM)) {
             val key = "sz_drop_${st.zone.lat}_${st.zone.lng}"
             // v6.2 S-06/S-21: 하드코딩 30 대신 지금 해석되는 보호구역 제한속도(20 보호구역 포함)를 쓴다.
             val zoneLimit = schoolZoneEffectiveLimitKmh()
@@ -5637,7 +5652,7 @@ class HudStreamingService : Service() {
             }
         }
         // 구역 안에 이미 들어갔으면 다음 접근 때 다시 코치할 수 있게 래치를 풀어 둔다
-        if (guardedInZone) limitDropCoachKey = ""
+        if (st.inZone) limitDropCoachKey = ""
         if (st.firstWarn || st.justEntered) {
             val now = System.currentTimeMillis()
             // 진입 전 경고와 구역 안 진입 안내가 겹치지 않게 15초 간격을 둔다.
@@ -5763,7 +5778,8 @@ class HudStreamingService : Service() {
         val routeGates = TollgateRouteSupport.gatesFromRoute(currentRouteResultForToll)
         for (g in routeGates) gates.putIfAbsent(g.key, g)
         val heading = lastHeadingDeg
-        val res = tollgateTracker.update(lat, lng, heading, gates.values.toList())
+        // v0.90 (#14): 경로 근접·진행 방향 필터 — 옆 도로·반대편 요금소 오안내 차단
+        val res = tollgateTracker.update(lat, lng, heading, gates.values.toList(), currentRouteResultForToll?.waypoints)
         if (res == null) {
             tollName = ""
             tollFareWon = -1
@@ -5788,9 +5804,13 @@ class HudStreamingService : Service() {
         // v0.89 (#7 TOLL-VOICE-NOT-NOTICE-01): notice(시작·종료 전용) 경로에서 분리해 일반 주행 안내 경로로 읽고,
         //   거리 말머리 2단계(500m → 200m)로 나눠 회전·출구 안내가 밀리지 않게 한다.
         when (tollgateTracker.stageFor(approach.gate.key, approach.distanceM)) {
-            "far" -> announceDrivingVoice(
-                TollFarePolicy.stage1Speech(approach.distanceM, approach.gate.name, vehicle, fare, fareSource)
-            )
+            "far" -> {
+                // v0.90 (#14): 게이트 여러 곳이면 총 통행료를 균등 분배한 추정임을 정직하게 덧붙인다
+                val splitNote = if (routeGates.size > 1) " " + TollgateRouteSupport.perGateEstimateNote(routeGates.size) else ""
+                announceDrivingVoice(
+                    TollFarePolicy.stage1Speech(approach.distanceM, approach.gate.name, vehicle, fare, fareSource) + splitNote
+                )
+            }
             "near" -> announceDrivingVoice(TollFarePolicy.stage2Speech(approach.distanceM, approach.gate.name))
             else -> {}
         }
@@ -5811,7 +5831,7 @@ class HudStreamingService : Service() {
         IndoorPlaceClient.refresh(lat, lng)
         val place = IndoorPlaceClient.cached(lat, lng)
         val speed = if (loc.hasSpeed()) loc.speed else if (lastSpeed >= 0f) lastSpeed else -1f
-        indoorParkingActive = indoorParkingGuard.update(
+        indoorParkingGuard.update(
             accuracyM = if (loc.hasAccuracy()) loc.accuracy else 0f,
             speedMps = speed,
             parkingDistM = place?.parkingDistM ?: -1.0,
@@ -5819,6 +5839,9 @@ class HudStreamingService : Service() {
             // v5.9 (7): 야외 평면 주차장은 차단하지 않는다 — 지하·다층·옥상만 실내로 본다.
             parkingCovered = place?.parkingCovered ?: true
         )
+        // v0.90 (W-05): 화면 가림(indoorParking)은 OSM 주차장·건물 근거가 있을 때만 — GPS 정확도만 나쁜
+        //   `indoor_gps`(장대터널·고층빌딩 정체) 추정으로 안내를 가리지 않는다.
+        indoorParkingActive = indoorParkingGuard.indoorPlaceActive
     }
 
     /** v4.6: 폰 상단 배너 — 고가·터널·진출·합류 구조물 진입 안내 한 줄. 없으면 null. */

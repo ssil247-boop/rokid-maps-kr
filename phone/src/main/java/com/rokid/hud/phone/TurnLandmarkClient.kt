@@ -3,6 +3,7 @@ package com.rokid.hud.phone
 import android.content.Context
 import android.util.Log
 import com.rokid.hud.shared.protocol.LaneInfo
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -59,7 +60,11 @@ object TurnLandmarkClient {
     )
     private const val USER_AGENT = "RokidHudMaps-KR/2.3 (turn info: landmark, lanes)"
     private const val SEARCH_RADIUS_M = 50
-    private const val LANE_SEARCH_RADIUS_M = 30
+    /**
+     * v0.90 (#13 TURN-LANE-FETCH-THROTTLE-01): 차선(`turn:lanes`) 조회 반경 30 → 55m.
+     * 교차로 정지선이 회전 지점 좌표에서 30m 넘게 떨어진 곳에서도 차선 태그를 잡는다.
+     */
+    private const val LANE_SEARCH_RADIUS_M = 55
     private const val MAX_PREFETCH = 8
     private const val QUERY_GAP_MS = 1800L
     /** v0.83 (LANE-PREFETCH-LATENCY-01): 첫 몇 곳은 짧은 간격으로 빠르게 채운다 */
@@ -80,9 +85,20 @@ object TurnLandmarkClient {
      * 실패(전 엔드포인트 오류·백오프·게이트 스킵) 응답은 캐시하지 않는다(예전에는 실패한 빈 결과가 세션 내내 고정됐다).
      */
     private const val CACHE_TTL_MS = 20L * 60L * 1000L
+    /**
+     * v0.90 (#13): **디스크 캐시 7일** — OSM `turn:lanes`·방면·노선번호(ref)는 잘 바뀌지 않으므로
+     * 앱을 다시 켜도 7일 동안은 Overpass 를 다시 묻지 않는다(데이터 출처: © OpenStreetMap contributors, ODbL).
+     */
+    private const val DISK_CACHE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
+    private const val DISK_CACHE_FILE = "turn_lane_cache.json"
     private data class CacheEntry(val info: TurnPointInfo, val atMs: Long)
     /** 좌표키 → 성공 조회 결과(TTL 20분). 실패 응답은 넣지 않는다. */
     private val cache = ConcurrentHashMap<String, CacheEntry>()
+    /** 좌표키 → 디스크 캐시(7일). 첫 조회 때 파일에서 한 번 읽는다. */
+    private val diskCache = ConcurrentHashMap<String, CacheEntry>()
+    @Volatile private var diskLoaded = false
+    /** 같은 좌표를 중복 조회하지 않게 대기 중인 키(단일 스레드 대기열). */
+    private val inFlightKeys = ConcurrentHashMap.newKeySet<String>()
 
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "turn-info").apply { isDaemon = true }
@@ -104,10 +120,143 @@ object TurnLandmarkClient {
     /** v0.86: 테스트용 캐시 초기화. */
     internal fun clearCacheForTests() {
         cache.clear()
+        diskCache.clear()
+        inFlightKeys.clear()
+        diskLoaded = false
         backoffUntil = 0L
         backoffMs = INITIAL_BACKOFF_MS
         OverpassSharedGate.clearForTests()
     }
+
+    // ── v0.90 (#13): 디스크 캐시 7일 (© OpenStreetMap contributors, ODbL) ──────────────
+
+    private fun diskFile(context: Context): java.io.File = java.io.File(context.filesDir, DISK_CACHE_FILE)
+
+    @Synchronized
+    private fun ensureDiskLoaded(context: Context) {
+        if (diskLoaded) return
+        diskLoaded = true
+        try {
+            val f = diskFile(context)
+            if (!f.exists() || f.length() <= 0L || f.length() > 2_000_000L) return
+            val arr = JSONArray(f.readText(Charsets.UTF_8))
+            val now = System.currentTimeMillis()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val k = o.optString("k", "")
+                val at = o.optLong("at", 0L)
+                if (k.isBlank() || at <= 0L || now - at > DISK_CACHE_TTL_MS) continue
+                val lanes = ArrayList<LaneInfo>()
+                val la = o.optJSONArray("lanes")
+                if (la != null) {
+                    for (li in 0 until la.length()) {
+                        val lo = la.optJSONObject(li) ?: continue
+                        val da = lo.optJSONArray("d") ?: JSONArray()
+                        val dirs = ArrayList<String>()
+                        for (di in 0 until da.length()) da.optString(di).takeIf { it.isNotBlank() }?.let { dirs.add(it) }
+                        lanes.add(LaneInfo(dirs, lo.optBoolean("v", true)))
+                    }
+                }
+                val info = TurnPointInfo(
+                    landmark = o.optString("lm", ""),
+                    lanes = lanes,
+                    wayBearingDeg = o.optDouble("wb", Double.NaN),
+                    turnLanesRaw = o.optString("tlr", ""),
+                    destinationLanesRaw = o.optString("dlr", ""),
+                    destinationTag = o.optString("dt", ""),
+                    ref = o.optString("ref", "")
+                )
+                diskCache[k] = CacheEntry(info, at)
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "디스크 캐시 읽기 실패: ${e.message}")
+        }
+    }
+
+    @Synchronized
+    private fun saveDiskEntry(context: Context, key: String, info: TurnPointInfo, atMs: Long) {
+        try {
+            diskCache[key] = CacheEntry(info, atMs)
+            val arr = JSONArray()
+            for ((k, e) in diskCache) {
+                val o = JSONObject()
+                o.put("k", k)
+                o.put("at", e.atMs)
+                o.put("lm", e.info.landmark)
+                o.put("wb", if (e.info.wayBearingDeg.isNaN()) JSONObject.NULL else e.info.wayBearingDeg)
+                o.put("tlr", e.info.turnLanesRaw)
+                o.put("dlr", e.info.destinationLanesRaw)
+                o.put("dt", e.info.destinationTag)
+                o.put("ref", e.info.ref)
+                val la = JSONArray()
+                for (lane in e.info.lanes) {
+                    val lo = JSONObject()
+                    lo.put("d", JSONArray(lane.directions))
+                    lo.put("v", lane.valid)
+                    la.put(lo)
+                }
+                o.put("lanes", la)
+                arr.put(o)
+            }
+            diskFile(context).writeText(arr.toString(), Charsets.UTF_8)
+        } catch (e: Exception) {
+            Log.d(TAG, "디스크 캐시 저장 실패: ${e.message}")
+        }
+    }
+
+    /** v0.90 (#13): 디스크 캐시(7일)에서 꺼내 메모리 캐시에 올린다. 없으면 null. */
+    private fun cachedFromDisk(context: Context, key: String): TurnPointInfo? {
+        ensureDiskLoaded(context)
+        val e = diskCache[key] ?: return null
+        if (System.currentTimeMillis() - e.atMs > DISK_CACHE_TTL_MS) {
+            diskCache.remove(key)
+            return null
+        }
+        cache[key] = CacheEntry(e.info, System.currentTimeMillis())
+        return e.info
+    }
+
+    /** v0.90 (#13): 차선 병합 — OSM `turn:lanes`(기본)의 빈 칸을 경로 API(OSRM·TMAP) 차선(보조)으로 채운다. 자리 보존. */
+    fun mergeLaneAssist(primary: List<LaneInfo>, assist: List<LaneInfo>): List<LaneInfo> {
+        if (primary.isEmpty()) return assist
+        if (assist.isEmpty() || assist.size != primary.size) return primary
+        return primary.mapIndexed { i, lane ->
+            if (lane.directions.isNotEmpty()) lane
+            else if (assist[i].directions.isNotEmpty()) lane.copy(directions = assist[i].directions) else lane
+        }
+    }
+
+    /**
+     * v0.90 (#13): **온디맨드 차선 조회 — 단일 스레드 대기열에 넣는다**(호출부가 raw Thread 를 만들지 않는다).
+     * 캐시(메모리·디스크 7일)에 있으면 즉시 결과를 넘기고, 없으면 대기열에서 조회해 결과가 있을 때만 돌려준다.
+     */
+    fun requestLookup(
+        context: Context,
+        lat: Double,
+        lon: Double,
+        maneuver: String,
+        headingDeg: Double,
+        onResult: (TurnPointInfo) -> Unit
+    ) {
+        cached(lat, lon)?.let { onResult(it); return }
+        val k = key(lat, lon)
+        if (cachedFromDisk(context, k)?.let { onResult(it); true } == true) return
+        if (!inFlightKeys.add(k)) return
+        val app = context.applicationContext
+        executor.execute {
+            try {
+                val found = lookupBlocking(app, lat, lon, maneuver, headingDeg)
+                if (found != null && !found.isEmpty) onResult(found)
+            } catch (e: Exception) {
+                Log.d(TAG, "회전 지점 조회 실패: ${e.message}")
+            } finally {
+                inFlightKeys.remove(k)
+            }
+        }
+    }
+
+    /** v0.90 (#13): 묶음 조회 대상 한 곳 — 좌표·방향 표기·접근 방위. */
+    data class BatchTarget(val lat: Double, val lon: Double, val maneuver: String, val headingDeg: Double)
 
     /** 회전 스텝들의 좌표를 미리 조회해 둔다(경로 계산 직후 호출). v3.6: 직진 차선 안내용 스텝도 미리 조회한다. */
     fun prefetch(context: Context, steps: List<NavigationStep>) {
@@ -124,7 +273,18 @@ object TurnLandmarkClient {
         if (targets.isEmpty()) return
         val appContext = context.applicationContext
         executor.execute {
+            // v0.90 (#13 TURN-LANE-FETCH-THROTTLE-01): 앞 회전 여러 곳은 **한 번의 Overpass 쿼리**로 묶어 조회한다
+            var startIdx = 0
+            if (turns.size >= 2) {
+                val batch = turns.map { BatchTarget(it.lat, it.lon, it.maneuver, it.headingDeg) }
+                try {
+                    if (lookupBatchBlocking(appContext, batch)) startIdx = turns.size
+                } catch (e: Exception) {
+                    Log.w(TAG, "prefetch 묶음 조회 실패: ${e.message}")
+                }
+            }
             for ((idx, t) in targets.withIndex()) {
+                if (idx < startIdx) continue
                 try {
                     lookupBlocking(appContext, t.lat, t.lon, t.maneuver, t.headingDeg)
                 } catch (e: Exception) {
@@ -134,6 +294,68 @@ object TurnLandmarkClient {
                 try { Thread.sleep(if (idx < FAST_GAP_COUNT) FAST_GAP_MS else QUERY_GAP_MS) } catch (_: InterruptedException) { return@execute }
             }
         }
+    }
+
+    /**
+     * v0.90 (#13): 앞 회전 여러 곳을 **한 번의 Overpass 쿼리**로 조회해 각 지점의 차선·랜드마크·ref 를 캐시한다.
+     * 실패하면 false(호출부가 기존 단건 조회로 폴백).
+     */
+    private fun lookupBatchBlocking(context: Context, targets: List<BatchTarget>): Boolean {
+        if (targets.isEmpty()) return false
+        if (System.currentTimeMillis() < backoffUntil) return false
+        val app = context.applicationContext
+        val pending = targets.filter { cached(it.lat, it.lon) == null && cachedFromDisk(app, key(it.lat, it.lon)) == null }
+        if (pending.isEmpty()) return true
+        val r = SEARCH_RADIUS_M
+        val lr = LANE_SEARCH_RADIUS_M
+        val query = buildString {
+            append("[out:json][timeout:8];(")
+            for (t in pending) {
+                for (tag in listOf("shop", "amenity", "office", "building")) {
+                    append("node(around:$r,${t.lat},${t.lon}[\"name\"][\"$tag\"];")
+                    append("way(around:$r,${t.lat},${t.lon}[\"name\"][\"$tag\"];")
+                }
+                append("way(around:$lr,${t.lat},${t.lon}[\"turn:lanes\"];")
+                append("way(around:$lr,${t.lat},${t.lon}[\"turn:lanes:forward\"];")
+                append("way(around:$lr,${t.lat},${t.lon}[\"turn:lanes:backward\"];")
+                append("way(around:$lr,${t.lat},${t.lon}[\"destination:lanes\"];")
+                append("way(around:$lr,${t.lat},${t.lon}[\"destination\"];")
+                append("way(around:$lr,${t.lat},${t.lon}[\"highway\"][\"ref\"];")
+            }
+            append(");out geom 80;")
+        }
+        for (endpoint in OVERPASS_URLS) {
+            val body = postOverpass(endpoint, query) ?: continue
+            try {
+                val json = JSONObject(body)
+                val at = System.currentTimeMillis()
+                for (t in pending) {
+                    val pick = pickLanes(json, t.lat, t.lon, t.maneuver, t.headingDeg)
+                    val info = TurnPointInfo(
+                        landmark = pickBestName(json, t.lat, t.lon, t.headingDeg) ?: "",
+                        lanes = pick.lanes,
+                        wayBearingDeg = pick.wayBearingDeg,
+                        turnLanesRaw = pick.turnLanesRaw,
+                        destinationLanesRaw = pick.destinationLanesRaw,
+                        destinationTag = pick.destinationTag,
+                        ref = pickRoadRef(json, t.lat, t.lon, t.headingDeg)
+                    )
+                    val k = key(t.lat, t.lon)
+                    cache[k] = CacheEntry(info, at)
+                    if (!info.isEmpty) saveDiskEntry(app, k, info, at)
+                    OverpassSharedGate.mark("turn", t.lat, t.lon)
+                }
+                backoffMs = INITIAL_BACKOFF_MS
+                return true
+            } catch (e: Exception) {
+                Log.d(TAG, "Overpass 묶음 응답 해석 실패: ${e.message}")
+                continue
+            }
+        }
+        backoffUntil = System.currentTimeMillis() + backoffMs
+        backoffMs = (backoffMs * 2).coerceAtMost(BACKOFF_MS)
+        for (t in pending) OverpassSharedGate.revoke("turn", t.lat, t.lon)
+        return false
     }
 
     /** v5.7: 앞 스텝 좌표 → 이 스텝 좌표 방향(접근 방위). 알 수 없으면 NaN. */
@@ -180,6 +402,8 @@ object TurnLandmarkClient {
         headingDeg: Double = Double.NaN
     ): TurnPointInfo {
         cached(lat, lon)?.let { return it }
+        // v0.90 (#13): 디스크 캐시(7일)에 있으면 Overpass 를 다시 묻지 않는다
+        cachedFromDisk(context, key(lat, lon))?.let { return it }
         // v0.83 (LANE-PREFETCH-LATENCY-01): 백오프 중에는 빈 결과를 캐시하지 않는다 — 잠시면 다시 조회한다.
         if (System.currentTimeMillis() < backoffUntil) return TurnPointInfo()
         // v0.86 (TURN-OSM-GATE-TTL-ENCODE-01): 공용 Overpass 게이트에 `turn` 등록 — 다른 클라이언트가 같은 격자를
@@ -204,6 +428,8 @@ object TurnLandmarkClient {
         // v0.86: OSM 조회가 성공했을 때만 캐시한다 — 실패(전 엔드포인트 오류·해석 실패)는 빈 값을 영구 캐시하지 않는다.
         if (osm.ok) {
             cache[key(lat, lon)] = CacheEntry(info, System.currentTimeMillis())
+            // v0.90 (#13): 빈 결과가 아닌 성공 조회만 디스크 캐시(7일)에 남긴다
+            if (!info.isEmpty) saveDiskEntry(context, key(lat, lon), info, System.currentTimeMillis())
         }
         if (!info.isEmpty) Log.i(TAG, "회전 지점 ${key(lat, lon)} → ${info.landmark} / ${info.lanes.size}차선 / ref=${info.ref}")
         return info

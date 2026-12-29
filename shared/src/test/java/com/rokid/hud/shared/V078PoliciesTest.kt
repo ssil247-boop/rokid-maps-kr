@@ -39,7 +39,10 @@ class V078PoliciesTest {
         // 횡단보도는 `횡단보도 건너세요.` — 방향이 함께 있으면 `건너고 오른쪽`
         assertTrue(WalkSimpleTurnPolicy.displayText("straight", "횡단보도 건너기").contains("횡단보도 건너세요"))
         assertEquals("횡단보도 건너고 오른쪽", WalkSimpleTurnPolicy.displayText("right", "횡단보도 후 우회전"))
-        assertEquals("횡단보도 건너고 왼쪽", WalkSimpleTurnPolicy.displayText("left", "건널목 건너고 좌회전"))
+        // v0.90 (#10): 건널목은 횡단보도가 아니라 건널목 전용 문구로 안내한다
+        assertEquals("건널목 건너세요. · 왼쪽", WalkSimpleTurnPolicy.displayText("left", "건널목 건너고 좌회전"))
+        assertEquals("육교로 건너세요.", WalkSimpleTurnPolicy.structureCue("straight", "육교"))
+        assertEquals("지하보도로 지나가세요.", WalkSimpleTurnPolicy.structureCue("straight", "지하보도"))
         assertEquals("횡단보도 건너세요.", WalkSimpleTurnPolicy.crosswalkCue("straight", "횡단보도 건너기"))
         assertEquals("", WalkSimpleTurnPolicy.crosswalkCue("straight", "직진 — 만수로"))
         // 화살표 방향도 3종 + arrive 로만
@@ -170,9 +173,14 @@ class V078PoliciesTest {
         // 과거 앵커가 없으면 추정하지 않는다
         assertNull(TunnelDeadReckoningPolicy.estimate(true, 6_000L, 500.0, 0L, 20f, 1_006_000L))
         assertNull(TunnelDeadReckoningPolicy.estimate(true, 6_000L, -1.0, 1_000_000L, 20f, 1_006_000L))
-        // 45초를 넘으면 그 이상 늘리지 않는다
+        // v0.90 (W-04): 상한은 경로 잔여 길이 기반 min(잔여/속도, 180초) — 2,000m/20m·s = 100초까지 추정한다
         val long = TunnelDeadReckoningPolicy.estimate(true, 80_000L, 2000.0, 1_000_000L, 20f, 1_080_000L)!!
-        assertEquals(900.0, long.traveledM, 0.01)
+        assertEquals(1600.0, long.traveledM, 0.01)
+        assertTrue("45초 넘으면 저신뢰", long.lowConfidence)
+        // 수정터널 1,815m·70km/h(19.4m/s) 90초 → 남은 거리 약 69m (45초 동결 해소)
+        val fix90 = TunnelDeadReckoningPolicy.estimate(true, 90_000L, 1815.0, 1_000_000L, 19.4f, 1_090_000L)!!
+        assertEquals(69.0, fix90.estimatedDistM, 1.5)
+        assertFalse("6초는 저신뢰 아님", est.lowConfidence)
         assertEquals("GPS 끊김 · 추정", TunnelDeadReckoningPolicy.statusLabel(true))
         assertNull(TunnelDeadReckoningPolicy.statusLabel(false))
     }

@@ -724,6 +724,11 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
             GuidanceAudioPolicy.autoBoardingQueue() == GuidanceAudioPolicy.Queue.ADD
         ) {
             TextToSpeech.QUEUE_ADD
+        } else if (GuidanceAudioPolicy.isTransitTransferVoice(text) &&
+            GuidanceAudioPolicy.transitTransferQueue(speaking) == GuidanceAudioPolicy.Queue.ADD
+        ) {
+            // v0.90 (#8): 환승 도보 진입 안내는 앞서 읽던 하차 안내를 끊지 않고 이어 읽는다
+            TextToSpeech.QUEUE_ADD
         } else {
             followUpQueueMode()
         }

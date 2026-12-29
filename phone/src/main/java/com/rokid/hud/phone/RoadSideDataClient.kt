@@ -470,6 +470,89 @@ object TollgateRouteSupport {
         if (totalBaseWon <= 0 || gateCount <= 0) return 0
         return TollFarePolicy.roundTo100(totalBaseWon.toDouble() / gateCount)
     }
+
+    /**
+     * v0.90 (#14): 게이트별 요금은 경로 총 통행료를 게이트 수로 **균등 분배한 추정**이다 —
+     * 실제 게이트별 요금과 다를 수 있음을 정직하게 알린다(말할 추가 문장).
+     */
+    fun perGateEstimateNote(gateCount: Int): String =
+        if (gateCount > 1) "게이트가 ${gateCount}곳이라 총 통행료를 균등 분배한 추정입니다." else ""
+}
+
+/**
+ * v0.90 (#14 TOLL-TRACKER-ROUTE-FILTER-01): **톨게이트 경로 근접·진행 방향 필터** — 순수 계산.
+ * 옆 도로·반대편 차로 요금소를 우리 경로의 전방 요금소로 오안내하지 않게:
+ *  1. 요금소 위치가 경로선에서 [MAX_ROUTE_DEVIATION_M] 안에 있어야 한다(경로 근접).
+ *  2. 경로 투영 진행거리가 현재 위치 투영보다 뒤가 아니어야 한다(앞쪽).
+ *  3. 현재 위치에서 요금소를 보는 방위가 경로 접선 진행 방향과 [MAX_TANGENT_DELTA_DEG] 안이어야 한다(방향).
+ */
+object TollgateRouteFilterPolicy {
+    const val MAX_ROUTE_DEVIATION_M = 30.0
+    const val AHEAD_TOLERANCE_M = 15.0
+    const val MAX_TANGENT_DELTA_DEG = 75.0
+
+    data class Projection(val distM: Double, val progressM: Double, val tangentDeg: Double)
+
+    fun project(
+        lat: Double,
+        lng: Double,
+        route: List<com.rokid.hud.shared.protocol.Waypoint>
+    ): Projection? {
+        if (route.size < 2) return null
+        val cosLat = Math.cos(Math.toRadians(lat))
+        var bestD = Double.MAX_VALUE
+        var bestProg = 0.0
+        var bestTan = 0.0
+        var cum = 0.0
+        for (i in 0 until route.size - 1) {
+            val a = route[i]
+            val b = route[i + 1]
+            val ax = (a.longitude - lng) * 111_320.0 * cosLat
+            val ay = (a.latitude - lat) * 111_320.0
+            val bx = (b.longitude - lng) * 111_320.0 * cosLat
+            val by = (b.latitude - lat) * 111_320.0
+            val dx = bx - ax
+            val dy = by - ay
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 <= 0.0) 0.0 else ((-ax * dx - ay * dy) / len2).coerceIn(0.0, 1.0)
+            val px = ax + dx * t
+            val py = ay + dy * t
+            val d = kotlin.math.sqrt(px * px + py * py)
+            val segLen = kotlin.math.sqrt(len2)
+            val north = (b.latitude - a.latitude) * 111_320.0
+            val east = (b.longitude - a.longitude) * 111_320.0 * kotlin.math.cos(Math.toRadians((a.latitude + b.latitude) / 2.0))
+            val tan = ((Math.toDegrees(kotlin.math.atan2(east, north)) + 360.0) % 360.0)
+            if (d < bestD) {
+                bestD = d
+                bestProg = cum + t * segLen
+                bestTan = tan
+            }
+            cum += segLen
+        }
+        return Projection(bestD, bestProg, bestTan)
+    }
+
+    fun isAheadOnRoute(
+        lat: Double, lng: Double, gateLat: Double, gateLng: Double,
+        route: List<com.rokid.hud.shared.protocol.Waypoint>?
+    ): Boolean {
+        if (route == null || route.size < 2) return true
+        val cur = project(lat, lng, route) ?: return true
+        val gate = project(gateLat, gateLng, route) ?: return true
+        if (gate.distM > MAX_ROUTE_DEVIATION_M) return false
+        if (gate.progressM < cur.progressM - AHEAD_TOLERANCE_M) return false
+        // 경로 접선 진행 방향과 요금소 방위의 차이
+        val phi1 = Math.toRadians(lat)
+        val phi2 = Math.toRadians(gateLat)
+        val dLng = Math.toRadians(gateLng - lng)
+        val y = sin(dLng) * cos(phi2)
+        val x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dLng)
+        val bearing = (Math.toDegrees(kotlin.math.atan2(y, x)) + 360.0) % 360.0
+        var delta = (bearing - cur.tangentDeg) % 360.0
+        if (delta > 180.0) delta -= 360.0
+        if (delta < -180.0) delta += 360.0
+        return abs(delta) <= MAX_TANGENT_DELTA_DEG
+    }
 }
 
 /** v3.9: 전방 500m 안 톨게이트를 찾아 한 번만 TTS 로 알리는 추적기. */
@@ -522,7 +605,9 @@ class TollgateTracker(private val alertRangeM: Double = 500.0) {
         lat: Double,
         lng: Double,
         headingDeg: Float?,
-        gates: List<TollGate>
+        gates: List<TollGate>,
+        /** v0.90 (#14): 현재 경로 웨이포인트 — 옆/반대편 요금소를 거르는 경로 근접·방향 필터 */
+        route: List<com.rokid.hud.shared.protocol.Waypoint>? = null
     ): Pair<Approach, Boolean>? {
         // 1.2km 밖으로 멀어진 게이트는 다시 무장한다(같은 게이트를 나중에 다시 지날 때 재안내)
         val presentKeys = gates.filter { OverpassMini.hav(lat, lng, it.lat, it.lng) <= 1200.0 }
@@ -535,6 +620,7 @@ class TollgateTracker(private val alertRangeM: Double = 500.0) {
         for (g in gates) {
             val d = OverpassMini.hav(lat, lng, g.lat, g.lng)
             if (d > alertRangeM) continue
+            if (!TollgateRouteFilterPolicy.isAheadOnRoute(lat, lng, g.lat, g.lng, route)) continue
             if (!isAhead(lat, lng, headingDeg, g.lat, g.lng, d)) continue
             if (d < bestDist) {
                 bestDist = d

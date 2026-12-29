@@ -153,7 +153,7 @@ class V079FixesTest {
         // 두 State 빌더 모두 junctionZoom 을 싣는다
         assertEquals(2, Regex("val junctionZoomNow = if \\(driving\\) com\\.rokid\\.hud\\.shared\\.guide\\.JunctionAutoZoomPolicy\\.zoomLevel\\(").findAll(svc).count())
         assertEquals(3, Regex("junctionZoom = junctionZoomNow").findAll(svc).count())
-        assertTrue(svc.contains("JunctionAutoZoomPolicy.zoomLevel(\n            distToNext, rawManeuver, nav?.currentInstruction.orEmpty(), speedKmh"))
+        assertTrue(svc.contains("JunctionAutoZoomPolicy.zoomLevel(\n            distToNext, rawManeuver, guidanceInstr, speedKmh"))
         assertTrue(svc.contains("fun junctionZoomLevel(): Float"))
         // 폰 지도 목표 줌에 교차로 확대 반영
         assertTrue(main.contains("DynamicZoomPolicy.phoneTargetZoom(walking, service?.dynamicZoomBoost() ?: 0f, service?.junctionZoomLevel() ?: 0f, service?.speedZoomFactor() ?: 1f)"))

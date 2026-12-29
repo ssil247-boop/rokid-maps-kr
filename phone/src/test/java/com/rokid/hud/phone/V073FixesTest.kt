@@ -49,7 +49,7 @@ class V073FixesTest {
         val fn = nav.substringAfter("fun lanePublicAt(lat: Double, lng: Double): Boolean").substringBefore("fun viaPointsLabel")
         assertTrue(fn.contains("if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return false"))
         assertTrue(fn.contains("ElasticDisplayPolicy.withinLaneRange(speedKmhForLane, turn.distanceM)"))
-        assertTrue(fn.contains("val lanes = step.lanes.ifEmpty { turnPoints[idx]?.lanesForHeading(lastFix?.bearingDeg).orEmpty() }"))
+        assertTrue(fn.contains("val lanes = laneListFor(step, idx, lastFix?.bearingDeg)"))
         assertTrue("방향이 있는 실제 차선만 인정", fn.contains("lanes.any { it.directions.isNotEmpty() }"))
         assertTrue("사용자 1회 보정도 검증 자료로 인정", fn.contains("UserLaneOverridePrefs.get(context).find(lat, lng)"))
     }

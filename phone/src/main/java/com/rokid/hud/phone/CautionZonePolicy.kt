@@ -62,6 +62,8 @@ object CautionZonePolicy {
     const val CURVE_MERGE_M = 25.0
     /** v6.2 P1-04: 정점 하나의 꺾임만으로 급커브를 볼 때의 최소 각도(보통 90° 교차로 꺾임 제외) */
     const val SINGLE_VERTEX_MIN_DEG = 120.0
+    /** v0.90 (W-06): 다중 꼭짓점 헤어핀 판정의 최소 **순 방위 변화**(도) — 보통 90° 우회전 오탐 차단 */
+    const val HAIRPIN_NET_TURN_DEG = 120.0
 
     /** 전방으로 보는 좌우 반각(도) */
     const val AHEAD_HALF_ANGLE_DEG = 80.0
@@ -142,12 +144,20 @@ object CautionZonePolicy {
             }
             val singleVertex = turns <= 1
             val tight = segLen[i - 1] <= 25.0 && segLen[i] <= 25.0
+            // v0.90 (W-06): 다중 꼭짓점 후보는 **실제 곡률반경**과 **순 방위 변화(진입→진출)** 를 함께 본다.
+            //   - 곡률반경 = 창 길이 / |누적 회전각(rad)| < HAIRPIN_RADIUS_M(25m) 이어야 헤어핀 후보다.
+            //   - 순 방위 변화 |angleDiff(창 첫 세그먼트, 창 끝 세그먼트)| ≥ 120° 여야 한다 —
+            //     평범한 도심 90° 우회전(촘촘한 경로선의 국소 지그재그로 누적각만 커짐)은 여기서 걸러진다.
+            val windowLen = (from..to).sumOf { segLen[it] }
+            val radiusM = if (abs(cumulative) > 1e-3) windowLen / Math.toRadians(abs(cumulative)) else Double.MAX_VALUE
+            val netTurn = angleDiffDeg(segBearing[from.coerceIn(0, n - 2)], segBearing[to.coerceIn(0, n - 2)]).toDouble()
+            val hairpinLike = radiusM < HAIRPIN_RADIUS_M && abs(netTurn) >= HAIRPIN_NET_TURN_DEG
             val sharp = if (singleVertex) {
                 // 정점 40m 짜리 보통 90° 교차로 꺾임은 급커브로 보지 않는다(120° 이상만).
-                abs(vertexTurn) >= SINGLE_VERTEX_MIN_DEG
+                abs(vertexTurn) >= SINGLE_VERTEX_MIN_DEG ||
+                    (tight && abs(vertexTurn) >= 40.0 && radiusM < HAIRPIN_RADIUS_M)
             } else {
-                abs(cumulative) >= maxOf(minAngleDeg, HAIRPIN_CUMULATIVE_DEG) ||
-                    (tight && abs(vertexTurn) >= 40.0)
+                abs(cumulative) >= maxOf(minAngleDeg, HAIRPIN_CUMULATIVE_DEG) && hairpinLike
             }
             if (!sharp) continue
             val b = waypoints[i]

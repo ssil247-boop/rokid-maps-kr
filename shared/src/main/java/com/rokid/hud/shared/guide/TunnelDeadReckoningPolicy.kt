@@ -15,8 +15,15 @@ object TunnelDeadReckoningPolicy {
 
     /** 이만큼(ms) GPS fix 가 없으면 터널 안에서 추정을 시작한다 — 4~6초 범위의 5초. */
     const val STALE_MS = 5_000L
-    /** 추정을 유지하는 최대 시간(ms). 넘으면 추정을 멈춘다. */
+    /**
+     * v0.78 당시의 고정 상한(ms) — v0.90 (W-04) 부터는 경로 잔여 길이 기반 상한([maxEstimateMs])을 쓰고,
+     * 이 값은 "저신뢰 구간" 기준으로만 남긴다(이 시간을 넘기면 [Estimate.lowConfidence] = true).
+     */
     const val MAX_ESTIMATE_MS = 45_000L
+    /** v0.90 (W-04): 스텝 길이 기반 추정 상한의 절대 상한(ms) — 장대터널 2.4km·80km/h ≈ 110초를 덮는다. */
+    const val MAX_ESTIMATE_CEILING_MS = 180_000L
+    /** v0.90 (W-04): 잔여 길이/속도로 상한을 잡을 때 쓰는 최저 기준 속도(m/s) — 정차 중에도 상한이 0이 되지 않게 */
+    const val MIN_ESTIMATE_SPEED_MPS = 5.0
     /** 상태줄 문구 — `GPS 끊김 · 추정`. */
     const val STATUS_ESTIMATE = "GPS 끊김 · 추정"
 
@@ -24,7 +31,9 @@ object TunnelDeadReckoningPolicy {
         /** 추정한 다음 스텝(출구·IC)까지 남은 거리(m) */
         val estimatedDistM: Double,
         /** 추정으로 진행했다고 본 거리(m) */
-        val traveledM: Double
+        val traveledM: Double,
+        /** v0.90 (W-04): 45초를 넘겨 저신뢰 구간에 들어갔는가(표시는 유지, 신뢰 낮음) */
+        val lowConfidence: Boolean = false
     )
 
     /** 터널 안인가 — 구조물 종류가 `tunnel` 이거나 안내문에 `터널` 이 들어 있을 때. */
@@ -53,11 +62,26 @@ object TunnelDeadReckoningPolicy {
         if (!shouldEstimate(inTunnel, gpsAgeMs)) return null
         if (!anchorDistM.isFinite() || anchorDistM < 0.0) return null
         if (anchorAtMs <= 0L || nowMs <= anchorAtMs) return null
-        val elapsed = (nowMs - anchorAtMs).coerceAtMost(MAX_ESTIMATE_MS)
+        val cap = maxEstimateMs(anchorDistM, speedMps)
+        val rawElapsed = nowMs - anchorAtMs
+        val elapsed = rawElapsed.coerceAtMost(cap)
         val v = if (speedMps.isFinite() && speedMps > 0f) speedMps.toDouble() else 0.0
         val traveled = (v * elapsed / 1000.0).coerceAtLeast(0.0)
         val est = (anchorDistM - traveled).coerceAtLeast(0.0)
-        return Estimate(est, traveled)
+        return Estimate(est, traveled, lowConfidence = elapsed > MAX_ESTIMATE_MS)
+    }
+
+    /**
+     * v0.90 (W-04): 스텝 길이 기반 추정 상한(ms) — `min(잔여 길이 / max(속도, 최저 속도), 180초)`.
+     * 수정터널 1,815m·70km/h(19.4m/s) → 약 93초, 백양터널 2,433m·80km/h → 약 110초.
+     * 45초에서 멈춰 남은 거리가 동결되던 문제를 없앤다.
+     */
+    fun maxEstimateMs(anchorDistM: Double, speedMps: Float): Long {
+        if (!anchorDistM.isFinite() || anchorDistM <= 0.0) return MAX_ESTIMATE_MS
+        val v = if (speedMps.isFinite() && speedMps > 0f) speedMps.toDouble() else 0.0
+        val ref = v.coerceAtLeast(MIN_ESTIMATE_SPEED_MPS)
+        val byDist = anchorDistM / ref * 1000.0
+        return byDist.coerceIn(MAX_ESTIMATE_MS.toDouble(), MAX_ESTIMATE_CEILING_MS.toDouble()).toLong()
     }
 
     /** 안경 상태줄 문구 — 추정 중이면 `GPS 끊김 · 추정`, 아니면 null(기존 GPS 품질 표시를 쓴다). */

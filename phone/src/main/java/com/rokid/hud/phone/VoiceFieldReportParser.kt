@@ -556,15 +556,46 @@ object VoiceFieldReportParser {
         return out.toList()
     }
 
-    /** 방향 말 → [LaneGuidePolicy] 칸 코드(`S`·`L`·`R`·`U` 조합, 순서 S→L→R→U). */
+    /**
+     * 방향 말 → [LaneGuidePolicy] 칸 코드(`S`·`L`·`R`·`U` 조합, 순서 S→L→R→U).
+     *
+     * v0.90 (W-07): `"4차선이 우회전으로 표시돼 있는데 좌회전으로 바꿔"` 처럼 **현재 표시(오류)** 와
+     * **바꿀 목표 방향**이 한 문장에 함께 들어오면 목표 방향만 남긴다 — 예전에는 둘을 합친 `LR` 로 저장돼
+     * 좌+우 화살표가 동시에 그려졌다. 목표어(바꿔·변경·수정·정정·고쳐·맞아·표시로…) 앞쪽 12자만 보고
+     * 방향 단어를 고른다. 목표어가 없으면 기존처럼 문장 전체에서 읽는다.
+     */
     fun extractLaneCode(normalized: String): String {
+        val markers = listOf("바꿔", "변경", "수정", "정정", "고쳐", "로해", "맞아", "맞습니다", "맞음", "이어야", "여야", "표시로")
+        var bestPos = -1
+        var targetCode = ""
+        for (m in markers) {
+            var idx = normalized.lastIndexOf(m)
+            while (idx >= 0) {
+                val seg = normalized.substring((idx - TARGET_WINDOW_CHARS).coerceAtLeast(0), idx)
+                val c = laneCodeOfWords(seg)
+                if (c.isNotBlank()) {
+                    if (idx > bestPos) { bestPos = idx; targetCode = c }
+                    break
+                }
+                idx = normalized.lastIndexOf(m, idx - 1)
+            }
+        }
+        if (targetCode.isNotBlank()) return targetCode
+        return laneCodeOfWords(normalized)
+    }
+
+    /** v0.90 (W-07): 목표 방향 단어를 찾는 창 크기(글자 수, 공백 제거 후) — `오류우회전으로바꿔` 같은 8자 창 */
+    private const val TARGET_WINDOW_CHARS = 8
+
+    /** 문장 조각에서 방향 단어 → 칸 코드(`S`·`L`·`R`·`U`). */
+    private fun laneCodeOfWords(text: String): String {
         var s = false; var l = false; var r = false; var u = false
-        if (normalized.contains("직좌")) { s = true; l = true }
-        if (normalized.contains("직우")) { s = true; r = true }
-        if (normalized.contains("직진") || normalized.contains("직선")) s = true
-        if (normalized.contains("좌회전") || normalized.contains("좌회") || normalized.contains("좌측")) l = true
-        if (normalized.contains("우회전") || normalized.contains("우회") || normalized.contains("우측")) r = true
-        if (normalized.contains("유턴") || normalized.contains("유턴")) u = true
+        if (text.contains("직좌")) { s = true; l = true }
+        if (text.contains("직우")) { s = true; r = true }
+        if (text.contains("직진") || text.contains("직선")) s = true
+        if (text.contains("좌회전") || text.contains("좌회") || text.contains("좌측")) l = true
+        if (text.contains("우회전") || text.contains("우회") || text.contains("우측")) r = true
+        if (text.contains("유턴")) u = true
         val sb = StringBuilder()
         if (s) sb.append(LaneGuidePolicy.CODE_STRAIGHT)
         if (l) sb.append(LaneGuidePolicy.CODE_LEFT)

@@ -72,6 +72,18 @@ data class RoadFeature(
     val overpassName: String = "",
     val overpassLat: Double = 0.0,
     val overpassLng: Double = 0.0,
+    /** v0.90 (W-02): 교량 way 진행 방향(도) — 진행 방향 정렬 판정용. 모르면 -1 */
+    val bridgeBearingDeg: Double = -1.0,
+    /**
+     * v0.90 (W-02 ROAD-TUNNEL-VS-UNDERPASS-01): **도로터널**(OSM `tunnel=yes` 도로 way) — 예전에는 지하차도로
+     * 오분류됐다. 지하차도(음수 layer 만 있는 짧은 지하 구간)와 분리해 터널로 판정하고 이름을 보존한다.
+     */
+    val tunnelDistM: Double = -1.0,
+    val tunnelName: String = "",
+    /** 터널 way 진행 방향(도) — 차량 진행 방향과 정렬(≤20°)이면 진입으로 본다. 모르면 -1 */
+    val tunnelBearingDeg: Double = -1.0,
+    val tunnelLat: Double = 0.0,
+    val tunnelLng: Double = 0.0,
     /** 조회 시각(ms) */
     val fetchedAtMs: Long = 0L
 ) {
@@ -79,6 +91,7 @@ data class RoadFeature(
     val hasRamp: Boolean get() = rampDistM >= 0.0
     val hasBridge: Boolean get() = bridgeDistM >= 0.0
     val hasOverpass: Boolean get() = overpassDistM >= 0.0
+    val hasTunnel: Boolean get() = tunnelDistM >= 0.0
 }
 
 object RoadFeatureClient {
@@ -303,6 +316,13 @@ object RoadFeatureClient {
         var bestOverName = ""
         var bestOverLat = 0.0
         var bestOverLng = 0.0
+        var bestBridgeDir = -1.0
+        // v0.90 (W-02): 도로터널(OSM tunnel=yes) 후보 — 지하차도와 분리한다
+        var bestTunnelDist = Double.MAX_VALUE
+        var bestTunnelName = ""
+        var bestTunnelLat = 0.0
+        var bestTunnelLng = 0.0
+        var bestTunnelDir = -1.0
         val underpassCandidates = ArrayList<com.rokid.hud.shared.guide.UnderpassDirectionGuardPolicy.Candidate>()
         for (i in 0 until elements.length()) {
             val el = elements.optJSONObject(i) ?: continue
@@ -314,7 +334,8 @@ object RoadFeatureClient {
             val name = tags.optString("name", "").trim()
             val layerRaw = tags.optString("layer", "").trim()
             val tunnelRaw = tags.optString("tunnel", "").trim().lowercase()
-            val isTunnel = (tunnelRaw.isNotEmpty() && tunnelRaw != "no") || layerRaw.startsWith("-")
+            val tunnelTagged = tunnelRaw.isNotEmpty() && tunnelRaw != "no"
+            val isTunnel = tunnelTagged || layerRaw.startsWith("-")
             val highway = tags.optString("highway", "").lowercase()
             // v0.82 (#10): 지하차도로 보지 않는 도로 종류·터널 분류 — 철도·지하철·보행자 지하도·주차장 램프·culvert 배제
             val nonRoadHighway = highway.isEmpty() || highway in setOf(
@@ -323,7 +344,29 @@ object RoadFeatureClient {
             )
             val isRailway = tags.has("railway") && highway.isEmpty()
             val excludedTunnel = tunnelRaw == "building_passage" || tunnelRaw == "culvert" || tunnelRaw == "no" && !layerRaw.startsWith("-")
-            if (isTunnel && !nonRoadHighway && !isRailway && !excludedTunnel) {
+            // v0.90 (W-02): OSM `tunnel=yes` 도로 way 는 **도로터널** — 지하차도 옆길 후보로 넣지 않는다.
+            //   단 OSM 은 지하차도(예: `장제로` layer=-1, tunnel=yes)도 tunnel 태그로 적으므로,
+            //   이름이 `~터널` 이거나 고속·간선(motorway/trunk/primary)일 때만 도로터널로 본다.
+            //   `문학지하차도`·도로명(`장제로`) 같은 지하차도 way 는 기존처럼 underpass 후보로 남긴다.
+            val nameLooksTunnel = name.contains("터널")
+            val isRoadTunnel = tunnelTagged && !excludedTunnel && !nonRoadHighway && !isRailway &&
+                (nameLooksTunnel || highway in setOf("motorway", "trunk", "primary"))
+            if (isRoadTunnel) {
+                var cDir = -1.0
+                if (bulk != null && bulk.spanM >= 5.0) {
+                    val owRaw = tags.optString("oneway", "").trim().lowercase()
+                    cDir = if (owRaw == "-1") bearingDeg(bulk.p2Lat, bulk.p2Lng, bulk.p1Lat, bulk.p1Lng)
+                    else bearingDeg(bulk.p1Lat, bulk.p1Lng, bulk.p2Lat, bulk.p2Lng)
+                }
+                if (d < bestTunnelDist) {
+                    bestTunnelDist = d
+                    bestTunnelName = name
+                    bestTunnelLat = elLat
+                    bestTunnelLng = elLng
+                    bestTunnelDir = cDir
+                }
+            }
+            if (isTunnel && !isRoadTunnel && !nonRoadHighway && !isRailway && !excludedTunnel) {
                 // 지하 구간 이름이 없으면 `지하차도`로 부른다 — 이름이 있는 way를 우선한다.
                 var cName = name
                 var cP1Lat = 0.0; var cP1Lng = 0.0; var cP2Lat = 0.0; var cP2Lng = 0.0; var cOneway = false
@@ -360,6 +403,11 @@ object RoadFeatureClient {
                 bestBridgeName = name
                 bestBridgeLat = elLat
                 bestBridgeLng = elLng
+                bestBridgeDir = if (bulk != null && bulk.spanM >= 5.0) {
+                    val owRaw = tags.optString("oneway", "").trim().lowercase()
+                    if (owRaw == "-1") bearingDeg(bulk.p2Lat, bulk.p2Lng, bulk.p1Lat, bulk.p1Lng)
+                    else bearingDeg(bulk.p1Lat, bulk.p1Lng, bulk.p2Lat, bulk.p2Lng)
+                } else -1.0
             } else if (isElevated && !isBridge && !isRailway && !nonRoadHighway && d < bestOverDist) {
                 bestOverDist = d
                 bestOverName = name
@@ -413,6 +461,12 @@ object RoadFeatureClient {
             overpassName = bestOverName,
             overpassLat = bestOverLat,
             overpassLng = bestOverLng,
+            bridgeBearingDeg = bestBridgeDir,
+            tunnelDistM = if (bestTunnelDist != Double.MAX_VALUE) bestTunnelDist else -1.0,
+            tunnelName = if (bestTunnelDist != Double.MAX_VALUE) bestTunnelName else "",
+            tunnelBearingDeg = bestTunnelDir,
+            tunnelLat = bestTunnelLat,
+            tunnelLng = bestTunnelLng,
             fetchedAtMs = System.currentTimeMillis()
         )
     }

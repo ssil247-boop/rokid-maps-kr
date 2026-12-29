@@ -34,7 +34,15 @@ class V076PoliciesTest {
     fun `V076_WALK 도보 횡단보도와 방향 전환 이벤트를 감지한다`() {
         assertTrue(WalkEventPolicy.isCrosswalkStep("횡단보도 건너기 — 만수로", "straight"))
         assertTrue(WalkEventPolicy.isCrosswalkStep("crosswalk ahead", "straight"))
-        assertTrue(WalkEventPolicy.isCrosswalkText("육교 건너기"))
+        // v0.90 (#10): 육교·지하보도·건널목은 횡단보도 토큰에서 분리됐다
+        assertFalse(WalkEventPolicy.isCrosswalkText("육교 건너기"))
+        assertEquals("overpass", WalkEventPolicy.walkStructureKind("육교 건너기"))
+        assertEquals("underpass_walk", WalkEventPolicy.walkStructureKind("지하보도 진입"))
+        assertEquals("rail_crossing", WalkEventPolicy.walkStructureKind("건널목 건너기"))
+        assertEquals("stairs", WalkEventPolicy.walkStructureKind("계단"))
+        assertEquals("stairs_ramp", WalkEventPolicy.walkStructureKind("계단·경사로"))
+        assertEquals("elevator", WalkEventPolicy.walkStructureKind("엘리베이터"))
+        assertTrue(WalkEventPolicy.isCrosswalkStep("횡단보도 건너기", "straight"))
         assertTrue(WalkEventPolicy.isCrosswalkStep("좌회전", "left", "3번 출구 횡단보도"))
         assertFalse(WalkEventPolicy.isCrosswalkStep("직진 — 목적지까지", "straight"))
         // 횡단보도 사전 예고 30m · 직전 8m

@@ -120,8 +120,8 @@ class V087FixesTest {
         assertFalse("모의주행 이정표에 추가 네트워크 조회 금지", fn.contains("TurnLandmarkClient.fetch"))
         assertFalse("모의주행 이정표에 Overpass 금지", fn.contains("Overpass"))
         // 실주행도 highwayGuideSide 를 넘긴다
-        assertTrue(svc.contains("signBoardEncoded(turn, rawManeuver, nav?.currentInstruction.orEmpty(), distToNext, speedKmh.toDouble(), highwaySideKey(highwayGuide))"))
-        assertTrue(svc.contains("signBoardEncoded(turn, rawManeuver, navigationManager?.currentInstruction.orEmpty(), distToNext, speedKmh.toDouble(), highwaySideKey(highwayGuide))"))
+        assertTrue(svc.contains("signBoardEncoded(turn, rawManeuver, guidanceInstr, distToNext, speedKmh.toDouble(), highwaySideKey(highwayGuide))"))
+        assertTrue(svc.contains("signBoardEncoded(turn, rawManeuver, guidanceInstr2, distToNext, speedKmh.toDouble(), highwaySideKey(highwayGuide))"))
         // 분기·직진 문맥 — SignBoardPolicy 자체 검증
         val exitBoard = SignBoardPolicy.build("exit", "우측 출구 — 부평IC 방면", highwayGuideSide = "right", distM = 100.0, speedKmh = 80.0)
         assertTrue(exitBoard != null && exitBoard.slots[exitBoard.activeIndex].dir == "R")

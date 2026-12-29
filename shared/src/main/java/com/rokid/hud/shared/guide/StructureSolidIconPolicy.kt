@@ -104,6 +104,19 @@ object StructureSolidIconPolicy {
         else -> ""
     }
 
+    /**
+     * v0.90 (#4 UNDERPASS-OVERPASS-SIDE-CLARITY-01): 지하차도·고가 **진입** 그림에서도 옆길 화살표를
+     * 생략하지 않고 **흐리게** 함께 표시한다(진입=밝은 본선 화살표 vs 옆길=흐린 화살표로 명확히 구분).
+     */
+    fun entryShowsDimSideArrow(spec: IconSpec?): Boolean =
+        spec != null && spec.arrowPath == ArrowPath.MAIN && (spec.kind == UNDERPASS || spec.kind == OVERPASS)
+
+    /** v0.90 (#4): 진입 그림의 옆길 힌트 화살표 알파(0~255) — 본선(255)보다 확실히 흐리게 */
+    const val SIDE_HINT_ALPHA = 90
+
+    /** v0.90 (#4): 비진행(금지·X) 갈래는 흑(컷아웃)·녹(실루엣) 2색만 쓴다 — 별도 경고색을 쓰지 않는다. */
+    fun forbiddenUsesOnlyTwoColorCutout(): Boolean = true
+
     /** 음성·그림 동기 검증 — 옆길 음성이면 반드시 옆길 화살표여야 한다. */
     fun voiceMatchesIcon(spec: IconSpec, sideRoadVoiceActive: Boolean): Boolean =
         !sideRoadVoiceActive || (spec.sideRoadVoice && spec.arrowPath == ArrowPath.SIDE)

@@ -84,6 +84,23 @@ object GuidanceAudioPolicy {
     fun alertPreemptQueue(noticePlaying: Boolean, imminentTurnSpeaking: Boolean): Queue =
         if (noticePlaying || imminentTurnSpeaking) Queue.ADD else Queue.FLUSH
 
+    /**
+     * v0.90 (#8 TRANSIT-TRANSFER-VOICE-MERGE-01): 대중교통 환승 도보 진입 안내인가 —
+     * `도보로 240미터 이동해 …`, `도보로 … 이동하면 목적지입니다.`, `환승 …` 같은 도보 전환 안내.
+     */
+    fun isTransitTransferVoice(text: String?): Boolean {
+        val t = text?.trim().orEmpty()
+        if (t.isEmpty()) return false
+        return (t.startsWith("도보로") && (t.contains("승차") || t.contains("목적지") || t.contains("환승"))) ||
+            t.contains("환승 도보")
+    }
+
+    /**
+     * v0.90 (#8): 환승 도보 진입 안내의 TTS 큐 방식 — 앞서 읽던 하차 안내가 아직 발화 중이면
+     * `QUEUE_ADD` 로 이어 읽어 끊지 않는다(그 밖에는 FLUSH).
+     */
+    fun transitTransferQueue(speakingNow: Boolean): Queue = if (speakingNow) Queue.ADD else Queue.FLUSH
+
     /** v0.86: 도착 안내(도착하였습니다·집/회사 도착·안내를 종료합니다) — 절대 뒤로 밀리면 안 되므로 항상 FLUSH. */
     fun isArrivalVoice(text: String?): Boolean {
         val t = text?.trim().orEmpty()

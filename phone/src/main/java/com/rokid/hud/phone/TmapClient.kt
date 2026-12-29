@@ -724,7 +724,7 @@ object TmapClient {
 
     private fun turnLabel(turnType: Int, mode: TravelMode): String {
         if (mode == TravelMode.WALKING) {
-            return when (turnType) {
+            val label = when (turnType) {
                 12, 212 -> "좌회전"
                 13, 213 -> "우회전"
                 14, 15 -> "U턴"
@@ -741,6 +741,9 @@ object TmapClient {
                 218 -> "엘리베이터"
                 else -> "직진"
             }
+            // v0.90 (#10 WALK-CROSSWALK-OVERPASS-SPLIT-01): TMAP 211~217 횡단보도 turnType 토큰을
+            //   안내문에 보존한다 — WalkEventPolicy 가 횡단보도를 감지해 전용 음성·HUD 문구를 낸다.
+            return if (turnType in 211..217) "횡단보도 $label" else label
         }
         return when (turnType) {
             11, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63 -> "직진"

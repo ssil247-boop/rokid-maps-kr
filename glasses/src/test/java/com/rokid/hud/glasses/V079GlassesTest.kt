@@ -122,7 +122,9 @@ class V079GlassesTest {
         assertEquals(base * 1.45f, HudRenderPolicy.tripleMapScale(false, 1f, false, 0f), 0.001f)
         // 교차로 자동 확대 최대 = 1.85배 (0.7 → 1.295)
         assertEquals(base * 1.85f, HudRenderPolicy.tripleMapScale(false, 0f, false, 1f), 0.001f)
-        assertEquals(base * 1.45f * 1.20f * 1.85f, HudRenderPolicy.tripleMapScale(false, 1f, true, 1f), 0.002f)
+        // v0.90 (#15): 동적·접근·교차로 확대가 겹쳐도 1.9배 상한 — 기존 2.25배 → 1.9배
+        assertEquals(base * HudRenderPolicy.TRIPLE_MAP_MAX_ZOOM_FACTOR, HudRenderPolicy.tripleMapScale(false, 1f, true, 1f), 0.002f)
+        assertEquals(base * 1.45f * 1.20f, HudRenderPolicy.tripleMapScale(false, 1f, true, 0f), 0.002f)
         // 범위 밖·NaN 은 0..1 로 자른다
         assertEquals(HudRenderPolicy.tripleMapScale(false, 0f, false, 1f), HudRenderPolicy.tripleMapScale(false, 0f, false, 5f), 0.0001f)
         assertEquals(base, HudRenderPolicy.tripleMapScale(false, 0f, false, -1f), 0.0001f)

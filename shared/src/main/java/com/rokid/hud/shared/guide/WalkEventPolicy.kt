@@ -17,19 +17,67 @@ object WalkEventPolicy {
     /** 횡단보도 직전 안내 거리(m) — "지금 횡단보도를 건너세요" */
     const val CROSSWALK_NOW_M = 8.0
 
-    private val CROSSWALK_WORDS = listOf("횡단보도", "횡단", "crosswalk", "zebra", "건너", "건넌", "육교", "지하보도", "건널목")
+    /**
+     * v0.90 (#10 WALK-CROSSWALK-OVERPASS-SPLIT-01): 횡단보도 토큰에서 육교·지하보도·건널목을 분리했다.
+     * 예전에는 `육교`·`지하보도`·`건널목` 도 "횡단보도" 로 묶여 `횡단보도 건너세요` 로 잘못 안내됐다.
+     */
+    private val CROSSWALK_WORDS = listOf("횡단보도", "횡단", "crosswalk", "zebra", "건너", "건넌")
+    /** 도보 구조물 — 육교(overpass) / 지하보도(underpass) / 철길 건널목(rail crossing) */
+    private val OVERPASS_WORDS = listOf("육교")
+    private val UNDERPASS_WALK_WORDS = listOf("지하보도", "지하도")
+    private val RAIL_CROSSING_WORDS = listOf("건널목")
+    /** 도보 계단·경사로·엘리베이터 토큰 (TMAP 127~129·218) */
+    private val STAIRS_WORDS = listOf("계단")
+    private val RAMP_WORDS = listOf("경사로")
+    private val ELEVATOR_WORDS = listOf("엘리베이터", "엘리베타")
 
-    /** 문장·랜드마크·방향 표기에 횡단보도가 들어 있는지. */
+    /** 문장·랜드마크·방향 표기에 횡단보도가 들어 있는지(육교·지하보도·건널목은 제외). */
     fun isCrosswalkText(text: String?): Boolean {
         val t = text?.trim()?.lowercase().orEmpty()
         if (t.isEmpty()) return false
+        if (walkStructureKind(t) in setOf("overpass", "underpass_walk", "rail_crossing")) return false
         return CROSSWALK_WORDS.any { t.contains(it) }
     }
 
     /** 도보 스텝이 횡단보도 이벤트인지 — 안내문·랜드마크·방향 표기(`crosswalk`)를 함께 본다. */
-    fun isCrosswalkStep(instruction: String?, maneuver: String? = "", landmark: String? = ""): Boolean =
-        isCrosswalkText(instruction) || isCrosswalkText(landmark) ||
-            maneuver?.trim()?.lowercase().orEmpty().contains("crosswalk")
+    fun isCrosswalkStep(instruction: String?, maneuver: String? = "", landmark: String? = ""): Boolean {
+        val m = maneuver?.trim()?.lowercase().orEmpty()
+        if (m.contains("crosswalk")) return true
+        return isCrosswalkText(instruction) || isCrosswalkText(landmark)
+    }
+
+    /**
+     * v0.90 (#10): 도보 안내문·랜드마크의 **구조물 종류** 키.
+     * `overpass`(육교) · `underpass_walk`(지하보도) · `rail_crossing`(건널목) ·
+     * `stairs`(계단) · `stairs_ramp`(계단·경사로) · `ramp`(경사로) · `elevator`(엘리베이터) · ""(없음).
+     * TMAP 보행자 turnType 125 육교 · 126 지하보도 · 127 계단 · 128 경사로 · 129 계단·경사로 · 218 엘리베이터.
+     */
+    fun walkStructureKind(instruction: String?, landmark: String? = null): String {
+        val t = ((instruction.orEmpty()) + " " + (landmark.orEmpty())).trim().lowercase()
+        if (t.isEmpty()) return ""
+        if (OVERPASS_WORDS.any { t.contains(it) }) return "overpass"
+        if (UNDERPASS_WALK_WORDS.any { t.contains(it) }) return "underpass_walk"
+        if (RAIL_CROSSING_WORDS.any { t.contains(it) }) return "rail_crossing"
+        val stairs = STAIRS_WORDS.any { t.contains(it) }
+        val ramp = RAMP_WORDS.any { t.contains(it) }
+        if (ELEVATOR_WORDS.any { t.contains(it) }) return "elevator"
+        if (stairs && ramp) return "stairs_ramp"
+        if (stairs) return "stairs"
+        if (ramp) return "ramp"
+        return ""
+    }
+
+    /** 도보 구조물 안내 문구 — 없으면 빈 문자열(지어내지 않는다). */
+    fun walkStructureCue(instruction: String?, landmark: String? = null): String = when (walkStructureKind(instruction, landmark)) {
+        "overpass" -> "육교로 건너세요"
+        "underpass_walk" -> "지하보도로 지나가세요"
+        "rail_crossing" -> "건널목 건너세요"
+        "stairs" -> "계단 이용"
+        "stairs_ramp" -> "계단·경사로 이용"
+        "ramp" -> "경사로 이용"
+        "elevator" -> "엘리베이터 이용"
+        else -> ""
+    }
 
     /** 방향 전환(좌회전·우회전·유턴·대각선·회전교차로·갈림길 등) 표기인지. 직진·출발·도착은 false. */
     fun isDirectionChange(maneuver: String?): Boolean {
