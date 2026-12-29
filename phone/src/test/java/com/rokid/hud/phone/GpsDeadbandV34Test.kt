@@ -242,7 +242,7 @@ class GpsDeadbandV34Test {
             pos += 10.0
             sim.tick(north(pos).latitude, north(pos).longitude, 10f, 8f)
         }
-        assertEquals("음성: ${sim.heard}", listOf("좌회전입니다."), sim.heard)
+        assertEquals("음성: ${sim.heard}", listOf("잠시 후 하나은행 방면으로 좌회전입니다."), sim.heard)
     }
 
     @Test
@@ -252,9 +252,9 @@ class GpsDeadbandV34Test {
         assertNull(voice.announce(1, "좌회전 — 하나은행", "left", 30.0, atTurnAllowed = false))
         assertTrue("발화 이력이 비어 있다", voice.spokenKeys().isEmpty())
         // 사전 안내(300m)는 이동 전에도 읽어도 된다
-        assertEquals("약 300미터 앞 좌회전입니다.", voice.announce(1, "좌회전 — 하나은행", "left", 290.0))
+        assertEquals("약 300미터 앞 하나은행 방면으로 좌회전입니다.", voice.announce(1, "좌회전 — 하나은행", "left", 290.0))
         // 이동 시작 → 이제 임박 회전을 한 번 읽는다
-        assertEquals("좌회전입니다.", voice.announce(1, "좌회전 — 하나은행", "left", 30.0, atTurnAllowed = true))
+        assertEquals("잠시 후 하나은행 방면으로 좌회전입니다.", voice.announce(1, "좌회전 — 하나은행", "left", 30.0, atTurnAllowed = true))
         assertNull("같은 회전은 두 번 읽지 않는다", voice.announce(1, "좌회전 — 하나은행", "left", 20.0))
     }
 

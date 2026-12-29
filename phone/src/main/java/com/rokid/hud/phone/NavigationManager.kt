@@ -396,9 +396,12 @@ class NavigationManager(
      */
     @Volatile private var boardedRideKey: String = ""
 
-    /** 지금 안내에 적용할 이동 수단 — 대중교통 경로의 도보 구간이면 true(도보 내비 스타일). */
+    /**
+     * 지금 안내에 적용할 이동 수단 — 도보 내비 스타일(대중교통 도보 구간 포함).
+     * v0.89 (#11 BICYCLE-GUIDANCE-PARITY-01): 실주행 자전거도 도보식 이벤트 음성·안경 단순 방향 정책으로 통일한다.
+     */
     val isWalkingGuidance: Boolean
-        get() = travelMode == TravelMode.WALKING || walkingSubNav
+        get() = travelMode == TravelMode.WALKING || travelMode == TravelMode.BICYCLE || walkingSubNav
 
     /**
      * 대중교통 여정 한 줄 요약 — "도보 240m → 72번 버스(5정거장) → 도보 120m → …".
@@ -407,9 +410,13 @@ class NavigationManager(
     val transitChain: String
         get() = if (travelMode == TravelMode.TRANSIT) SummaryBuilder.buildTransitChainSummary(steps) else ""
 
-    /** 안경 HUD에 알려 줄 현재 안내 모드 키 (도보 구간이면 "walking"). */
+    /** 안경 HUD에 알려 줄 현재 안내 모드 키 (도보 구간이면 "walking", 자전거는 "bicycle"). */
     val activeModeKey: String
-        get() = if (isWalkingGuidance) TravelMode.WALKING.key else travelMode.key
+        get() = when {
+            travelMode == TravelMode.BICYCLE && !walkingSubNav -> TravelMode.BICYCLE.key
+            isWalkingGuidance -> TravelMode.WALKING.key
+            else -> travelMode.key
+        }
 
     val currentInstruction: String
         get() = steps.getOrNull(currentStepIndex)?.instruction ?: ""
@@ -650,10 +657,21 @@ class NavigationManager(
             else -> { ride = null; waiting = false }
         }
         val point = ride?.let { rideBoardPoint(it) }
-        val text = if (ride != null && point != null) {
+        var text = if (ride != null && point != null) {
             val d = haversineM(lat, lng, point.first, point.second)
             V53TransitBannerPolicy.bannerFor(ride, d, waiting)
         } else ""
+        // v0.89 (#9 SUBWAY-HUD-WIRING-01): 지하철 승차 중 — 남은 역 줄(●○…) · 환승 도보 진입 배너를 실제 데이터로 배선
+        if (text.isEmpty() && cur != null && isRideStep(cur) && transitCursor >= 1 && isSubway(cur)) {
+            val stops = cur.transitStops
+            val left = (stops.size - 1 - transitCursor).coerceAtLeast(0)
+            val nxt = nextAfterRide(idx)
+            text = if (left <= 1 && nxt != null && nxt.isTransfer) {
+                SubwayHudPolicy.transferLine(rideLabel(steps.getOrNull(idx + 2) ?: cur), "")
+            } else if (stops.size >= 2) {
+                SubwayHudPolicy.remainingStopsLine(left, stops.size - 1)
+            } else ""
+        }
         transitBoardText = text
     }
 
@@ -711,7 +729,8 @@ class NavigationManager(
         val lanes = step.lanes.ifEmpty { turnPoints[idx]?.lanesForHeading(lastFix?.bearingDeg)?.ifEmpty { null }.orEmpty() }
         val overrides = try { UserLaneOverridePrefs.get(context).find(lat, lng) } catch (_: Exception) { emptyList() }
         if (overrides.isNotEmpty()) return 0
-        return LaneGuidePolicy.laneCellsWithOffset(step.maneuver, lanes).offset
+        // v0.89 (#1): 화면에 보내는 칸(원본 방향 유지)과 같은 창을 쓴다
+        return LaneGuidePolicy.laneCellsExactWithOffset(step.maneuver, lanes).offset
     }
 
     /**
@@ -727,7 +746,10 @@ class NavigationManager(
         val idx = turn.index
         val step = stepList.getOrNull(idx) ?: return false
         val lanes = step.lanes.ifEmpty { turnPoints[idx]?.lanesForHeading(lastFix?.bearingDeg).orEmpty() }
-        if (lanes.any { it.directions.isNotEmpty() }) return true
+        // v0.89 (#1 LANE-REAL-ARROW-DIRECTION-01): 실제 directions 가 1개 이상 있고 이번 안내에 쓸 칸이 있을 때만 공개.
+        //   사용자 1회 터치 보정(override)은 실제 정정이므로 추측 기본값과 달리 반드시 유지한다.
+        val exact = LaneGuidePolicy.laneCellsExact(step.maneuver, lanes)
+        if (lanes.any { it.directions.isNotEmpty() } && exact.cells.isNotEmpty()) return true
         val overrides = try {
             UserLaneOverridePrefs.get(context).find(lat, lng)
         } catch (_: Exception) {
@@ -844,7 +866,8 @@ class NavigationManager(
             ?: StepIndexGuard.indexOrNull(currentStepIndex, stepList.size) ?: return ""
         val step = stepList.getOrNull(idx) ?: return ""
         val lanes = step.lanes.ifEmpty { turnPoints[idx]?.lanesForHeading(lastFix?.bearingDeg)?.ifEmpty { null }.orEmpty() }
-        val baseCells = LaneGuidePolicy.laneCells(step.maneuver, lanes)
+        // v0.89 (#1): 실제 차선 방향 코드를 그대로 보낸다 — 비추천 차선도 원본 화살표(흐린 선)로 그려진다
+        val baseCells = LaneGuidePolicy.laneCellsExact(step.maneuver, lanes).cells
         // v3.9: 안경테 1회 터치 음성 보정("4차선 마지막 차선 직좌 표시로 변경")이 있으면 그 교차로에서 우선 적용한다.
         val overrides = try {
             UserLaneOverridePrefs.get(context).find(lat, lng)
@@ -2478,7 +2501,14 @@ class NavigationManager(
             val info = if (TransitArrivalRules.isSubway(info0)) {
                 info0.copy(direction = suggestedDir.ifBlank { info0.direction })
             } else info0
-            val hud = TransitArrivalRules.hudText(info)
+            // v0.89 (#9): 지하철 열차 도착은 SubwayHudPolicy.arrivalLabel(`3:30` 남은 시간) 로 표시
+            val hud = if (TransitArrivalRules.isSubway(info)) {
+                val line = TransitArrivalRules.subwayLineLabel(info.line)
+                val dir = TransitArrivalRules.directionLabel(info.direction)
+                val head = if (dir.isBlank()) line else "$line ${dir}행"
+                val label = SubwayHudPolicy.arrivalLabel(info.etaSec.coerceAtLeast(0), true)
+                "$head · ${label} 도착"
+            } else TransitArrivalRules.hudText(info)
             val speak = if (phase == TransitArrivalRules.Phase.AT_STOP && transitArrivalVoice.markSpoken(key)) {
                 TransitArrivalRules.speechText(info)
             } else null
@@ -3012,6 +3042,11 @@ class NavigationManager(
         val next = nextStep ?: return
         if (next.locationLat == 0.0 && next.locationLng == 0.0) return
         val dist = haversineM(lat, lng, next.locationLat, next.locationLng)
+        // v0.89 (#11): 자전거는 속도에 따라 밴드를 넓힌다 — 미리 안내 6초 거리(60~120m), 임박 15m
+        val bikeNow = travelMode == TravelMode.BICYCLE
+        val speedMpsNow = (lastFix?.speedMps ?: lastSpeed).coerceAtLeast(0f).toDouble()
+        val farBand = if (bikeNow) (speedMpsNow * 6.0).coerceIn(60.0, 120.0) else WalkVoiceRules.FAR_M
+        val nowBand = if (bikeNow) 15.0 else WalkVoiceRules.NOW_M
         val text = walkVoice.announce(
             index = currentStepIndex,
             maneuver = next.maneuver,
@@ -3020,7 +3055,9 @@ class NavigationManager(
             imperial = useImperialForVoice,
             moving = moving,
             // v0.76 (WALK-VOICE-01): 스텝 안내문의 횡단보도 키워드를 감지해 횡단보도 음성 안내를 낸다.
-            instruction = next.instruction
+            instruction = next.instruction,
+            farM = farBand,
+            nowM = nowBand
         ) ?: return
         mainHandler.post { if (isNavigating) callback.onWalkAnnouncement(text) }
     }

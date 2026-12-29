@@ -186,6 +186,34 @@ object TollFarePolicy {
         } else "$base ($tag)"
     }
 
+    /** v0.89 (#7): 거리 말머리 — `500미터` · `1킬로미터` (100m 단위 반올림) */
+    fun distanceHead(distM: Int): String {
+        val d = distM.coerceAtLeast(0)
+        return if (d >= 1000) "${d / 1000}킬로미터" else "${(d / 100) * 100}미터"
+    }
+
+    /**
+     * v0.89 (#7 TOLL-VOICE-NOT-NOTICE-01): 1단계(≈500m) — 거리 말머리 + 요금.
+     * 예: `500미터 앞 인천톨게이트가 있습니다. 전기차 기준 통행료는 약 2,100원입니다.`
+     */
+    fun stage1Speech(distM: Int, gateName: String, vehicle: VehicleClass, fareWon: Int, source: TollFareSource): String {
+        val name = normalizeGateName(gateName)
+        val head = "${distanceHead(distM)} 앞 ${name}가 있습니다."
+        if (fareWon <= 0) return head
+        val fee = "${vehicle.speechLabel} 기준 통행료는 약 ${formatWon(fareWon)}원입니다."
+        val src = if (source == TollFareSource.DISTANCE_ESTIMATE) " 예상 요금입니다." else ""
+        return "$head $fee$src"
+    }
+
+    /**
+     * v0.89 (#7): 2단계(≈200m) — 하이패스·서행.
+     * 예: `200미터 앞 인천톨게이트입니다. 하이패스 차로를 확인하고 30킬로 이하로 서행하세요.`
+     */
+    fun stage2Speech(distM: Int, gateName: String): String {
+        val name = normalizeGateName(gateName)
+        return "${distanceHead(distM)} 앞 ${name}입니다. " + com.rokid.hud.shared.guide.TollgateCuePolicy.speechCue()
+    }
+
     /** `인천요금소`·`인천 톨게이트` → `인천톨게이트` 처럼 통일한다. */
     fun normalizeGateName(raw: String): String {
         var n = raw.trim().trim('"', '\'')

@@ -74,7 +74,7 @@ object TurnDirectionLabelPolicy {
         val core = instructionCore(instruction)
         if (core.isEmpty()) return dir
         if (dir.isEmpty()) return core
-        val dirName = dir.removeSuffix("방면").trim()
+        val dirName = dir.removeSuffix("방면").removeSuffix("방향").trim()
         if (dirName.isNotEmpty() && (core.contains(dirName) || dirName.contains(core))) {
             return if (core.length >= dir.length) core else dir
         }
@@ -82,6 +82,41 @@ object TurnDirectionLabelPolicy {
         val extra = if (lm.isNotEmpty() && !core.contains(lm) && !dir.contains(lm)) "$lm · $dir" else dir
         return "$core · $extra".take(MAX_COMBINED_CHARS)
     }
+
+    /**
+     * v0.89 (#3 RIGHT-PANEL-DIRECTION-TEXT-01): **화면 표시용** — 항상 `○○ 방향` 으로 끝낸다.
+     * 지명 정책은 [label] 하나로 두고 화면은 `방향`, 음성은 `방면` 접미만 다르게 붙인다(M3).
+     * 화면: `롯데마트 방향` · `삼산경찰서 방향` · `봉오대로 방향`.
+     */
+    fun screenLabel(
+        instruction: String?,
+        roadName: String? = null,
+        landmark: String? = null,
+        destName: String? = null
+    ): String = toScreen(label(instruction, roadName, landmark, destName))
+
+    /** 방면/방면 라벨을 화면용 `○○ 방향` 으로 바꾼다. 도로명처럼 접미가 없으면 ` 방향` 을 붙인다. */
+    fun toScreen(label: String?): String {
+        val t = label?.trim().orEmpty()
+        if (t.isEmpty()) return ""
+        return when {
+            t.endsWith("방면") -> t.removeSuffix("방면").trimEnd() + " 방향"
+            t.endsWith("방향") -> t
+            else -> "$t 방향"
+        }
+    }
+
+    /** v0.89 (#3·#5): 음성용 순수 지명 — `○○ 방면` 의 `○○` 부분만 돌려준다. 없으면 빈 문자열. */
+    fun nameOnly(label: String?): String =
+        label?.trim().orEmpty().removeSuffix("방면").removeSuffix("방향").trim()
+
+    /** v0.89 (#5): 음성 표준 문형의 `OO 방면` 에 들어갈 지명(접미 없음). */
+    fun voiceName(
+        instruction: String?,
+        roadName: String? = null,
+        landmark: String? = null,
+        destName: String? = null
+    ): String = nameOnly(label(instruction, roadName, landmark, destName))
 
     /** 안내문·랜드마크·도로명·목적지에서 짧은 방면 라벨을 만든다. 없으면 빈 문자열. */
     fun label(
@@ -107,6 +142,12 @@ object TurnDirectionLabelPolicy {
             ROADISH.find(instr)?.groupValues?.getOrNull(1)?.let { raw ->
                 val t = cleanToken(raw)
                 if (t.isNotEmpty()) return t
+            }
+            // v0.89 (#3): `좌회전 — 롯데마트` 처럼 경로 API 가 준 지점명(대시 뒤)도 방면 이름으로 쓴다
+            val dashParts = instr.split('—', '–')
+            if (dashParts.size > 1) {
+                val t = cleanToken(dashParts.drop(1).joinToString(" "))
+                if (t.isNotEmpty()) return "$t 방면"
             }
         }
         val lm = cleanToken(landmark?.trim().orEmpty())

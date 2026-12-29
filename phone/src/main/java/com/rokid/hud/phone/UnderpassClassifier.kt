@@ -196,10 +196,19 @@ object UnderpassClassifier {
         UnderpassState.SIDE_LEFT -> "지하차도 좌측 옆길"
     }
 
-    /** 시점(회전 지점) 음성 — 사용자 지정 문구 그대로 짧게. */
-    fun atTurnVoice(state: UnderpassState): String = when (state) {
-        UnderpassState.NONE -> ""
-        UnderpassState.ENTER -> "지하차도로 진입하세요."
-        UnderpassState.SIDE, UnderpassState.SIDE_LEFT -> "지하차도 옆길로 가세요."
+    /**
+     * 시점(회전 지점) 음성 — 사용자 지정 문구 그대로 짧게.
+     * v0.89 (#5·#16 HWY-EXIT-AT-TURN-PHRASE-01): 옆길 좌/우를 시점 안내에서도 복원(HUD 배지와 동기)
+     * + 방면 지명이 있으면 `잠시 후 {방면} 방면 …` 표준 어순으로 읽는다.
+     */
+    fun atTurnVoice(state: UnderpassState, direction: String = ""): String {
+        val d = direction.trim()
+        val lead = if (d.isEmpty()) "" else "잠시 후 $d 방면 "
+        return when (state) {
+            UnderpassState.NONE -> ""
+            UnderpassState.ENTER -> "${lead}지하차도로 진입하세요."
+            UnderpassState.SIDE -> "${lead}지하차도 우측 옆길입니다."
+            UnderpassState.SIDE_LEFT -> "${lead}지하차도 좌측 옆길입니다."
+        }
     }
 }

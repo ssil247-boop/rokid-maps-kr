@@ -42,14 +42,19 @@ object ConfusingForkPolicy {
         val label: String get() = ConfusingForkPolicy.label(firstSide, secondSide)
     }
 
-    /** maneuver 문자열 → `left` | `right` (알 수 없으면 빈 문자열). */
-    fun sideOf(maneuver: String?): String {
+    /**
+     * maneuver 문자열 → `left` | `right` (알 수 없으면 빈 문자열).
+     * v0.89 (#6 FORK-SIDE-FROM-INSTRUCTION-01): `ramp`/`fork`/`exit`/`merge` 는 안내문(`오른쪽 …`)에서 좌우를 판독한다.
+     */
+    fun sideOf(maneuver: String?, instruction: String? = null): String {
         val m = maneuver?.trim()?.lowercase().orEmpty()
-        return when {
-            m.contains("left") || m.contains("좌회전") || m.contains("좌측") -> "left"
-            m.contains("right") || m.contains("우회전") || m.contains("우측") -> "right"
-            else -> ""
+        when {
+            m.contains("left") || m.contains("좌회전") || m.contains("좌측") -> return "left"
+            m.contains("right") || m.contains("우회전") || m.contains("우측") -> return "right"
         }
+        val forkLike = m.contains("ramp") || m.contains("fork") || m.contains("exit") || m.contains("merge") || m.isEmpty()
+        if (!forkLike) return ""
+        return DoubleJctPolicy.sideFromText(instruction)
     }
 
     fun sideWord(side: String): String = when (side) {
@@ -83,13 +88,19 @@ object ConfusingForkPolicy {
         instruction: String?,
         firstManeuver: String?,
         secondManeuver: String?,
-        gapM: Double
+        gapM: Double,
+        /** v0.89 (#6): 이어지는 분기의 안내문 — `ramp/fork` 좌우 판독용 */
+        secondInstruction: String? = null,
+        /** v0.89 (#6): 고속도로 안내 좌/우(`left`|`right`) — 판독 보강 */
+        highwaySide: String = ""
     ): ConfusingFork? {
         if (!gapM.isFinite() || gapM < MIN_GAP_M || gapM > MAX_GAP_M) return null
         val m2 = secondManeuver?.trim().orEmpty().lowercase()
         if (m2.isEmpty()) return null
         if (m2.contains("arrive") || m2.contains("depart") || m2.contains("start")) return null
-        val second = sideOf(m2)
+        val second = sideOf(m2, secondInstruction).ifEmpty {
+            when (highwaySide.trim().lowercase()) { "left" -> "left"; "right" -> "right"; else -> "" }
+        }
         val straightSecond = m2 == "straight" || m2 == "continue" || m2.contains("continue")
         // v0.83 (CONFUSING-FORK-STRAIGHT-01): 두 번째 분기가 '직진(본선 vs 측도/옆길)'인 경우도 포함한다 —
         //   안내문에 분기·측도·옆길·본선·우회 문자열이 있을 때만(일반 교차로 직진 오탐 방지).
@@ -100,7 +111,7 @@ object ConfusingForkPolicy {
         val st = structureKind?.trim()?.lowercase().orEmpty()
         val under = underpass?.trim()?.lowercase().orEmpty()
         val entry = highwayEntry?.trim()?.lowercase().orEmpty()
-        val first = sideOf(firstManeuver)
+        val first = sideOf(firstManeuver, instruction)
         val bridgeWord = RoadStructureIconPolicy.kindOf(structureKind, underpass, instruction, null) == RoadStructureIconPolicy.BRIDGE
         val kind = when {
             under == "enter" || under == "side" || under == "side_left" -> KIND_UNDERPASS

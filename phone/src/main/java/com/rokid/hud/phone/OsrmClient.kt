@@ -302,7 +302,7 @@ object OsrmClient {
                     val d = normalizeLaneDirection(ind.optString(k))
                     if (d.isNotBlank()) dirs.add(d)
                 }
-                if (dirs.isEmpty()) continue
+                // v0.89 (#1 M2): indications 가 빈 차선도 자리를 보존한다 — 차선 번호가 왼쪽으로 밀리지 않게
                 out.add(LaneInfo(dirs, lane.optBoolean("valid", true)))
             }
             if (out.isNotEmpty()) return out

@@ -18,11 +18,15 @@ import com.rokid.hud.shared.protocol.StateMessage
  */
 object WalkGuidanceFilter {
 
-    /** 도보 안내인가 — `travelMode == walking` 이거나 3분할 아이콘이 `walking`/`walk`(대중교통 도보 구간 포함). */
+    /**
+     * 도보·자전거 안내인가 — `travelMode == walking`/`bicycle` 이거나 3분할 아이콘이 `walking`/`walk`/`bicycle`.
+     * v0.89 (#11): 자전거도 차량 전용 항목(차선·카메라·보호구역·고속·톨게이트·신호)을 싣지 않는다.
+     */
     fun isWalkState(msg: StateMessage): Boolean {
         val mode = msg.travelMode.trim().lowercase()
         val icon = msg.iconMode.trim().lowercase()
-        return mode == TravelMode.WALKING.key || mode == "walk" || icon == "walking" || icon == "walk"
+        return mode == TravelMode.WALKING.key || mode == "walk" || mode == TravelMode.BICYCLE.key || mode == "bike" ||
+            icon == "walking" || icon == "walk" || icon == "bicycle" || icon == "bike"
     }
 
     /** 도보 안내 StateMessage 에서 차량 전용 항목을 모두 비운다. */
@@ -73,7 +77,10 @@ object WalkGuidanceFilter {
             roadAlertText = "",
             roadAlertDistM = -1,
             // 도로 등급(고속도로 배지)
-            roadClass = ""
+            roadClass = "",
+            // v0.89 (#11): 도보·자전거에는 차량용 제한속도·과속 플래그를 싣지 않는다
+            speedLimitKmh = -1,
+            overSpeed = false
         )
     }
 }

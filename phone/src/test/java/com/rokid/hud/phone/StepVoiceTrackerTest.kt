@@ -36,13 +36,14 @@ class StepVoiceTrackerTest {
         assertNull(t.announce(0, left, "left", 301.0))
 
         // 1) 사전 안내
-        assertEquals("약 300미터 앞 좌회전입니다.", t.announce(0, left, "left", 300.0))
+        // v0.89 (#5): 거리 말머리 + 방면 + 동작 표준 문형
+        assertEquals("약 300미터 앞 만수사거리 방면으로 좌회전입니다.", t.announce(0, left, "left", 300.0))
         // 같은 구간에서 다시 부르면 아무것도 읽지 않는다
         assertNull(t.announce(0, left, "left", 280.0))
         assertNull(t.announce(0, left, "left", 120.0))
 
         // 2) 시점 안내 — 거리 없이 동작만
-        assertEquals("좌회전입니다.", t.announce(0, left, "left", 50.0))
+        assertEquals("잠시 후 만수사거리 방면으로 좌회전입니다.", t.announce(0, left, "left", 50.0))
         // 끝까지 다시 읽지 않는다
         assertNull(t.announce(0, left, "left", 40.0))
         assertNull(t.announce(0, left, "left", 10.0))
@@ -52,28 +53,28 @@ class StepVoiceTrackerTest {
     @Test
     fun `우회전도 시점에는 우회전입니다`() {
         val t = StepVoiceTracker()
-        assertEquals("약 300미터 앞 우회전입니다.", t.announce(0, right, "right", 280.0))
-        assertEquals("우회전입니다.", t.announce(0, right, "right", 45.0))
+        assertEquals("약 300미터 앞 만수사거리 방면으로 우회전입니다.", t.announce(0, right, "right", 280.0))
+        assertEquals("잠시 후 만수사거리 방면으로 우회전입니다.", t.announce(0, right, "right", 45.0))
     }
 
     @Test
     fun `유턴과 대각선 방향 문구`() {
         val t = StepVoiceTracker()
-        assertEquals("유턴입니다.", t.announce(0, "유턴 — 인천시청", "uturn", 40.0))
+        assertEquals("잠시 후 인천시청 방면으로 유턴입니다.", t.announce(0, "유턴 — 인천시청", "uturn", 40.0))
         val t2 = StepVoiceTracker()
         // v3.6: 안내 문구 통일 — 대각선 방향도 `우회전입니다.` / `좌회전입니다.`
-        assertEquals("우회전입니다.", t2.announce(0, "오른쪽 방향 — 만수사거리", "slight_right", 40.0))
+        assertEquals("잠시 후 만수사거리 방면으로 우회전입니다.", t2.announce(0, "오른쪽 방향 — 만수사거리", "slight_right", 40.0))
         val t3 = StepVoiceTracker()
-        assertEquals("좌회전입니다.", t3.announce(0, "왼쪽 방향 — 만수사거리", "slight_left", 40.0))
+        assertEquals("잠시 후 만수사거리 방면으로 좌회전입니다.", t3.announce(0, "왼쪽 방향 — 만수사거리", "slight_left", 40.0))
     }
 
     @Test
     fun `사전 안내 거리는 사남 거리에 따라 어림한다`() {
         val t = StepVoiceTracker()
         // 300m 구간 안이라도 남은 거리가 100m 대이면 그 거리를 읽는다
-        assertEquals("약 200미터 앞 좌회전입니다.", t.announce(0, left, "left", 210.0))
+        assertEquals("약 200미터 앞 만수사거리 방면으로 좌회전입니다.", t.announce(0, left, "left", 210.0))
         val t2 = StepVoiceTracker()
-        assertEquals("약 100미터 앞 우회전입니다.", t2.announce(0, right, "right", 120.0))
+        assertEquals("약 100미터 앞 만수사거리 방면으로 우회전입니다.", t2.announce(0, right, "right", 120.0))
     }
 
     // ── 직진 무음 ────────────────────────────────────────────────────
@@ -85,7 +86,7 @@ class StepVoiceTrackerTest {
         assertNull(t.announce(0, "직진 — 인주대로", "straight", 900.0))
         assertNull(t.announce(0, "직진 — 인주대로", "straight", 300.0))
         assertNull(t.announce(0, "직진 — 인주대로", "straight", 80.0))
-        assertEquals("직진입니다.", t.announce(0, "직진 — 인주대로", "straight", 40.0))
+        assertEquals("잠시 후 인주대로 방면으로 직진입니다.", t.announce(0, "직진 — 인주대로", "straight", 40.0))
         assertNull(t.announce(0, "직진 — 인주대로", "straight", 20.0))
     }
 
@@ -103,10 +104,10 @@ class StepVoiceTrackerTest {
     fun `고속도로 - 500미터 사전 안내와 150미터 시점 안내`() {
         val t = StepVoiceTracker()
         // 일반도로 기준(300m)이 아니라 고속도로 기준(500m)로 읽는다
-        assertEquals("약 500미터 앞 우회전입니다.", t.announce(0, "우회전 — 판교IC", "right", 480.0, RoadClass.HIGHWAY))
+        assertEquals("약 500미터 앞 판교IC 방면으로 우회전입니다.", t.announce(0, "우회전 — 판교IC", "right", 480.0, RoadClass.HIGHWAY))
         // 150m 밖에서는 아직 시점 안내가 아니다
         assertNull(t.announce(0, "우회전 — 판교IC", "right", 200.0, RoadClass.HIGHWAY))
-        assertEquals("우회전입니다.", t.announce(0, "우회전 — 판교IC", "right", 150.0, RoadClass.HIGHWAY))
+        assertEquals("잠시 후 판교IC 방면으로 우회전입니다.", t.announce(0, "우회전 — 판교IC", "right", 150.0, RoadClass.HIGHWAY))
         assertNull(t.announce(0, "우회전 — 판교IC", "right", 100.0, RoadClass.HIGHWAY))
     }
 
@@ -115,10 +116,10 @@ class StepVoiceTrackerTest {
         val t = StepVoiceTracker()
         val instr = "고속도로 출구 — 서울외곽순환JC"
         assertEquals(
-            "약 1킬로미터 앞 고속도로 출구입니다.",
+            "약 1킬로미터 앞 서울외곽순환JC 방면 고속도로 출구입니다.",
             t.announce(0, instr, "ramp", 1000.0, RoadClass.HIGHWAY, fork = true)
         )
-        assertEquals("고속도로 출구입니다.", t.announce(0, instr, "ramp", 140.0, RoadClass.HIGHWAY, fork = true))
+        assertEquals("잠시 후 서울외곽순환JC 방면 고속도로 출구입니다.", t.announce(0, instr, "ramp", 140.0, RoadClass.HIGHWAY, fork = true))
     }
 
     @Test
@@ -135,7 +136,7 @@ class StepVoiceTrackerTest {
     fun `시점 안내를 먼저 하면 사전 안내를 되돌아 읽지 않는다`() {
         val t = StepVoiceTracker()
         // 리라우팅 직후처럼 이미 40m 앞에서 시작
-        assertEquals("좌회전입니다.", t.announce(0, left, "left", 40.0))
+        assertEquals("잠시 후 만수사거리 방면으로 좌회전입니다.", t.announce(0, left, "left", 40.0))
         // GPS 흘들림으로 거리가 늘어나도 사전 안내를 다시 하지 않는다
         assertNull(t.announce(0, left, "left", 320.0))
         assertNull(t.announce(0, left, "left", 900.0))
@@ -144,11 +145,11 @@ class StepVoiceTrackerTest {
     @Test
     fun `스텝이 바뀌면 같은 안내문구라도 다시 두 번 안내한다`() {
         val t = StepVoiceTracker()
-        assertEquals("약 300미터 앞 우회전입니다.", t.announce(0, right, "right", 290.0))
-        assertEquals("우회전입니다.", t.announce(0, right, "right", 40.0))
+        assertEquals("약 300미터 앞 만수사거리 방면으로 우회전입니다.", t.announce(0, right, "right", 290.0))
+        assertEquals("잠시 후 만수사거리 방면으로 우회전입니다.", t.announce(0, right, "right", 40.0))
         // 연속 같은 문구의 두 번째 회전 — 새 스텝이므로 다시 읽는다
-        assertEquals("약 300미터 앞 우회전입니다.", t.announce(1, right, "right", 295.0))
-        assertEquals("우회전입니다.", t.announce(1, right, "right", 30.0))
+        assertEquals("약 300미터 앞 만수사거리 방면으로 우회전입니다.", t.announce(1, right, "right", 295.0))
+        assertEquals("잠시 후 만수사거리 방면으로 우회전입니다.", t.announce(1, right, "right", 30.0))
         assertEquals(1, t.currentStepIndex())
     }
 

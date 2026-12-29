@@ -157,11 +157,10 @@ class V078FixesTest {
     @Test
     fun `V078_6 요금소 음성과 폰 배너에 하이패스 차로 확인과 30km_h 를 붙인다`() {
         assertEquals("하이패스 차로 확인 · 30km/h", TollgateCuePolicy.cueLine())
-        assertTrue(svc.contains("com.rokid.hud.shared.guide.TollgateCuePolicy.speechCue()"))
+        // v0.89 (#7): 하이패스·서행 큐는 2단계 문구(stage2Speech)에 붙는다
+        assertTrue(svc.contains("TollFarePolicy.stage2Speech(approach.distanceM, approach.gate.name)"))
+        assertTrue(TollFarePolicy.stage2Speech(200, "인천톨게이트").contains(com.rokid.hud.shared.guide.TollgateCuePolicy.speechCue()))
         assertTrue(svc.contains("com.rokid.hud.shared.guide.TollgateCuePolicy.bannerSuffix()"))
-        val iSpeech = svc.indexOf("TollgateCuePolicy.speechCue()")
-        assertTrue(iSpeech > 0)
-        assertTrue(svc.substring(iSpeech - 400, iSpeech).contains("TollFarePolicy.speechWithSource("))
         val iBanner = svc.indexOf("TollgateCuePolicy.bannerSuffix()")
         assertTrue(iBanner > 0)
         assertTrue(svc.substring(iBanner - 300, iBanner).contains("TollFarePolicy.displayTextWithSource("))

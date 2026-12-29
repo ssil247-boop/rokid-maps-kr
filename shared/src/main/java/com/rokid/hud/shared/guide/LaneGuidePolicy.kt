@@ -128,6 +128,41 @@ object LaneGuidePolicy {
      */
     data class CellWindow(val cells: List<String>, val offset: Int)
 
+    /**
+     * v0.89 (#1 LANE-REAL-ARROW-DIRECTION-01): **실제 차선 방향 그대로** — 추측 기본값 없음.
+     *
+     * 실제 `turn:lanes`·경로 API `lanes` 가 있을 때만 칸을 만들고, 각 칸은 그 차선의 **원본 방향 코드**
+     * (`L`·`R`·`SL`·`SR`·`U`·`S` …)를 그대로 담는다. 추천 차선 여부는 [emphasizedCell] 로 따로 판정하므로
+     * 안경은 비추천 차선도 실제 방향 화살표를 흐린 선으로 그린다(직진으로 덮어 그리지 않는다).
+     * `directions` 가 빈 칸(자리만 있는 차선)은 `-`. 이번 안내에 쓸 수 있는 차선이 하나도 없으면 빈 목록.
+     */
+    fun laneCellsExact(maneuver: String, lanes: List<LaneInfo>): CellWindow = laneCellsExactWithOffset(maneuver, lanes)
+
+    fun laneCellsExactWithOffset(maneuver: String, lanes: List<LaneInfo>): CellWindow {
+        val straight = isStraightManeuver(maneuver)
+        val code = turnCode(maneuver)
+        val roundabout = isRoundaboutManeuver(maneuver) || code == CODE_ROUNDABOUT
+        if (code.isEmpty() && !straight && !roundabout) return CellWindow(emptyList(), 0)
+        if (lanes.isEmpty()) return CellWindow(emptyList(), 0)
+        val full = lanes.map { lane -> codeFromDirections(lane.directions) }
+        val hasUsable = lanes.indices.any { i ->
+            val c = full[i]
+            if (c.isEmpty()) return@any false
+            when {
+                roundabout -> lanes[i].valid
+                straight -> lanes[i].valid && c.contains(CODE_STRAIGHT)
+                code == CODE_UTURN -> lanes[i].valid && c.contains(CODE_UTURN)
+                code == CODE_LEFT -> lanes[i].valid && c.contains(CODE_LEFT)
+                code == CODE_RIGHT -> lanes[i].valid && c.contains(CODE_RIGHT)
+                else -> false
+            }
+        }
+        if (!hasUsable) return CellWindow(emptyList(), 0)
+        // v0.89 (M2): valid=false 차선도 자리와 원본 방향을 보존한다 — 강조 여부로만 구분한다.
+        val cells = full.map { if (it.isEmpty()) CODE_NONE else it }
+        return windowOf(cells, if (roundabout) CODE_ROUNDABOUT else code)
+    }
+
     fun laneCellsWithOffset(maneuver: String, lanes: List<LaneInfo>): CellWindow {
         val straight = isStraightManeuver(maneuver)
         val code = turnCode(maneuver)

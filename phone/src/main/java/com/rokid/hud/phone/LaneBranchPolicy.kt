@@ -124,10 +124,11 @@ object LaneBranchPolicy {
 
         val rawCodes = laneTurns?.split(',')?.map { it.trim().uppercase() }?.filter { it.isNotEmpty() }.orEmpty()
         val cells = if (rawCodes.isNotEmpty()) rawCodes else defaultCodes(maneuver)
+        val dir = branchDirection(maneuver, instruction)
+        // v0.89 (#1): 칸에는 실제 방향 코드가 실린다 — active = 유효 차선(빈 칸 `-` 아님), highlight = 이번 분기 방향 차선
         val lanes = cells.map { code ->
             LaneBranchLane(code = code, active = LaneGuidePolicy.cellChars(code).isNotEmpty())
         }
-        val dir = branchDirection(maneuver, instruction)
         // 이번 회전에 쓸 수 있는(방향이 맞는) 차선만 강조한다 — 예: 우회전이면 `R`/`SR` 차선만.
         val highlight = lanes.indices.filter { laneSupports(cells[it], dir) }.ifEmpty {
             lanes.indices.filter { lanes[it].active }

@@ -442,7 +442,8 @@ class V084FixesTest {
     @Test
     fun `V084_25 모의주행도 차선 절단 offset 을 싣는다`() {
         assertTrue(demo.contains("private fun demoLaneWindow(leg: RouteLeg): LaneGuidePolicy.CellWindow"))
-        assertTrue(demo.contains("return LaneGuidePolicy.laneCellsWithOffset(step.maneuver, lanes)"))
+        // v0.89 (#1): 원본 차선 방향 유지 함수로 교체
+        assertTrue(demo.contains("return LaneGuidePolicy.laneCellsExactWithOffset(step.maneuver, lanes)"))
         assertTrue(demo.contains("val laneWin = if (mode == TravelMode.DRIVING) demoLaneWindow(leg) else LaneGuidePolicy.CellWindow(emptyList(), 0)"))
         assertTrue(demo.contains("laneTurns = LaneGuidePolicy.encode(laneWin.cells),\n                    laneOffset = laneWin.offset,"))
         assertTrue(demo.contains("val laneOffset: Int = 0,"))

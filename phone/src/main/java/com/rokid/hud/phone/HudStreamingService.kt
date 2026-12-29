@@ -2301,6 +2301,8 @@ class HudStreamingService : Service() {
         val demoTurn = player?.nextTurnPreview(frame.elapsedMs) ?: ("" to -1)
         val nextTurnManeuver = if (demoDriving) demoTurn.first else ""
         val nextTurnDistM = if (demoDriving) demoTurn.second else -1
+        // v0.89 (#6): 다음 회전 안내문 — ramp/fork 좌우 판독·2연속 분기 라벨
+        val nextTurnInstruction = if (demoDriving) player?.nextTurnInstruction(frame.elapsedMs).orEmpty() else ""
         val demoRoadClass = if (demoDriving && frame.roadName.isNotBlank())
             (HighwayClassifier.fromRoadName(frame.roadName) ?: RoadClass.GENERAL).key else ""
         val junctionZoomNow = if (demoDriving) com.rokid.hud.shared.guide.JunctionAutoZoomPolicy.zoomLevel(
@@ -2316,7 +2318,7 @@ class HudStreamingService : Service() {
                 firstDistM = frame.distToNextStep,
                 firstInstruction = frame.instruction,
                 secondManeuver = nextTurnManeuver,
-                secondInstruction = "",
+                secondInstruction = nextTurnInstruction,
                 gapM = nextTurnDistM.toDouble()
             )
         ) else ""
@@ -2324,7 +2326,8 @@ class HudStreamingService : Service() {
             highway = demoHighway,
             structureKind = frame.structureKind, underpass = frame.underpass, highwayEntry = frame.highwayEntry,
             instruction = frame.instruction, firstManeuver = frame.maneuver,
-            secondManeuver = nextTurnManeuver, gapM = nextTurnDistM.toDouble()
+            secondManeuver = nextTurnManeuver, gapM = nextTurnDistM.toDouble(),
+            secondInstruction = nextTurnInstruction, highwaySide = frame.highwayGuideSide
         ) else null
         // v0.83 (DEMO-OSM-STRUCTURE-01): 모의주행에도 OSM 구조물 판정(RoadFeatureClient 캐시)을 연계한다 —
         // v0.87 (DEMO-STRUCTURE-ROUTE-ONLY-01): **주변 60m OSM 구조물 폴백 제거** — 실주행과 동일하게
@@ -2355,6 +2358,29 @@ class HudStreamingService : Service() {
             }
         } else {
             demoSection = LongSectionNamePolicy.Active()
+        }
+        // v0.89 (#12 DEMO-PARITY-TOLL-UNDERPASS-TRANSIT-01): 모의주행에도 경로 스텝의 톨게이트 필드를 싣는다
+        var demoTollName = ""
+        var demoTollDist = -1
+        var demoTollFare = -1
+        var demoTollSource = ""
+        if (demoDriving) {
+            val routeForToll = try { player?.routeResult() } catch (_: Exception) { null }
+            val gates = TollgateRouteSupport.gatesFromRoute(routeForToll)
+            var bestGate: TollGate? = null
+            var bestGateD = Double.MAX_VALUE
+            for (g in gates) {
+                val d = haversineM(pos.latitude, pos.longitude, g.lat, g.lng)
+                if (d <= 500.0 && d < bestGateD) { bestGateD = d; bestGate = g }
+            }
+            if (bestGate != null) {
+                demoTollName = bestGate.name
+                demoTollDist = bestGateD.roundToInt().coerceAtLeast(1)
+                val vehicle = try { VehicleClassStore.load(applicationContext) } catch (_: Exception) { VehicleClass.DEFAULT }
+                val src = TollgateRouteSupport.fareSource(routeForToll)
+                val fare = TollFarePolicy.discountedWon(TollgateRouteSupport.baseFareWon(routeForToll), vehicle)
+                if (fare > 0) { demoTollFare = fare; demoTollSource = src.key }
+            }
         }
         return WalkGuidanceFilter.suppressVehicleOnly(StateMessage(
             latitude = pos.latitude,
@@ -2402,9 +2428,9 @@ class HudStreamingService : Service() {
             iconMode = frame.iconMode,
             transitArrivalText = frame.transitArrivalText,
             cameraIsMobile = demoCamMobile,
-            tollName = "",
-            tollFareWon = -1,
-            tollDistM = -1,
+            tollName = demoTollName,
+            tollFareWon = demoTollFare,
+            tollDistM = demoTollDist,
             roadSignKind = "",
             roadSignText = "",
             roadSignDistM = -1,
@@ -2434,7 +2460,7 @@ class HudStreamingService : Service() {
             phoneBatteryPct = phoneBatteryPct(),
             signalEstimated = false,
             signalSource = if (demoSignalOn && frame.signalState.isNotBlank()) "demo" else "",
-            transitBoardText = "",
+            transitBoardText = frame.transitBoardText,
             highwayGuide = if (demoDriving) frame.highwayGuide else "",
             highwayGuideKind = if (demoDriving) frame.highwayGuideKind else "",
             highwayGuideSide = if (demoDriving) frame.highwayGuideSide else "",
@@ -2445,9 +2471,9 @@ class HudStreamingService : Service() {
             // v0.70 (P1-1): 세 번째 빌더(모의주행)도 나머지 빌더와 같은 필드 집합을 싣는다(StateBuilderGoldenTest)
             arrivalSummary = arrivalSummaryText,
             arrivalEco = arrivalEcoText,
-            alightAlert = navigationManager?.alightAlertText.orEmpty(),
+            alightAlert = frame.alightAlert,
             mobileCameraNotice = false,
-            tollFareSource = "",
+            tollFareSource = demoTollSource,
             highwayAheads = if (demoDriving) demoHighwayAheads(player, frame) else "",
             restAreaName = restAreaName,
             restAreaDistM = restAreaDistM,
@@ -4866,8 +4892,10 @@ class HudStreamingService : Service() {
                 roadClass.key, roadName, highwayGuide?.kind?.key.orEmpty(), highwayGuide?.kind?.key.orEmpty()
             ),
             structureKind = structure?.first?.key, underpass = entry?.underpass?.key, highwayEntry = entry?.highway?.key,
-            instruction = nav?.currentInstruction.orEmpty(), firstManeuver = rawManeuver,
-            secondManeuver = nextTurn?.maneuver, gapM = nextTurn?.distanceM?.toDouble() ?: -1.0
+            instruction = nav?.currentInstruction.orEmpty(), firstManeuver = (rawManeuver + " " + highwaySideKey(highwayGuide)).trim(),
+            secondManeuver = nextTurn?.maneuver, gapM = nextTurn?.distanceM?.toDouble() ?: -1.0,
+            secondInstruction = nav?.nextTurnStep(lat, lng)?.instruction.orEmpty(),
+            highwaySide = highwaySideKey(highwayGuide)
         ) else null
         // v3.0: 도착까지 남은 예상 시간(분) — 안경 3분할 HUD 도착 예정 시각
         // v0.74 (LEFT-ETA-01): 도착 시각은 도보·대중교통·자전거에도 보낸다(왼쪽 칸 24시간 HH:mm + 소요시간)
@@ -5743,7 +5771,7 @@ class HudStreamingService : Service() {
             tollFareSourceKey = ""
             return
         }
-        val (approach, first) = res
+        val (approach, _) = res
         val vehicle = try { VehicleClassStore.load(applicationContext) } catch (_: Exception) { VehicleClass.DEFAULT }
         val routeBase = TollgateRouteSupport.baseFareWon(currentRouteResultForToll)
         val fareSource = TollgateRouteSupport.fareSource(currentRouteResultForToll)
@@ -5757,12 +5785,14 @@ class HudStreamingService : Service() {
         tollDistM = approach.distanceM
         tollFareWon = if (fare > 0) fare else -1
         tollFareSourceKey = if (fare > 0) fareSource.key else ""
-        if (first) {
-            // v0.78 (TOLLGATE-LANE-01): 하이패스 차로 확인 · 30km/h 서행 음성 큐를 통행료 안내에 붙인다
-            announceGuidance(
-                TollFarePolicy.speechWithSource(approach.gate.name, vehicle, fare, fareSource) + " " +
-                    com.rokid.hud.shared.guide.TollgateCuePolicy.speechCue()
+        // v0.89 (#7 TOLL-VOICE-NOT-NOTICE-01): notice(시작·종료 전용) 경로에서 분리해 일반 주행 안내 경로로 읽고,
+        //   거리 말머리 2단계(500m → 200m)로 나눠 회전·출구 안내가 밀리지 않게 한다.
+        when (tollgateTracker.stageFor(approach.gate.key, approach.distanceM)) {
+            "far" -> announceDrivingVoice(
+                TollFarePolicy.stage1Speech(approach.distanceM, approach.gate.name, vehicle, fare, fareSource)
             )
+            "near" -> announceDrivingVoice(TollFarePolicy.stage2Speech(approach.distanceM, approach.gate.name))
+            else -> {}
         }
     }
 
@@ -7608,6 +7638,15 @@ class HudStreamingService : Service() {
         uiCallback?.onGuidanceAnnouncement(text)
     }
 
+    /**
+     * v0.89 (#7 TOLL-VOICE-NOT-NOTICE-01): 주행 중 안내 음성 — notice(noticePlaying·QUEUE_FLUSH) 경로가 아닌
+     * 일반 주행 안내(`speakDrivingAnnouncement`·followUpQueueMode)로 보낸다.
+     */
+    private fun announceDrivingVoice(text: String) {
+        if (text.isBlank()) return
+        uiCallback?.onStepVoiceAnnouncement(text)
+    }
+
     private fun autoExitSettingOn(): Boolean =
         try { AutoExitOnArrivalSetting.loadCached(applicationContext) } catch (_: Exception) { true }
 
@@ -7919,7 +7958,7 @@ class HudStreamingService : Service() {
     /** v6.3: 지금 여정의 이동수단 키 — 도보 구간이면 walking. */
     private fun activeTripModeKey(): String {
         val nav = navigationManager ?: return "driving"
-        if (nav.isWalkingGuidance) return "walking"
+        if (nav.isWalkingGuidance) return if (nav.travelMode == TravelMode.BICYCLE) TravelMode.BICYCLE.key else "walking"
         return nav.travelMode.key
     }
 

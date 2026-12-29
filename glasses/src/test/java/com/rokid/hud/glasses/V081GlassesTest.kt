@@ -67,7 +67,7 @@ class V081GlassesTest {
 
         // HudView 배선
         assertTrue(hudView.contains("SpeedAutoZoomPolicy.nextTier((state.speed * 3.6f).toDouble(), speedZoomTier)"))
-        assertTrue(hudView.contains("HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach, state.junctionZoom, speedZoomFactorNow)"))
+        assertTrue(hudView.contains("HudRenderPolicy.tripleMapScaleFor("))
         // 화살표 탄력 거리도 같은 3구간 + 히스테리시스 티어를 넘긴다
         assertTrue(hudView.contains("SpeedAutoZoomPolicy.nextTier(\n            (state.speed * 3.6f).toDouble(), turnLookTier"))
         assertTrue(hudView.contains("tier = turnLookTier"))
@@ -105,7 +105,8 @@ class V081GlassesTest {
     fun `V081_g4 방향 화살표에 방면 글자를 함께 표시한다`() {
         assertEquals("가정역 사거리 방면", com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.label("가정역 사거리에서 좌회전", "봉오대로"))
         assertEquals("봉오대로", com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.label("좌회전", "봉오대로"))
-        assertTrue(hudView.contains("com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.label("))
+        // v0.89 (#3): 화면은 `○○ 방향` — screenLabel 로 통일
+        assertTrue(hudView.contains("com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.screenLabel("))
         assertTrue(hudView.contains("com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.combinedLabel("))
         assertTrue(hudView.contains("val isTurnArrow = centerManeuver.isNotBlank() &&"))
     }

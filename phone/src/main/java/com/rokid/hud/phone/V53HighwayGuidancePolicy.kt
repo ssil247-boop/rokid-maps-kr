@@ -288,7 +288,7 @@ object V53HighwayGuidancePolicy {
                 else -> "잠시 후 고속도로로 진입하세요."
             }
             HighwayGuideKind.EXIT -> when {
-                ic.isNotBlank() -> "잠시 후 ${ic}${dir}${side} 도로입니다."
+                ic.isNotBlank() -> "잠시 후 ${ic}${dir}${side} 고속도로 출구입니다."
                 // v6.8 (B-06): 좌측 출구여도 "오른쪽"으로 말하던 기본 문구 제거 — 아는 방향이 있을 때만 말한다.
                 else -> "잠시 후${side} 고속도로 출구입니다."
             }

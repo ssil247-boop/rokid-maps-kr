@@ -117,9 +117,14 @@ class DrivingSimulationV228Test {
             "지하차도로 진입하세요.",
             StepVoiceRules.atTurnText("지하차도 — 문학지하차도", "straight", UnderpassState.ENTER)
         )
+        // v0.89 (#5·#16): 시점 안내에서도 좌/우를 복원한다 — HUD 배지(`지하차도 우측 옆길`)와 동기
         assertEquals(
-            "지하차도 옆길로 가세요.",
+            "지하차도 우측 옆길입니다.",
             StepVoiceRules.atTurnText("지하차도옆", "straight", UnderpassState.SIDE)
+        )
+        assertEquals(
+            "지하차도 좌측 옆길입니다.",
+            StepVoiceRules.atTurnText("지하차도옆", "straight", UnderpassState.SIDE_LEFT)
         )
         // 옆길 사전 안내는 좌/우를 구분한다
         assertEquals(

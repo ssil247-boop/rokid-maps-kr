@@ -56,12 +56,12 @@ class V082FixesTest {
             "structureKind = demoStructureKind", "structureName = demoStructureName",
             "nextTurnManeuver = nextTurnManeuver", "nextTurnDistM = nextTurnDistM", "nextTurnCaution = confusingDemo != null",
             // v0.83 (DEMO-SIGNBOARD-HWY-ADMIN-01): 행정동 locationLabel·이정표·signBoard 를 계산해서 싣는다
-            "locationLabel = if (demoDriving) computeLocationLabel(pos.latitude, pos.longitude, demoRoadClass, frame.roadName,", "tollName = \"\"", "tollFareWon = -1", "tollDistM = -1",
+            "locationLabel = if (demoDriving) computeLocationLabel(pos.latitude, pos.longitude, demoRoadClass, frame.roadName,", "tollName = demoTollName", "tollFareWon = demoTollFare", "tollDistM = demoTollDist",
             "roadSignKind = \"\"", "roadSignText = \"\"", "roadSignDistM = -1", "indoorParking = false",
             "junctionZoom = junctionZoomNow", "phoneBatteryPct = phoneBatteryPct()", "signalEstimated = false",
-            "signalSource = if (demoSignalOn", "transitBoardText = \"\"", "highwayGuide = if (demoDriving) frame.highwayGuide",
+            "signalSource = if (demoSignalOn", "transitBoardText = frame.transitBoardText", "highwayGuide = if (demoDriving) frame.highwayGuide",
             "highwayGuideKind = if (demoDriving) frame.highwayGuideKind", "highwayGuideSide = if (demoDriving) frame.highwayGuideSide",
-            "mobileCameraNotice = false", "tollFareSource = \"\"", "highwayAheads = if (demoDriving) demoHighwayAheads(player, frame) else \"\"", "signBoard = if (demoDriving) demoSignBoard(frame, nextTurnManeuver, nextTurnDistM) else \"\"",
+            "mobileCameraNotice = false", "tollFareSource = demoTollSource", "highwayAheads = if (demoDriving) demoHighwayAheads(player, frame) else \"\"", "signBoard = if (demoDriving) demoSignBoard(frame, nextTurnManeuver, nextTurnDistM) else \"\"",
             "eyeMode = eyeModeNow()", "eyeBadge = eyeBadgeNow()", "turnAheadManeuver = \"\"", "turnAheadDistM = -1",
             "turnAheadInstruction = \"\"", "doubleJct = doubleJctEncoded"
         )) {

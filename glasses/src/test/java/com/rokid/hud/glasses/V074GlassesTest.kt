@@ -174,8 +174,13 @@ class V074GlassesTest {
         assertTrue(HudRenderPolicy.tripleMapPedestrian("walking", "walking"))
         assertTrue(HudRenderPolicy.tripleMapPedestrian("bicycle", "bicycle"))
         assertFalse(HudRenderPolicy.tripleMapPedestrian("driving", "driving"))
-        // 자전거도 줌 19 · 배율 0.6 → 도보와 같은 근접 반경(차량의 약 1/7)
+        // v0.89 (#11): 자전거는 줌 17 · 배율 0.9(≈110m) 로 도보(줌 19·0.6)와 분리
         assertEquals(19, HudRenderPolicy.tripleMapZoom(true))
+        assertEquals(17, HudRenderPolicy.TRIPLE_BIKE_MAP_ZOOM)
+        assertEquals(0.9f, HudRenderPolicy.TRIPLE_BIKE_MAP_SCALE, 0.0001f)
+        assertEquals(17, HudRenderPolicy.tripleMapZoomFor("bicycle", "bicycle"))
+        assertEquals(19, HudRenderPolicy.tripleMapZoomFor("walking", "walking"))
+        assertEquals(16, HudRenderPolicy.tripleMapZoomFor("driving", "driving"))
         val walkR = HudRenderPolicy.tripleMapRadiusM(480f, 640f, 37.5, walking = true)
         val carR = HudRenderPolicy.tripleMapRadiusM(480f, 640f, 37.5, walking = false)
         assertTrue("도보 반경 $walkR", walkR in HudRenderPolicy.TRIPLE_WALK_RADIUS_MIN_M..HudRenderPolicy.TRIPLE_WALK_RADIUS_MAX_M)
@@ -183,9 +188,9 @@ class V074GlassesTest {
         // 미니맵 렌더러가 도보·자전거를 같은 고배율 분기로 쓴다
         val map = hudView.substringAfter("private fun drawTripleMiniMap(").substringBefore("private fun drawTriplePlaceOutline")
         assertTrue(map.contains("HudRenderPolicy.tripleMapBicycle(state.travelMode, state.iconMode)"))
-        assertTrue(map.contains("val pedestrian = walking || HudRenderPolicy.tripleMapBicycle(state.travelMode, state.iconMode)"))
-        assertTrue(map.contains("HudRenderPolicy.tripleMapZoom(pedestrian)"))
-        assertTrue(map.contains("HudRenderPolicy.tripleMapScale(pedestrian,"))
+        assertTrue(map.contains("val bikeMap = HudRenderPolicy.tripleMapBicycle(state.travelMode, state.iconMode)"))
+        assertTrue(map.contains("HudRenderPolicy.tripleMapZoomFor(state.travelMode, state.iconMode)"))
+        assertTrue(map.contains("HudRenderPolicy.tripleMapScaleFor("))
         assertTrue(map.contains("majorOnly = !pedestrian"))
     }
 

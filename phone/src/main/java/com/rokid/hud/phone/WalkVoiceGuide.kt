@@ -265,7 +265,11 @@ class WalkVoiceAnnouncer {
         imperial: Boolean = false,
         moving: Boolean = true,
         /** v0.76 (WALK-VOICE-01): 스텝 안내문 — 횡단보도를 감지해 횡단보도 음성 안내를 낸다 */
-        instruction: String = ""
+        instruction: String = "",
+        /** v0.89 (#11): 자전거 속도 가변 밴드 — 회전 사전 안내 거리(m), 기본 도보 120m */
+        farM: Double = WalkVoiceRules.FAR_M,
+        /** v0.89 (#11): 회전 직전 안내 거리(m), 기본 도보 18m */
+        nowM: Double = WalkVoiceRules.NOW_M
     ): String? {
         onStep(index)
         if (distM.isNaN() || distM < 0.0) return null
@@ -300,12 +304,12 @@ class WalkVoiceAnnouncer {
         // 2) 회전 — v3.6: 한 회전당 **최대 2회**만. 미리(120m 안) 1회 + 지금(18m 안) 1회.
         //    중간(50m) 안내와 곧은 길 거리 반복 안내는 없앴다 — 한 지점에서 말이 너무 많았다.
         if (WalkVoiceRules.isTurnManeuver(maneuver)) {
-            if (distM <= WalkVoiceRules.NOW_M) {
+            if (distM <= nowM) {
                 val announce = spoken.add("now")
                 spoken.add("far")
                 return if (announce) WalkVoiceRules.nowText(maneuver) else null
             }
-            if (distM <= WalkVoiceRules.FAR_M) {
+            if (distM <= farM) {
                 return if (spoken.add("far")) WalkVoiceRules.farText(maneuver, distM, landmark, imperial) else null
             }
             // 회전이 120m 밖이면 조용히 기다린다 — 이 스텝에서는 더 말하지 않는다.

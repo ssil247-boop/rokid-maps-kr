@@ -72,7 +72,7 @@ class StepVoiceSimulationTest {
             // 1) 사전 안내 → 2) 시점 안내(거리 없이 동작만)
             assertTrue("turn=$turn first=${texts[0]}", texts[0].startsWith("약 "))
             assertTrue("turn=$turn first=${texts[0]}", texts[0].endsWith("우회전입니다."))
-            assertEquals("우회전입니다.", texts[1])
+            assertEquals("잠시 후 만수사거리 방면으로 우회전입니다.", texts[1])
         }
     }
 
@@ -86,7 +86,7 @@ class StepVoiceSimulationTest {
             voice.announce(1, "직진 — 경인로", "straight", 3000.0 - pos)?.let { spoken.add(it) }
             pos += 16.67
         }
-        assertEquals(listOf("직진입니다."), spoken)
+        assertEquals(listOf("잠시 후 경인로 방면으로 직진입니다."), spoken)
     }
 
     @Test
@@ -110,7 +110,7 @@ class StepVoiceSimulationTest {
         assertNull(voice.announce(0, "출발 — 인천시청", "depart", 1000.0))
         // 1km 밖에서는 아직 조용하고, 300m 안에서 사전 안내를 읽는다
         assertNull(voice.announce(1, "우회전 — 만수사거리", "right", 1000.0))
-        assertEquals("약 300미터 앞 우회전입니다.", voice.announce(1, "우회전 — 만수사거리", "right", 300.0))
+        assertEquals("약 300미터 앞 만수사거리 방면으로 우회전입니다.", voice.announce(1, "우회전 — 만수사거리", "right", 300.0))
     }
 
     @Test
@@ -119,7 +119,7 @@ class StepVoiceSimulationTest {
         drive()
         voice.reset()
         val text = voice.announce(1, "좌회전 — 구월로", "left", 300.0)
-        assertEquals("약 300미터 앞 좌회전입니다.", text)
+        assertEquals("약 300미터 앞 구월로 방면으로 좌회전입니다.", text)
     }
 
     // ── 제한속도 전환 시나리오 ──────────────────────────────────────────────

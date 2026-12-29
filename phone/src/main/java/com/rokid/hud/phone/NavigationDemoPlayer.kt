@@ -231,7 +231,11 @@ data class DemoFrame(
     val cameraKind: String = "",
     val cameraIsMobile: Boolean = false,
     /** v0.87 (TRANSIT-RIGHT-PANEL-STOPS-01): 슬라이딩 정류장 타임라인 직렬화 */
-    val transitStops: String = ""
+    val transitStops: String = "",
+    /** v0.89 (#12 DEMO-PARITY-TOLL-UNDERPASS-TRANSIT-01): 승차 배너(승차 전·대기) */
+    val transitBoardText: String = "",
+    /** v0.89 (#12): 지하철 남은 역 ≤1 내리세요 알림 */
+    val alightAlert: String = ""
 ) {
     /** 폰·안경 과속 판정과 같은 식(제한속도 + 허용). */
     fun overSpeed(toleranceKmh: Int = 3): Boolean =
@@ -419,6 +423,22 @@ class NavigationDemoPlayer(
         return "" to -1
     }
 
+    /** v0.89 (#6): 다음 회전 스텝의 안내문 — `ramp/fork` 좌우 판독·2연속 분기 도식 라벨용. 없으면 빈 문자열. */
+    fun nextTurnInstruction(elapsedMs: Int): String {
+        val i = segmentIndexAt(elapsedMs)
+        if (segments.getOrNull(i) == null) return ""
+        for (j in (i + 1) until segments.size) {
+            val s = segments[j]
+            if (s.arrived) return ""
+            if (!isDemoTurnStep(s.maneuver)) continue
+            var gap = 0.0
+            for (k in (i + 1)..j) gap += segments[k].distStartM.coerceAtLeast(0.0)
+            if (gap < 5.0 || gap > 400.0) return ""
+            return s.instruction
+        }
+        return ""
+    }
+
     /** v0.83: 모의주행 회전 스텝 판정 — NextTurnPreviewPolicy.isTurnStep 과 같은 기준. */
     private fun isDemoTurnStep(maneuver: String): Boolean {
         val m = maneuver.trim().lowercase()
@@ -443,6 +463,22 @@ class NavigationDemoPlayer(
         // v0.76 (TRANSIT-BOARD-ICON-01): 승차 구간일 때만 버스·지하철·기차 수단 키를 보낸다.
         val vehicleNow = if (!finished && TransitVehiclePolicy.isRidingType(seg.transitType)) {
             TransitVehiclePolicy.vehicleFor(seg.transitType, seg.instruction, seg.transitLine)
+        } else ""
+        // v0.89 (#12): 모의주행에도 대중교통 승차 배너·지하철 내리세요 알림(실주행과 같은 정책)을 싣는다
+        val stopsNow = com.rokid.hud.shared.guide.TransitTimelinePolicy.decode(seg.transitStops)
+        val transitBoardNow = if (!finished && seg.transitType.isNotBlank() && stopsNow != null && stopsNow.current == 0) {
+            val subway = seg.transitType.contains("sub", true) || seg.transitType.contains("train", true)
+            val stop = seg.boardStop.ifBlank { stopsNow.names.firstOrNull().orEmpty() }
+            val line = seg.transitLine.trim()
+            when {
+                subway -> "🚇 $stop · ${if (line.isBlank()) "" else "$line "}열차 탑승"
+                else -> "🚏 $stop 정류장 · ${if (line.isBlank()) "버스" else if (line.endsWith("번")) "$line 버스" else "${line}번 버스"} 탑승"
+            }
+        } else ""
+        val alightNow = if (!finished && vehicleNow == "subway" && stopsNow != null) {
+            val left = (stopsNow.alight - stopsNow.current).coerceAtLeast(0)
+            val alightName = stopsNow.names.getOrNull(stopsNow.alight).orEmpty()
+            com.rokid.hud.shared.guide.SubwayHudPolicy.alightAlert(true, left, alightName)
         } else ""
         return DemoFrame(
             elapsedMs = t,
@@ -491,7 +527,9 @@ class NavigationDemoPlayer(
             highwayGuideSide = if (finished) "" else seg.highwayGuideSide,
             cameraKind = if (finished) "" else seg.cameraKind,
             cameraIsMobile = seg.cameraIsMobile && !finished,
-            transitStops = if (finished) "" else seg.transitStops
+            transitStops = if (finished) "" else seg.transitStops,
+            transitBoardText = transitBoardNow,
+            alightAlert = alightNow
         )
     }
 
@@ -1137,7 +1175,8 @@ class NavigationDemoPlayer(
             } catch (_: Exception) { null }.orEmpty()
         }
         if (lanes.isEmpty()) return LaneGuidePolicy.CellWindow(emptyList(), 0)
-        return LaneGuidePolicy.laneCellsWithOffset(step.maneuver, lanes)
+        // v0.89 (#1): 원본 차선 방향 그대로 (추측 기본값 없음)
+        return LaneGuidePolicy.laneCellsExactWithOffset(step.maneuver, lanes)
     }
 
     /** v0.83: 이 구간의 진행 방위(도) — 경로 점이 없으면 NaN. */
@@ -1286,14 +1325,17 @@ class NavigationDemoPlayer(
                 else -> WalkVoiceRules.farText(next.maneuver, distM, next.landmark)
             }
         }
-        // v2.27: 차량은 방향전환이 있는 스텝만 사전·시점 두 번 말한다(직진·도착은 침몹).
-        if (!StepVoiceRules.isGuidanceTurn(next.maneuver)) return null
+        // v2.27: 차량은 방향전환이 있는 스텝만 사전·시점 두 번 말한다(직진·도착은 침묵).
+        // v0.89 (#5·#12): fromRoute 모의주행에도 지하차도 판정(underpass)·방면 지명(landmark)을 넘겨 실주행과 같은 문형으로 읽는다.
+        val underpass = UnderpassClassifier.classifyStep(next)
+        if (!StepVoiceRules.isGuidanceTurn(next.maneuver, underpass)) return null
         val roadClass = HighwayClassifier.classifyStep(next) ?: RoadClass.GENERAL
         val fork = StepVoiceRules.isHighwayFork(next.maneuver, next.instruction)
-        return when (StepVoiceRules.stageFor(distM, roadClass, fork)) {
-            StepVoiceRules.Stage.AT_TURN -> StepVoiceRules.atTurnText(next.instruction, next.maneuver)
+        val direction = StepVoiceRules.directionName(next.instruction, next.maneuver, next.landmark, underpass)
+        return when (StepVoiceRules.stageFor(distM, roadClass, fork, underpass)) {
+            StepVoiceRules.Stage.AT_TURN -> StepVoiceRules.atTurnText(next.instruction, next.maneuver, underpass, direction)
             StepVoiceRules.Stage.ADVANCE ->
-                StepVoiceRules.advanceText(next.instruction, next.maneuver, distM, roadClass, fork)
+                StepVoiceRules.advanceText(next.instruction, next.maneuver, distM, roadClass, fork, underpass, direction)
             null -> null
         }
     }

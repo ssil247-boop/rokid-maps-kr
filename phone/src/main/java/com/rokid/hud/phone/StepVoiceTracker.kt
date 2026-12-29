@@ -2,6 +2,7 @@ package com.rokid.hud.phone
 
 import kotlin.math.min
 import kotlin.math.roundToInt
+import com.rokid.hud.shared.guide.TurnDirectionLabelPolicy
 
 /**
  * v2.27 **방향전환 2단계 음성 안내** — 방향전환이 필요한 곳에서만, 딱 두 번.
@@ -142,6 +143,8 @@ object StepVoiceRules {
     ): String {
         // v2.28: 지하차도 진입·옆길은 안내문구의 `직진` 대신 이 구절을 그대로 읽는다.
         if (underpass.isActive) return UnderpassClassifier.phraseKo(underpass)
+        // v0.89 (#5 VOICE-GUIDANCE-STANDARD-PHRASING-01): 비보호 좌회전은 전용 문구로 읽는다
+        if (instruction.contains("비보호")) return "비보호 좌회전"
         val (label, _) = splitInstruction(instruction, maneuver)
         val m = normalizeManeuver(maneuver)
         // v3.6: 좌·우회전(급·완만 포함)·유턴·직진은 간결한 네 가지 표현으로 통일한다.
@@ -204,12 +207,63 @@ object StepVoiceRules {
         distM: Double,
         roadClass: RoadClass,
         fork: Boolean = false,
-        underpass: UnderpassState = UnderpassState.NONE
+        underpass: UnderpassState = UnderpassState.NONE,
+        /** v0.89 (#5): 경로 API·랜드마크의 실제 방면 지명 — 있으면 동작보다 먼저 `○○ 방면` 으로 읽는다 */
+        direction: String = ""
     ): String {
-        val phrase = turnPhrase(instruction, maneuver, underpass)
         val band = advanceRangeM(roadClass, fork, underpass)
         val shown = min(distM.coerceAtLeast(0.0), band)
-        return "약 ${advanceDistancePhrase(shown)} 앞 ${phrase}입니다."
+        val head = "약 ${advanceDistancePhrase(shown)} 앞"
+        val dir = direction.trim()
+        // v0.89 (#5): 분기 후 합류 — 참고표 표준 문형
+        if (isMergeFork(maneuver)) {
+            return "$head 양쪽으로 갈라진 후 다시 만나는 도로입니다."
+        }
+        if (underpass.isActive) {
+            if (dir.isNotEmpty()) return "$head ${dir} 방면 ${underpassAdvanceSentence(underpass)}"
+            return "$head ${UnderpassClassifier.phraseKo(underpass)}입니다."
+        }
+        val phrase = turnPhrase(instruction, maneuver, underpass)
+        if (dir.isNotEmpty()) return "$head ${directionActionPhrase(dir, phrase)}입니다."
+        return "$head ${phrase}입니다."
+    }
+
+    /** v0.89 (#5): 방면 + 동작 표준 어순 — `{방면}으로 좌회전` / `{방면} 지하차도로 진입` / `{방면} 고속도로 출구`. */
+    internal fun directionActionPhrase(dir: String, phrase: String): String = when {
+        phrase.isBlank() -> dir
+        phrase.contains("진입") || phrase.contains("옆길") || phrase.contains("출구") || phrase.contains("입구") ||
+            phrase.contains("회전교차로") || phrase.contains("로터리") -> "$dir 방면 $phrase"
+        else -> "$dir 방면으로 $phrase"
+    }
+
+    /** v0.89 (#5): 지하차도 사전 문형 — `지하차도로 진입하세요` / `지하차도 우측 옆길입니다` (거리 말머리 뒤에 붙인다). */
+    internal fun underpassAdvanceSentence(underpass: UnderpassState): String = when (underpass) {
+        UnderpassState.ENTER -> "지하차도로 진입하세요."
+        UnderpassState.SIDE -> "지하차도 우측 옆길입니다"
+        UnderpassState.SIDE_LEFT -> "지하차도 좌측 옆길입니다"
+        else -> ""
+    }
+
+    /**
+     * v0.89 (#5): 음성 표준 문형의 `OO 방면` 지명 — 우선순위: ① 경로 API 안내문 지점명 → ② 검증된 랜드마크.
+     * 지하차도·합류 표준 문형은 방면을 쓰지 않는다. 없으면 빈 문자열(추측 금지).
+     */
+    fun directionName(instruction: String, maneuver: String, landmark: String, underpass: UnderpassState = UnderpassState.NONE): String {
+        if (underpass.isActive) return ""
+        val m = normalizeManeuver(maneuver)
+        if (m.contains("merge") || m.contains("합류")) return ""
+        val (label, place) = splitInstruction(instruction, maneuver)
+        val actionLabels = setOf("좌회전", "우회전", "직진", "유턴", "급좌회전", "급우회전", "대각선", "왼쪽 방향", "오른쪽 방향",
+            "회전교차로", "직행", "갈림길", "진입로", "출구", "고속도로 출구", "고속도로 입구")
+        val isActionLead = label in actionLabels || label.contains("회전") || label.contains("방향") || label.contains("출구") || label.contains("입구")
+        val fromPlace = if (isActionLead) TurnDirectionLabelPolicy.nameOnly(place) else ""
+        val dir = if (fromPlace.isNotEmpty()) fromPlace else TurnDirectionLabelPolicy.nameOnly(landmark)
+        return dir.take(16)
+    }
+
+    private fun isMergeFork(maneuver: String): Boolean {
+        val m = normalizeManeuver(maneuver)
+        return m.contains("merge") || m.contains("합류")
     }
 
     /**
@@ -221,10 +275,15 @@ object StepVoiceRules {
     fun atTurnText(
         instruction: String,
         maneuver: String,
-        underpass: UnderpassState = UnderpassState.NONE
+        underpass: UnderpassState = UnderpassState.NONE,
+        /** v0.89 (#5): 실제 방면 지명 — 있으면 `잠시 후 {방면} 방면으로 좌회전입니다.` */
+        direction: String = ""
     ): String {
-        if (underpass.isActive) return UnderpassClassifier.atTurnVoice(underpass)
+        val dir = direction.trim()
+        if (isMergeFork(maneuver)) return "잠시 후 양쪽으로 갈라진 후 다시 만나는 도로입니다."
+        if (underpass.isActive) return UnderpassClassifier.atTurnVoice(underpass, dir)
         val phrase = turnPhrase(instruction, maneuver)
+        if (dir.isNotEmpty()) return "잠시 후 ${directionActionPhrase(dir, phrase)}입니다."
         // v3.6: `좌회전입니다.` `우회전입니다.` `직진입니다.` `유턴입니다.` — 거리·수식어 없이 동작만 깔끔하게.
         return "$phrase 입니다.".replace(" 입니다", "입니다")
     }
@@ -334,6 +393,14 @@ class StepVoiceTracker {
     }
 
     /**
+     * v0.89 (#5): 음성 표준 문형의 `OO 방면` 지명.
+     * 우선순위: ① 경로 API 안내문의 지점명(`좌회전 — 만수사거리`) → ② 검증된 랜드마크. 없으면 빈 문자열(추측 금지).
+     * 지하차도·합류 표준 문형은 방면을 쓰지 않는다.
+     */
+    internal fun spokenDirection(instruction: String, maneuver: String, landmark: String, underpass: UnderpassState): String =
+        StepVoiceRules.directionName(instruction, maneuver, landmark, underpass)
+
+    /**
      * 다음 방향전환까지 [distM] 남았을 때 읽을 문장. 없으면 null.
      *
      * @param index 현재 안내 중인 회전(교차로) 번호 — 바뀌면 발화 이력이 초기화된다
@@ -367,13 +434,15 @@ class StepVoiceTracker {
         if (!StepVoiceRules.isGuidanceTurn(maneuver, underpass)) return null
 
         val stage = StepVoiceRules.stageFor(distM, roadClass, fork, underpass) ?: return null
+        // v0.89 (#5): 방면 지명 — 안내문 지점명(경로 API) 우선, 없으면 랜드마크. 지어내지 않는다.
+        val direction = spokenDirection(instruction, maneuver, landmark, underpass)
         when (stage) {
             StepVoiceRules.Stage.AT_TURN -> {
                 // v3.4: 출발 직후 정지 상태에서는 임박 회전 음성을 보류한다(단계 표시도 하지 않는다).
                 if (!atTurnAllowed) return null
                 if (!spoken.add(StepVoiceRules.STAGE_AT_TURN)) return null
                 spoken.add(StepVoiceRules.STAGE_ADVANCE)
-                val text = StepVoiceRules.atTurnText(instruction, maneuver, underpass)
+                val text = StepVoiceRules.atTurnText(instruction, maneuver, underpass, direction)
                 lastText = text
                 return text
             }
@@ -381,7 +450,7 @@ class StepVoiceTracker {
                 // v3.6: 단순 직진은 진입 시 `직진입니다.` 한 번만 — 사전 안내는 하지 않는다(최대 1회).
                 if (StepVoiceRules.isStraightStep(maneuver) && !underpass.isActive) return null
                 if (!spoken.add(StepVoiceRules.STAGE_ADVANCE)) return null
-                val text = StepVoiceRules.advanceText(instruction, maneuver, distM, roadClass, fork, underpass)
+                val text = StepVoiceRules.advanceText(instruction, maneuver, distM, roadClass, fork, underpass, direction)
                 lastText = text
                 return text
             }

@@ -477,14 +477,41 @@ class TollgateTracker(private val alertRangeM: Double = 500.0) {
 
     data class Approach(val gate: TollGate, val distanceM: Int)
 
+    companion object {
+        /** v0.89 (#7): 하이패스·서행 2차 안내 거리(m) */
+        const val NEAR_STAGE_M = 200
+    }
+
     private val announced = HashSet<String>()
     private var activeKey: String = ""
+    // v0.89 (#7 TOLL-VOICE-NOT-NOTICE-01): 거리 말머리 2단계 안내 — 500m 1회, 200m 1회
+    private val farStaged = HashSet<String>()
+    private val nearStaged = HashSet<String>()
 
     /** 테스트용 */ fun announcedKeys(): Set<String> = announced.toSet()
 
     fun reset() {
         announced.clear()
+        farStaged.clear()
+        nearStaged.clear()
         activeKey = ""
+    }
+
+    /**
+     * v0.89 (#7): 이번 틱에 읽을 톨게이트 안내 단계 — `"far"`(≈500m 거리 말머리·통행료) / `"near"`(≈200m 하이패스·서행) / null.
+     * 게이트마다 단계별 1회만 돌려준다.
+     */
+    fun stageFor(key: String, distM: Int): String? {
+        if (distM <= NEAR_STAGE_M) {
+            if (!nearStaged.add(key)) return null
+            farStaged.add(key)
+            return "near"
+        }
+        if (distM <= alertRangeM) {
+            if (!farStaged.add(key)) return null
+            return "far"
+        }
+        return null
     }
 
     /**
@@ -501,6 +528,8 @@ class TollgateTracker(private val alertRangeM: Double = 500.0) {
         val presentKeys = gates.filter { OverpassMini.hav(lat, lng, it.lat, it.lng) <= 1200.0 }
             .map { it.key }.toSet()
         announced.retainAll(presentKeys)
+        farStaged.retainAll(presentKeys)
+        nearStaged.retainAll(presentKeys)
         var best: TollGate? = null
         var bestDist = Double.MAX_VALUE
         for (g in gates) {

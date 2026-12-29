@@ -2728,9 +2728,11 @@ class HudView @JvmOverloads constructor(
 
     private fun isWalking(): Boolean = state.travelMode.equals("walking", true)
 
-    /** v3.8: 지금 화면이 도보 구간인가 — travelMode 가 walking 이거나 구간 아이콘(icM)이 도보일 때. */
+    /** v3.8: 지금 화면이 도보 구간인가 — travelMode 가 walking 이거나 구간 아이콘(icM)이 도보일 때.
+     *  v0.89 (#11): 자전거도 도보식 단순 방향 정책(WalkSimpleTurnPolicy)을 쓴다. */
     private fun isWalkingHud(): Boolean =
-        isWalking() || HudRenderPolicy.tripleMapWalking(state.travelMode, state.iconMode)
+        isWalking() || HudRenderPolicy.tripleMapWalking(state.travelMode, state.iconMode) ||
+            HudRenderPolicy.tripleMapBicycle(state.travelMode, state.iconMode)
 
     // v2.25: 카메라·구간단속 문구는 [HudRenderPolicy.warningBanner] 한 곳에서 만든다(하단 경고 밴드).
 
@@ -3943,7 +3945,8 @@ class HudView @JvmOverloads constructor(
         val structureLabel = HudRenderPolicy.tripleStructureLabel(state.structureKind, state.structureName)
         // v0.81 (TURN-ARROW-DIRECTION-LABEL-01): 화살표로 방향 안내 중이면 어느 방향인지 방면 글자를 함께 — `가정역 사거리 방면`·`봉오대로`
         //   (안내문 → 교차로명 → 랜드마크 → 도로명 → 목적지 순 폴백, 없으면 지어내지 않는다).
-        val dirLabel = if (isDriving()) com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.label(
+        // v0.89 (#3 RIGHT-PANEL-DIRECTION-TEXT-01): 화면은 항상 `○○ 방향` (음성은 `○○ 방면` — 접미만 다름)
+        val dirLabel = if (isDriving()) com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.screenLabel(
             activeInstruction(), state.roadName,
             state.landmark.ifBlank { state.nextLandmark }, state.destName
         ) else ""
@@ -5313,7 +5316,8 @@ class HudView @JvmOverloads constructor(
             textSize = HudRenderPolicy.TRIPLE_TOLL_LINE_TEXT_SIZE * scale
             textAlign = Paint.Align.CENTER
         }
-        val fitted = truncateText(text, p, r[2] - r[0])
+        // v0.89 (#7): 통행료 한 줄이 잘리지 않게 말줄임 대신 폭에 맞춰 글자 크기를 줄인다
+        val fitted = fitTextToWidth(text, p, r[2] - r[0], 0.72f)
         val cy = (r[1] + r[3]) / 2f
         canvas.drawText(fitted, (r[0] + r[2]) / 2f, cy - (p.descent() + p.ascent()) / 2f, p)
     }
@@ -5370,8 +5374,26 @@ class HudView @JvmOverloads constructor(
         val n = slots.size.coerceAtLeast(1)
         val gap = com.rokid.hud.shared.guide.GantrySignTextPolicy.PANEL_GAP * cwScale
         val panelOuter = ((pr[2] - pr[0]) - gap * (n - 1)) / n
-        val labels = com.rokid.hud.shared.guide.GantrySignTextPolicy.fitBranches(slots.map { it.title }, n)
         val activeIdx = board.activeIndex.coerceIn(0, n - 1)
+        // v0.89 (#3): 문형 안내표지판의 내 갈래도 `○○ 방향` — 이름은 기존 축약 규칙으로 줄이되 `방향` 접미는 보존한다
+        val fittedLabels = com.rokid.hud.shared.guide.GantrySignTextPolicy.fitBranches(slots.map { it.title }, n)
+        val gantryArea = com.rokid.hud.shared.guide.GantrySignTextPolicy.textAreaWidth(n)
+        val gantryFloor = com.rokid.hud.shared.guide.GantrySignTextPolicy.floorTextSize(n)
+        val labels = fittedLabels.mapIndexed { i, lbl ->
+            if (i != activeIdx || slots[i].title.isBlank()) return@mapIndexed lbl
+            val cand = com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.toScreen(lbl.text)
+            if (com.rokid.hud.shared.guide.GantrySignTextPolicy.widthPx(cand, lbl.textSize) <= gantryArea) {
+                lbl.copy(text = cand)
+            } else {
+                // 이름을 줄여 `○○ 방향` 이 패널 폭에 들어가게 한다(접미가 앞 글자를 먹지 않게)
+                val budgetEm = (gantryArea / gantryFloor - com.rokid.hud.shared.guide.GantrySignTextPolicy.widthEm(" 방향")).coerceAtLeast(1.5f)
+                val (short, step) = com.rokid.hud.shared.guide.GantrySignTextPolicy.abbreviate(slots[i].title, budgetEm)
+                val t = if (short.isBlank()) "" else "$short 방향"
+                if (t.isNotBlank() && com.rokid.hud.shared.guide.GantrySignTextPolicy.widthPx(t, gantryFloor) <= gantryArea + 0.01f) {
+                    lbl.copy(text = t, textSize = gantryFloor, step = "$step+dir")
+                } else lbl
+            }
+        }
         val floor = com.rokid.hud.shared.guide.HudReadabilityFloorPolicy.strokePx(
             1.0f, com.rokid.hud.shared.guide.EyeComfortPolicy.isDim(state.eyeMode), nightNow(), inTunnelNow()
         )
@@ -5633,6 +5655,8 @@ class HudView @JvmOverloads constructor(
             val ccy = (cell[1] + cell[3]) / 2f
             val active = HudRenderPolicy.tripleLaneActiveFor(codes[i], maneuverForLanes)
             val shape = HudRenderPolicy.tripleLaneShapeFor(codes[i], maneuverForLanes)
+            // v0.89 (#1): 빈 칸(`-`)은 추측 화살표를 그리지 않는다
+            if (shape.isBlank()) continue
             val eyeDim = com.rokid.hud.shared.guide.EyeComfortPolicy.isDim(state.eyeMode)
             if (active && eyeDim) {
                 // v0.71 (EYE-01): 절전·야간·장시간에는 채움 박스 대신 얇은 테두리 + 밝은 화살표(픽셀 켜짐 면적↓)
@@ -5776,21 +5800,27 @@ class HudView @JvmOverloads constructor(
         // v0.74 (WALKMAP-01): 자전거도 도보와 같은 고배율 미니맵(줌 19 · 건물 윤곽 포함)을 쓴다 —
         //   차량(줌 16, 반경 약 254m)보다 훨씬 가까워 보행로·자전거도로·골목이 한눈에 보인다.
         val walking = isWalkingHud()
-        val pedestrian = walking || HudRenderPolicy.tripleMapBicycle(state.travelMode, state.iconMode)
-        val zoom = HudRenderPolicy.tripleMapZoom(pedestrian)
+        val bikeMap = HudRenderPolicy.tripleMapBicycle(state.travelMode, state.iconMode)
+        val pedestrian = walking || bikeMap
+        // v0.89 (#11): 자전거 미니맵은 줌 17·0.9배(≈110m) — 도보(줌 19·0.6배)와 분리
+        val zoom = HudRenderPolicy.tripleMapZoomFor(state.travelMode, state.iconMode)
         // v0.73 (MINIMAP-01): 지상·램프·지하차도 접근 중에는 미니맵을 +20% 더 당긴다
         val approach = if (state.v5ExtrasEnabled) HudRenderPolicy.tripleApproachZoomActive(
             state.dynamicZoom, state.underpass, state.structureKind, state.highwayEntry, state.highwayGuideKind
         ) else false
         // v0.81 (MAP-SPEED-AUTO-ZOOM-01): 차량 속도 3구간 자동 확대·축소 — 저속 확대(×1.22) · 중속 기준 · 고속 축소(×0.86).
         //   속도 구간은 히스테리시스(±5km/h), 배율은 부드럽게 보간 — 교차로 확대(JunctionAutoZoomPolicy)와는 우선순위 결합(큰 쪽).
-        if (!pedestrian) {
+        // v0.89 (#11): 자전거는 속도 자동 확대 허용(도보만 제외)
+        if (!pedestrian || bikeMap) {
             val st = com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.nextTier((state.speed * 3.6f).toDouble(), speedZoomTier)
             speedZoomTier = st
             val target = com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.zoomFactor(st)
             speedZoomFactorNow += (target - speedZoomFactorNow) * 0.18f
         }
-        val scale = HudRenderPolicy.tripleMapScale(pedestrian, if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach, state.junctionZoom, speedZoomFactorNow)
+        val scale = HudRenderPolicy.tripleMapScaleFor(
+            state.travelMode, state.iconMode,
+            if (state.v5ExtrasEnabled) state.dynamicZoom else 0f, approach, state.junctionZoom, speedZoomFactorNow
+        )
         // v0.80 (MAP-CENTER-ON-CAR-01): 카메라 중심을 내 차 위치에 고정 — 권장 차선 이동분(carLaneShiftPx)만큼
         //   내 차 화살표를 옮기는 대신 **지도를 반대로 옮겨** 미니맵 정중앙이 항상 내 차가 되게 한다.
         val arrowNowMs0 = android.os.SystemClock.elapsedRealtime()

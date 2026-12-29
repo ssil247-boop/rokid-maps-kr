@@ -24,7 +24,8 @@ class V52GlassesTest {
         assertEquals(listOf("S", "S", "S", "S"), HudRenderPolicy.laneEmphasisCodes("S,S,S,SR", "straight"))
         assertFalse(HudRenderPolicy.tripleLaneActiveFor("SR", "straight").let { false })
         // 강조 코드가 아니라도 모양은 S 로 그린다(우회전 화살표 없음)
-        assertEquals("S", HudRenderPolicy.tripleLaneShapeFor("SR", "straight"))
+        // v0.89 (#1): 원본 차선 방향 유지 — 비추천 차선을 직진으로 덮어 그리지 않는다
+        assertEquals("SR", HudRenderPolicy.tripleLaneShapeFor("SR", "straight"))
         // 좌회전·우회전 안내에서는 해당 방향 겸용 차선을 그대로 굵게 쓴다
         assertEquals(listOf("-", "-", "-", "SR"), HudRenderPolicy.laneEmphasisCodes("S,S,S,SR", "right"))
         assertEquals("SR", HudRenderPolicy.tripleLaneShapeFor("SR", "right"))
@@ -35,7 +36,7 @@ class V52GlassesTest {
     @Test
     fun `차선 강조 - 직진 안내에서 우회전 전용 차선은 강조하지 않는다`() {
         assertEquals(listOf("S", "-", "S"), HudRenderPolicy.laneEmphasisCodes("S,R,S", "straight"))
-        assertEquals("S", HudRenderPolicy.tripleLaneShapeFor("R", "straight"))
+        assertEquals("R", HudRenderPolicy.tripleLaneShapeFor("R", "straight"))
         assertFalse(HudRenderPolicy.tripleLaneActiveFor("R", "straight"))
     }
 

@@ -2203,9 +2203,40 @@ object HudRenderPolicy {
     fun tripleMapWalking(travelMode: String?, iconMode: String?): Boolean =
         tripleIconMode(iconMode, travelMode) == TripleIconMode.WALK
 
-    /** v0.74 (WALKMAP-01): 자전거 이동 중인가 — 미니맵은 도보와 같은 고배율 지도를 쓴다. */
+    /** v0.89 (#11 BICYCLE-GUIDANCE-PARITY-01): 자전거 미니맵 — 타일 줌 17 · 배율 0.9(반경 약 110m). 도보(줌 19·0.6)와 분리. */
+    const val TRIPLE_BIKE_MAP_ZOOM = 17
+    const val TRIPLE_BIKE_MAP_SCALE = 0.9f
+
+    /** v0.74 (WALKMAP-01): 자전거 이동 중인가. */
     fun tripleMapBicycle(travelMode: String?, iconMode: String?): Boolean =
         tripleIconMode(iconMode, travelMode) == TripleIconMode.BICYCLE
+
+    /** v0.89 (#11): 이동 모드별 미니맵 타일 줌 — 도보 19, 자전거 17, 차량·대중교통 16. */
+    fun tripleMapZoomFor(travelMode: String?, iconMode: String?): Int = when {
+        tripleMapWalking(travelMode, iconMode) -> TRIPLE_WALK_MAP_ZOOM
+        tripleMapBicycle(travelMode, iconMode) -> TRIPLE_BIKE_MAP_ZOOM
+        else -> TRIPLE_MAP_ZOOM
+    }
+
+    /**
+     * v0.89 (#11): 이동 모드별 미니맵 배율 — 자전거는 0.9 기준에 동적 줌·속도 자동 확대(저속 ×1.15 · 고속 ×0.9)를 허용한다.
+     */
+    fun tripleMapScaleFor(
+        travelMode: String?,
+        iconMode: String?,
+        dynamicZoom: Float = 0f,
+        approach: Boolean = false,
+        junctionZoom: Float = 0f,
+        speedZoomFactor: Float = 1f
+    ): Float {
+        val bike = tripleMapBicycle(travelMode, iconMode)
+        if (!bike) return tripleMapScale(tripleMapWalking(travelMode, iconMode), dynamicZoom, approach, junctionZoom, speedZoomFactor)
+        val dz = if (dynamicZoom.isFinite()) dynamicZoom.coerceIn(0f, 1f) else 0f
+        val base = TRIPLE_BIKE_MAP_SCALE * (1f + TRIPLE_DYNAMIC_ZOOM_GAIN * dz)
+        val sz = if (speedZoomFactor.isFinite()) speedZoomFactor.coerceIn(0.9f, 1.15f) else 1f
+        val combined = com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.combineWithJunction(sz, junctionZoom)
+        return base * combined
+    }
 
     /** v0.74 (WALKMAP-01): 미니맵 고배율(보행자·자전거) 모드 — 차량 미니맵(반경 약 254m)보다 훨씬 가까운 지도. */
     fun tripleMapPedestrian(travelMode: String?, iconMode: String?): Boolean =
@@ -2711,10 +2742,15 @@ object HudRenderPolicy {
             com.rokid.hud.shared.guide.LaneGuidePolicy.emphasizedCell(code, maneuver)
         ).isNotEmpty()
 
-    /** v5.2 (#12): 강조하지 않는 칸(`-`)은 연한 직진(`S`)으로, 강조 칸은 강조 코드로 그린다. */
+    /**
+     * v0.89 (#1 LANE-REAL-ARROW-DIRECTION-01): 차선 칸에 그릴 **실제 차선 방향** — 원본 코드를 그대로 돌려준다.
+     * 예전에는 안내 방향과 맞지 않는 차선을 전부 직진(`S`)으로 덮어 그려 좌회전·우회전·유턴 차선이 거짓 표시됐다.
+     * 강조 여부는 [tripleLaneActiveFor] 로만 구분한다(강조 = 채움, 비강조 = 흐린 선).
+     * 빈 칸(`-`)은 빈 문자열 — 그리지 않는다(추측 직진 금지).
+     */
     fun tripleLaneShapeFor(code: String?, maneuver: String?): String {
-        val emph = com.rokid.hud.shared.guide.LaneGuidePolicy.emphasizedCell(code, maneuver)
-        return if (emph == com.rokid.hud.shared.guide.LaneGuidePolicy.CODE_NONE) "S" else emph
+        val norm = com.rokid.hud.shared.guide.LaneGuidePolicy.normalizeCell(code)
+        return if (norm == com.rokid.hud.shared.guide.LaneGuidePolicy.CODE_NONE) "" else norm
     }
 
     /** v5.2 (#9): 안경 배터리 표시 — `🔋 84%`, 미수신이면 `🔋 --%`. */

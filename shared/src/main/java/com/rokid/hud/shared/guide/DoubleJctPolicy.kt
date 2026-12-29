@@ -84,12 +84,31 @@ object DoubleJctPolicy {
         return ""
     }
 
-    /** maneuver 문자열 → `left` | `right` (알 수 없으면 straight 로 두지 않고 빈 문자열). */
-    fun sideOf(maneuver: String?): String {
+    /**
+     * maneuver 문자열 → `left` | `right` (알 수 없으면 straight 로 두지 않고 빈 문자열).
+     * v0.89 (#6 FORK-SIDE-FROM-INSTRUCTION-01): TMAP/네이버 고속 진출입·분기의 `ramp`/`fork`/`exit`/`merge` 는
+     * 좌우를 maneuver 에 싣지 않으므로 **안내문**(`오른쪽 고속도로 출구`·`왼쪽 …`)에서 좌우를 판독한다.
+     */
+    fun sideOf(maneuver: String?, instruction: String? = null): String {
         val m = maneuver?.trim()?.lowercase().orEmpty()
+        when {
+            m.contains("left") || m.contains("좌회전") || m.contains("좌측") -> return "left"
+            m.contains("right") || m.contains("우회전") || m.contains("우측") -> return "right"
+        }
+        val forkLike = m.contains("ramp") || m.contains("fork") || m.contains("exit") || m.contains("merge") || m.isEmpty()
+        if (!forkLike) return ""
+        return sideFromText(instruction)
+    }
+
+    /** 안내문의 좌/우 표현 판독 — `왼쪽/좌측` → left, `오른쪽/우측` → right. 둘 다 있으면 먼저 나온 쪽. */
+    fun sideFromText(instruction: String?): String {
+        val t = instruction?.trim().orEmpty()
+        if (t.isEmpty()) return ""
+        val l = listOf("왼쪽", "좌측", "left").map { t.indexOf(it, ignoreCase = true) }.filter { it >= 0 }.minOrNull()
+        val r = listOf("오른쪽", "우측", "right").map { t.indexOf(it, ignoreCase = true) }.filter { it >= 0 }.minOrNull()
         return when {
-            m.contains("left") || m.contains("좌회전") || m.contains("좌측") -> "left"
-            m.contains("right") || m.contains("우회전") || m.contains("우측") -> "right"
+            l != null && (r == null || l < r) -> "left"
+            r != null -> "right"
             else -> ""
         }
     }
@@ -113,8 +132,8 @@ object DoubleJctPolicy {
         if (!gapM.isFinite() || gapM < MIN_GAP_M || gapM > MAX_GAP_M) return null
         val m2 = secondManeuver?.trim().orEmpty()
         if (m2.isEmpty()) return null
-        val first = sideOf(firstManeuver)
-        val second = sideOf(m2)
+        val first = sideOf(firstManeuver, firstInstruction)
+        val second = sideOf(m2, secondInstruction)
         // 직진 분기는 좌우 어느 쪽도 아니므로 도식 대상이 아니다.
         if (first.isEmpty() || second.isEmpty()) return null
         return DoubleJct(

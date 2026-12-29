@@ -58,7 +58,8 @@ class V53HighwayGuidanceTest {
         val exit = kakaoStep("고속도로 출구", "신월IC", "경인고속도로")
         val eg = V53HighwayGuidancePolicy.guideFor(exit, null, prev)!!
         assertEquals(HighwayGuideKind.EXIT, eg.kind)
-        assertEquals("잠시 후 신월IC 서울 방면 왼쪽 도로입니다.", V53HighwayGuidancePolicy.atTurnVoice(eg))
+        // v0.89 (#5·#16): 고속 출구 시점 문구는 `… 고속도로 출구입니다.`
+        assertEquals("잠시 후 신월IC 서울 방면 왼쪽 고속도로 출구입니다.", V53HighwayGuidancePolicy.atTurnVoice(eg))
     }
 
     @Test

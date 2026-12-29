@@ -135,7 +135,9 @@ class V67FixesTest {
 
         // 서비스 배선
         assertTrue(svc.contains("tollFareSource = if (driving) tollFareSourceKey else \"\""))
-        assertTrue(svc.contains("TollFarePolicy.speechWithSource(approach.gate.name, vehicle, fare, fareSource)"))
+        // v0.89 (#7): 톨게이트 음성은 거리 말머리 2단계(stage1Speech·stage2Speech)로 읽는다
+        assertTrue(svc.contains("TollFarePolicy.stage1Speech(approach.distanceM, approach.gate.name, vehicle, fare, fareSource)"))
+        assertTrue(svc.contains("TollFarePolicy.stage2Speech(approach.distanceM, approach.gate.name)"))
         assertTrue(svc.contains("TollFarePolicy.displayTextWithSource(tollName, vehicle, tollFareWon, tollDistM, source)"))
     }
 
@@ -244,10 +246,10 @@ class V67FixesTest {
     fun `V67_9 버전 70 과 6_7 그리고 기존 보존 사항`() {
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phoneGradle.contains("versionCode = 94"))
-        assertTrue(phoneGradle.contains("versionName = \"0.88\""))
-        assertTrue(glassesGradle.contains("versionCode = 94"))
-        assertTrue(glassesGradle.contains("versionName = \"0.88\""))
+        assertTrue(phoneGradle.contains("versionCode = 95"))
+        assertTrue(phoneGradle.contains("versionName = \"0.89\""))
+        assertTrue(glassesGradle.contains("versionCode = 95"))
+        assertTrue(glassesGradle.contains("versionName = \"0.89\""))
         // 보존: v6.4.2 전용 BT SPP UUID · v6.5~6.6.2 순정 연동·원문 박스 · 비공개 저장소 기본값
         assertTrue(repoFile("shared/src/main/java/com/rokid/hud/shared/protocol/ProtocolConstants.kt").readText().contains("e7a1c4f0-4b2e-4f8a-9c1d-b0a1714a7101"))
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/VoiceFeedback.kt").readText().contains("ssil247-boop/Balni-navi-feedback-"))

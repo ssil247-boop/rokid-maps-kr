@@ -205,11 +205,11 @@ class DrivingSimulationV227Test {
         val voices = drive().mapNotNull { it.voice }
         assertEquals("안내 문장 수: $voices", 4, voices.size)
         // 1) 고속도로 진출 — 1km 전 사전 안내 + 150m 시점 안내
-        assertEquals("약 1킬로미터 앞 고속도로 출구입니다.", voices[0])
-        assertEquals("고속도로 출구입니다.", voices[1])
+        assertEquals("약 1킬로미터 앞 판교IC 방면 고속도로 출구입니다.", voices[0])
+        assertEquals("잠시 후 판교IC 방면 고속도로 출구입니다.", voices[1])
         // 2) 일반도로 좌회전 — 300m 전 + 50m 시점
-        assertEquals("약 300미터 앞 좌회전입니다.", voices[2])
-        assertEquals("좌회전입니다.", voices[3])
+        assertEquals("약 300미터 앞 만수사거리 방면으로 좌회전입니다.", voices[2])
+        assertEquals("잠시 후 만수사거리 방면으로 좌회전입니다.", voices[3])
     }
 
     @Test
