@@ -175,10 +175,10 @@ class V64FixesTest {
 
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         assertTrue(phoneGradle.contains("androidx.work:work-runtime-ktx"))
-        assertTrue(phoneGradle.contains("versionCode = 93"))
-        assertTrue(phoneGradle.contains("versionName = \"0.87\""))
+        assertTrue(phoneGradle.contains("versionCode = 94"))
+        assertTrue(phoneGradle.contains("versionName = \"0.88\""))
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(glassesGradle.contains("versionCode = 93"))
-        assertTrue(glassesGradle.contains("versionName = \"0.87\""))
+        assertTrue(glassesGradle.contains("versionCode = 94"))
+        assertTrue(glassesGradle.contains("versionName = \"0.88\""))
     }
 }

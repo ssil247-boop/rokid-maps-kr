@@ -895,19 +895,24 @@ class NavigationDemoPlayer(
             val alightName = TransitStopVoiceRules.label(unit, stops.last().name)
             val voices = ArrayList<String>(picked.size * 2)
             val infos = ArrayList<String>(picked.size * 2)
+            // v0.88 (DEMO-REALROUTE-TRANSIT-STOPS-01): 하위 구간별 현재 정류장 인덱스 — 우측 슬라이딩 타임라인 커서
+            val cursors = ArrayList<Int>(picked.size * 2)
             for (j in picked) {
                 if (j < alightIndex) {
                     val remainingBefore = alightIndex - j + 1
                     val remainingAfter = alightIndex - j
                     voices.add(TransitStopVoiceRules.beforeText(unit, stops[j].name, remainingBefore, stops.last().name))
                     infos.add("$label 이동 중 · 현재 ${TransitStopVoiceRules.label(unit, stops[j - 1].name)} · 하차할 ${alightName}까지 ${remainingBefore}정거장 남음")
+                    cursors.add((j - 1).coerceAtLeast(0))
                     voices.add(TransitStopVoiceRules.afterText(unit, stops[j].name, remainingAfter, stops.last().name))
                     infos.add("$label 이동 중 · 현재 ${TransitStopVoiceRules.label(unit, stops[j].name)} · " +
                         if (remainingAfter <= 1) "1정거장 남음 · 다음 ${alightName}에서 내리세요"
                         else "하차할 ${alightName}까지 ${remainingAfter}정거장 남음")
+                    cursors.add(j)
                 } else {
                     voices.add(TransitStopVoiceRules.alightText(unit, stops[j].name))
                     infos.add("이번 $unit: ${TransitStopVoiceRules.cleanName(stops[j].name)} · 여기서 하차")
+                    cursors.add(j)
                 }
             }
             // 승차 안내는 첫 구간에서 함께 읽는다(승차 스텝의 노선명·남은 정거장).
@@ -920,7 +925,7 @@ class NavigationDemoPlayer(
             for (i in 0 until n) {
                 val s = leg.startM + span * i / n
                 val e = if (i == n - 1) leg.endM else leg.startM + span * (i + 1) / n
-                out.add(leg.copy(startM = s, endM = e, voice = voices[i], transitInfo = infos[i]))
+                out.add(leg.copy(startM = s, endM = e, voice = voices[i], transitInfo = infos[i], transitCursor = cursors[i]))
             }
         }
         return out
@@ -968,6 +973,14 @@ class NavigationDemoPlayer(
             val hazard = legHazards[i]
             val laneWin = if (mode == TravelMode.DRIVING) demoLaneWindow(leg) else LaneGuidePolicy.CellWindow(emptyList(), 0)
             val riding = leg.riding
+            // v0.88 (DEMO-REALROUTE-TRANSIT-STOPS-01): 실제 경로 모의주행에도 하단 3분할 우측 칸 슬라이딩 정류장 타임라인 연결
+            //   — 기본 모의주행(`transitSegments`)·실주행(`NavigationManager.transitStopsInfo`)과 같은 `TransitTimelinePolicy.encode` 형식.
+            val rideStopsForTimeline = if (riding) (leg.ride ?: leg.next).transitStops else emptyList()
+            val transitTimeline = if (riding && rideStopsForTimeline.size >= 2) {
+                val alightIdx = rideStopsForTimeline.size - 1
+                val cursor = if (leg.transitCursor >= 0) leg.transitCursor.coerceIn(0, alightIdx) else 0
+                com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(rideStopsForTimeline.map { it.name }, cursor, alightIdx)
+            } else ""
             val transitInfo = if (leg.transitInfo.isNotBlank()) {
                 leg.transitInfo
             } else if (riding) {
@@ -1066,6 +1079,7 @@ class NavigationDemoPlayer(
                     transitLine = if (riding) rideStepForIcon.transitLine else "",
                     boardStop = if (riding) rideStepForIcon.boardStop else "",
                     alightStop = if (riding) rideStepForIcon.alightStop else "",
+                    transitStops = transitTimeline,
                     voice = segVoice,
                     // 경고음은 재생 전체에서 한 번만 — 카메라가 여러 번 나와도 시끄럽지 않게.
                     chime = if (!chimeUsed && hazard.overSpeed) {
@@ -2099,6 +2113,8 @@ private data class RouteLeg(
     val endMs: Int = 0,
     /** v0.74 (DEMO-01): 이 구간을 달리는 도로 구분(`highway`|`general`)과 이름 — 적정 속도 계산용 */
     val roadClass: String = "",
-    val roadName: String = ""
+    val roadName: String = "",
+    /** v0.88 (DEMO-REALROUTE-TRANSIT-STOPS-01): 승차 구간의 현재 정류장/역 인덱스(정류장 단위로 나뉜 하위 구간). 모르면 -1. */
+    val transitCursor: Int = -1
 )
 

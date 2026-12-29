@@ -18,8 +18,8 @@ object UpdatePasswordPolicy {
     /** 솔트 — 해시 계산에만 쓰는 공개 상수(비밀번호 원문 아님). */
     const val SALT = "BalniNaviUpdateGate!v5.0#salt-2026"
 
-    /** SHA-256([SALT] + 비밀번호) 16진수(소문자) — 이 해시와 일치할 때만 통과. */
-    const val EXPECTED_HASH = "2674b521319524b64b41756fbddd381ee781de28d7710125629ccadcbe6c6454"
+    /** SHA-256([SALT] + 비밀번호) 16진수(소문자) — 이 해시와 일치할 때만 통과. (v0.88 교체) */
+    const val EXPECTED_HASH = "592b67b06adee1008147f28e9ef86b07262d4f1724dc14125627421708486753"
 
     /** 비밀번호 자릿수 */
     const val LENGTH = 4

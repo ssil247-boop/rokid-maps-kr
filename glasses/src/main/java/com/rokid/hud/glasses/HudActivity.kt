@@ -320,6 +320,17 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): 초기화 예외가 나도 #000000 블랙아웃 무반응 대신 짧은 녹색 오류 문구를 띄운다
+        try {
+            setupHud()
+        } catch (e: Exception) {
+            Log.e(TAG, "HUD 초기화 오류: ${e.message}")
+            showStartupError("초기화 오류 — 앱을 다시 열어 주세요")
+        }
+    }
+
+    /** v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): onCreate 핵심 초기화 — 예외는 [onCreate] 가 받아 HUD 문구로 알린다. */
+    private fun setupHud() {
         setContentView(R.layout.activity_hud)
         goFullscreen()
         // v5.5 (#15640): Wake-on-Connect — API 27+ setShowWhenLocked/setTurnScreenOn + 구형 폴백 플래그
@@ -339,7 +350,7 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         hudView.onSwipeLeft = { handleSwipe(next = true) }
         hudView.onSwipeRight = { handleSwipe(next = false) }
 
-        tts = TextToSpeech(this, this)
+        // v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): TextToSpeech 는 첫 프레임 이후(runDeferredInit)로 미룬다
         wifiConnector = WifiConnector(applicationContext)
         wifiConnector.onStatusChanged = { wifiConnected ->
             Log.i(TAG, "Wi-Fi status changed: connected=$wifiConnected")
@@ -462,22 +473,66 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
 
-        registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        mainHandler.postDelayed(batteryReportRunnable, 1_000L)
-        // v0.75 (BRIGHT-SYNC-01): 기본 안경 밝기 실시간 연동 시작
-        startBaseBrightnessSync()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(doubleBackReceiver, IntentFilter(ROKID_DOUBLE_BACK_ACTION), Context.RECEIVER_NOT_EXPORTED)
         } else {
             registerReceiver(doubleBackReceiver, IntentFilter(ROKID_DOUBLE_BACK_ACTION))
         }
+        // v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): 권한 요청·BT 시작은 미지원/가려짐 환경에서도 보호해 즉시 시작한다
         requestPermissionsAndStartBt()
-        // v6.3 지시 4: 주변광 센서(TYPE_LIGHT) 보조 시작(없는 기기는 무시)
-        startLightSensor()
-        // v5.7: 앱을 직접 열었을 때도 상시 대기 서비스가 꺼져 있고 설정 ON 이면 함께 올려 둔다.
+        // v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): 부가 초기화(TextToSpeech·배터리 수신기·밝기 옵저버·주변광 센서·상시 대기)는
+        // 첫 프레임(초기 대기 화면)이 그려진 뒤로 미룬다 — 신규 설치·권한 0개(RV301)에서 검은 화면 무반응 방지
         try {
-            if (StandbySetting.isEnabled(this) && !BtStandbyService.isRunning()) BtStandbyService.start(this)
+            window.decorView.post { runDeferredInit() }
+            hudView.postInvalidate()
+        } catch (e: Exception) {
+            Log.w(TAG, "지연 초기화 예약 실패 — 즉시 실행: ${e.message}")
+            runDeferredInit()
+        }
+    }
+
+    /** v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): 첫 프레임 이후 부가 초기화 — 항목마다 예외를 격리한다. */
+    private fun runDeferredInit() {
+        try { tts = TextToSpeech(this, this) } catch (e: Exception) { Log.w(TAG, "TTS 초기화 실패: ${e.message}") }
+        try { registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) } catch (e: Exception) {
+            Log.w(TAG, "배터리 수신기 등록 실패: ${e.message}")
+        }
+        mainHandler.postDelayed(batteryReportRunnable, 1_000L)
+        // v0.75 (BRIGHT-SYNC-01): 기본 안경 밝기 실시간 연동 시작
+        try { startBaseBrightnessSync() } catch (e: Exception) { Log.w(TAG, "밝기 연동 시작 실패: ${e.message}") }
+        // v6.3 지시 4: 주변광 센서(TYPE_LIGHT) 보조 시작(없는 기기는 무시)
+        try { startLightSensor() } catch (e: Exception) { Log.w(TAG, "주변광 센서 시작 실패: ${e.message}") }
+        // v5.7: 앱을 직접 열었을 때도 상시 대기 서비스가 꺼져 있고 설정 ON 이면 함께 올려 둔다.
+        // v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): 필수 권한(BLUETOOTH_CONNECT) 허용 전에는 connectedDevice 전경 서비스를 시작하지 않는다.
+        try {
+            if (StandbySetting.isEnabled(this) && !BtStandbyService.isRunning() && standbyStartAllowed()) BtStandbyService.start(this)
         } catch (_: Exception) {
+        }
+    }
+
+    /** v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): 상시 대기 전경 서비스 시작 가능 여부 — BLUETOOTH_CONNECT 허용 전에는 시작하지 않는다. */
+    private fun standbyStartAllowed(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+
+    /** v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): 초기화·런타임 예외 시 #000000 블랙아웃 대신 짧은 녹색 상태/오류 문구를 띄운다. */
+    private fun showStartupError(message: String) {
+        try {
+            if (::hudView.isInitialized) {
+                hudView.startupNotice = message
+                hudView.invalidate()
+                return
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            // hudView 조차 만들지 못한 경우: 최소 HUD 뷰를 직접 붙여 녹색 문구라도 띄운다
+            val fallback = HudView(applicationContext)
+            fallback.startupNotice = message
+            hudView = fallback
+            setContentView(fallback)
+        } catch (e: Exception) {
+            Log.e(TAG, "상태 문구 표시 실패: ${e.message}")
         }
     }
 
@@ -556,11 +611,12 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         stopBaseBrightnessSync()
         try { unregisterReceiver(doubleBackReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) { }
-        btClient.stop()
-        wifiConnector.disconnect()
-        tileManager.shutdown()
-        tts?.stop()
-        tts?.shutdown()
+        // v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): 초기화 도중 예외로 일부 필드가 비어 있어도 onDestroy 가 죽지 않게 보호
+        try { if (::btClient.isInitialized) btClient.stop() } catch (_: Exception) {}
+        try { if (::wifiConnector.isInitialized) wifiConnector.disconnect() } catch (_: Exception) {}
+        try { if (::tileManager.isInitialized) tileManager.shutdown() } catch (_: Exception) {}
+        try { tts?.stop() } catch (_: Exception) {}
+        try { tts?.shutdown() } catch (_: Exception) {}
         super.onDestroy()
     }
 
@@ -880,17 +936,35 @@ class HudActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.RECORD_AUDIO)
         if (needed.isNotEmpty()) {
-            ActivityCompat.requestPermissions(this, needed.toTypedArray(), RC_BT)
+            // v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): requestPermissions() 미지원/가려짐 환경에서도 예외로 BT 시작·대기 화면이 막히지 않게 보호
+            try {
+                ActivityCompat.requestPermissions(this, needed.toTypedArray(), RC_BT)
+            } catch (e: Exception) {
+                Log.w(TAG, "권한 요청 대화상자 실패 — BT 시작은 계속: ${e.message}")
+            }
         }
         // Always start BT regardless of permission results -- on Rokid glasses
         // standard permissions may not apply or dialogs may not show
-        btClient.start()
-        Log.i(TAG, "Bluetooth client started (permissions pending: ${needed.size})")
+        // v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): BT 시작 실패도 예외로 죽지 않고 HUD 상태 문구로 알린다
+        try {
+            btClient.start()
+            Log.i(TAG, "Bluetooth client started (permissions pending: ${needed.size})")
+        } catch (e: Exception) {
+            Log.e(TAG, "Bluetooth client 시작 실패: ${e.message}")
+            showStartupError("Bluetooth 시작 오류 — 앱을 다시 열어 주세요")
+        }
     }
 
     override fun onRequestPermissionsResult(rc: Int, perms: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(rc, perms, results)
         Log.i(TAG, "Permissions result: rc=$rc granted=${results.count { it == PackageManager.PERMISSION_GRANTED }}/${results.size}")
+        // v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): 권한 허용 직후에만 상시 대기 전경 서비스를 올린다
+        if (rc == RC_BT && standbyStartAllowed()) {
+            try {
+                if (StandbySetting.isEnabled(this) && !BtStandbyService.isRunning()) BtStandbyService.start(this)
+            } catch (_: Exception) {
+            }
+        }
     }
 
     @Suppress("DEPRECATION")

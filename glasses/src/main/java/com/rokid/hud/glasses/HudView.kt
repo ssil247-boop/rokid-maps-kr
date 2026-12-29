@@ -369,6 +369,17 @@ class HudView @JvmOverloads constructor(
     /** v6.0 2단계: 마지막 상태 변화 시각(elapsedRealtime ms) */
     @Volatile private var lastStateChangeAtMs: Long = 0L
 
+    /**
+     * v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): **시작 상태/오류 문구** — 초기화·런타임 예외로
+     * `#000000` 블랙아웃 무반응이 되지 않게 안경 HUD 가운데에 짧은 녹색 한 줄을 띄운다.
+     */
+    var startupNotice: String = ""
+        set(value) {
+            if (value == field) return
+            field = value
+            postInvalidate()
+        }
+
     /** v2.20: 교차로 자동 줌인 상태(히스테리시스) — 다음 회전이 250m 안이면 true, 280m 밖·교차로 아님으로 바뀌면 false. */
     private var autoZoomed: Boolean = false
 
@@ -506,6 +517,7 @@ class HudView @JvmOverloads constructor(
         // v6.3 지시 2: 도착 완료 화면 리디자인 — 체크→도착했습니다→목적지명→요약 줄→친환경 한 줄(전용 화면, 겹침 0)
         if (state.instruction.isNotBlank() && isArrivedScreen()) {
             drawArrivalScreen(canvas, w, h)
+            drawStartupNotice(canvas, w, h)
             return
         }
         // 목적지가 없으면 안전운전 모드: 윤곽선 지도(실시간 GPS 위치) + 속도 패널
@@ -559,7 +571,40 @@ class HudView @JvmOverloads constructor(
         state.closingMessage?.let { drawClosingMessage(canvas, w, h, it) }
         drawVoiceOverlay(canvas, w, h)
         drawTouchMenu(canvas, w, h)
+        // v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): 초기화/오류 상태 문구 — 블랙아웃 대신 짧은 녹색 한 줄
+        drawStartupNotice(canvas, w, h)
         if (shifted) canvas.restore()
+    }
+
+    /**
+     * v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): **시작 상태/오류 문구** — 화면 가운데에 검정 띠 + 녹색 한 줄.
+     * 초기화 예외·권한 문제로 `#000000` 블랙아웃 무반응이 되는 대신 무엇이 문제인지 짧게 보여 준다.
+     */
+    private fun drawStartupNotice(canvas: Canvas, w: Float, h: Float) {
+        val msg = startupNotice.trim()
+        if (msg.isEmpty()) return
+        val p = ringPaint().apply {
+            color = Color.parseColor("#00FF66")
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 16f
+            textAlign = Paint.Align.CENTER
+        }
+        val fitted = fitTextToWidth(msg, p, w - 24f, 0.62f)
+        val bandH = 30f
+        val cy = h * 0.5f
+        val band = Paint().apply {
+            style = Paint.Style.FILL
+            color = Color.BLACK
+            alpha = 242
+        }
+        canvas.drawRect(0f, cy - bandH / 2f, w, cy + bandH / 2f, band)
+        val border = ringPaint().apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f
+            color = Color.parseColor("#00FF66")
+        }
+        canvas.drawRect(0f, cy - bandH / 2f, w, cy + bandH / 2f, border)
+        canvas.drawText(fitted, w / 2f, cy - (p.descent() + p.ascent()) / 2f, p)
     }
 
     /**
@@ -4175,8 +4220,8 @@ class HudView @JvmOverloads constructor(
         color = com.rokid.hud.shared.guide.StructureSolidIconPolicy.CUTOUT_COLOR
     }
 
-    /** 컷아웃 화살표(검정) — [cx],[cy] 중심, 높이 [h], [rotDeg] 회전. */
-    private fun drawSolidCutoutArrow(canvas: Canvas, cx: Float, cy: Float, h: Float, rotDeg: Float = 0f) {
+    /** 컷아웃 화살표(검정) — [cx],[cy] 중심, 높이 [h], [rotDeg] 회전. v0.88: 비교 도식용 [widthScale] 폭 배율. */
+    private fun drawSolidCutoutArrow(canvas: Canvas, cx: Float, cy: Float, h: Float, rotDeg: Float = 0f, widthScale: Float = 0.78f) {
         val pts = com.rokid.hud.shared.guide.StructureSolidIconPolicy.cutoutArrowPoints()
         val half = h / 2f
         canvas.save()
@@ -4184,7 +4229,7 @@ class HudView @JvmOverloads constructor(
         val p = ringPath()
         var i = 0
         while (i < pts.size) {
-            val x = cx + pts[i] * half * 0.78f
+            val x = cx + pts[i] * half * widthScale
             val y = cy + pts[i + 1] * half
             if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
             i += 2
@@ -4208,6 +4253,22 @@ class HudView @JvmOverloads constructor(
         }
         p.close()
         canvas.drawPath(p, solidGreen())
+    }
+
+    /** v0.88 (STRUCTURE-COMPARE-SOLID-C-01): 흐린 녹색 솔리드 화살표(비진행 쪽) — [cx],[cy] 중심, [h] 높이. */
+    private fun drawSolidDimGreenArrow(canvas: Canvas, cx: Float, cy: Float, h: Float) {
+        val pts = com.rokid.hud.shared.guide.StructureSolidIconPolicy.cutoutArrowPoints()
+        val half = h / 2f
+        val p = ringPath()
+        var i = 0
+        while (i < pts.size) {
+            val x = cx + pts[i] * half * 0.78f
+            val y = cy + pts[i + 1] * half
+            if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+            i += 2
+        }
+        p.close()
+        canvas.drawPath(p, solidDimGreen())
     }
 
     private fun drawTripleTunnelPortal(canvas: Canvas, w: Float, h: Float) {
@@ -5024,47 +5085,38 @@ class HudView @JvmOverloads constructor(
      */
     private fun drawTripleUnderpassCompare(canvas: Canvas, w: Float, h: Float) {
         val r = HudRenderPolicy.tripleJunctionCompareRect(w, h, state.mapOnRight)
+        // v0.88 (STRUCTURE-COMPARE-SOLID-C-01): C · 솔리드 실루엣 통일 — 순수 #000000 바탕,
+        //   고대비 녹색 면 채움 + 검정 컷아웃 화살표. 강조 쪽(우리 경로=지상 옆길)은 밝게, 비진행 쪽(지하차도)은 흐리게.
+        canvas.drawRect(r[0], r[1], r[2], r[3], solidBlack())
         val cx = (r[0] + r[2]) / 2f
         val top = r[1] + 2f
         val bottom = r[3] - 9f
-        val groundY = top + (bottom - top) * 0.46f
+        val hgt = (bottom - top).coerceAtLeast(12f)
         val leftSide = com.rokid.hud.shared.guide.JunctionComparePolicy.underpassSideIsLeft(state.underpass)
         val side = if (leftSide) -1f else 1f
-        val dim = forkStroke(hudMapGreen, 2.0f).apply { alpha = 190 }
-        val bright = forkStroke(hudBrightGreen, 4.4f)
-        val fill = forkFill(hudBrightGreen)
-        val cross = ringPaint().apply {
-            color = hudBrightGreen; style = Paint.Style.STROKE; strokeWidth = 2.2f; strokeCap = Paint.Cap.ROUND
+        // 1) 비진행 쪽 — 지하차도 입구 실루엣(둥근 상판 바 + 사다리꼴 몸통, 흐린 녹색) + 검정 컷아웃 화살표
+        val ux = cx - side * 30f
+        val halfW = 16f
+        val barH = hgt * 0.24f
+        canvas.drawRoundRect(
+            ux - halfW * 1.06f, top, ux + halfW * 1.06f, top + barH,
+            barH * 0.34f, barH * 0.34f, solidDimGreen()
+        )
+        val bodyTop = top + barH + 1.5f
+        val body = ringPath().apply {
+            moveTo(ux - halfW * 0.86f, bodyTop)
+            lineTo(ux + halfW * 0.86f, bodyTop)
+            lineTo(ux + halfW, bottom)
+            lineTo(ux - halfW, bottom)
+            close()
         }
-        // 지면선 — 아치 입구가 지면 아래로 들어가는 지하차도임을 보여 준다
-        canvas.drawLine(cx - 44f, groundY, cx + 44f, groundY, forkStroke(hudMapGreen, 1.4f))
-        // 1) 반대편 지하차도 입구 — 둥근 아치(∩) + 안쪽 아치(원근) + X(진입 금지)
-        val ux = cx + side * 24f
-        val archR = minOf(14f, (r[2] - r[0]) * 0.17f)
-        val archTop = groundY - archR * 1.6f
-        val outer = ringPath().apply {
-            moveTo(ux - archR, bottom)
-            lineTo(ux - archR, archTop + archR)
-            arcTo(RectF(ux - archR, archTop, ux + archR, archTop + 2f * archR), 180f, 180f, false)
-            lineTo(ux + archR, bottom)
-        }
-        canvas.drawPath(outer, dim)
-        val innerR = archR * 0.58f
-        val inner = ringPath().apply {
-            moveTo(ux - innerR, bottom)
-            lineTo(ux - innerR, archTop + archR + (archR - innerR))
-            arcTo(RectF(ux - innerR, archTop + (archR - innerR), ux + innerR, archTop + archR + (archR - innerR) + innerR), 180f, 180f, false)
-            lineTo(ux + innerR, bottom)
-        }
-        canvas.drawPath(inner, dim.apply { alpha = 120 })
-        canvas.drawLine(ux - innerR * 0.5f, groundY + 4f, ux + innerR * 0.5f, bottom - 4f, cross)
-        canvas.drawLine(ux + innerR * 0.5f, groundY + 4f, ux - innerR * 0.5f, bottom - 4f, cross)
-        // 2) 우리 경로 — 지상 옆길 굵은 화살표
-        val gx = cx - side * 20f
-        canvas.drawLine(gx - side * 8f, bottom, gx - side * 8f, top + 8f, forkStroke(hudMapGreen, 1.2f))
-        canvas.drawLine(gx + side * 8f, bottom, gx + side * 8f, top + 8f, forkStroke(hudMapGreen, 1.2f))
-        canvas.drawLine(gx, bottom, gx, top + 5f, bright)
-        forkArrowHead(canvas, gx, top + 2f, 0f, -1f, 8f, fill)
+        canvas.drawPath(body, solidDimGreen())
+        drawSolidCutoutArrow(canvas, ux, bodyTop + (bottom - bodyTop) * 0.52f, (bottom - bodyTop) * 0.86f)
+        // 2) 우리 경로 — 지상 옆길: 밝은 녹색 솔리드 화살표 + 지면 막대
+        val gx = cx + side * 28f
+        canvas.drawRoundRect(gx - 16f, bottom - 3f, gx + 16f, bottom, 1.5f, 1.5f, solidGreen())
+        val arrowH = (hgt - 6f).coerceAtLeast(8f)
+        drawSolidGreenArrow(canvas, gx, bottom - 4f - arrowH * 0.41f, arrowH)
         val tp = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 8.5f; textAlign = Paint.Align.CENTER
@@ -5077,32 +5129,36 @@ class HudView @JvmOverloads constructor(
      *  v0.82 (#14): [highlightLeft] — 강조(우리 경로) 쪽을 왼쪽에 그릴지. 한 갈래로 합쳐 사문 분기를 정리했다. */
     private fun drawTripleOverpassCompare(canvas: Canvas, w: Float, h: Float, highlightLeft: Boolean = false) {
         val r = HudRenderPolicy.tripleJunctionCompareRect(w, h, state.mapOnRight)
+        // v0.88 (STRUCTURE-COMPARE-SOLID-C-01): C · 솔리드 실루엣 통일 — 순수 #000000 바탕,
+        //   고대비 녹색 면 채움 + 검정 컷아웃 화살표. 강조 쪽(우리 경로)은 밝게, 비진행 쪽은 흐리게.
+        canvas.drawRect(r[0], r[1], r[2], r[3], solidBlack())
         val cx = (r[0] + r[2]) / 2f
         val top = r[1] + 2f
         val bottom = r[3] - 9f
-        val deckY = top + (bottom - top) * 0.32f
+        val hgt = (bottom - top).coerceAtLeast(12f)
         val highlightTop = com.rokid.hud.shared.guide.JunctionComparePolicy.overpassHighlight(state.structureKind) == "top"
-        val dim = forkStroke(hudMapGreen, 1.8f).apply { alpha = 170 }
-        val bright = forkStroke(hudBrightGreen, 4.2f)
-        val fill = forkFill(hudBrightGreen)
         val ourSide = if (highlightLeft) -1f else 1f
-        val gx = cx - ourSide * 22f   // 지상 도로
-        val ox = cx + ourSide * 22f   // 고가 상판
-        // 지상 도로
-        val groundLine = if (!highlightTop) bright else forkStroke(hudMapGreen, 1.2f)
-        canvas.drawLine(gx - 7f, bottom, gx - 7f, top + 10f, if (highlightTop) dim else forkStroke(hudMapGreen, 1.2f))
-        canvas.drawLine(gx + 7f, bottom, gx + 7f, top + 10f, if (highlightTop) dim else forkStroke(hudMapGreen, 1.2f))
-        // 고가 상판 + 교각
-        canvas.drawRoundRect(ox - 20f, deckY - 4f, ox + 20f, deckY + 3f, 2f, 2f, if (highlightTop) bright else dim)
-        canvas.drawLine(ox - 14f, deckY + 3f, ox - 14f, bottom, dim)
-        canvas.drawLine(ox + 14f, deckY + 3f, ox + 14f, bottom, dim)
-        // 우리 경로(강조) 화살표 — 고가 위 또는 지상 중 하나만
+        val gx = cx - ourSide * 32f   // 지상 도로
+        val ox = cx + ourSide * 32f   // 고가 상판 위 통행로
+        val deckY = top
+        val deckH = (hgt * 0.38f).coerceAtLeast(9f)
+        val deckPaint = if (highlightTop) solidGreen() else solidDimGreen()
+        // 1) 고가 상판(녹색 둥근 막대) + 두 교각 — 강조 쪽이면 밝게, 아니면 흐리게
+        canvas.drawRoundRect(cx - 58f, deckY, cx + 58f, deckY + deckH, 2f, 2f, deckPaint)
+        canvas.drawRect(cx - 54f, deckY + deckH, cx - 46f, bottom, deckPaint)
+        canvas.drawRect(cx + 46f, deckY + deckH, cx + 54f, bottom, deckPaint)
+        // 2) 고가 위 경로 — 상판 안 검정 컷아웃 화살표(위)
+        drawSolidCutoutArrow(canvas, ox, deckY + deckH * 0.50f, deckH * 1.05f, widthScale = 1.15f)
+        // 3) 지상 경로 — 지면 막대 + 화살표. 우리 경로면 밝은 녹색, 아니면 흐린 녹색(상판 아래로 지나간다)
+        val groundTop = deckY + deckH + 1f
+        val groundH = (bottom - 3f - groundTop).coerceAtLeast(6f)
+        val arrowCy = groundTop + groundH / 2f
         if (highlightTop) {
-            canvas.drawLine(ox, bottom, ox, deckY - 8f, bright)
-            forkArrowHead(canvas, ox, deckY - 10f, 0f, -1f, 8f, fill)
+            canvas.drawRoundRect(gx - 13f, bottom - 2.5f, gx + 13f, bottom, 1.2f, 1.2f, solidDimGreen())
+            drawSolidDimGreenArrow(canvas, gx, arrowCy, groundH)
         } else {
-            canvas.drawLine(gx, bottom, gx, top + 4f, groundLine)
-            forkArrowHead(canvas, gx, top + 1f, 0f, -1f, 8f, fill)
+            canvas.drawRoundRect(gx - 13f, bottom - 2.5f, gx + 13f, bottom, 1.2f, 1.2f, solidGreen())
+            drawSolidGreenArrow(canvas, gx, arrowCy, groundH)
         }
         val tp = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)

@@ -124,14 +124,22 @@ class BtStandbyService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        startInForeground()
+        // v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): 전경 승격 실패(권한 0개·타입 없음 등)면 대기 소켓을 열지 않고 끝낸다
+        if (!startInForeground()) {
+            stopListener()
+            return START_NOT_STICKY
+        }
         startListener()
         return START_STICKY
     }
 
-    private fun startInForeground() {
+    /**
+     * v0.88 (GLASSES-FRESH-INSTALL-RV301-FIX-01): Android 14+ 에서 타입 없는 `startForeground(id, notif)` 예외 폴백을 제거했다.
+     * 전경 승격이 실패하면(예: 신규 설치·권한 0개) `stopSelf()` 로 안전 종료하고 false 를 돌려준다.
+     */
+    private fun startInForeground(): Boolean {
         val notification = buildNotification()
-        try {
+        return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceCompat.startForeground(
                     this,
@@ -142,9 +150,12 @@ class BtStandbyService : Service() {
             } else {
                 startForeground(StandbyPolicy.NOTIFICATION_ID, notification)
             }
+            true
         } catch (e: Exception) {
-            Log.w(TAG, "startForeground 실패: ${e.message}")
-            try { startForeground(StandbyPolicy.NOTIFICATION_ID, notification) } catch (_: Exception) {}
+            Log.w(TAG, "startForeground 실패 — 상시 대기 종료: ${e.message}")
+            stopListener()
+            stopSelf()
+            false
         }
     }
 

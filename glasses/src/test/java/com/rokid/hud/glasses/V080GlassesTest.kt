@@ -198,10 +198,12 @@ class V080GlassesTest {
     @Test
     fun `V080_g8 지하차도는 둥근 아치형이고 다리_고속도로 그림이 있다`() {
         // 지하차도 비교 도식·포털 모두 둥근 아치(arcTo 180도 스윕)로 다시 그린다
+        // v0.88 (STRUCTURE-COMPARE-SOLID-C-01): 비교 도식은 C·솔리드 실루엣(녹색 면+검정 컷아웃)으로 통일 — 아치는 터널 포털에 남는다
         assertTrue(hudView.contains("private fun drawTripleUnderpassCompare("))
         assertTrue(hudView.contains("private fun drawTripleUnderpassPortal("))
         assertTrue(hudView.contains("arcTo(RectF(cx - outerR, archTop, cx + outerR, archTop + 2f * outerR), 180f, 180f, false)"))
-        assertTrue(hudView.contains("arcTo(RectF(ux - archR, archTop, ux + archR, archTop + 2f * archR), 180f, 180f, false)"))
+        val cmp = hudView.substringAfter("private fun drawTripleUnderpassCompare(").substringBefore("private fun drawTripleOverpassCompare(")
+        assertTrue("v0.88 C·솔리드 비교 도식", cmp.contains("solidDimGreen()") && cmp.contains("drawSolidCutoutArrow(") && cmp.contains("drawSolidGreenArrow("))
         // 다리 그림·고속도로 방패 표지
         assertTrue(hudView.contains("private fun drawTripleBridgeGraphic("))
         assertTrue(hudView.contains("private fun drawHighwayShieldGlyph("))

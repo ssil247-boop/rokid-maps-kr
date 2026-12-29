@@ -20,8 +20,11 @@ import java.io.File
  */
 class V50UpdatePasswordTest {
 
-    /** 테스트용 정답 입력 — 평문 리터럴 없이 코드포인트로 구성(0x30='0' …). */
-    private val correct: String = listOf(0x30, 0x35, 0x31, 0x33).map { it.toChar() }.joinToString("")
+    /** 테스트용 정답 입력 — 평문 리터럴 없이 코드포인트로 구성(0x30='0' …). v0.88: 같은 숫자 네 자리로 교체. */
+    private val correct: String = listOf(0x30, 0x30, 0x30, 0x30).map { it.toChar() }.joinToString("")
+
+    /** 이전(v0.87) 비밀번호 — v0.88 부터 거부되어야 한다. 코드포인트로만 구성. */
+    private val previous: String = listOf(0x30, 0x35, 0x31, 0x33).map { it.toChar() }.joinToString("")
 
     private fun repoFile(relative: String): File {
         var dir: File? = File("").absoluteFile
@@ -45,7 +48,9 @@ class V50UpdatePasswordTest {
 
     @Test
     fun `틀린 비밀번호와 빈 값·공백은 차단한다`() {
-        assertFalse(UpdatePasswordPolicy.verify("0000"))
+        // v0.88: 이전 비밀번호·다른 숫자·형식 오류는 모두 거부
+        assertFalse(UpdatePasswordPolicy.verify(previous))
+        assertEquals("비밀번호가 맞지 않습니다.", UpdatePasswordPolicy.resultMessage(previous))
         assertFalse(UpdatePasswordPolicy.verify("1234"))
         assertFalse(UpdatePasswordPolicy.verify(""))
         assertFalse(UpdatePasswordPolicy.verify("   "))
@@ -54,7 +59,6 @@ class V50UpdatePasswordTest {
         assertFalse(UpdatePasswordPolicy.verify("${correct}0"))
         assertFalse(UpdatePasswordPolicy.verify("${correct.dropLast(1)} 3"))
         assertFalse(UpdatePasswordPolicy.verify("abcd"))
-        assertEquals("비밀번호가 맞지 않습니다.", UpdatePasswordPolicy.resultMessage("0000"))
         assertEquals("비밀번호가 맞지 않습니다.", UpdatePasswordPolicy.resultMessage(""))
     }
 
