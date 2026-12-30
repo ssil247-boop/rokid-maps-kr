@@ -229,7 +229,8 @@ class V085FixesTest {
         // 1~2줄 — 8자 초과는 공백 우선으로 나누고 둘째 줄은 말줄임
         assertEquals(listOf("봉오대로"), TripleRoadSignPolicy.nameLines("봉오대로"))
         assertEquals(listOf("부평IC 출구"), TripleRoadSignPolicy.nameLines("부평IC 출구"))
-        assertEquals(listOf("부평IC 나들목", "출구"), TripleRoadSignPolicy.nameLines("부평IC 나들목 출구"))
+        // v0.91 (#3): 고아 단어 `출구`(2자) 금지 — 어절 균형 분할
+        assertEquals(listOf("부평IC", "나들목 출구"), TripleRoadSignPolicy.nameLines("부평IC 나들목 출구"))
         val longName = "인천국제공항고속도로영종대교북인천방면"
         assertEquals(2, TripleRoadSignPolicy.nameLines(longName).size)
         assertTrue(TripleRoadSignPolicy.nameLines(longName)[1].endsWith("…"))
@@ -245,7 +246,7 @@ class V085FixesTest {
         assertTrue(spec.hasContent())
         // 2줄 모드(480×640 boxH=24) — 거리+방면명1 / 방면명2
         val two = TripleRoadSignPolicy.build("left", "1.2km", "부평IC 나들목 출구", "경인고속도로", "")
-        assertEquals(listOf("1.2km 부평IC 나들목", "출구"), TripleRoadSignPolicy.textRows(two, 24f))
+        assertEquals(listOf("1.2km 부평IC", "나들목 출구"), TripleRoadSignPolicy.textRows(two, 24f))
         // 1줄 모드(480×480 boxH≈16.8) — 한 줄
         assertEquals(1, TripleRoadSignPolicy.textRows(two, 16.8f).size)
         assertFalse(TripleRoadSignPolicy.twoLineMode(16.8f))

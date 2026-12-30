@@ -14,39 +14,49 @@ class TransitArrivalRulesTest {
 
     // ── 1. 문구 형식 ─────────────────────────────────────────────────────
 
+    private fun at(h: Int, m: Int): Long = java.util.Calendar.getInstance().apply {
+        set(2026, java.util.Calendar.DECEMBER, 31, h, m, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
     @Test
     fun `버스 도착 - HUD 글과 음성 문장`() {
+        val now = at(12, 52)
         val info = TransitArrivalInfo(kind = "bus", line = "72", etaSec = 180, stopsLeft = 2)
-        assertEquals("72번 · 3분 후 도착", TransitArrivalRules.hudText(info))
-        assertEquals("약 3분 후 72번 버스 도착 예정입니다.", TransitArrivalRules.speechText(info))
+        assertEquals("72번 · 3분 후 (12:55)", TransitArrivalRules.hudText(info, now))
+        assertEquals("약 3분 후, 12시 55분경 72번 버스 도착 예정입니다.", TransitArrivalRules.speechText(info, now))
         // 노선 원문이 이미 `번`이 붙어 있어도 두 번 붙이지 않는다
-        assertEquals("72번 · 3분 후 도착", TransitArrivalRules.hudText(info.copy(line = "72번")))
+        assertEquals("72번 · 3분 후 (12:55)", TransitArrivalRules.hudText(info.copy(line = "72번"), now))
         // 1분 이하면 `잠시 후`
         val soon = info.copy(etaSec = 30)
-        assertEquals("72번 · 잠시 후 도착", TransitArrivalRules.hudText(soon))
-        assertEquals("잠시 후 72번 버스 도착 예정입니다.", TransitArrivalRules.speechText(soon))
+        assertEquals("72번 · 잠시 후 (12:52)", TransitArrivalRules.hudText(soon, now))
+        assertEquals("잠시 후, 12시 52분경 72번 버스 도착 예정입니다.", TransitArrivalRules.speechText(soon, now))
         val oneMin = info.copy(etaSec = 60)
-        assertEquals("72번 · 잠시 후 도착", TransitArrivalRules.hudText(oneMin))
-        assertEquals("잠시 후 72번 버스 도착 예정입니다.", TransitArrivalRules.speechText(oneMin))
+        assertEquals("72번 · 잠시 후 (12:53)", TransitArrivalRules.hudText(oneMin, now))
+        assertEquals("잠시 후, 12시 53분경 72번 버스 도착 예정입니다.", TransitArrivalRules.speechText(oneMin, now))
+        // v0.91 (#5): 시간표 기반 폴백은 `시간표 기준` 라벨
+        assertEquals("1호선 인천 방향 · 2분 후 (12:54·시간표 기준)", TransitArrivalRules.hudText(
+            TransitArrivalInfo(kind = "subway", line = "1호선", direction = "인천", etaSec = 120, timetableBased = true), now))
     }
 
     @Test
     fun `지하철 도착 - 방면이 있는 HUD 글과 음성 문장`() {
+        val now = at(12, 52)
         val info = TransitArrivalInfo(kind = "subway", line = "1호선", direction = "인천", etaSec = 120)
-        assertEquals("1호선 인천행 · 2분 후", TransitArrivalRules.hudText(info))
-        assertEquals("약 2분 후 1호선 인천 방면 열차 도착 예정입니다.", TransitArrivalRules.speechText(info))
+        assertEquals("1호선 인천 방향 · 2분 후 (12:54)", TransitArrivalRules.hudText(info, now))
+        assertEquals("약 2분 후, 12시 54분경 1호선 인천 방면 열차 도착 예정입니다.", TransitArrivalRules.speechText(info, now))
         // 1분 이하
         val soon = info.copy(etaSec = 45)
-        assertEquals("1호선 인천행 · 잠시 후", TransitArrivalRules.hudText(soon))
-        assertEquals("잠시 후 1호선 인천 방면 열차 도착 예정입니다.", TransitArrivalRules.speechText(soon))
+        assertEquals("1호선 인천 방향 · 잠시 후 (12:52)", TransitArrivalRules.hudText(soon, now))
+        assertEquals("잠시 후, 12시 52분경 1호선 인천 방면 열차 도착 예정입니다.", TransitArrivalRules.speechText(soon, now))
         // 방면을 모르면 호선만 말한다
         val noDir = info.copy(direction = "")
-        assertEquals("1호선 · 2분 후", TransitArrivalRules.hudText(noDir))
-        assertEquals("약 2분 후 1호선 열차 도착 예정입니다.", TransitArrivalRules.speechText(noDir))
+        assertEquals("1호선 · 2분 후 (12:54)", TransitArrivalRules.hudText(noDir, now))
+        assertEquals("약 2분 후, 12시 54분경 1호선 열차 도착 예정입니다.", TransitArrivalRules.speechText(noDir, now))
         // `수도권 1호선` → `1호선`
-        assertEquals("1호선 인천행 · 2분 후", TransitArrivalRules.hudText(info.copy(line = "수도권 1호선")))
+        assertEquals("1호선 인천 방향 · 2분 후 (12:54)", TransitArrivalRules.hudText(info.copy(line = "수도권 1호선"), now))
         // 부가 정보가 붙은 방면은 줄인다
-        assertEquals("1호선 인천행 · 2분 후", TransitArrivalRules.hudText(info.copy(direction = "인천(급행)")))
+        assertEquals("1호선 인천 방향 · 2분 후 (12:54)", TransitArrivalRules.hudText(info.copy(direction = "인천(급행)"), now))
     }
 
     @Test
@@ -81,34 +91,46 @@ class TransitArrivalRulesTest {
 
     @Test
     fun `기존 실시간 문자열을 HUD 한 줄로 바꾼다`() {
+        val now = at(12, 52)
         assertEquals(
-            "72번 · 3분 후 도착",
-            TransitArrivalRules.hudFromRealtime("bus", "72", "", "실시간 약 3분 후 도착 (2정거장 전)")
+            "72번 · 3분 후 (12:55)",
+            TransitArrivalRules.hudFromRealtime("bus", "72", "", "실시간 약 3분 후 도착 (2정거장 전)", now)
         )
         assertEquals(
-            "72번 · 잠시 후 도착",
-            TransitArrivalRules.hudFromRealtime("bus", "72", "", "실시간 곧 도착 (1정거장 전)")
+            "72번 · 잠시 후 (12:52)",
+            TransitArrivalRules.hudFromRealtime("bus", "72", "", "실시간 곧 도착 (1정거장 전)", now)
         )
         assertEquals(
-            "1호선 성수행 · 3분 후",
-            TransitArrivalRules.hudFromRealtime("subway", "1호선", "", "실시간 3분 후 도착 · 성수행")
+            "1호선 성수 방향 · 3분 후 (12:55)",
+            TransitArrivalRules.hudFromRealtime("subway", "1호선", "", "실시간 3분 후 도착 · 성수행", now)
         )
         assertEquals(
-            "1호선 인천행 · 2분 후",
-            TransitArrivalRules.hudFromRealtime("subway", "1호선", "인천", "실시간 약 2분 후 도착")
+            "1호선 인천 방향 · 2분 후 (12:54)",
+            TransitArrivalRules.hudFromRealtime("subway", "1호선", "인천", "실시간 약 2분 후 도착", now)
         )
-        assertEquals("", TransitArrivalRules.hudFromRealtime("bus", "72", "", ""))
-        assertEquals("", TransitArrivalRules.hudFromRealtime("bus", "72", "", "실시간 도착정보 없음"))
+        // v0.91 (#5): ODsay realtime `3:30`(m:ss) 형식도 해석
+        assertEquals(
+            "72번 · 4분 후 (12:55)",
+            TransitArrivalRules.hudFromRealtime("bus", "72", "", "3:30", now)
+        )
+        assertEquals("", TransitArrivalRules.hudFromRealtime("bus", "72", "", "", now))
+        assertEquals("", TransitArrivalRules.hudFromRealtime("bus", "72", "", "실시간 도착정보 없음", now))
     }
 
     // ── 2. 조회 단계·간격 ──────────────────────────────────────────────────
 
     @Test
     fun `도보로 정류장에 접근하면 조회하고 승차 정류장 대기 중에는 도착 안내 단계다`() {
-        // 도보 중 다음이 승차 스텝 — 250m 안이면 APPROACH
+        // 도보 중 다음이 승차 스텝 — 250m 안이면 APPROACH(사전 조회만), 60m 안은 AT_STOP(표시)
         assertEquals(TransitArrivalRules.Phase.APPROACH, TransitArrivalRules.phaseFor(false, true, 200.0, -1))
         assertEquals(TransitArrivalRules.Phase.APPROACH, TransitArrivalRules.phaseFor(false, true, 250.0, -1))
         assertEquals(TransitArrivalRules.Phase.NONE, TransitArrivalRules.phaseFor(false, true, 251.0, -1))
+        assertEquals(TransitArrivalRules.Phase.AT_STOP, TransitArrivalRules.phaseFor(false, true, 60.0, -1))
+        assertEquals(TransitArrivalRules.Phase.AT_STOP, TransitArrivalRules.phaseFor(false, true, 20.0, -1))
+        // v0.91 (#5): 표시는 AT_STOP 에서만 — APPROACH 는 노출하지 않는다
+        assertTrue(TransitArrivalRules.displaysAt(TransitArrivalRules.Phase.AT_STOP))
+        assertFalse(TransitArrivalRules.displaysAt(TransitArrivalRules.Phase.APPROACH))
+        assertFalse(TransitArrivalRules.displaysAt(TransitArrivalRules.Phase.NONE))
         // 승차 스텝 — 커서 0(승차 정류장)·300m 안이면 AT_STOP
         assertEquals(TransitArrivalRules.Phase.AT_STOP, TransitArrivalRules.phaseFor(true, false, 40.0, 0))
         assertEquals(TransitArrivalRules.Phase.AT_STOP, TransitArrivalRules.phaseFor(true, false, 300.0, -1))

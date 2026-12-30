@@ -213,7 +213,7 @@ class NavigationDemoTest {
         // 버스 정류장 도착·대기 — 버스 아이콘 + 실시간 도착 HUD 글 + 현재 정류장·남은 정류장 수
         val busWait = demo.frameAt(6_000)
         assertEquals("bus", busWait.iconMode)
-        assertEquals("72번 · 3분 후 도착", busWait.transitArrivalText)
+        assertTrue("v0.91 HH:MM 포함: ${busWait.transitArrivalText}", busWait.transitArrivalText.startsWith("72번 · 3분 후 ("))
         assertTrue(busWait.instruction.contains("승차"))
         assertTrue(busWait.transitStopInfo.contains("현재 시청앞 정류장"))
         assertTrue(busWait.transitStopInfo.contains("3정거장 남음"))
@@ -227,7 +227,7 @@ class NavigationDemoTest {
         // 지하철 환승(1호선 인천 방면) — 지하철 아이콘 + 실시간 도착 HUD 글
         val subwayWait = demo.frameAt(16_500)
         assertEquals("subway", subwayWait.iconMode)
-        assertEquals("1호선 인천행 · 2분 후", subwayWait.transitArrivalText)
+        assertTrue("v0.91 HH:MM 포함: ${subwayWait.transitArrivalText}", subwayWait.transitArrivalText.startsWith("1호선 인천 방향 · 2분 후 ("))
         assertTrue(subwayWait.transitStopInfo.contains("현재 부평역"))
         assertTrue(subwayWait.transitStopInfo.contains("2정거장 남음"))
         assertEquals(2, demo.transitStopCountAt(16_500))
@@ -249,7 +249,8 @@ class NavigationDemoTest {
             voices[2]
         )
         // v3.5: 정류장 도착 직후 실시간 도착 예정 음성 안내
-        assertEquals("약 3분 후 72번 버스 도착 예정입니다.", voices[3])
+        // v0.91 (#5): 예정 시각을 함께 읽는다
+        assertTrue("v0.91 시각 포함: ${voices[3]}", voices[3].startsWith("약 3분 후, ") && voices[3].endsWith(" 72번 버스 도착 예정입니다."))
         // v3.7: 대기 후 도착 임박·속도 상승 → 자동 승차 확인
         assertEquals("72번 버스에 탑승한 것으로 확인되어 안내를 시작합니다.", voices[4])
         assertEquals("곧 남동구청 정류장 지납니다. 하차할 구월사거리 정류장까지 3정류장 남았습니다.", voices[5])
@@ -263,7 +264,7 @@ class NavigationDemoTest {
         // v3.5: 환승 도보 → 지하철역 도착·대기(실시간 도착 음성) → v3.7 자동 승차 확인
         assertEquals("도보로 120미터 약 2분 이동 후 부평역에서 1호선 인천 방면 지하철을 타세요.", voices[10])
         assertEquals("부평역에 도착했습니다. 1호선 인천 방면 열차에 탑승하세요. 하차할 인천역까지 2정류장 남았습니다.", voices[11])
-        assertEquals("약 2분 후 1호선 인천 방면 열차 도착 예정입니다.", voices[12])
+        assertTrue("v0.91 시각 포함: ${voices[12]}", voices[12].startsWith("약 2분 후, ") && voices[12].endsWith(" 1호선 인천 방면 열차 도착 예정입니다."))
         assertEquals("1호선 열차에 탑승한 것으로 확인되어 안내를 시작합니다.", voices[13])
         assertEquals("곧 동암역 지납니다. 하차할 인천역까지 2정류장 남았습니다.", voices[14])
         assertEquals("현재 동암역, 1정류장 남았습니다. 다음 인천역에서 내리세요.", voices[15])
@@ -294,14 +295,14 @@ class NavigationDemoTest {
         val busStop = demo.segments.first { it.key == "bus_stop_arrive" }
         val busWait = demo.segments.first { it.key == "bus_wait" }
         assertEquals("bus", busStop.iconMode)
-        assertEquals("72번 · 3분 후 도착", busStop.transitArrivalText)
+        assertTrue(busStop.transitArrivalText.startsWith("72번 · 3분 후 ("))
         assertEquals("bus", busWait.iconMode)
-        assertEquals("72번 · 3분 후 도착", busWait.transitArrivalText)
-        assertEquals("약 3분 후 72번 버스 도착 예정입니다.", busWait.voice)
+        assertTrue("v0.91 HH:MM 포함: ${busWait.transitArrivalText}", busWait.transitArrivalText.startsWith("72번 · 3분 후 ("))
+        assertTrue("v0.91 시각 포함: ${busWait.voice}", busWait.voice!!.startsWith("약 3분 후, ") && busWait.voice!!.endsWith(" 72번 버스 도착 예정입니다."))
         // v3.7: 대기 후 속도 상승 + 도착 임박(잠시 후) → 자동 승차 확인
         val busBoard = demo.segments.first { it.key == "bus_board" }
         assertEquals("bus", busBoard.iconMode)
-        assertEquals("72번 · 잠시 후 도착", busBoard.transitArrivalText)
+        assertEquals("v0.91: 승차 인식 즉시 도착 글 숨김", "", busBoard.transitArrivalText)
         assertEquals("72번 버스에 탑승한 것으로 확인되어 안내를 시작합니다.", busBoard.voice)
         assertTrue("속도 상승 ${busBoard.speedStartKmh}→${busBoard.speedEndKmh}", busBoard.speedStartKmh == 0f && busBoard.speedEndKmh >= 12f)
         // 버스 승차 중에는 버스 아이콘 유지·도착 글은 내려간다
@@ -314,14 +315,14 @@ class NavigationDemoTest {
         val subStop = demo.segments.first { it.key == "subway_stop_arrive" }
         val subWait = demo.segments.first { it.key == "subway_wait" }
         assertEquals("subway", subStop.iconMode)
-        assertEquals("1호선 인천행 · 2분 후", subStop.transitArrivalText)
+        assertTrue(subStop.transitArrivalText.startsWith("1호선 인천 방향 · 2분 후 ("))
         assertEquals("subway", subWait.iconMode)
-        assertEquals("1호선 인천행 · 2분 후", subWait.transitArrivalText)
-        assertEquals("약 2분 후 1호선 인천 방면 열차 도착 예정입니다.", subWait.voice)
+        assertTrue(subWait.transitArrivalText.startsWith("1호선 인천 방향 · 2분 후 ("))
+        assertTrue("v0.91 시각 포함: ${subWait.voice}", subWait.voice!!.startsWith("약 2분 후, ") && subWait.voice!!.endsWith(" 1호선 인천 방면 열차 도착 예정입니다."))
         // v3.7: 지하철도 대기 후 속도 상승 + 도착 임박(잠시 후) → 자동 승차 확인
         val subBoard = demo.segments.first { it.key == "subway_board" }
         assertEquals("subway", subBoard.iconMode)
-        assertEquals("1호선 인천행 · 잠시 후", subBoard.transitArrivalText)
+        assertEquals("v0.91: 승차 인식 즉시 도착 글 숨김", "", subBoard.transitArrivalText)
         assertEquals("1호선 열차에 탑승한 것으로 확인되어 안내를 시작합니다.", subBoard.voice)
         assertTrue("속도 상승 ${subBoard.speedStartKmh}→${subBoard.speedEndKmh}", subBoard.speedStartKmh == 0f && subBoard.speedEndKmh >= 12f)
         // 지하철 승차 중에는 지하철 아이콘 유지·도착 글 없음

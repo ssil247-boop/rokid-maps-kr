@@ -183,7 +183,7 @@ class V53E2ESimulationTest {
         )
         val decoded = (ProtocolCodec.decode(ProtocolCodec.encodeState(msg)) as ParsedMessage.State).msg
         // 안경 도로명 줄은 짧은 표기(고속도로명 진입), 상세는 폰 배너가 맡는다
-        assertEquals("경인고속도로 진입", decoded.highwayGuide)
+        assertEquals("경인고속도로 진입 · 서울 방향", decoded.highwayGuide)
         assertEquals("enter", decoded.highwayGuideKind)
         assertEquals("highway", decoded.roadClass)
         assertTrue("round $round", decoded.highwayGuide!!.contains("경인고속도로"))

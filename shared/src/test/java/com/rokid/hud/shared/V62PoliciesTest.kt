@@ -19,26 +19,25 @@ class V62PoliciesTest {
 
     // ── 사용자 지시 2: 교차로 AR 화살표 조기 표시 ────────────────────────────
     @Test
-    fun `V62_1 교차로 AR 전환은 7초 리드와 80~220m 로 넓히고 0_5초 앞선 거리로 판정한다`() {
-        assertEquals(7.0, ElasticDisplayPolicy.TURN_LEAD_SEC, 1e-9)
-        assertEquals(80.0, ElasticDisplayPolicy.TURN_MIN_RANGE_M, 1e-9)
-        assertEquals(220.0, ElasticDisplayPolicy.TURN_MAX_RANGE_M, 1e-9)
+    fun `V62_1 교차로 화살표 전환은 속도×5초 TTC 와 50~250m 로 넓히고 0_5초 앞선 거리로 판정한다`() {
+        // v0.91 (#2): 음성 시점 안내와 같은 TTC(5초) — 기본 50m, 최대 250m
+        assertEquals(5.0, ElasticDisplayPolicy.TURN_LEAD_SEC, 1e-9)
+        assertEquals(50.0, ElasticDisplayPolicy.TURN_MIN_RANGE_M, 1e-9)
+        assertEquals(250.0, ElasticDisplayPolicy.TURN_MAX_RANGE_M, 1e-9)
         assertEquals(0.5, ElasticDisplayPolicy.FORWARD_PREDICT_SEC, 1e-9)
-        // 정체(15km/h)·저속에서도 최소 80m 전부터 (기존 30m)
-        assertEquals(80.0, ElasticDisplayPolicy.turnRangeM(15.0), 1e-9)
-        assertEquals("정체 15km/h · 80m 좌회전은 표시", "left",
-            ElasticDisplayPolicy.gatedManeuverForDisplay("left", 80.0, 15.0))
-        // 50m 앞은 전방 예측(0.5초×15km/h≈2.1m)을 더해도 80m 안
-        assertEquals("left", ElasticDisplayPolicy.gatedManeuverForDisplay("left", 50.0, 15.0))
+        // 정체(15km/h)·저속에서도 최소 50m 전부터
+        assertEquals(50.0, ElasticDisplayPolicy.turnRangeM(15.0), 1e-9)
+        assertEquals("저속 15km/h · 50m 좌회전은 표시", "left",
+            ElasticDisplayPolicy.gatedManeuverForDisplay("left", 50.0, 15.0))
         // 4~5km 직진 구간은 그대로 깨끗하게
         assertEquals("straight", ElasticDisplayPolicy.gatedManeuverForDisplay("left", 4500.0, 100.0))
-        // 80km/h → 155.6m, 100km/h → 194.4m
-        assertEquals(155.556, ElasticDisplayPolicy.turnRangeM(80.0), 0.01)
-        assertEquals(194.444, ElasticDisplayPolicy.turnRangeM(100.0), 0.01)
+        // 80km/h → 111.1m, 100km/h → 138.9m
+        assertEquals(111.111, ElasticDisplayPolicy.turnRangeM(80.0), 0.01)
+        assertEquals(138.889, ElasticDisplayPolicy.turnRangeM(100.0), 0.01)
         // 0.5초 전방 예측: 50km/h·100m → 93.06m
         assertEquals(93.055, ElasticDisplayPolicy.predictedDistM(100.0, 50.0), 0.01)
-        assertTrue(ElasticDisplayPolicy.withinTurnRange(50.0, 104.1))
-        assertFalse(ElasticDisplayPolicy.withinTurnRange(50.0, 104.3))
+        assertTrue(ElasticDisplayPolicy.withinTurnRange(50.0, 76.3))
+        assertFalse(ElasticDisplayPolicy.withinTurnRange(50.0, 76.6))
     }
 
     // ── TTS 우선순위 매처 보강 ───────────────────────────────────────────────

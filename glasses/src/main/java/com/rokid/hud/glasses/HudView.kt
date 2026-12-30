@@ -6176,32 +6176,42 @@ class HudView @JvmOverloads constructor(
         val rows = com.rokid.hud.shared.guide.TripleRoadSignPolicy.textRows(spec, boxH)
         if (rows.isEmpty()) return
         val cwScale = HudRenderPolicy.tripleCenterWidthScale(width.toFloat(), state.mapOnRight).coerceIn(0.75f, 1f)
+        // v0.91 (#3 SIGN-TEXT-AUTO-FIT-WRAP-01): 가독 하한 픽셀 — 480 기준 10px(가로형은 비례해 9px) 밑으로 줄이지 않는다.
+        val floorPx = 10f * cwScale.coerceAtLeast(0.9f)
         if (rows.size >= 2) {
-            val lineH = boxH / 2f
+            val base1 = 10.5f * cwScale
             val tp = ringPaint().apply {
                 color = hudBrightGreen
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                textSize = 10.5f * cwScale
+                textSize = base1
                 textAlign = Paint.Align.LEFT
             }
-            val fit0 = fitTextToWidth(rows[0], tp, maxW, 0.6f)
-            canvas.drawText(fit0, textLeft, top + lineH / 2f - (tp.descent() + tp.ascent()) / 2f, tp)
+            val fit0 = fitTextToWidth(rows[0], tp, maxW, (floorPx / base1).coerceAtMost(1f))
+            val base2 = 9.5f * cwScale
             val tp2 = ringPaint().apply {
                 color = hudGreen
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                textSize = 9.5f * cwScale
+                textSize = base2
                 textAlign = Paint.Align.LEFT
             }
-            val fit1 = fitTextToWidth(rows[1], tp2, maxW, 0.6f)
-            canvas.drawText(fit1, textLeft, top + lineH + lineH / 2f - (tp2.descent() + tp2.ascent()) / 2f, tp2)
+            val fit1 = fitTextToWidth(rows[1], tp2, maxW, (floorPx / base2).coerceAtMost(1f))
+            // v0.91 (#3): 줄간격은 글자 높이 기준 — 두 줄 블록을 상자 세로 가운데에 둔다.
+            val gap = 1.5f * cwScale
+            val totalH = tp.textSize + tp2.textSize + gap
+            val blockTop = cy - totalH / 2f
+            val c1 = blockTop + tp.textSize / 2f
+            val c2 = blockTop + tp.textSize + gap + tp2.textSize / 2f
+            canvas.drawText(fit0, textLeft, c1 - (tp.descent() + tp.ascent()) / 2f, tp)
+            canvas.drawText(fit1, textLeft, c2 - (tp2.descent() + tp2.ascent()) / 2f, tp2)
         } else {
+            val base1 = 11f * cwScale
             val tp = ringPaint().apply {
                 color = hudBrightGreen
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                textSize = 11f * cwScale
+                textSize = base1
                 textAlign = Paint.Align.LEFT
             }
-            val fit = fitTextToWidth(rows[0], tp, maxW, 0.6f)
+            val fit = fitTextToWidth(rows[0], tp, maxW, (floorPx / base1).coerceAtMost(1f))
             canvas.drawText(fit, textLeft, cy - (tp.descent() + tp.ascent()) / 2f, tp)
         }
     }

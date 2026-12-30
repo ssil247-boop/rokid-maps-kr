@@ -259,8 +259,10 @@ object RoutingEngine {
                         summaryPoints = SummaryBuilder.build(e.steps, TravelMode.TRANSIT)
                     )
                 }
-                val options = TransitRouteOptionBuilder.build(enriched)
-                if (options.isNotEmpty()) return options
+                val options0 = TransitRouteOptionBuilder.build(enriched)
+                // v0.91 (#4): 지하철만(1)·버스만(2) 필터면 요청 수단만 있는 옵션만 채택 — 없으면 혼합 폴백(배지 명시).
+                val fin = TransitRouteSearchPolicy.finalize(options0, searchPathType)
+                if (fin.first.isNotEmpty()) return fin.first
             } catch (e: Exception) {
                 lastError = e
                 Log.w(TAG, "대중교통 경로 엔진 실패: ${e.message}")
@@ -320,7 +322,17 @@ object RoutingEngine {
             }
         }
 
+        // v0.91 (#4 TRANSIT-SUBWAY-ONLY-ODSAY-PRIORITY-01): 지하철만·버스만이면 ODsay(searchPathType)를 1순위로.
+        val order = TransitRouteSearchPolicy.engineOrder(
+            keys.effectiveProvider, keys.hasTmap, keys.hasOdsay, keys.hasGoogle, searchPathType
+        )
         when (keys.effectiveProvider) {
+            RoutingProvider.TMAP -> addTmap()
+            RoutingProvider.ODSAY -> addOdsay()
+            RoutingProvider.GOOGLE -> addGoogle()
+            else -> {}
+        }
+        for (p in order) when (p) {
             RoutingProvider.TMAP -> addTmap()
             RoutingProvider.ODSAY -> addOdsay()
             RoutingProvider.GOOGLE -> addGoogle()

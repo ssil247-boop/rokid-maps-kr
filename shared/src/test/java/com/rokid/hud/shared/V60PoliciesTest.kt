@@ -26,11 +26,11 @@ class V60PoliciesTest {
         assertEquals("straight", ElasticDisplayPolicy.gatedManeuverForDisplay("straight", 4600.0, 50.0))
         // 거리를 모르면 기존 표현 유지
         assertEquals("right", ElasticDisplayPolicy.gatedManeuverForDisplay("right", -1.0, 50.0))
-        // 속도가 높을수록 더 일찍 표시(100km/h → 125m)
-        // v6.2: 100km/h 전환 범위 194.4m + 0.5초 예측 13.9m = 208.3m
+        // 속도가 높을수록 더 일찍 표시(100km/h → 138.9m + 0.5초 예측 13.9m = 152.8m)
+        // v0.91 (#2): 교차로 화살표 전환 = TTC 5초(100km/h → 138.9m)
         assertEquals("right", ElasticDisplayPolicy.gatedManeuverForDisplay("right", 110.0, 100.0))
-        assertEquals("right", ElasticDisplayPolicy.gatedManeuverForDisplay("right", 200.0, 100.0))
-        assertEquals("straight", ElasticDisplayPolicy.gatedManeuverForDisplay("right", 230.0, 100.0))
+        assertEquals("right", ElasticDisplayPolicy.gatedManeuverForDisplay("right", 150.0, 100.0))
+        assertEquals("straight", ElasticDisplayPolicy.gatedManeuverForDisplay("right", 175.0, 100.0))
     }
 
     // ── P4-05/P4-10: 교통 혼잡도 정규화·범위 절단 ────────────────────────────

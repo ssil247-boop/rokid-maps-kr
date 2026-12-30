@@ -136,7 +136,7 @@ class TransitBoardingVoiceTest {
             voices[2]
         )
         // v3.5: 정류장 도착 직후 실시간 도착 예정 음성 안내
-        assertEquals("약 3분 후 72번 버스 도착 예정입니다.", voices[3])
+        assertTrue("v0.91 시각 포함: ${voices[3]}", voices[3].startsWith("약 3분 후, ") && voices[3].endsWith(" 72번 버스 도착 예정입니다."))
         // v3.7: 대기 후 도착 임박·속도 상승 시 자동 승차 확인
         assertEquals("72번 버스에 탑승한 것으로 확인되어 안내를 시작합니다.", voices[4])
     }

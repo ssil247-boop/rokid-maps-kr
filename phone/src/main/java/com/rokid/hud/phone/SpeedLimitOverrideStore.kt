@@ -41,15 +41,19 @@ class SpeedLimitOverrideStore(
         /** 같은 자리로 보고 새로 쌓지 않고 값을 갱신하는 반경(m) */
         const val DEDUPE_RADIUS_M = 40.0
         const val MAX_OVERRIDES = 300
-        const val MIN_KMH = 10
+        /** v0.91 (#7 COLLECTED-ROAD-DATA-AUDIT-AND-CLARITY-01): 사용자 제보 하한 — 10km/h(장제로 오타 제보) 같은 비현실 값 거부. */
+        const val MIN_KMH = 30
         const val MAX_KMH = 160
         const val KEY_OVERRIDES = "speed_limit_overrides_v1"
+        /** v0.91 (#7): 앱이 미상 도로명 대신 채워 넣던 placeholder — 실제 도로명이 아니므로 저장하지 않는다. */
+        val PLACEHOLDER_ROADS = setOf("일반도로", "도로", "알 수 없음", "미상")
         // v0.70 (속도-10): 법정 10단위 제한속도만 허용(10..160, %10==0) — RoadCategory.isLegalLimitKmh 와 통일
-        fun isValidKmh(v: Int): Boolean = RoadCategory.isLegalLimitKmh(v)
+        // v0.91 (#7): 10km/h 는 제외(30..160).
+        fun isValidKmh(v: Int): Boolean = RoadCategory.isLegalLimitKmh(v) && v >= MIN_KMH
     }
 
     private fun normalizeRoad(name: String): String =
-        name.trim().lowercase(Locale.KOREA).filterNot { it.isWhitespace() }
+        name.trim().let { if (it in PLACEHOLDER_ROADS) "" else it }.lowercase(Locale.KOREA).filterNot { it.isWhitespace() }
 
     /** 지금 저장된 오버라이드 전체(최신순). */
     fun all(): List<SpeedLimitOverride> {
@@ -70,7 +74,7 @@ class SpeedLimitOverrideStore(
                         lng = lng,
                         limitKmh = kmh,
                         radiusM = o.optDouble("radius", DEFAULT_RADIUS_M).takeIf { it > 0.0 } ?: DEFAULT_RADIUS_M,
-                        roadName = o.optString("road", ""),
+                        roadName = o.optString("road", "").trim().let { if (it in PLACEHOLDER_ROADS) "" else it },
                         cameraKey = o.optString("cam", ""),
                         createdAtMs = o.optLong("at", 0L)
                     )
@@ -94,9 +98,14 @@ class SpeedLimitOverrideStore(
     ): SpeedLimitOverride? {
         if ((lat == 0.0 && lng == 0.0) || !isValidKmh(limitKmh)) return null
         val list = all().toMutableList()
+        val roadNorm = normalizeRoad(roadName)
+        // v0.91 (#7): 같은 자리(40m)·같은 카메라 ID 뿐 아니라 **같은 도로의 반경이 걸치는 반경 안** 제보도 새 값으로 대체한다
+        //   (봉오대로 50 vs 30 처로 44m·144m 떨어진 모순 쌍이 둘 다 남아 반복 오경보).
         val near = list.firstOrNull { o ->
             (cameraKey.isNotBlank() && o.cameraKey == cameraKey) ||
-                AheadGeometry.haversineM(lat, lng, o.lat, o.lng) <= DEDUPE_RADIUS_M
+                AheadGeometry.haversineM(lat, lng, o.lat, o.lng) <= DEDUPE_RADIUS_M ||
+                (roadNorm.isNotEmpty() && roadNorm == normalizeRoad(o.roadName) &&
+                    AheadGeometry.haversineM(lat, lng, o.lat, o.lng) <= maxOf(o.radiusM, radiusM))
         }
         if (near != null) list.remove(near)
         val item = SpeedLimitOverride(
@@ -104,7 +113,7 @@ class SpeedLimitOverrideStore(
             lng = lng,
             limitKmh = limitKmh,
             radiusM = radiusM.coerceIn(20.0, 2000.0),
-            roadName = roadName.trim(),
+            roadName = roadName.trim().let { if (it in PLACEHOLDER_ROADS) "" else it },
             cameraKey = cameraKey.trim(),
             createdAtMs = nowMs
         )
@@ -129,17 +138,18 @@ class SpeedLimitOverrideStore(
         val list = all()
         if (list.isEmpty()) return null
         val nowRoad = normalizeRoad(roadName)
-        var best: SpeedLimitOverride? = null
-        var bestDist = Double.MAX_VALUE
         var cameraMatch: SpeedLimitOverride? = null
-        for (o in list) {
+        var cameraDist = Double.MAX_VALUE
+        // v0.91 (#7): 같은 도로에 반경이 겹치는 제보가 여럿이면 **최신 제보가 이긴다**(옛 30이 새 50을 덮지 않게).
+        var best: SpeedLimitOverride? = null
+        for (o in list) { // all() 는 최신순
             val d = AheadGeometry.haversineM(lat, lng, o.lat, o.lng)
             // 반경을 벗어난 제보는 카메라 ID 가 같아도 적용하지 않는다.
             if (d > o.radiusM) continue
             if (cameraKey.isNotBlank() && o.cameraKey.isNotBlank() && o.cameraKey == cameraKey) {
                 // 같은 카메라 ID — 반경 안이면 다른 도로명보다 우선한다.
-                if (d < bestDist) {
-                    bestDist = d
+                if (d < cameraDist) {
+                    cameraDist = d
                     cameraMatch = o
                 }
                 continue
@@ -147,10 +157,7 @@ class SpeedLimitOverrideStore(
             val oRoad = normalizeRoad(o.roadName)
             // 도로명을 둘 다 아는데 다르면 옆 도로로 보고 건너뛴다.
             if (nowRoad.isNotEmpty() && oRoad.isNotEmpty() && nowRoad != oRoad) continue
-            if (d < bestDist) {
-                bestDist = d
-                best = o
-            }
+            if (best == null) best = o
         }
         return cameraMatch ?: best
     }

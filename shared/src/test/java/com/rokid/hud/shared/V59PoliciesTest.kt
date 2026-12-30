@@ -24,22 +24,22 @@ class V59PoliciesTest {
     // ── ① 속도별 탄력 표시 ────────────────────────────────────────────────
 
     @Test
-    fun `v6_2 교차로 화살표 전환 거리는 7초 리드로 속도에 비례하고 80~220m 로 제한된다`() {
-        // v6.2: 리드 4.5→7.0초, 최소 30→80m, 최대 160→220m
-        assertEquals(7.0, ElasticDisplayPolicy.TURN_LEAD_SEC, 1e-9)
-        assertEquals(80.0, ElasticDisplayPolicy.TURN_MIN_RANGE_M, 1e-9)
-        assertEquals(220.0, ElasticDisplayPolicy.TURN_MAX_RANGE_M, 1e-9)
+    fun `v6_2 교차로 화살표 전환 거리는 속도×5초 TTC 로 속도에 비례하고 50~250m 로 제한된다`() {
+        // v0.91 (#2): 음성 시점 안내와 같은 TTC(5초) — 기본 50m, 최대 250m
+        assertEquals(5.0, ElasticDisplayPolicy.TURN_LEAD_SEC, 1e-9)
+        assertEquals(50.0, ElasticDisplayPolicy.TURN_MIN_RANGE_M, 1e-9)
+        assertEquals(250.0, ElasticDisplayPolicy.TURN_MAX_RANGE_M, 1e-9)
         assertEquals(0.5, ElasticDisplayPolicy.FORWARD_PREDICT_SEC, 1e-9)
-        // 속도를 모르면 도심 기본 50km/h → 50/3.6*7.0 = 97.22m
-        assertEquals(97.222222, ElasticDisplayPolicy.turnRangeM(Double.NaN), 0.001)
-        assertEquals(97.222222, ElasticDisplayPolicy.turnRangeM(-1.0), 0.001)
-        // 저속·정체(30km/h 이하)도 최소 80m 전부터 표시
-        assertEquals(80.0, ElasticDisplayPolicy.turnRangeM(30.0), 1e-9)
-        assertEquals(80.0, ElasticDisplayPolicy.turnRangeM(10.0), 1e-9)
-        assertEquals(97.222222, ElasticDisplayPolicy.turnRangeM(50.0), 0.001)
-        assertEquals(155.555556, ElasticDisplayPolicy.turnRangeM(80.0), 0.001)
-        assertEquals(194.444444, ElasticDisplayPolicy.turnRangeM(100.0), 0.001)
-        assertEquals(220.0, ElasticDisplayPolicy.turnRangeM(180.0), 1e-9)
+        // 속도를 모르면 기본 임박거리 50m
+        assertEquals(50.0, ElasticDisplayPolicy.turnRangeM(Double.NaN), 0.001)
+        assertEquals(50.0, ElasticDisplayPolicy.turnRangeM(-1.0), 0.001)
+        // 저속·정체(30km/h 이하)도 최소 50m 전부터 표시
+        assertEquals(50.0, ElasticDisplayPolicy.turnRangeM(30.0), 1e-9)
+        assertEquals(50.0, ElasticDisplayPolicy.turnRangeM(10.0), 1e-9)
+        assertEquals(69.444444, ElasticDisplayPolicy.turnRangeM(50.0), 0.001)
+        assertEquals(111.111111, ElasticDisplayPolicy.turnRangeM(80.0), 0.001)
+        assertEquals(138.888889, ElasticDisplayPolicy.turnRangeM(100.0), 0.001)
+        assertEquals(250.0, ElasticDisplayPolicy.turnRangeM(180.0), 1e-9)
         // 100km/h 는 50km/h 보다 더 일찍
         assertTrue(ElasticDisplayPolicy.turnRangeM(100.0) > ElasticDisplayPolicy.turnRangeM(50.0))
     }
@@ -57,9 +57,9 @@ class V59PoliciesTest {
 
     @Test
     fun `범위 판정 경계와 거리를 모를 때의 기본값이 맞다`() {
-        // v6.2: 50km/h 전환 범위 97.22m + 0.5초 전방 예측 6.94m = 104.17m
-        assertTrue(ElasticDisplayPolicy.withinTurnRange(50.0, 104.1))
-        assertFalse(ElasticDisplayPolicy.withinTurnRange(50.0, 104.3))
+        // v0.91 (#2): 50km/h 전환 범위 69.44m + 0.5초 전방 예측 6.94m = 76.39m
+        assertTrue(ElasticDisplayPolicy.withinTurnRange(50.0, 76.3))
+        assertFalse(ElasticDisplayPolicy.withinTurnRange(50.0, 76.6))
         assertFalse(ElasticDisplayPolicy.withinTurnRange(50.0, -1.0))
         assertFalse(ElasticDisplayPolicy.withinTurnRange(50.0, Double.NaN))
         // 차선은 거리를 모르면(-1·NaN) 기존처럼 표시한다

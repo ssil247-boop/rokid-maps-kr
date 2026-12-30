@@ -67,6 +67,8 @@ object TripleRoadSignPolicy {
         )
         s = s.replace(Regex("^(약\\s*)?[0-9.]+\\s*(m|km|미터|킬로미터)\\s*(앞|후|뒤)?\\s*[—\\-:·/]?\\s*"), "")
         s = s.replace(Regex("\\s*방면$"), "")
+        // v0.91 (#3 SIGN-TEXT-AUTO-FIT-WRAP-01): 화면은 이미 `OO 방향` 이라 끝 `방향` 이 중복돼 `["문학지하차도","방향"]` 고아 2줄을 만들었다.
+        s = s.replace(Regex("\\s*방향$"), "")
         s = s.replace(Regex("\\s*까지$"), "")
         s = s.replace(Regex("^[—\\-:·/\\s]+|[—\\-:·/\\s]+$"), "")
         // 꾸밈말만 남은 경우(예: "우회전", "직진")는 방면명이 아니다
@@ -74,22 +76,51 @@ object TripleRoadSignPolicy {
         return s.trim()
     }
 
+    /** v0.91 (#3): 고아 단어로 보는 짧은 토큰(2자 이하) — `방향`·`로` 만 남는 줄을 만들지 않는다. */
+    const val MIN_LINE_CHARS = 3
+
+    /** v0.91 (#3): 2줄일 때 둘째 줄이 2자 이하 고아 단어인가. */
+    fun hasOrphanLine(lines: List<String>): Boolean =
+        lines.size >= 2 && lines.drop(1).any { it.trim().replace("…", "").length in 1 until MIN_LINE_CHARS }
+
     /**
      * 짧은 방면명을 [maxChars] 자 기준 1~[NAME_MAX_LINES] 줄로 나눈다.
-     *  - 공백이 있으면 공백에서 자르고, 없으면 글자 수로 자른다.
-     *  - 둘째 줄이 남으면 끝을 `…` 로 말줄임.
+     * v0.91 (#3 SIGN-TEXT-AUTO-FIT-WRAP-01): **어절 단위 균형 분할** — 줄 길이 차 ≤ 2자, 고아 단어(2자 이하) 금지.
+     *  - 공백 토큰이 2개 이상이면 어절을 통째로 나누는 지점 중 줄 길이 차가 가장 작은 곳을 고른다(둘째 줄 3자 이상).
+     *  - 토큰 하나가 길거나 나눔이 마땅치 않으면 글자 수를 절반으로 나누고, 넘치면 끝을 `…` 로 말줄임.
      */
     fun nameLines(name: String, maxChars: Int = NAME_LINE_MAX_CHARS): List<String> {
         val n = name.trim()
         if (n.isEmpty()) return emptyList()
         if (n.length <= maxChars) return listOf(n)
-        val spaceCut = n.lastIndexOf(' ', maxChars)
-        val cut = if (spaceCut >= 2) spaceCut else maxChars
-        val first = n.substring(0, cut).trim()
-        val rest = n.substring(cut).trim()
-        if (rest.isEmpty()) return listOf(first)
-        val second = if (rest.length <= maxChars) rest else rest.substring(0, maxChars - 1).trimEnd() + "…"
-        return listOf(first, second)
+        val tokens = n.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.size >= 2) {
+            var best: List<String>? = null
+            var bestDiff = Int.MAX_VALUE
+            for (k in 1 until tokens.size) {
+                val first = tokens.take(k).joinToString(" ")
+                val second = tokens.drop(k).joinToString(" ")
+                if (second.length < MIN_LINE_CHARS) continue
+                if (first.length > maxChars * 2 || second.length > maxChars * 2) continue
+                val diff = kotlin.math.abs(first.length - second.length)
+                if (diff < bestDiff) {
+                    bestDiff = diff
+                    best = listOf(first, second)
+                }
+            }
+            if (best != null) return best.map { truncateLine(it, maxChars) }
+        }
+        // 토큰 하나(공백 없음) — 글자 수를 절반으로 균형 분할
+        val cut = (n.length + 1) / 2
+        val first = truncateLine(n.substring(0, cut).trim(), maxChars)
+        val rest = truncateLine(n.substring(cut).trim(), maxChars)
+        return if (rest.isEmpty()) listOf(first) else listOf(first, rest)
+    }
+
+    private fun truncateLine(s: String, maxChars: Int): String {
+        val t = s.trim()
+        if (t.length <= maxChars) return t
+        return t.substring(0, (maxChars - 1).coerceAtLeast(1)).trimEnd() + "…"
     }
 
     /**

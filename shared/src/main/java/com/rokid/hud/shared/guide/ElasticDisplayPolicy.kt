@@ -19,12 +19,15 @@ object ElasticDisplayPolicy {
 
     /** 속도를 모를 때 가정하는 도심 주행 속도(km/h) */
     const val DEFAULT_SPEED_KMH = 50.0
-    /** v6.2: 교차로 방향(AR) 전환을 준비하는 시간(초) — 4.5 → 7.0초(교차로 진입 전 여유 있게 미리 표시) */
-    const val TURN_LEAD_SEC = 7.0
-    /** v6.2: 저속·정체에서도 교차로 80m 전부터는 AR 화살표를 유지한다(기존 30m) */
-    const val TURN_MIN_RANGE_M = 80.0
-    /** v6.2: 고속에서도 220m 이상 멀리 띄우지 않는다(원거리 4~5km 직진은 그대로 숨김) */
-    const val TURN_MAX_RANGE_M = 220.0
+    /** v6.2: 교차로 방향(AR) 전환을 준비하는 시간(초) — 4.5 → 7.0초(교차로 진입 전 여유 있게 미리 표시)
+     *  v0.91 (#2 SPEED-ADAPTIVE-TURN-TIMING-01): 음성 시점 안내와 같은 TTC(5초)로 동기화 — [TurnTimingPolicy.AT_TURN_SEC] */
+    const val TURN_LEAD_SEC = TurnTimingPolicy.AT_TURN_SEC
+    /** v6.2: 저속·정체에서도 교차로 80m 전부터는 AR 화살표를 유지한다(기존 30m)
+     *  v0.91 (#2): 기본임박거리 50m 로 내려 — 30km/h 이하에서도 음성 시점과 같은 거리에서 전환 */
+    const val TURN_MIN_RANGE_M = TurnTimingPolicy.GENERAL_AT_TURN_M
+    /** v6.2: 고속에서도 220m 이상 멀리 띄우지 않는다(원거리 4~5km 직진은 그대로 숨김)
+     *  v0.91 (#2): TTC 5초 상한 250m */
+    const val TURN_MAX_RANGE_M = TurnTimingPolicy.AT_TURN_MAX_M
     /** v6.2: 1Hz GPS 양자화·전송 지연 보상용 전방 예측 시간(초) — 최대 0.5초 앞선 거리로 게이트 판정 */
     const val FORWARD_PREDICT_SEC = 0.5
     /** 차선 안내를 띄우기 시작하는 시간(초) */
@@ -43,13 +46,12 @@ object ElasticDisplayPolicy {
     private fun leadRangeM(speedKmh: Double, sec: Double, minM: Double, maxM: Double): Double =
         (effectiveSpeedKmh(speedKmh) / 3.6 * sec).coerceIn(minM, maxM)
 
-    /** 교차로 좌·우회전·유턴 AR 화살표를 전환하기 시작하는 거리(m). */
+    /** 교차로 좌·우회전·유턴 AR 화살표를 전환하기 시작하는 거리(m) — v0.91: 음성 시점 안내와 같은 TTC 정책. */
     fun turnRangeM(speedKmh: Double): Double =
-        leadRangeM(speedKmh, TURN_LEAD_SEC, TURN_MIN_RANGE_M, TURN_MAX_RANGE_M)
+        TurnTimingPolicy.atTurnRangeM(TurnTimingPolicy.GENERAL_AT_TURN_M, speedKmh)
 
-    /** 차선 안내(차선 화살표·차선 박스)를 띄우기 시작하는 거리(m). */
-    fun laneRangeM(speedKmh: Double): Double =
-        leadRangeM(speedKmh, LANE_LEAD_SEC, LANE_MIN_RANGE_M, LANE_MAX_RANGE_M)
+    /** 차선 안내(차선 화살표·차선 박스)를 띄우기 시작하는 거리(m). v0.91: 시점거리 이상·8초·60~350m. */
+    fun laneRangeM(speedKmh: Double): Double = TurnTimingPolicy.laneRangeM(speedKmh)
 
     /** 완만한 꺾임·차선 유지·합류 유도 화살표를 띄우기 시작하는 거리(m). */
     fun laneChangeRangeM(speedKmh: Double): Double =

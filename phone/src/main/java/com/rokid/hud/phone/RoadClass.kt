@@ -1,6 +1,27 @@
 package com.rokid.hud.phone
 
 /**
+ * v0.91 (#1 HIGHWAY-EXPRESSWAY-ENTRY-SIGN-CLARITY-01): 서울·수도권 **도시고속도로·자동차전용도로 이름 단일 출처**.
+ * RoadClass(고속 판정)·V53(고속 안내 판정)·HighwayEntryPolicy(진입 문구 판정)가 모두 이 목록을 쓴다.
+ */
+object CityExpresswayNames {
+    val ALL: List<String> = listOf(
+        "강변북로", "올림픽대로", "자유로", "북부간선도로", "동부간선도로", "서부간선도로",
+        "남부순환로", "내부순환로", "언주로 지하차도", "수도권제1순환", "수도권제2순환",
+        "신월여의지하도로"
+    )
+
+    /** v0.91: 구식 표기(`동부간선로`·`서부간선로`)도 같은 도로로 인정한다. */
+    val ALIASES: List<String> = listOf("동부간선로", "서부간선로")
+
+    fun contains(name: String?): Boolean {
+        val n = name?.trim().orEmpty()
+        if (n.isEmpty()) return false
+        return ALL.any { n.contains(it) } || ALIASES.any { n.contains(it) }
+    }
+}
+
+/**
  * v2.27 **고속도로 / 일반도로 구분**.
  *
  * 사용자 요청(2026-12-18): *"고속도로 구분"*
@@ -50,10 +71,11 @@ object HighwayClassifier {
      * 자동차전용 간선도로 이름 — `고속` 글자가 없어도 고속도로와 같은 기준(자동차전용도로)으로 본다.
      * 사용자 요구("고속도로 구분")의 대상에 자동차전용도로가 포함된다.
      */
-    private val AUTO_ONLY_ROAD_NAMES = listOf(
-        "강변북로", "올림픽대로", "자유로", "북부간선도로", "동부간선도로", "서부간선도로",
-        "남부순환로", "내부순환로", "언주로 지하차도", "수도권제1순환", "수도권제2순환"
-    )
+    /**
+     * v0.91 (#1): 도시고속도로·자동차전용도로 이름 **단일 출처** — [HighwayClassifier.AUTO_ONLY_ROAD_NAMES] 와
+     * [V53HighwayGuidancePolicy.CITY_EXPRESSWAY_NAMES] 가 서로 달라 진입 판정·고속 안내 판정이 빗나가던 문제를 막는다(동부간선도로 = 정식 명칭).
+     */
+    val AUTO_ONLY_ROAD_NAMES = CityExpresswayNames.ALL
 
     /** 제한속도만 보고 고속도로로 보는 하한(자동차전용도로 90km/h). */
     const val HIGHWAY_SPEED_LIMIT_MIN_KMH = 90

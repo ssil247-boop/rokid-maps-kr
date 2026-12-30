@@ -88,7 +88,9 @@ object LocalStateSnapshotPolicy {
         alerts: List<RoadAlert>,
         mobileCameras: List<MobileCameraStore.Report>,
         suppressed: List<SuppressedCameraStore.Entry>,
-        diag: List<SpeedAlertDiagStore.Entry>
+        diag: List<SpeedAlertDiagStore.Entry>,
+        /** v0.91 (#6): 차선 보정 스냅샷 — 교차로 신원(stepKey)과 함께 다음 주행에서 실좌표를 확정한다. */
+        laneOverrides: List<UserLaneOverride> = emptyList()
     ): String {
         val o = JSONObject()
         o.put("ts", nowMs)
@@ -150,12 +152,23 @@ object LocalStateSnapshotPolicy {
                 if (d.detail.isNotBlank()) put("detail", d.detail)
             })
         })
+        // v0.91 (#6 LANE-GYEYANG-POLICE-4TH-SR-FIX-01): 차선 보정 원장 — 다음 주행 스냅샷으로 stepKey·실좌표를 확인한다.
+        o.put("laneOverrides", JSONArray().apply {
+            for (l in laneOverrides) put(JSONObject().apply {
+                put("lat", l.lat); put("lng", l.lng); put("lane", l.laneNumber); put("code", l.code)
+                put("radius", l.radiusM); put("at", l.createdAtMs)
+                if (l.stepKey.isNotBlank()) put("step", l.stepKey)
+                if (l.maneuver.isNotBlank()) put("man", l.maneuver)
+            })
+        })
+        o.put("laneOverrideCount", laneOverrides.size)
         o.put("counts", JSONObject().apply {
             put("speedLimitOverrides", overrides.size)
             put("roadAlerts", alerts.size)
             put("mobileCameras", mobileCameras.size)
             put("suppressedCameras", suppressed.size)
             put("speedAlertDiag", diag.size)
+            put("laneOverrides", laneOverrides.size)
         })
         return o.toString()
     }
@@ -177,11 +190,13 @@ object LocalStateSnapshotPolicy {
             } catch (_: Exception) { emptyList() }
             val suppressed = try { SuppressedCameraPrefs.get(app).all(nowMs) } catch (_: Exception) { emptyList() }
             val diag = try { SpeedAlertDiagPrefs.get(app).all() } catch (_: Exception) { emptyList() }
+            // v0.91 (#6): 차선 보정도 스냅샷에 적재한다(교차로 신원 포함).
+            val lanes = try { UserLaneOverridePrefs.get(app).all() } catch (_: Exception) { emptyList() }
             // v0.79 (SNAPSHOT-DEDUPE-01): 같은 세션·같은 내용이면 다시 적재하지 않는다
             val key = dedupeKey(sessionId, fingerprint(overrides, alerts, mobile, suppressed, diag))
             val prefs = app.getSharedPreferences(DEDUPE_PREFS, Context.MODE_PRIVATE)
             if (prefs.getString(KEY_LAST_DEDUPE, null) == key) return null
-            val json = buildJson(nowMs, appVersion, overrides, alerts, mobile, suppressed, diag)
+            val json = buildJson(nowMs, appVersion, overrides, alerts, mobile, suppressed, diag, lanes)
             val dir = File(app.filesDir, VoiceFeedbackPolicy.DIR_NAME).apply { mkdirs() }
             // 같은 ms 파일이 이미 있으면 1ms 씩 뒤로 밀어 충돌을 피한다
             var epoch = nowMs

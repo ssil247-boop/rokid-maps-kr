@@ -234,7 +234,8 @@ class V089Wave1Test {
         val nav = repoFile("phone/src/main/java/com/rokid/hud/phone/NavigationManager.kt").readText()
         assertTrue(nav.contains("SubwayHudPolicy.remainingStopsLine(left, stops.size - 1)"))
         assertTrue(nav.contains("SubwayHudPolicy.transferLine(rideLabel("))
-        assertTrue(nav.contains("SubwayHudPolicy.arrivalLabel(info.etaSec.coerceAtLeast(0), true)"))
+        // v0.91 (#5): 지하철 도착도 HH:MM 포함 공통 문구
+        assertTrue(nav.contains("TransitArrivalRules.hudText(info, hudNow)"))
     }
 
     // ── #11 BICYCLE-GUIDANCE-PARITY-01 ──
@@ -291,9 +292,9 @@ class V089Wave1Test {
     fun `V089 버전은 95 와 0_89 이다`() {
         val phone = repoFile("phone/build.gradle.kts").readText()
         val glasses = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phone.contains("versionCode = 96"))
-        assertTrue(phone.contains("versionName = \"0.90\""))
-        assertTrue(glasses.contains("versionCode = 96"))
-        assertTrue(glasses.contains("versionName = \"0.90\""))
+        assertTrue(phone.contains("versionCode = 97"))
+        assertTrue(phone.contains("versionName = \"0.91\""))
+        assertTrue(glasses.contains("versionCode = 97"))
+        assertTrue(glasses.contains("versionName = \"0.91\""))
     }
 }

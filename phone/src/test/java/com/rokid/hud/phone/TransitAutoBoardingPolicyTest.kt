@@ -188,7 +188,8 @@ class TransitAutoBoardingPolicyTest {
             val seg = demo.segments.first { it.key == key }
             // 도보 초과 속도(11.9km/h) 이상으로 가속하고 실시간 도착은 임박(`잠시 후`) 상태
             assertTrue("${key} 속도 ${seg.speedEndKmh}", seg.speedEndKmh >= TransitAutoBoardingPolicy.FAST_SPEED_MPS.toFloat() * 3.6f - 0.01f)
-            assertTrue("${key} 임박 글 ${seg.transitArrivalText}", seg.transitArrivalText.contains("잠시 후"))
+            // v0.91 (#5): 승차 구간(bus_board·subway_board)에서는 실시간 도착 글을 즉시 숨긴다
+            assertEquals("${key} 승차 시 도착 글 숨김", "", seg.transitArrivalText)
             val policy = TransitAutoBoardingPolicy()
             val first = AutoBoardingSample(
                 atBoardingPoint = true,

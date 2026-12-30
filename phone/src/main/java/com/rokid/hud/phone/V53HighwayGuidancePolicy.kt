@@ -77,10 +77,9 @@ object V53HighwayGuidancePolicy {
 
     private val HIGHWAY_SUFFIXES = listOf("고속도로", "고속화도로", "도시고속도로", "자동차전용도로")
     private val MAIN_ROAD_SUFFIX = "대로"
-    /** v6.8 (E-02): 서울 도시고속도로 도로명 — 접미가 고속도로가 아니라 `~로` 로 끝난다. */
-    private val CITY_EXPRESSWAY_NAMES = listOf(
-        "올림픽대로", "강변북로", "내부순환로", "북부간선도로", "동부간선로", "서부간선로", "신월여의지하도로"
-    )
+    /** v6.8 (E-02): 서울 도시고속도로 도로명 — 접미가 고속도로가 아니라 `~로` 로 끝난다.
+     *  v0.91 (#1): [CityExpresswayNames] 단일 출처를 그대로 쓴다(RoadClass 와 두 벌 관리하던 모순 제거). */
+    private val CITY_EXPRESSWAY_NAMES = CityExpresswayNames.ALL
     /**
      * v6.8 (C-1): 경인고속도로 인천 기점~서인천IC(10.45km)는 2017-12-01 고속도로에서 해제돼 일반도로 **인천대로**가 됐다.
      *   → `인천대로`는 고속도로가 아니다(제한속도 50km/h 구간·평면교차로 신설 중). 나머지 구간은 경인고속도로 그대로다.
@@ -93,6 +92,7 @@ object V53HighwayGuidancePolicy {
         if (n.isBlank()) return false
         if (GENERALIZED_OLD_HIGHWAY_NAMES.any { n.contains(it) }) return false
         if (CITY_EXPRESSWAY_NAMES.any { n.contains(it) }) return true
+        if (CityExpresswayNames.ALIASES.any { n.contains(it) }) return true
         return HIGHWAY_SUFFIXES.any { n.contains(it) }
     }
 
@@ -193,7 +193,9 @@ object V53HighwayGuidancePolicy {
 
         val enterText = text.contains("고속도로 입구") || text.contains("고속도로 진입") || text.contains("고속도로로 진입") ||
             text.contains("도시고속도로 입구") || text.contains("고속도로에 진입") || text.contains("도시고속도로 진입") ||
-            text.contains("자동차전용도로 진입") || text.contains("자동차 전용 도로 진입")
+            text.contains("자동차전용도로 진입") || text.contains("자동차 전용 도로 진입") ||
+            text.contains("자동차전용도로 입구") || text.contains("도시고속도로로 진입") ||
+            HighwayEntryPolicy.isCityExpresswayEntry(text)
         // v6.8 (B-04·B-05·H-07): 네이버 공식 라벨의 `진출`, 카카오 `IC 출구`, OSRM `off ramp — …` 까지 출구로 인식
         val exitText = text.contains("고속도로 출구") || text.contains("도시고속도로 출구") ||
             text.contains("고속도로 진출") || text.contains("도시고속도로 진출") || text.contains("자동차전용도로 진출") ||
@@ -239,6 +241,10 @@ object V53HighwayGuidancePolicy {
         if (direction.isBlank() || direction.length > 16) {
             // 방면이 없거나 너무 길면 방면 문구는 생략한다(지어내지 않는다).
             if (direction.length > 16) direction = ""
+        }
+        // v0.91 (#1): 진입 안내에 방면이 없으면 안내문구·고속도로명에서 방면을 찾아본다(추측 금지 — 문구에 있을 때만).
+        if (kind == HighwayGuideKind.ENTER && direction.isBlank()) {
+            direction = HighwayEntryPolicy.directionsFromText(text).joinToString("·")
         }
         return HighwayGuide(kind = kind, highwayName = highway, icName = ic, direction = direction, side = side)
     }
@@ -361,7 +367,12 @@ object V53HighwayGuidancePolicy {
      * 전체 상세(IC·고속도로명·방면)는 폰 배너 [displayText] 가 맡는다.
      */
     fun hudText(guide: HighwayGuide): String = when (guide.kind) {
-        HighwayGuideKind.ENTER -> if (guide.highwayName.isNotBlank()) "${guide.highwayName} 진입" else "고속도로 진입"
+        // v0.91 (#1): 진입은 도로명 + 방면(화면은 `방향`) — 방면이 없으면 도로명만.
+        HighwayGuideKind.ENTER -> {
+            val head = if (guide.highwayName.isNotBlank()) "${guide.highwayName} 진입" else "고속도로 진입"
+            val dirs = HighwayEntryPolicy.cleanDirections(guide.direction.split("·", ",", "/"))
+            if (dirs.isEmpty()) head else "$head · ${dirs.joinToString("·")} 방향"
+        }
         HighwayGuideKind.EXIT -> if (guide.icName.isNotBlank()) "${guide.icName} 출구" else "고속도로 출구"
         HighwayGuideKind.JUNCTION -> if (guide.icName.isNotBlank()) "${guide.icName} 분기" else "분기"
         HighwayGuideKind.IC -> guide.icName.ifBlank { "나들목" }

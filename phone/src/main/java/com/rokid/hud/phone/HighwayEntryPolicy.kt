@@ -46,11 +46,29 @@ object HighwayEntryPolicy {
     /** 진입 문구 — 경로가 고속도로로 들어간다는 표기 */
     private val ENTRY_TOKENS = listOf(
         "고속도로 진입", "고속도로 입구", "고속도로로 진입", "도시고속도로 입구",
-        "고속도로에 진입", "고속 진입"
+        "고속도로에 진입", "고속 진입",
+        // v0.91 (#1 HIGHWAY-EXPRESSWAY-ENTRY-SIGN-CLARITY-01): 자동차전용도로·도시고속도로 진입 문구
+        "자동차전용도로 진입", "자동차전용도로 입구", "자동차전용도로로 진입",
+        "자동차 전용 도로 진입", "자동차 전용도로 입구", "도시고속도로 진입", "도시고속도로로 진입"
+    )
+
+    /** 출구 문구 — 고속도로를 나가는 중이므로 진입 주의 대상이 아니다(v0.91: 자동차전용·도시고속 출구 포함). */
+    private val EXIT_TOKENS = listOf(
+        "고속도로 출구", "도시고속도로 출구", "자동차전용도로 출구", "자동차 전용 도로 출구",
+        "고속도로 진출", "도시고속도로 진출", "자동차전용도로 진출", "IC 출구", "IC출구"
     )
 
     /** 주의 문구 — 고속도로 입구·분기점 이름이 안내에 나오는 표기 */
     private val CAUTION_TOKENS = listOf("IC", "JC", "나들목", "분기점", "고속도로", "고속도로 출구")
+
+    /** v0.91 (#1): 도시고속도로명(단일 출처 [CityExpresswayNames.ALL]) 진입 문구. */
+    fun isCityExpresswayEntry(text: String?): Boolean {
+        val t = text?.trim().orEmpty()
+        if (t.isEmpty()) return false
+        return CityExpresswayNames.ALL.any { n ->
+            t.contains("${n} 진입") || t.contains("${n}로 진입") || t.contains("${n} 입구")
+        }
+    }
 
     /** 고속도로 진입 주의를 띄우는 근접 거리(m) — OSM 진입 램프·지하차도 옆길 판정 공통 */
     const val RAMP_NEAR_M = 300.0
@@ -74,7 +92,9 @@ object HighwayEntryPolicy {
         val t = text?.trim().orEmpty()
         if (t.isEmpty()) return HighwayEntryState.NONE
         if (ENTRY_TOKENS.any { t.contains(it) }) return HighwayEntryState.ENTER
-        if (t.contains("고속도로 출구") || t.contains("IC 출구")) return HighwayEntryState.NONE
+        if (isCityExpresswayEntry(t)) return HighwayEntryState.ENTER
+        // v0.91 (#1): 출구 문구(도시고속도로·자동차전용도로 출구 포함)는 진입 주의가 아니다(NONE).
+        if (EXIT_TOKENS.any { t.contains(it) }) return HighwayEntryState.NONE
         if (CAUTION_TOKENS.any { t.contains(it) }) return HighwayEntryState.CAUTION
         return HighwayEntryState.NONE
     }
@@ -142,6 +162,80 @@ object HighwayEntryPolicy {
     fun badgeText(state: HighwayEntryState): String =
         if (state == HighwayEntryState.ENTER) "고속도로 진입" else ""
 
+    /**
+     * v0.91 (#1): 진입 배지 첫 줄 — 도로명을 알면 `경인고속도로 진입`·`올림픽대로 진입`, 모르면 `고속도로 진입`.
+     */
+    fun entryHeadline(roadName: String?): String {
+        val n = roadName?.trim().orEmpty()
+        if (n.isBlank()) return "고속도로 진입"
+        val label = if (n.endsWith("진입")) n else "$n 진입"
+        return label
+    }
+
+    /**
+     * v0.91 (#1): 방면 목록 정리 — 중복 제거·공백 정리 후 **최대 2개**, 없으면 빈 목록(추측 금지).
+     * 방면 원문에 이미 `방면`·`방향`이 붙어 있으면 뗀다.
+     */
+    fun cleanDirections(directions: List<String>?): List<String> {
+        if (directions == null) return emptyList()
+        val out = ArrayList<String>()
+        for (raw in directions) {
+            val d = raw.trim()
+                .replace(Regex("\\s*방면$"), "")
+                .replace(Regex("\\s*방향$"), "")
+                .trim()
+            if (d.isBlank()) continue
+            if (out.any { it == d }) continue
+            out.add(d)
+            if (out.size >= 2) break
+        }
+        return out
+    }
+
+    /** v0.91 (#1): 화면용 방면 줄 — `일산·판교 방향` (방면 없으면 빈 문자열, 화면은 `방향`). */
+    fun entryDirectionScreenText(directions: List<String>?): String {
+        val d = cleanDirections(directions)
+        return if (d.isEmpty()) "" else "${d.joinToString("·")} 방향"
+    }
+
+    /**
+     * v0.91 (#1): 안내문구에서 방면 뽑기 — `… 일산·판교 방면 …` 의 `방면` 앞 토막(최대 2개).
+     * 문구에 `방면` 이 없으면 빈 목록(추측하지 않는다).
+     */
+    fun directionsFromText(text: String?): List<String> {
+        val t = text?.trim().orEmpty()
+        if (t.isEmpty()) return emptyList()
+        val idx = t.indexOf("방면")
+        if (idx <= 0) return emptyList()
+        val before = t.substring(0, idx).trim()
+        val last = before.split(Regex("\\s+")).lastOrNull()?.trim().orEmpty()
+        if (last.isEmpty()) return emptyList()
+        val parts = last.split("·", ",", "/", "&").map { it.trim() }.filter { it.isNotEmpty() }
+        return cleanDirections(parts)
+    }
+
+    /** v0.91 (#1): 화면 진입 배지 두 줄 — [도로명 진입, 방면 방향]. 방면이 없으면 한 줄. */
+    fun entryScreenLines(roadName: String?, directions: List<String>?): List<String> {
+        val head = entryHeadline(roadName)
+        val dir = entryDirectionScreenText(directions)
+        return if (dir.isBlank()) listOf(head) else listOf(head, dir)
+    }
+
+    /**
+     * v0.91 (#1): 발니님 지정 진입 음성 — **`"○○고속도로 진입입니다. 일산·판교 방향으로 진입하세요."`**
+     * 도로명이 없으면 `고속도로 진입입니다.`, 방면이 없으면 방면 문장은 생략한다(추측 금지).
+     * 음성은 `방면` 접미를 쓴다(화면은 `방향`).
+     */
+    fun entryVoiceText(roadName: String?, directions: List<String>?): String {
+        val n = roadName?.trim().orEmpty()
+        val head = if (n.isBlank()) "고속도로 진입입니다." else "$n 진입입니다."
+        val d = cleanDirections(directions)
+        if (d.isEmpty()) return head
+        val josa = if (d.size == 1) V53HighwayGuidancePolicy.josaRo(d[0]) else ""
+        val phrase = if (d.size == 1) "${d[0]}${josa} 진입하세요." else "${d.joinToString("·")} 방면으로 진입하세요."
+        return "$head $phrase"
+    }
+
     /** 하단 경고 밴드 한 줄. */
     fun warningText(state: HighwayEntryState): String =
         if (state == HighwayEntryState.CAUTION) "! 고속도로 진입 주의" else ""
@@ -151,5 +245,55 @@ object HighwayEntryPolicy {
         HighwayEntryState.ENTER -> "고속도로 진입입니다."
         HighwayEntryState.CAUTION -> "고속도로 진입 주의하세요."
         HighwayEntryState.NONE -> ""
+    }
+
+    /** v0.91 (#1): 진입 상태일 때 도로명·방면까지 담은 음성 — ENTER 가 아니면 기존 [voiceText]. */
+    fun voiceText(state: HighwayEntryState, roadName: String?, directions: List<String>?): String = when (state) {
+        HighwayEntryState.ENTER -> entryVoiceText(roadName, directions)
+        else -> voiceText(state)
+    }
+}
+
+/**
+ * v0.91 (#1): 고속도로·자동차전용도로·도시고속도로 **진입** 안내 상태 기계 — 스텝당 사전 1회 → 시점 1회.
+ * 문형은 [HighwayEntryPolicy.entryVoiceText] 하나를 쓴다:
+ * `"경인고속도로 진입입니다. 일산·판교 방향으로 진입하세요."`
+ * 직전 진입이 먼저 오는 경우 거리 말머리를 붙인다(`"500m 앞 경인고속도로 진입입니다. …"`).
+ */
+class HighwayEntryVoiceTracker {
+    private var stepIndex: Int = -1
+    private val spoken = HashSet<String>()
+
+    fun reset() {
+        stepIndex = -1
+        spoken.clear()
+    }
+
+    fun announce(
+        index: Int,
+        distM: Double,
+        roadName: String,
+        directions: List<String>,
+        advanceRangeM: Double = 500.0,
+        atTurnM: Double = 150.0
+    ): String? {
+        if (index != stepIndex) {
+            stepIndex = index
+            spoken.clear()
+        }
+        if (distM.isNaN() || distM < 0.0) return null
+        return when {
+            distM <= atTurnM -> {
+                if (!spoken.add("at")) return null
+                spoken.add("adv")
+                HighwayEntryPolicy.entryVoiceText(roadName, directions)
+            }
+            distM <= advanceRangeM -> {
+                if (!spoken.add("adv")) return null
+                val head = V53HighwayGuidancePolicy.distancePhrase(distM)
+                "$head 앞 ${HighwayEntryPolicy.entryVoiceText(roadName, directions)}"
+            }
+            else -> null
+        }
     }
 }

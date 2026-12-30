@@ -51,7 +51,7 @@ class V073FixesTest {
         assertTrue(fn.contains("ElasticDisplayPolicy.withinLaneRange(speedKmhForLane, turn.distanceM)"))
         assertTrue(fn.contains("val lanes = laneListFor(step, idx, lastFix?.bearingDeg)"))
         assertTrue("방향이 있는 실제 차선만 인정", fn.contains("lanes.any { it.directions.isNotEmpty() }"))
-        assertTrue("사용자 1회 보정도 검증 자료로 인정", fn.contains("UserLaneOverridePrefs.get(context).find(lat, lng)"))
+        assertTrue("사용자 1회 보정도 검증 자료로 인정(v0.91: 교차로 신원 포함)", fn.contains("laneOverridesAt(lat, lng, turn)"))
     }
 
     @Test

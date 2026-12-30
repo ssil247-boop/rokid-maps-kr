@@ -25,6 +25,11 @@ object PublicTransitArrivalClient {
 
     private const val TAG = "TransitArrival"
     private const val TAGO_BASE = "https://apis.data.go.kr/1613000"
+    /** v0.91 (#5): TAGO 버스 API 새 경로 — 옛 `BusSttnInfoInqireService`/`ArvlInfoInqireService` 는 2027-03-29 중지 예정. */
+    internal const val TAGO_BUS_STOP_PATH = "$TAGO_BASE/BusSttnInfo/getCrdntPrxmtSttnList"
+    internal const val TAGO_BUS_ARRIVAL_PATH = "$TAGO_BASE/ArvlInfo/getSttnAcctoArvlPrearngeInfoList"
+    /** v0.91 (#5): 국토교통부(TAGO) 지하철정보 15098554 — 전국 역 시간표 기반 도착 예정(폴백). */
+    internal const val TAGO_SUBWAY_INFO_BASE = "$TAGO_BASE/SubwayInfo"
     private const val SEOUL_BASE = "http://swopenAPI.seoul.go.kr/api/subway"
     private const val USER_AGENT = "RokidHudMaps-KR/2.1"
     private const val CONNECT_TIMEOUT = 4000
@@ -67,7 +72,7 @@ object PublicTransitArrivalClient {
 
     /** 가장 가까운 정류소 (nodeId, cityCode) */
     private fun nearestBusStop(lat: Double, lng: Double, key: String): Pair<String, String>? {
-        val q = "$TAGO_BASE/BusSttnInfoInqireService/getCrdntPrxmtSttnList" +
+        val q = "$TAGO_BUS_STOP_PATH" +
             "?serviceKey=${encodeKey(key)}&pageNo=1&numOfRows=10&_type=json" +
             "&gpsLati=$lat&gpsLong=$lng"
         val items = tagoItems(get(q))
@@ -121,13 +126,15 @@ object PublicTransitArrivalClient {
 
     /** (노선명, 남은 정거장 수, 도착까지 초) 목록 */
     private fun busArrivalsAt(nodeId: String, cityCode: String, key: String): List<Triple<String, Int, Int>> {
-        val q = "$TAGO_BASE/ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList" +
+        val q = "$TAGO_BUS_ARRIVAL_PATH" +
             "?serviceKey=${encodeKey(key)}&pageNo=1&numOfRows=40&_type=json" +
             "&cityCode=$cityCode&nodeId=${URLEncoder.encode(nodeId, "UTF-8")}"
         val items = tagoItems(get(q))
         val out = ArrayList<Triple<String, Int, Int>>()
         for (item in items) {
+            // v0.91 (#5): 새 경로 응답의 `routeNo`·`VehicleNo` 호환 필드도 읽는다.
             val routeNo = item.optString("routeno", "").ifBlank { item.optString("routeNo", "") }
+                .ifBlank { item.optString("vehicleno", "") }.ifBlank { item.optString("vehicleNo", "") }
             val arrSec = item.optString("arrtime", "").toIntOrNull()
                 ?: item.optInt("arrtime", -1).takeIf { it >= 0 }
                 ?: continue
@@ -275,6 +282,120 @@ object PublicTransitArrivalClient {
             Log.w(TAG, "지하철 도착 조회 실패: ${e.message}")
             null
         }
+    }
+
+    /**
+     * v0.91 (#5): TAGO 지하철정보(15098554) **시간표 기반 도착 예정** 폴백 — 서울 API 미보유·실패·지원 밖 노선
+     * (인천 1·2호선·부산·대전 등)용. 결과는 `timetableBased=true`(`시간표 기준` 라벨).
+     * 1) GetKwrdFndSubwaySttnList 로 역 ID 추출 — 노선명이 일치하는 역을 우선한다.
+     * 2) GetSubwaySttnAcctoSchdulList 로 오늘 요일구분(01 평일·02 토요일·03 일요일)·상하행별 시간표를 받아
+     *    지금 이후 가장 가까운 도착 시간을 고른다.
+     */
+    fun subwayArrivalInfoTago(
+        stationName: String,
+        lineName: String,
+        serviceKey: String,
+        direction: String = "",
+        nowMs: Long = System.currentTimeMillis()
+    ): TransitArrivalInfo? {
+        val key = serviceKey.trim()
+        if (key.isBlank()) return null
+        val station = stationName.trim().removeSuffix("역").trim()
+        if (station.isBlank()) return null
+        return try {
+            val sid = findTagoStationId(station, lineName, key) ?: return null
+            val day = tagoDailyTypeCode(nowMs)
+            val dirs = tagoUpDownCodes(direction)
+            var bestSec = -1
+            var bestEnd = ""
+            for (ud in dirs) {
+                val q = "$TAGO_SUBWAY_INFO_BASE/GetSubwaySttnAcctoSchdulList" +
+                    "?serviceKey=${encodeKey(key)}&pageNo=1&numOfRows=500&_type=json" +
+                    "&subwayStationId=${URLEncoder.encode(sid, "UTF-8")}&dailyTypeCode=$day&upDownTypeCode=$ud"
+                val items = tagoItems(get(q))
+                val times = items.map { it.optString("arrtime", "").ifBlank { it.optString("arrTime", "") } }
+                val sec = nextTimetableEtaSeconds(times, nowMs)
+                if (sec >= 0 && (bestSec < 0 || sec < bestSec)) {
+                    bestSec = sec
+                    bestEnd = items.minByOrNull { arrTimeToSeconds(it.optString("arrtime", it.optString("arrTime", "")), nowMs) ?: Int.MAX_VALUE }
+                        ?.optString("endsubwaystationnm", "")?.ifBlank { "" }.orEmpty()
+                }
+            }
+            if (bestSec < 0) return null
+            TransitArrivalInfo(
+                kind = "subway",
+                line = lineName.trim().ifBlank { "지하철" },
+                direction = direction.trim().ifBlank { bestEnd },
+                etaSec = bestSec,
+                timetableBased = true
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "TAGO 지하철 시간표 조회 실패: ${e.message}")
+            null
+        }
+    }
+
+    private fun findTagoStationId(station: String, lineName: String, key: String): String? {
+        val q = "$TAGO_SUBWAY_INFO_BASE/GetKwrdFndSubwaySttnList" +
+            "?serviceKey=${encodeKey(key)}&pageNo=1&numOfRows=30&_type=json" +
+            "&subwayStationName=${URLEncoder.encode(station, "UTF-8")}"
+        val items = tagoItems(get(q))
+        if (items.isEmpty()) return null
+        val want = TransitArrivalRules.subwayLineLabel(lineName).replace(" ", "")
+        val exact = items.filter { it.optString("subwayStationName", "").trim() == station }
+        val pool = if (exact.isNotEmpty()) exact else items
+        val lineMatch = pool.firstOrNull { it.optString("subwayRouteName", "").replace(" ", "").contains(want) && want.isNotBlank() }
+        return (lineMatch ?: pool.first()).optString("subwayStationId", "").ifBlank { null }
+    }
+
+    /** v0.91 (#5): 요일구분코드 — 01 평일 · 02 토요일 · 03 일요일 (기기 지역 시간). */
+    internal fun tagoDailyTypeCode(nowMs: Long): String {
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = nowMs }
+        return when (cal.get(java.util.Calendar.DAY_OF_WEEK)) {
+            java.util.Calendar.SATURDAY -> "02"
+            java.util.Calendar.SUNDAY -> "03"
+            else -> "01"
+        }
+    }
+
+    /** v0.91 (#5): 방면 문자열 → 상하행 코드 — `상행`→U, `하행`→D, 모르면 둘 다(U·D). */
+    internal fun tagoUpDownCodes(direction: String): List<String> = when {
+        direction.contains("상행") -> listOf("U")
+        direction.contains("하행") -> listOf("D")
+        else -> listOf("U", "D")
+    }
+
+    /** v0.91 (#5): `HHMMSS` 을 자정 기준 초로 — 형식이 틀리면 null. */
+    internal fun hhmmssToSecond(raw: String?): Int? {
+        val t = raw?.trim().orEmpty().filter { it.isDigit() }
+        if (t.length < 4) return null
+        val padded = if (t.length == 4) "$t" + "00" else t.take(6)
+        val h = padded.substring(0, 2).toIntOrNull() ?: return null
+        val m = padded.substring(2, 4).toIntOrNull() ?: return null
+        val s = padded.substring(4, 6).toIntOrNull() ?: return null
+        if (h !in 0..27 || m !in 0..59 || s !in 0..59) return null
+        return h * 3600 + m * 60 + s
+    }
+
+    /** v0.91 (#5): 지금 시각(자정 기준 초) 이후 가장 가까운 나차 도착까지 남은 초. 없으면 -1. */
+    internal fun nextTimetableEtaSeconds(times: List<String>, nowMs: Long): Int {
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = nowMs }
+        val nowSec = cal.get(java.util.Calendar.HOUR_OF_DAY) * 3600 + cal.get(java.util.Calendar.MINUTE) * 60 + cal.get(java.util.Calendar.SECOND)
+        var best = Int.MAX_VALUE
+        for (t in times) {
+            val sec = hhmmssToSecond(t) ?: continue
+            val diff = sec - nowSec
+            if (diff in 0..(3 * 3600) && diff < best) best = diff
+        }
+        return if (best == Int.MAX_VALUE) -1 else best
+    }
+
+    private fun arrTimeToSeconds(raw: String, nowMs: Long): Int? {
+        val sec = hhmmssToSecond(raw) ?: return null
+        val cal = java.util.Calendar.getInstance().apply { timeInMillis = nowMs }
+        val nowSec = cal.get(java.util.Calendar.HOUR_OF_DAY) * 3600 + cal.get(java.util.Calendar.MINUTE) * 60 + cal.get(java.util.Calendar.SECOND)
+        val diff = sec - nowSec
+        return if (diff >= 0) diff else diff + 24 * 3600
     }
 
     /** 서울 지하철 응답의 `arvlMsg2`(예: `3분 후 (2번째 전역)`, `전역 도착`, `곧 도착`)을 초로 바꾼다. */

@@ -271,7 +271,12 @@ class NavigationDemoPlayer(
      * v0.83 (DEMO-SPEED-REAL-RESOLVER-01): 모의주행 제한속도 해석기 — 실주행과 같은 OSM/TMAP/공식 CSV/
      * 표준노드링크를 쓴다. (lat, lng, roadName) → 제한속도(km/h, 모르면 -1). null 이면 기존 도로종류 추정.
      */
-    private val limitResolver: ((Double, Double, String, Double, Int) -> Int)? = null
+    private val limitResolver: ((Double, Double, String, Double, Int) -> Int)? = null,
+    /**
+     * v0.91 (#6): 차선 보정 조회 — 실주행과 같은 [UserLaneOverrideStore] 보정을 모의주행(기본·fromRoute)에도 적용한다.
+     * (lat, lng, stepKey, turnLat, turnLng) → 보정 목록. null 이면 보정 없음.
+     */
+    private val laneOverrideLookup: ((Double, Double, String, Double?, Double?) -> List<UserLaneOverride>)? = null
 ) {
 
     companion object {
@@ -333,7 +338,8 @@ class NavigationDemoPlayer(
             hazards: List<RouteHazard> = emptyList(),
             replay: ReplayTimeline? = null,
             timeMultiplier: Float = DemoTimingPolicy.DEFAULT_SPEED_MULTIPLIER,
-            limitResolver: ((Double, Double, String, Double, Int) -> Int)? = null
+            limitResolver: ((Double, Double, String, Double, Int) -> Int)? = null,
+            laneOverrideLookup: ((Double, Double, String, Double?, Double?) -> List<UserLaneOverride>)? = null
         ): NavigationDemoPlayer =
             NavigationDemoPlayer(
                 mode = mode,
@@ -344,7 +350,8 @@ class NavigationDemoPlayer(
                 destinationName = destinationName,
                 replay = replay,
                 timeMultiplier = timeMultiplier,
-                limitResolver = limitResolver
+                limitResolver = limitResolver,
+                laneOverrideLookup = laneOverrideLookup
             )
     }
 
@@ -357,7 +364,7 @@ class NavigationDemoPlayer(
     private val routeLegs: List<RouteLeg> = if (realRoute != null) buildRouteLegs(realRoute) else emptyList()
     val segments: List<DemoSegment> = when {
         realRoute != null -> routeSegments(routeLegs)
-        mode == TravelMode.DRIVING -> drivingSegments()
+        mode == TravelMode.DRIVING -> applyDefaultLaneOverrides(drivingSegments())
         // v0.76 (DEMO-EVENT-01): 자전거도 횡단보도·회전·자전거도로 전환 이벤트 중심 시나리오
         mode == TravelMode.BICYCLE -> bicycleSegments()
         mode == TravelMode.TRANSIT -> transitSegments()
@@ -1071,7 +1078,7 @@ class NavigationDemoPlayer(
                     } else null
                     val start = listOfNotNull(
                         GuidanceVoice.START_TEXT,
-                        boardText ?: if (!riding) announceFor(leg.next, lenM) else null
+                        boardText ?: if (!riding) announceFor(leg.next, lenM, legSpeeds[i][1].toDouble()) else null
                     ).joinToString(" ")
                     start
                 }
@@ -1090,14 +1097,32 @@ class NavigationDemoPlayer(
                 else -> if (mode == TravelMode.TRANSIT && isRidingStep(leg.next)) {
                     // v3.4: 환승 도보 → 다음 승차 정류장/역까지 거리·시간과 무엇을 타는지 알려 준다.
                     TransitBoardingRules.walkToBoardText(leg.next, lenM)
-                } else announceFor(leg.next, lenM)
+                } else announceFor(leg.next, lenM, legSpeeds[i][1].toDouble())
             }
             // v0.76 (DEMO-EVENT-01): 차량·자전거 회전에 공개 차선 자료가 있으면 차선 전환 이벤트도 함께 읽는다.
             val laneVoice = if (voice != null && !riding && leg.next.lanes.isNotEmpty() &&
                 (mode == TravelMode.DRIVING || mode == TravelMode.BICYCLE) &&
                 StepVoiceRules.isGuidanceTurn(leg.next.maneuver)
             ) laneEventVoice(leg) else null
-            val segVoice = if (laneVoice != null && !voice!!.contains(laneVoice)) "$voice $laneVoice" else voice
+            // v0.91 (#1): fromRoute 모의주행에도 고속도로·자동차전용도로 진입 음성을 실주행과 같은 문형으로 싣는다.
+            val entryVoice = if (mode == TravelMode.DRIVING && !riding && i > 0) {
+                val prevRoadClass = legs.getOrNull(i - 1)?.let { HighwayClassifier.classifyStep(it.next) } ?: RoadClass.GENERAL
+                val stepState = HighwayEntryPolicy.classifyStep(
+                    leg.next, prevRoadClass, legs.getOrNull(i + 1)?.next
+                )
+                if (stepState == HighwayEntryState.ENTER) {
+                    val hg = V53HighwayGuidancePolicy.guideFor(leg.next, legs.getOrNull(i + 1)?.next, legs.getOrNull(i - 1)?.next)
+                    val road = hg?.highwayName?.takeIf { it.isNotBlank() } ?: leg.next.roadName
+                    val dirs = HighwayEntryPolicy.cleanDirections(
+                        (hg?.direction.orEmpty()).split("·", ",", "/")
+                    ).ifEmpty { HighwayEntryPolicy.directionsFromText(leg.next.instruction) }
+                    HighwayEntryPolicy.entryVoiceText(road, dirs)
+                } else null
+            } else null
+            val segVoice0 = if (laneVoice != null && !voice!!.contains(laneVoice)) "$voice $laneVoice" else voice
+            val segVoice = if (entryVoice != null && (segVoice0 == null || !segVoice0.contains(entryVoice))) {
+                if (segVoice0 == null) entryVoice else "$segVoice0 $entryVoice"
+            } else segVoice0
             // v3.5: 하단 3분할 왼쪽 아이콘 모드 — 승차 구간은 버스/지하철, 그 밖에는 도보·차량
             val rideStepForIcon = leg.ride ?: leg.next
             val segIconMode = when {
@@ -1108,16 +1133,20 @@ class NavigationDemoPlayer(
                 else -> "walking"
             }
             // v3.5: 승차 구간 첫 구간에는 경로의 실시간 도착 문자열을 HUD 한 줄로 바꿔 띄운다.
-            val rideKeyForArrival = if (riding) {
-                "${rideStepForIcon.transitType}|${rideStepForIcon.transitLine}|${rideStepForIcon.boardStop}"
+            // v3.5: 정류장·역 도착 직전(도보 → 승차 구간)에만 실시간 도착 HUD 한 줄을 띄운다.
+            // v0.91 (#5 TRANSIT-REALTIME-ARRIVAL-3PATH-01): 탑승 중(riding)에는 숨기고 — 도보에서 정류장/역에 도착했을 때만 보여 준다.
+            val arrivalStep = if (!riding && isRidingStep(leg.next)) leg.next else null
+            val rideStepForArrival = arrivalStep ?: rideStepForIcon
+            val rideKeyForArrival = if (arrivalStep != null) {
+                "${rideStepForArrival.transitType}|${rideStepForArrival.transitLine}|${rideStepForArrival.boardStop}"
             } else ""
-            val arrivalHud = if (riding && rideKeyForArrival != lastArrivalRideKey) {
+            val arrivalHud = if (arrivalStep != null && rideKeyForArrival != lastArrivalRideKey) {
                 lastArrivalRideKey = rideKeyForArrival
                 TransitArrivalRules.hudFromRealtime(
-                    if (TransitBoardingRules.isSubway(rideStepForIcon)) "subway" else "bus",
-                    rideStepForIcon.transitLine,
-                    rideStepForIcon.transitDirection,
-                    rideStepForIcon.realtime
+                    if (TransitBoardingRules.isSubway(rideStepForArrival)) "subway" else "bus",
+                    rideStepForArrival.transitLine,
+                    rideStepForArrival.transitDirection,
+                    rideStepForArrival.realtime
                 )
             } else ""
             out.add(
@@ -1205,9 +1234,53 @@ class NavigationDemoPlayer(
                     ?.lanesForHeading(routeBearingAtLeg(leg))?.orEmpty()
             } catch (_: Exception) { null }.orEmpty()
         }
-        if (lanes.isEmpty()) return LaneGuidePolicy.CellWindow(emptyList(), 0)
-        // v0.89 (#1): 원본 차선 방향 그대로 (추측 기본값 없음)
-        return LaneGuidePolicy.laneCellsExactWithOffset(step.maneuver, lanes)
+        val base = if (lanes.isEmpty()) LaneGuidePolicy.CellWindow(emptyList(), 0)
+        else LaneGuidePolicy.laneCellsExactWithOffset(step.maneuver, lanes)
+        // v0.91 (#6 LANE-GYEYANG-POLICE-4TH-SR-FIX-01): 실주행과 같은 사용자 차선 보정을 모의주행에도 적용한다.
+        return applyDemoLaneOverride(leg, step, lanes.size, base)
+    }
+
+    /** v0.91 (#6): 모의주행 구간의 차선 보정 적용 — fromRoute 는 구간 끝 위치·회전 좌표를, 기본 시나리오는 기준 좌표를 쓴다. */
+    private fun applyDemoLaneOverride(
+        leg: RouteLeg,
+        step: NavigationStep,
+        laneCount: Int,
+        base: LaneGuidePolicy.CellWindow
+    ): LaneGuidePolicy.CellWindow {
+        val lookup = laneOverrideLookup ?: return base
+        val tLat = step.locationLat.takeIf { it != 0.0 } ?: baseLat
+        val tLng = step.locationLng.takeIf { it != 0.0 } ?: baseLng
+        val gpsLat: Double
+        val gpsLng: Double
+        val pts = realRoute?.waypoints
+        if (pts != null && pts.size >= 2) {
+            val p = try { interpolateAt(pts, leg.endM) } catch (_: Exception) { null }
+            gpsLat = p?.latitude ?: tLat
+            gpsLng = p?.longitude ?: tLng
+        } else {
+            gpsLat = baseLat; gpsLng = baseLng
+        }
+        val key = UserLaneOverrideStore.stepKeyOf(tLat, tLng)
+        val overrides = try { lookup(gpsLat, gpsLng, key, tLat, tLng) } catch (_: Exception) { emptyList() }
+        if (overrides.isEmpty()) return base
+        return LaneGuidePolicy.CellWindow(
+            UserLaneOverrideStore.apply(base.cells, laneCount, overrides), 0
+        )
+    }
+
+    /** v0.91 (#6): 기본 차량 시나리오에도 기준 좌표의 차선 보정을 반영한다. */
+    private fun applyDefaultLaneOverrides(list: List<DemoSegment>): List<DemoSegment> {
+        val lookup = laneOverrideLookup ?: return list
+        val key = UserLaneOverrideStore.stepKeyOf(baseLat, baseLng)
+        val overrides = try { lookup(baseLat, baseLng, key, baseLat, baseLng) } catch (_: Exception) { emptyList() }
+        if (overrides.isEmpty()) return list
+        return list.map { seg ->
+            val cells = LaneGuidePolicy.parse(seg.laneTurns)
+            if (cells.isEmpty()) seg else {
+                val applied = UserLaneOverrideStore.apply(cells, cells.size, overrides)
+                seg.copy(laneTurns = LaneGuidePolicy.encode(applied), laneOffset = 0)
+            }
+        }
     }
 
     /** v0.83: 이 구간의 진행 방위(도) — 경로 점이 없으면 NaN. */
@@ -1330,7 +1403,7 @@ class NavigationDemoPlayer(
     }
 
     /** 경로 위에 들어 있는지(카메라 경고를 이 구간에 띄울 수 있는지). */
-    private fun announceFor(next: NavigationStep, distM: Double): String? {
+    private fun announceFor(next: NavigationStep, distM: Double, speedKmh: Double = Double.NaN): String? {
         if (next.instruction.isBlank() && next.maneuver.isBlank()) return null
         if (WalkVoiceRules.isArriveManeuver(next.maneuver)) {
             return WalkVoiceRules.arriveText(distM.coerceAtLeast(0.0))
@@ -1363,7 +1436,7 @@ class NavigationDemoPlayer(
         val roadClass = HighwayClassifier.classifyStep(next) ?: RoadClass.GENERAL
         val fork = StepVoiceRules.isHighwayFork(next.maneuver, next.instruction)
         val direction = StepVoiceRules.directionName(next.instruction, next.maneuver, next.landmark, underpass)
-        return when (StepVoiceRules.stageFor(distM, roadClass, fork, underpass)) {
+        return when (StepVoiceRules.stageFor(distM, roadClass, fork, underpass, speedKmh)) {
             StepVoiceRules.Stage.AT_TURN -> StepVoiceRules.atTurnText(next.instruction, next.maneuver, underpass, direction)
             StepVoiceRules.Stage.ADVANCE ->
                 StepVoiceRules.advanceText(next.instruction, next.maneuver, distM, roadClass, fork, underpass, direction)
@@ -1727,7 +1800,7 @@ class NavigationDemoPlayer(
                 speedStartKmh = 0f, speedEndKmh = 28f,
                 transitStopInfo = busWaitInfo,
                 transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(stops, 0, alightIndex),
-                iconMode = "bus", transitArrivalText = busSoonHud,
+                iconMode = "bus", transitArrivalText = "",
                 transitType = "bus", transitLine = "72",
                 boardStop = stops.first(), alightStop = stops.last(),
                 voice = TransitAutoBoardingRules.confirmedText(demoRide)
@@ -1841,7 +1914,7 @@ class NavigationDemoPlayer(
                 speedStartKmh = 0f, speedEndKmh = 24f,
                 transitStopInfo = subwayWaitInfo,
                 transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(subwayStops, 0, subwayAlight),
-                iconMode = "subway", transitArrivalText = subwaySoonHud,
+                iconMode = "subway", transitArrivalText = "",
                 transitType = "subway", transitLine = "1호선",
                 boardStop = subwayStops.first(), alightStop = subwayStops.last(),
                 voice = TransitAutoBoardingRules.confirmedText(subwayRide)

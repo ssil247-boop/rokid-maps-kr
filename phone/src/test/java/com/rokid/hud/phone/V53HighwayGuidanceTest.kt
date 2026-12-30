@@ -114,7 +114,7 @@ class V53HighwayGuidanceTest {
         val banner = V53HighwayGuidancePolicy.displayText(g, 420.0)
         assertEquals("서인천IC · 경인고속도로 진입 · 서울 방면 · 400m", banner)
         // HUD 도로명 줄은 짧게(가운데 줄 폭 제한) — 진입은 고속도로명, 출구·분기·요금소는 IC 이름
-        assertEquals("경인고속도로 진입", V53HighwayGuidancePolicy.hudText(g))
+        assertEquals("경인고속도로 진입 · 서울 방향", V53HighwayGuidancePolicy.hudText(g))
         val exitGuide = V53HighwayGuidancePolicy.guideFor(kakaoStep("고속도로 출구", "신월IC", "경인고속도로"))!!
         assertEquals("신월IC 출구", V53HighwayGuidancePolicy.hudText(exitGuide))
         val jcGuide = V53HighwayGuidancePolicy.guideFor(kakaoStep("12시 방향", "서운JC", "경인고속도로"))!!

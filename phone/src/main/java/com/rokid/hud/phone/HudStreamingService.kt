@@ -1878,7 +1878,11 @@ class HudStreamingService : Service() {
         val (lat0, lng0) = getLastLocation()
         val known = lastKnownSystemLocation()
         val (lat, lng) = DemoStartLocation.resolve(lat0, lng0, known?.first ?: 0.0, known?.second ?: 0.0)
-        val player = NavigationDemoPlayer(mode, lat, lng)
+        val player = NavigationDemoPlayer(mode, lat, lng,
+            laneOverrideLookup = { qLat, qLng, key, tLat, tLng ->
+                try { UserLaneOverridePrefs.get(applicationContext).find(qLat, qLng, key, tLat, tLng) }
+                catch (_: Exception) { emptyList() }
+            })
         return startDemoPlayer(player)
     }
 
@@ -1943,14 +1947,22 @@ class HudStreamingService : Service() {
                         }
                     } catch (_: Exception) { replay = null }
                     NavigationDemoPlayer.fromRoute(route, mode, fromLat, fromLng, destName, hazards, replay = replay,
-                        limitResolver = { lat, lng, roadName, headingDeg, lanes -> demoResolvedSpeedLimit(lat, lng, roadName, headingDeg, lanes) })
+                        limitResolver = { lat, lng, roadName, headingDeg, lanes -> demoResolvedSpeedLimit(lat, lng, roadName, headingDeg, lanes) },
+                        laneOverrideLookup = { lat, lng, key, tLat, tLng ->
+                            try { UserLaneOverridePrefs.get(applicationContext).find(lat, lng, key, tLat, tLng) }
+                            catch (_: Exception) { emptyList() }
+                        })
                 } else {
                     // 경로를 못 구했으면(키 없음·네트워크 오류) 기본 시나리오로라도 체험한다.
                     if (destName.isNotBlank()) {
                         val why = if (mode == TravelMode.TRANSIT) "대중교통 경로를 못 찾아" else "경로를 못 찾아"
                         sendNotification("모의주행", "$why 기본 샘플 시나리오로 진행합니다", null)
                     }
-                    NavigationDemoPlayer(mode, fromLat, fromLng)
+                    NavigationDemoPlayer(mode, fromLat, fromLng,
+                        laneOverrideLookup = { lat, lng, key, tLat, tLng ->
+                            try { UserLaneOverridePrefs.get(applicationContext).find(lat, lng, key, tLat, tLng) }
+                            catch (_: Exception) { emptyList() }
+                        })
                 }
                 startDemoPlayer(player)
             }
@@ -6296,6 +6308,18 @@ class HudStreamingService : Service() {
         }
         fun currentManeuverKey(): String =
             navigationManager?.currentManeuver?.takeIf { it.isNotBlank() } ?: "straight"
+        // v0.91 (#6): 차선 보정을 지금 안내 중인 회전(교차로) 신원(stepKey, maneuver)에 묶는다.
+        fun currentLaneStep(): Pair<String, String> {
+            val p = currentPos() ?: return Pair("", currentManeuverKey())
+            val nav = navigationManager ?: return Pair("", currentManeuverKey())
+            val turn = try { nav.currentGuidanceTurn(p.first, p.second) } catch (_: Exception) { null }
+                ?: return Pair("", currentManeuverKey())
+            val s = turn.step
+            return Pair(
+                UserLaneOverrideStore.stepKeyOf(s.locationLat, s.locationLng),
+                s.maneuver.ifBlank { currentManeuverKey() }
+            )
+        }
 
         return when (cmd) {
             is FieldReportCommand.CancelNavigation -> {
@@ -6477,7 +6501,11 @@ class HudStreamingService : Service() {
                     "현재 위치를 확인하지 못해 차선 표시 보정을 반영하지 못했습니다."
                 } else {
                     val saved = try {
-                        UserLaneOverridePrefs.get(applicationContext).add(p.first, p.second, cmd.laneNumber, cmd.code)
+                        val laneStep = currentLaneStep()
+                        UserLaneOverridePrefs.get(applicationContext).add(
+                            p.first, p.second, cmd.laneNumber, cmd.code,
+                            stepKey = laneStep.first, maneuver = laneStep.second
+                        )
                     } catch (_: Exception) { null }
                     if (saved == null) {
                         "차선 표시 보정을 저장하지 못했습니다."
@@ -6494,8 +6522,12 @@ class HudStreamingService : Service() {
                     "현재 위치를 확인하지 못해 차선 방향 교정을 반영하지 못했습니다."
                 } else {
                     val saved = try {
+                        val laneStep = currentLaneStep()
                         UserLaneOverridePrefs.get(applicationContext)
-                            .addPattern(p.first, p.second, cmd.laneNumbers, cmd.code)
+                            .addPattern(
+                                p.first, p.second, cmd.laneNumbers, cmd.code,
+                                stepKey = laneStep.first, maneuver = laneStep.second
+                            )
                     } catch (_: Exception) { null }
                     if (saved == null) {
                         "차선 방향 교정을 저장하지 못했습니다."
@@ -6525,8 +6557,12 @@ class HudStreamingService : Service() {
                     var allSaved = true
                     try {
                         val prefs = UserLaneOverridePrefs.get(applicationContext)
+                        val laneStep = currentLaneStep()
                         for ((lanes, code) in cmd.segments) {
-                            if (prefs.addPattern(p.first, p.second, lanes, code) == null) allSaved = false
+                            if (prefs.addPattern(
+                                    p.first, p.second, lanes, code,
+                                    stepKey = laneStep.first, maneuver = laneStep.second
+                                ) == null) allSaved = false
                         }
                     } catch (_: Exception) { allSaved = false }
                     if (!allSaved) {
@@ -6868,7 +6904,8 @@ class HudStreamingService : Service() {
                 if (hybridIndex != null) Log.i(TAG, "하이브리드 경량 인덱스 로드: ${HybridMapPolicy.INDEX_FILE_NAME}")
             }
             val idx = hybridIndex ?: return -1
-            idx.edgesNear(lat, lng, HybridMapPolicy.MATCH_RADIUS_M).firstOrNull { it.maxSpdKmh in 5..140 }?.maxSpdKmh ?: -1
+            // v0.91 (#7): 표준노드링크 하한 20 — 10km/h 값(등급 미상에서 통과해 limit=10 오표시) 차단
+            idx.edgesNear(lat, lng, HybridMapPolicy.MATCH_RADIUS_M).firstOrNull { it.maxSpdKmh in 20..140 }?.maxSpdKmh ?: -1
         } catch (_: Exception) {
             -1
         }

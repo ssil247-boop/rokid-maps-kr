@@ -112,6 +112,9 @@ object RoadCategory {
 
     fun isPlausible(speedKmh: Int, category: Int): Boolean {
         if (!isLegalLimitKmh(speedKmh)) return false
+        // v0.91 (#7 COLLECTED-ROAD-DATA-AUDIT-AND-CLARITY-01): 10km/h 는 어떤 도로 등급에서도 제한속도가 아니다
+        //   (등급 미상(-1) → rangeKmh null → true 덕분에 봉오대로에서 limit=10 이 표시되던 오탐 차단).
+        if (speedKmh < 20) return false
         val (min, max) = rangeKmh(category) ?: return true
         return speedKmh in min..max
     }
@@ -262,7 +265,8 @@ class SpeedLimitResolver {
         // 4) OSM — 진행 방위와 나란한 도로만 골라 왔으므로 TMAP 보다 정확하다.
         if (osmOk) return SpeedLimitChoice(input.osmLimitKmh, SpeedLimitSource.OSM)
         // 4-b) v6.3: 표준노드링크 공식 max_spd 보강 — v0.70 (속도-10) 등급 상식 범위도 검증
-        if (input.nodeLinkLimitKmh in 10..140 && input.nodeLinkLimitKmh % 10 == 0 &&
+        // v0.91 (#7): 하한 20 — 10km/h 노드링크 값은 버린다.
+        if (input.nodeLinkLimitKmh in 20..140 && input.nodeLinkLimitKmh % 10 == 0 &&
             RoadCategory.isPlausible(input.nodeLinkLimitKmh, category)) {
             return SpeedLimitChoice(input.nodeLinkLimitKmh, SpeedLimitSource.NODE_LINK)
         }

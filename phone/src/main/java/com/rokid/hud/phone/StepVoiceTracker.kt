@@ -97,10 +97,12 @@ object StepVoiceRules {
         distM: Double,
         roadClass: RoadClass,
         fork: Boolean,
-        underpass: UnderpassState = UnderpassState.NONE
+        underpass: UnderpassState = UnderpassState.NONE,
+        /** v0.91 (#2 SPEED-ADAPTIVE-TURN-TIMING-01): 지금 속도(km/h) — 모르면 NaN(고정 기본거리) */
+        speedKmh: Double = Double.NaN
     ): Stage? {
         if (distM.isNaN() || distM < 0.0) return null
-        val bands = highwayDistances(roadClass, fork, underpass)
+        val bands = highwayDistances(roadClass, fork, underpass, speedKmh)
         return when {
             distM <= bands.atTurnM -> Stage.AT_TURN
             distM <= bands.advanceM -> Stage.ADVANCE
@@ -118,10 +120,17 @@ object StepVoiceRules {
     fun highwayDistances(
         roadClass: RoadClass,
         fork: Boolean,
-        underpass: UnderpassState = UnderpassState.NONE
+        underpass: UnderpassState = UnderpassState.NONE,
+        /** v0.91 (#2): 속도(km/h). 유효하면 TTC 탄력 임계, 모르면 기존 고정 거리. */
+        speedKmh: Double = Double.NaN
     ): HighwayClassifier.VoiceDistances {
-        if (underpass.isActive) return HighwayClassifier.VoiceDistances(HighwayClassifier.GENERAL_ADVANCE_M, UNDERPASS_AT_TURN_M)
-        return HighwayClassifier.voiceDistances(roadClass, fork)
+        val base = if (underpass.isActive) HighwayClassifier.VoiceDistances(HighwayClassifier.GENERAL_ADVANCE_M, UNDERPASS_AT_TURN_M)
+        else HighwayClassifier.voiceDistances(roadClass, fork)
+        // v0.91 (#2): 사전 = max(기본, 속도×13s) · 시점 = max(기본, 속도×5s) — 단일 정책 [TurnTimingPolicy]
+        return HighwayClassifier.VoiceDistances(
+            com.rokid.hud.shared.guide.TurnTimingPolicy.advanceRangeM(base.advanceM, speedKmh),
+            com.rokid.hud.shared.guide.TurnTimingPolicy.atTurnRangeM(base.atTurnM, speedKmh)
+        )
     }
 
     /** 사전 안내 거리 상한(m) — 이보다 멀면 조용히 기다린다. */
@@ -420,7 +429,9 @@ class StepVoiceTracker {
         fork: Boolean = StepVoiceRules.isHighwayFork(maneuver, instruction),
         landmark: String = "",
         underpass: UnderpassState = UnderpassState.NONE,
-        atTurnAllowed: Boolean = true
+        atTurnAllowed: Boolean = true,
+        /** v0.91 (#2): 속도(km/h) — TTC 탄력 안내 시점 */
+        speedKmh: Double = Double.NaN
     ): String? {
         if (index != stepIndex) {
             stepIndex = index
@@ -433,7 +444,7 @@ class StepVoiceTracker {
         // 방향전환이 없는 스텝(직진)은 아무 말도 하지 않는다 — 사용자 요청의 핵심.
         if (!StepVoiceRules.isGuidanceTurn(maneuver, underpass)) return null
 
-        val stage = StepVoiceRules.stageFor(distM, roadClass, fork, underpass) ?: return null
+        val stage = StepVoiceRules.stageFor(distM, roadClass, fork, underpass, speedKmh) ?: return null
         // v0.89 (#5): 방면 지명 — 안내문 지점명(경로 API) 우선, 없으면 랜드마크. 지어내지 않는다.
         val direction = spokenDirection(instruction, maneuver, landmark, underpass)
         when (stage) {

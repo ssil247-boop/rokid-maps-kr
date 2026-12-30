@@ -388,6 +388,8 @@ class NavigationManager(
     private var transitArrivalLastFetchMs = 0L
     private var transitArrivalFetchGen = 0
     private var transitArrivalFetchPhase = TransitArrivalRules.Phase.NONE
+    /** v0.91 (#5): 지금 HUD에 띄운 실시간 도착이 어느 승차 기회·상태인지 — 중복 안내 방지. */
+    private var transitArrivalDisplayedFor = ""
 
     // ── v3.7: 대중교통 자동 승차 인식 상태 ────────────────────────────────
     /** 도보 초과 속도·방향·실시간 임박으로 승차를 확인하는 정책 — 승차 기회(키)마다 한 번만 확인한다. */
@@ -813,7 +815,9 @@ class NavigationManager(
         val idx = turn.index
         val step = stepList.getOrNull(idx) ?: return 0
         val lanes = laneListFor(step, idx, lastFix?.bearingDeg)
-        val overrides = try { UserLaneOverridePrefs.get(context).find(lat, lng) } catch (_: Exception) { emptyList() }
+        // v0.91 (#6): 차선 보정이 있으면 보정 차선 번호(1..5)를 그대로 칸 번호로 쓰므로 offset 0 으로 두고,
+        //   보정은 회전 좌표(stepKey) 가 일치할 때만 적용된다.
+        val overrides = laneOverridesAt(lat, lng, turn)
         if (overrides.isNotEmpty()) return 0
         // v0.89 (#1): 화면에 보내는 칸(원본 방향 유지)과 같은 창을 쓴다
         return LaneGuidePolicy.laneCellsExactWithOffset(step.maneuver, lanes).offset
@@ -836,13 +840,23 @@ class NavigationManager(
         //   사용자 1회 터치 보정(override)은 실제 정정이므로 추측 기본값과 달리 반드시 유지한다.
         val exact = LaneGuidePolicy.laneCellsExact(step.maneuver, lanes)
         if (lanes.any { it.directions.isNotEmpty() } && exact.cells.isNotEmpty()) return true
-        val overrides = try {
-            UserLaneOverridePrefs.get(context).find(lat, lng)
+        val overrides = laneOverridesAt(lat, lng, turn)
+        return overrides.isNotEmpty()
+    }
+
+    /**
+     * v0.91 (#6 LANE-GYEYANG-POLICE-4TH-SR-FIX-01): 지금 안내 중인 회전([turn]) 신원과 함께 차선 보정을 조회한다.
+     * 회전 좌표를 stepKey 로 넘겨 **직전 교차로 보정이 다음 교차로에 따라오지 않게** 한다.
+     */
+    private fun laneOverridesAt(lat: Double, lng: Double, turn: GuidanceTurn?): List<UserLaneOverride> =
+        try {
+            val tLat = turn?.step?.locationLat
+            val tLng = turn?.step?.locationLng
+            val key = if (tLat != null && tLng != null) UserLaneOverrideStore.stepKeyOf(tLat, tLng) else ""
+            UserLaneOverridePrefs.get(context).find(lat, lng, key, tLat, tLng)
         } catch (_: Exception) {
             emptyList()
         }
-        return overrides.isNotEmpty()
-    }
 
     /**
      * v0.73 (CENTER-01): 가운데 화면 보조 줄에 띄울 **중간 경유 지점** 한 줄(예: `가정교차로 · 계산역`).
@@ -955,13 +969,10 @@ class NavigationManager(
         // v0.89 (#1): 실제 차선 방향 코드를 그대로 보낸다 — 비추천 차선도 원본 화살표(흐린 선)로 그려진다
         val baseCells = LaneGuidePolicy.laneCellsExact(step.maneuver, lanes).cells
         // v3.9: 안경테 1회 터치 음성 보정("4차선 마지막 차선 직좌 표시로 변경")이 있으면 그 교차로에서 우선 적용한다.
-        val overrides = try {
-            UserLaneOverridePrefs.get(context).find(lat, lng)
-        } catch (_: Exception) {
-            emptyList()
-        }
+        val overrides = laneOverridesAt(lat, lng, turn)
         if (overrides.isEmpty()) return LaneGuidePolicy.encode(baseCells)
-        val totalLanes = if (lanes.isNotEmpty()) lanes.size else LaneGuidePolicy.DEFAULT_LANES
+        // v0.91 (#6): 공개 차선 자료가 없으면 DEFAULT_LANES(4)를 지어내지 않는다 — 보정이 저장한 차선 번호까지만 칸을 만든다.
+        val totalLanes = if (lanes.isNotEmpty()) lanes.size else 0
         return LaneGuidePolicy.encode(UserLaneOverrideStore.apply(baseCells, totalLanes, overrides))
     }
 
@@ -1050,6 +1061,8 @@ class NavigationManager(
     private val highwayVoice = HighwayGuideVoiceTracker()
     /** v6.7 (5): 고속도로 출구 탄력 안내(속도별 2km·1km·500m 등) — 스텝마다 단계별 1회 */
     private val highwayExitVoice = HighwayExitVoiceTracker()
+    /** v0.91 (#1): 고속도로·자동차전용도로·도시고속도로 진입 음성(`○○고속도로 진입입니다. … 방향으로 진입하세요.`). */
+    private val highwayEntryVoice = HighwayEntryVoiceTracker()
 
     /** v2.24: 지금 안내 중인 회전 지점(교차로) — 번호·스텝·남은 거리. */
     data class GuidanceTurn(val index: Int, val step: NavigationStep, val distanceM: Double)
@@ -1125,6 +1138,7 @@ class NavigationManager(
         // v5.3: 고속도로 전용 안내(진입·진출·IC/JC·요금소) 발화 이력도 함께 초기화
         highwayVoice.reset()
         highwayExitVoice.reset()
+        highwayEntryVoice.reset()
     }
 
     fun startNavigation(
@@ -2478,7 +2492,7 @@ class NavigationManager(
         transitArrivalFetchKey = ""
         transitArrivalLastFetchMs = 0L
         transitArrivalFetchPhase = TransitArrivalRules.Phase.NONE
-        transitArrivalVoice.reset()
+        transitArrivalDisplayedFor = ""
         // v3.7: 자동 승차 판정·실시간 도착 구조화 정보·승차 확인 키도 함께 끊는다.
         transitAutoBoarding.reset()
         lastTransitArrivalInfo = null
@@ -2545,10 +2559,23 @@ class NavigationManager(
             if (onRide && transitCursor >= 1 && transitArrivalText.isNotEmpty()) {
                 transitArrivalText = ""
                 mainHandler.post { if (isNavigating) callback.onTransitArrival("", null) }
+            } else if (transitArrivalText.isNotEmpty()) {
+                // v0.91 (#5): 도착·대기(AT_STOP) 밖으로 나가면 미리 뗜 글을 지운다(승차 전 도보노상 노출 금지).
+                transitArrivalText = ""
+                mainHandler.post { if (isNavigating) callback.onTransitArrival("", null) }
             }
             lastTransitArrivalInfo = null
             lastTransitArrivalInfoMs = 0L
+            transitArrivalDisplayedFor = ""
             return
+        }
+        // v0.91 (#5 TRANSIT-REALTIME-ARRIVAL-3PATH-01): 표시는 AT_STOP(정류장·역에 도착·대기, 환승 대기 포함)에서만.
+        // APPROACH(250m 전)는 사전 조회로 캐시만 준비한다.
+        val showNow = TransitArrivalRules.displaysAt(phase)
+        if (!showNow && transitArrivalText.isNotEmpty()) {
+            transitArrivalText = ""
+            transitArrivalDisplayedFor = ""
+            mainHandler.post { if (isNavigating) callback.onTransitArrival("", null) }
         }
         val now = System.currentTimeMillis()
         if (key != transitArrivalFetchKey) {
@@ -2562,6 +2589,19 @@ class NavigationManager(
         if (phase != transitArrivalFetchPhase) {
             transitArrivalFetchPhase = phase
             transitArrivalLastFetchMs = 0L
+            // v0.91 (#5): AT_STOP 으로 넘어가는 순간, 미리 받아 둔 캐시가 있으면 즉시 보여 준다.
+            if (phase == TransitArrivalRules.Phase.AT_STOP && lastTransitArrivalInfo != null && boardedRideKey != key) {
+                val cached = lastTransitArrivalInfo!!
+                val hudCached = TransitArrivalRules.hudText(cached, System.currentTimeMillis())
+                if (transitArrivalText != hudCached) {
+                    transitArrivalText = hudCached
+                    transitArrivalDisplayedFor = key
+                    val speakCached = if (transitArrivalVoice.markSpoken(key)) {
+                        TransitArrivalRules.speechText(cached, System.currentTimeMillis())
+                    } else null
+                    mainHandler.post { if (isNavigating) callback.onTransitArrival(hudCached, speakCached) }
+                }
+            }
         }
         if (!TransitArrivalRules.shouldRefresh(transitArrivalLastFetchMs, now)) return
         transitArrivalLastFetchMs = now
@@ -2574,10 +2614,16 @@ class NavigationManager(
             val info0 = try {
                 val keys = RouteApiSettings.load(context)
                 when {
-                    subway && keys.hasSeoulSubway ->
-                        PublicTransitArrivalClient.subwayArrivalInfo(boardStop, line, keys.seoulSubwayKey, suggestedDir)
-                    !subway && keys.hasDataGoKr ->
-                        PublicTransitArrivalClient.busArrivalInfo(stopLat, stopLng, line, keys.dataGoKrKey)
+                    subway -> {
+                        // v0.91 (#5): 서울 실시간 → (미보유·실패·지원 밖) TAGO 지하철 시간표 폴백
+                        val seoul = if (keys.hasSeoulSubway)
+                            PublicTransitArrivalClient.subwayArrivalInfo(boardStop, line, keys.seoulSubwayKey, suggestedDir)
+                        else null
+                        seoul ?: if (keys.hasDataGoKr)
+                            PublicTransitArrivalClient.subwayArrivalInfoTago(boardStop, line, keys.dataGoKrKey, suggestedDir)
+                        else null
+                    }
+                    keys.hasDataGoKr -> PublicTransitArrivalClient.busArrivalInfo(stopLat, stopLng, line, keys.dataGoKrKey)
                     else -> null
                 }
             } catch (e: Exception) {
@@ -2585,28 +2631,41 @@ class NavigationManager(
                 null
             }
             if (gen != transitArrivalFetchGen || !isNavigating) return@Thread
-            if (info0 == null) return@Thread
+            if (info0 == null) {
+                // v0.91 (#5): 조회 실패·키 미입력을 무음으로 넘기지 않는다 — AT_STOP 에서 한 번만 안내.
+                if (showNow && transitArrivalDisplayedFor != "$key|none") {
+                    mainHandler.post {
+                        if (!isNavigating || gen != transitArrivalFetchGen) return@post
+                        val phaseNow = transitArrivalFetchPhase
+                        if (!TransitArrivalRules.displaysAt(phaseNow)) return@post
+                        transitArrivalDisplayedFor = "$key|none"
+                        val txt = TransitArrivalRules.unavailableText(if (subway) "subway" else "bus")
+                        transitArrivalText = txt
+                        callback.onTransitArrival(txt, null)
+                    }
+                }
+                return@Thread
+            }
             // 지하철 방면은 경로 API 가 준 방면(ODsay way·Google headsign·TMAP way)을 우선한다.
             val info = if (TransitArrivalRules.isSubway(info0)) {
-                info0.copy(direction = suggestedDir.ifBlank { info0.direction })
+                info0.copy(direction = suggestedDir.ifBlank { info0.direction },
+                    line = if (info0.line.isBlank()) line else info0.line)
             } else info0
-            // v0.89 (#9): 지하철 열차 도착은 SubwayHudPolicy.arrivalLabel(`3:30` 남은 시간) 로 표시
-            val hud = if (TransitArrivalRules.isSubway(info)) {
-                val line = TransitArrivalRules.subwayLineLabel(info.line)
-                val dir = TransitArrivalRules.directionLabel(info.direction)
-                val head = if (dir.isBlank()) line else "$line ${dir}행"
-                val label = SubwayHudPolicy.arrivalLabel(info.etaSec.coerceAtLeast(0), true)
-                "$head · ${label} 도착"
-            } else TransitArrivalRules.hudText(info)
+            // v0.91 (#5): HUD·음성에 HH:MM 예정 시각 포함 — `72번 · 3분 후 (12:55)` / `1호선 인천 방향 · 2분 후 (12:54)`
+            val hudNow = System.currentTimeMillis()
+            val hud = TransitArrivalRules.hudText(info, hudNow)
             val speak = if (phase == TransitArrivalRules.Phase.AT_STOP && transitArrivalVoice.markSpoken(key)) {
-                TransitArrivalRules.speechText(info)
+                TransitArrivalRules.speechText(info, hudNow)
             } else null
             mainHandler.post {
                 if (!isNavigating || gen != transitArrivalFetchGen) return@post
-                transitArrivalText = hud
-                // v3.7: 자동 승차 임박 판정에 쓸 구조화 실시간 도착 정보를 기억한다.
+                // v0.91 (#5): 조회 중 단계가 바뀌어 AT_STOP 이 아니게 됐으면 표시하지 않고 캐시만 남긴다.
                 lastTransitArrivalInfo = info
                 lastTransitArrivalInfoMs = System.currentTimeMillis()
+                if (!TransitArrivalRules.displaysAt(transitArrivalFetchPhase)) return@post
+                transitArrivalText = hud
+                transitArrivalDisplayedFor = key
+                // v3.7: 자동 승차 임박 판정에 쓸 구조화 실시간 도착 정보를 기억한다.
                 callback.onTransitArrival(hud, speak)
             }
         }.start()
@@ -2987,6 +3046,10 @@ class NavigationManager(
     }
 
     /** v2.27: 차량 단계별 음성 안내 — 방향전환마다 사전 안내·시점 안내 두 번만 말한다. */
+    /** v0.91 (#1): 진입 사전 안내 거리 — 고속도로면 1km, 일반도로·도시고속은 500m. */
+    private fun highwayEntryAdvanceRangeM(roadClass: RoadClass): Double =
+        if (roadClass.isHighway) V53HighwayGuidancePolicy.ADVANCE_M_HIGHWAY else V53HighwayGuidancePolicy.ADVANCE_M_GENERAL
+
     private fun updateStepVoice(lat: Double, lng: Double, moving: Boolean) {
         if (!isNavigating) return
         // v3.6: 출발 후 실제 도로 이동이 검증되기 전(정지·주차장 저속)에는 어떤 회전·직진 안내도 발화하지 않는다.
@@ -3028,6 +3091,22 @@ class NavigationManager(
                     // v6.7 (5): 출구는 속도에 맞춰 탄력 안내(고속 2km · 중속 1km · 저속 500m)
                     com.rokid.hud.shared.guide.HighwayExitPolicy.advanceRangeM(speedKmhForExit).toDouble()
                 } else V53HighwayGuidancePolicy.advanceRangeM(guide, roadClass)
+                // v0.91 (#1 HIGHWAY-EXPRESSWAY-ENTRY-SIGN-CLARITY-01): 진입은 발니님 지정 문형
+                //   `○○고속도로 진입입니다. 일산·판교 방향으로 진입하세요.` 로 읽는다(방면은 문구에 있을 때만, 최대 2개).
+                if (guide.kind == HighwayGuideKind.ENTER) {
+                    val dirs = HighwayEntryPolicy.cleanDirections(
+                        guide.direction.split("·", ",", "/").ifEmpty { HighwayEntryPolicy.directionsFromText(target.instruction) }
+                    ).ifEmpty { HighwayEntryPolicy.directionsFromText(target.instruction) }
+                    val entryLine = highwayEntryVoice.announce(
+                        index, dist, guide.highwayName.ifBlank { target.roadName }, dirs,
+                        advanceRangeM = highwayEntryAdvanceRangeM(roadClass), atTurnM = V53HighwayGuidancePolicy.AT_TURN_M
+                    )
+                    if (entryLine != null) {
+                        stepVoice.markSpoken(index, StepVoiceRules.STAGE_ADVANCE, StepVoiceRules.STAGE_AT_TURN)
+                        mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(entryLine) }
+                        return
+                    }
+                }
                 if (dist <= advanceRange) {
                     // 이 스텝은 고속도로 전용 안내가 맡으므로 일반 회전 안내(StepVoiceTracker)가 또 읽지 않게 표시한다.
                     stepVoice.markSpoken(index, StepVoiceRules.STAGE_ADVANCE, StepVoiceRules.STAGE_AT_TURN)
@@ -3058,7 +3137,9 @@ class NavigationManager(
             landmark = landmark,
             underpass = entry.underpass,
             // v3.4: 출발 직후 정지 상태(실내)에서는 임박 회전 "좌회전입니다"를 보울한다.
-            atTurnAllowed = moving
+            atTurnAllowed = moving,
+            // v0.91 (#2): 속도×TTC 탄력 안내 시점(사전 13초·시점 5초)
+            speedKmh = speedNow.toDouble() * 3.6
         )
         // v5.7: 재탐색 시 같은 스텝의 발화 이력을 이관할 수 있게 마지막 안내 스텝을 기억한다.
         lastVoiceInstruction = target.instruction

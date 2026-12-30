@@ -217,7 +217,8 @@ class VoiceFieldReportV39Test {
     @Test
     fun `차선 보정은 NavigationManager 의 laneTurnsAt 에서 기본 차선보다 우선 적용된다`() {
         val nav = repoFile("phone/src/main/java/com/rokid/hud/phone/NavigationManager.kt").readText()
-        assertTrue(nav.contains("UserLaneOverridePrefs.get(context).find(lat, lng)"))
+        assertTrue(nav.contains("laneOverridesAt(lat, lng, turn)"))
+        assertTrue(nav.contains("UserLaneOverridePrefs.get(context).find(lat, lng, key, tLat, tLng)"))
         assertTrue(nav.contains("UserLaneOverrideStore.apply(baseCells"))
         assertTrue(nav.contains("LaneGuidePolicy.encode(UserLaneOverrideStore.apply"))
     }
