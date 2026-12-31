@@ -345,6 +345,9 @@ class BluetoothClient(
                     laneOffset = parsed.msg.laneOffset,
                     headingUpMap = parsed.msg.headingUpMap,
                     batteryBottom = parsed.msg.batteryBottom,
+                    // v0.93 (#2): 하단 원근 3차선 자동 전환 설정 · 차로별 노면 목적지(실제 제공 시에만)
+                    perspectiveLaneAuto = parsed.msg.perspectiveLaneAuto,
+                    laneDestinations = parsed.msg.laneDestinations,
                     viaPoints = parsed.msg.viaPoints,
                     // v0.76: 회전 완료 뒤 지난 안내 제거 · 대중교통 지도 아이콘 · 승차 수단 아이콘
                     turnCleared = parsed.msg.turnCleared,

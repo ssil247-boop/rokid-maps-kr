@@ -2474,6 +2474,10 @@ class HudStreamingService : Service() {
             junctionZoom = junctionZoomNow,
             cameraKind = demoCamKind,
             mapOnRight = mapOnRightNow(),
+            // v0.93 (#2): 하단 전용 원근 3차선 자동 전환 설정(기본 ON) — 3경로(모의주행) 공통
+            perspectiveLaneAuto = perspectiveLaneAutoNow(),
+            // v0.93 (#2): 차로별 노면 목적지 — 무료 API 가 차로별 문구를 실제 제공할 때만(현재 미제공 → 빈 값, 지어내지 않음)
+            laneDestinations = "",
             cautionKind = frame.cautionKind,
             cautionText = frame.cautionText,
             cautionDistM = frame.cautionDistM,
@@ -2565,6 +2569,11 @@ class HudStreamingService : Service() {
     private fun batteryBottomNow(): Boolean = try {
         HudBatteryPosSetting.loadCached(applicationContext)
     } catch (_: Exception) { HudBatteryPosSetting.DEFAULT_BOTTOM }
+
+    /** v0.93 (#2 BOTTOM-ONLY-PERSPECTIVE-LANE-01): 하단 원근 3차선 자동 전환 설정 — 기본 true(자동). */
+    private fun perspectiveLaneAutoNow(): Boolean = try {
+        PerspectiveLaneSetting.loadCached(applicationContext)
+    } catch (_: Exception) { PerspectiveLaneSetting.DEFAULT_AUTO }
 
     /** v0.83 (MAP-SUBWAY-GOV-ICON-01): 폰 지도에 작은 아이콘+이름으로 표시할 주요 지점(지하철역·관공서·랜드마크). */
     fun landmarkPoisNow(): List<com.rokid.hud.shared.protocol.LandmarkItem> =
@@ -5038,6 +5047,10 @@ class HudStreamingService : Service() {
             // v0.80: 전방 카메라 종류(그림 아이콘) · 하단 3분할 지도 위치(가운데/오른쪽)
             cameraKind = if (driving) cameraKindAhead else "",
             mapOnRight = mapOnRightNow(),
+            // v0.93 (#2): 하단 전용 원근 3차선 자동 전환 설정(기본 ON) — 3경로(실주행) 공통
+            perspectiveLaneAuto = perspectiveLaneAutoNow(),
+            // v0.93 (#2): 차로별 노면 목적지 — 무료 API 가 실제 제공할 때만(미제공 → 빈 값, 추정 금지)
+            laneDestinations = "",
             cautionKind = v5.cautionKind,
             cautionText = v5.cautionText,
             cautionDistM = v5.cautionDistM,
@@ -5552,6 +5565,10 @@ class HudStreamingService : Service() {
                 // v0.80: 전방 카메라 종류(그림 아이콘) · 하단 3분할 지도 위치(가운데/오른쪽)
                 cameraKind = if (driving) cameraKindAhead else "",
                 mapOnRight = mapOnRightNow(),
+                // v0.93 (#2): 하단 전용 원근 3차선 자동 전환 설정(기본 ON) — 3경로(리싱크) 공통
+                perspectiveLaneAuto = perspectiveLaneAutoNow(),
+                // v0.93 (#2): 차로별 노면 목적지 — 무료 API 가 실제 제공할 때만(미제공 → 빈 값, 추정 금지)
+                laneDestinations = "",
                 cautionKind = v5.cautionKind,
                 cautionText = v5.cautionText,
                 cautionDistM = v5.cautionDistM,

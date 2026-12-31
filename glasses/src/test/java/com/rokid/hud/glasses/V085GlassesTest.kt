@@ -78,7 +78,8 @@ class V085GlassesTest {
         assertTrue(guide.contains("TripleRoadSignPolicy.build("))
         assertTrue(hudView.contains("val roadFit = fitTextToWidth(roadText, roadPaint, roadRect[2] - roadRect[0], 0.62f)"))
         // 화살표 방향은 중앙 안내 화살표와 같은 SSOT(centerManeuver)를 넘긴다
-        assertTrue(guide.contains("maneuver = centerManeuver"))
+        // v0.93 (#1): 고속·지하·고가 도식 구간에서는 도식의 방향 SSOT(arrowManeuver)를 넘긴다
+        assertTrue(guide.contains("maneuver = if (schematic != null) schematic.arrowManeuver else centerManeuver"))
         assertTrue(guide.contains("dirLabel = dirLabel, roadName = state.roadName, fallbackText = roadText"))
     }
 

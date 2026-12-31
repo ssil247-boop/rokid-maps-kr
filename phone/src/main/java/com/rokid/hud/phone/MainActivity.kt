@@ -414,6 +414,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchGlassesAudioPriority: android.widget.Switch
     /** v0.84 (HUD-BATTERY-BACK-TOP-01): 배터리 위치 하단(3분할 우측 상단) ON/OFF (기본 OFF=상단) */
     private lateinit var switchBatteryBottom: android.widget.Switch
+    /** v0.93 (#2 BOTTOM-ONLY-PERSPECTIVE-LANE-01): 하단 원근 3차선 자동 전환 ON/OFF (기본 ON=자동, OFF=항상 3분할) */
+    private lateinit var switchPerspectiveLane: android.widget.Switch
     /** v5.6: 도착 시 자동 종료 ON/OFF 스위치(기본 ON) */
     private lateinit var switchAutoExitOnArrival: Switch
     /** v0.71 (EYE-01): 배터리 절약 + 눈 피로 방지 모드 ON/OFF 스위치(기본 ON) */
@@ -2247,6 +2249,15 @@ class MainActivity : AppCompatActivity() {
         switchBatteryBottom.setOnCheckedChangeListener { _, checked ->
             try { HudBatteryPosSetting.save(this, checked) } catch (_: Exception) {}
             try { HudBatteryPosSetting.invalidateCache() } catch (_: Exception) {}
+            try { service?.pushStateNow() } catch (_: Exception) {}
+            sendCurrentSettings()
+        }
+        // v0.93 (#2 BOTTOM-ONLY-PERSPECTIVE-LANE-01): 하단 원근 3차선 자동 전환 스위치(기본 ON=자동 · OFF=항상 3분할)
+        switchPerspectiveLane = findViewById(R.id.switchPerspectiveLane)
+        switchPerspectiveLane.isChecked = try { PerspectiveLaneSetting.load(this) } catch (_: Exception) { PerspectiveLaneSetting.DEFAULT_AUTO }
+        switchPerspectiveLane.setOnCheckedChangeListener { _, checked ->
+            try { PerspectiveLaneSetting.save(this, checked) } catch (_: Exception) {}
+            try { PerspectiveLaneSetting.invalidateCache() } catch (_: Exception) {}
             try { service?.pushStateNow() } catch (_: Exception) {}
             sendCurrentSettings()
         }

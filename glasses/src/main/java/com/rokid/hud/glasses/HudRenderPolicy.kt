@@ -3159,4 +3159,89 @@ object HudRenderPolicy {
         if (r[1] < c[1] - 0.01f || r[3] > c[3] + 0.01f) return false
         return true
     }
+
+    // ── v0.93 (#2 BOTTOM-ONLY-PERSPECTIVE-LANE-01): 하단 전용 원근 3차선 모드 레이아웃 ──
+    //  상단 정면 시야는 100% 순검정(배터리 등 기존 최소 정보만). 하단 3분할 띠 안에서
+    //  좌(속도·제한·도착) | 중(원근 3차선 유도 리본) | 우(속 채운 반전 표지판 카드 + 조건부 TG + 차선 요약 + 이어서) 로 압축한다.
+    const val PERSP_CARD_TOP = 6f
+    const val PERSP_CARD_H = 92f
+    const val PERSP_TG_TOP = 102f
+    const val PERSP_TG_H = 15f
+    const val PERSP_LANE_TOP = 121f
+    const val PERSP_LANE_H = 16f
+    const val PERSP_CHAIN_TOP = 141f
+    const val PERSP_CHAIN_H = 18f
+    /** 배터리 하단 배치(batteryBottom)일 때 우측 열이 배터리(18px) 아래에서 시작하도록 내리는 오프셋 */
+    const val PERSP_BATTERY_OFFSET = 20f
+
+    /** 속 채운 반전 표지판 카드(거리·방향·방면명) — 우측 안내 칸 꼭대기 */
+    fun perspCardRect(w: Float, h: Float, batteryBottom: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, false)
+        val s = tripleCenterScale(w, h)
+        val top = z[1] + ((if (batteryBottom) PERSP_BATTERY_OFFSET else 0f) + PERSP_CARD_TOP) * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + PERSP_CARD_H * s)
+    }
+
+    /** 조건부 `TG {m}m` 보조 배지 칩 — 카드 아래 오른쪽 정렬 */
+    fun perspTgRect(w: Float, h: Float, batteryBottom: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, false)
+        val s = tripleCenterScale(w, h)
+        val top = z[1] + ((if (batteryBottom) PERSP_BATTERY_OFFSET else 0f) + PERSP_TG_TOP) * s
+        return floatArrayOf(z[2] - 4f - 64f * s, top, z[2] - 4f, top + PERSP_TG_H * s)
+    }
+
+    /** 차선 요약 라벨(`오른쪽 1개 차로` 등 — 공개 차선 자료 있을 때만 글자 표시) */
+    fun perspLaneLabelRect(w: Float, h: Float, batteryBottom: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, false)
+        val s = tripleCenterScale(w, h)
+        val top = z[1] + ((if (batteryBottom) PERSP_BATTERY_OFFSET else 0f) + PERSP_LANE_TOP) * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + PERSP_LANE_H * s)
+    }
+
+    /** 2단 `이어서 ○○` / 주의요망 예고 줄 — 우측 칸 맨 아래 */
+    fun perspChainRect(w: Float, h: Float, batteryBottom: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, false)
+        val s = tripleCenterScale(w, h)
+        val top = z[1] + ((if (batteryBottom) PERSP_BATTERY_OFFSET else 0f) + PERSP_CHAIN_TOP) * s
+        return floatArrayOf(z[0] + 4f, top, z[2] - 4f, top + PERSP_CHAIN_H * s)
+    }
+
+    /** 원근 3차선 유도 리본 자리 — 가운데 구역(40%) 안쪽 2px 여백. 상단 띠 위로는 절대 나가지 않는다. */
+    fun perspRoadRect(w: Float, h: Float): FloatArray {
+        val z = tripleMapZone(w, h, false)
+        return floatArrayOf(z[0] + 2f, z[1] + 2f, z[2] - 2f, z[3] - 2f)
+    }
+
+    /** 원근 모드 요소 사각형 — 겹침 0px·상단 순검정 검사용 */
+    fun perspElementRects(w: Float, h: Float, batteryBottom: Boolean = false): List<Pair<String, FloatArray>> {
+        val out = ArrayList<Pair<String, FloatArray>>(12)
+        out.add("gauge" to tripleGaugeRect(w, h))
+        out.add("limit" to tripleLimitRect(w, h))
+        out.add("eta" to tripleEtaRect(w, h))
+        out.add("etaDuration" to tripleEtaDurationRect(w, h))
+        out.add("remain" to tripleRemainRect(w, h))
+        out.add("perspRoad" to perspRoadRect(w, h))
+        out.add("perspCard" to perspCardRect(w, h, batteryBottom))
+        out.add("perspTg" to perspTgRect(w, h, batteryBottom))
+        out.add("perspLaneLabel" to perspLaneLabelRect(w, h, batteryBottom))
+        out.add("perspChain" to perspChainRect(w, h, batteryBottom))
+        out.add("status" to tripleStatusRect(w, h))
+        if (batteryBottom) out.add("batteryBottom" to tripleBatteryRect(w, h))
+        return out
+    }
+
+    /** 원근 모드 요소끼리 겹침 0 + 화면 안 — 하단 띠 위로 나가는 요소가 없다(상단 순검정 유지). */
+    fun perspHasNoOverlap(w: Float, h: Float, batteryBottom: Boolean = false): Boolean {
+        val rects = perspElementRects(w, h, batteryBottom)
+        val bandTop = tripleBandTop(w, h)
+        for (i in rects.indices) {
+            val a = rects[i].second
+            if (a[0] < -0.01f || a[2] > w + 0.01f || a[1] < -0.01f || a[3] > h + 0.01f) return false
+            if (a[1] < bandTop - 0.01f) return false
+            for (j in i + 1 until rects.size) {
+                if (rectsIntersect(a, rects[j].second)) return false
+            }
+        }
+        return true
+    }
 }

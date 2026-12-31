@@ -151,10 +151,10 @@ class V0712VoiceHotfixTest {
     fun `V0712 버전 0_71_2 versionCode 77`() {
         val phone = repoFile("phone/build.gradle.kts").readText()
         val glasses = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phone.contains("versionCode = 98"))
-        assertTrue(phone.contains("versionName = \"0.92\""))
-        assertTrue(glasses.contains("versionCode = 98"))
-        assertTrue(glasses.contains("versionName = \"0.92\""))
+        assertTrue(phone.contains("versionCode = 99"))
+        assertTrue(phone.contains("versionName = \"0.93\""))
+        assertTrue(glasses.contains("versionCode = 99"))
+        assertTrue(glasses.contains("versionName = \"0.93\""))
     }
 
     // ── v0.75 (VOICE-DUCK-01) 영구 회귀: TTS 출력 중 원터치 음성 제보 ──────────

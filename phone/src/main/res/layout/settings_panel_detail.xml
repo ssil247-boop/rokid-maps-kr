@@ -837,6 +837,45 @@
         android:background="#2A2A2A"
         android:layout_marginVertical="4dp" />
 
+    <LinearLayout style="@style/ToggleRow">
+
+    <LinearLayout
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical">
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="하단 원근 3차선 자동 전환 (v0.93)"
+    android:textColor="#E0E0E0"
+    android:textSize="15sp" />
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="켜면(기본) 고속도로 진입·진출(IC/JC) · 헷갈리는 다차로 분기 · 지하차도/고가도로 구간에서만 안경 하단이 원근 3차선 유도 리본으로 자동 전환되고 통과하면 하단 3분할로 자동 복귀합니다. 끄면 항상 기존 하단 3분할만 표시합니다. 상단 시야는 항상 순검정으로 비웁니다."
+    android:textColor="#757575"
+    android:textSize="12sp"
+    android:layout_marginTop="2dp" />
+    </LinearLayout>
+
+    <Switch
+    android:id="@+id/switchPerspectiveLane"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:checked="true"
+    android:thumbTint="@color/switch_thumb_tint"
+    android:trackTint="@color/switch_track_tint" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A"
+        android:layout_marginVertical="4dp" />
+
     <LinearLayout
     android:layout_width="match_parent"
     android:layout_height="wrap_content"

@@ -192,6 +192,10 @@ data class HudState(
     val headingUpMap: Boolean = true,
     /** v0.84 (HUD-BATTERY-BACK-TOP-01): 배터리 위치 하단(3분할 우측 상단) — false(기본)면 화면 맨 상단 */
     val batteryBottom: Boolean = false,
+    /** v0.93 (#2): 하단 전용 원근 3차선 자동 전환 설정 — true(기본)=자동 전환/복귀, false=항상 3분할 */
+    val perspectiveLaneAuto: Boolean = true,
+    /** v0.93 (#2): 차로별 노면 목적지 문구(`미아사거리|월곡동|양로`) — 무료 API 가 실제 제공할 때만(빈 값=미표시) */
+    val laneDestinations: String = "",
     /** v0.73 (CENTER-01): 가운데 보조 줄 — 중간 경유 지점 이름(예: `가정교차로 · 계산역`). 없으면 빈 문자열 */
     val viaPoints: String = "",
     /** v0.76 (CENTER-CLEAR-TURN-01): 방금 안내한 회전을 지나 직진 구간 — 지난 회전 문구를 지우고 다음 회전만 표시 */

@@ -94,6 +94,10 @@ object ProtocolConstants {
     const val FIELD_HEADING_UP_MAP = "hdUp"
     /** v0.84 (HUD-BATTERY-BACK-TOP-01): 배터리 위치 하단(3분할 우측 상단) ON — true 일 때만 싣는다(기본 상단) */
     const val FIELD_BATTERY_BOTTOM = "batBot"
+    /** v0.93 (#2): 하단 전용 원근 3차선 자동 전환 설정 — false(항상 3분할) 일 때만 싣는다(기본 true=자동) */
+    const val FIELD_PERSPECTIVE_LANE_AUTO = "plAuto"
+    /** v0.93 (#2): 차로별 노면 목적지 문구(`미아사거리|월곡동|양로`) — 무료 API 가 실제 제공할 때만(없으면 생략) */
+    const val FIELD_LANE_DESTINATIONS = "lnDest"
     /** v0.73 (CENTER-01): 가운데 화면 보조 줄 — 중간 경유 지점 이름(최대 2곳, 실제 경로 스텝 기반). 없으면 생략 */
     const val FIELD_VIA_POINTS = "viaP"
     /**

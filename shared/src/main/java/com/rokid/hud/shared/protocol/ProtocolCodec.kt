@@ -191,6 +191,9 @@ object ProtocolCodec {
         if (msg.signBoard.isNotEmpty()) put(ProtocolConstants.FIELD_SIGN_BOARD, msg.signBoard)
         if (msg.eyeMode != 0) put(ProtocolConstants.FIELD_EYE_MODE, msg.eyeMode)
         if (msg.eyeBadge.isNotEmpty()) put(ProtocolConstants.FIELD_EYE_BADGE, msg.eyeBadge)
+        // v0.93 (#2): 하단 원근 3차선 자동 전환 설정(기본 true 라 false 일 때만) · 차로별 노면 목적지(실제 제공 시에만)
+        if (!msg.perspectiveLaneAuto) put(ProtocolConstants.FIELD_PERSPECTIVE_LANE_AUTO, false)
+        if (msg.laneDestinations.isNotEmpty()) put(ProtocolConstants.FIELD_LANE_DESTINATIONS, msg.laneDestinations)
     }.toString()
 
     fun encodeRoute(msg: RouteMessage): String = JSONObject().apply {
@@ -617,6 +620,9 @@ object ProtocolCodec {
                         highwayGuide = json.optString(ProtocolConstants.FIELD_HIGHWAY_GUIDE, ""),
                         highwayGuideKind = json.optString(ProtocolConstants.FIELD_HIGHWAY_GUIDE_KIND, ""),
                         highwayGuideSide = json.optString(ProtocolConstants.FIELD_HIGHWAY_GUIDE_SIDE, ""),
+                        // v0.93 (#2): 하단 원근 3차선 자동 전환(기본 true) · 차로별 노면 목적지(없으면 빈 문자열)
+                        perspectiveLaneAuto = json.optBoolean(ProtocolConstants.FIELD_PERSPECTIVE_LANE_AUTO, true),
+                        laneDestinations = json.optString(ProtocolConstants.FIELD_LANE_DESTINATIONS, ""),
                         autoExitText = json.optString(ProtocolConstants.FIELD_AUTO_EXIT_TEXT, ""),
                         autoExitNow = json.optBoolean(ProtocolConstants.FIELD_AUTO_EXIT_NOW, false),
                         // v6.3: 경로·안내 세대 번호 · 도착 완료 요약 · 내릴 역 알림

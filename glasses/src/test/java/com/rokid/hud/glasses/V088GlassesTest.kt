@@ -160,48 +160,57 @@ class V088GlassesTest {
     @Test
     fun `V088_1 고가 비교 렌더 - 강조 쪽이 바뀌면 밝은 픽셀 분포가 바뀐다`() {
         val now = System.currentTimeMillis()
+        // v0.93 (#1): 고가 진입·옆길은 TMAP식 굵은 도식(고가/아래길 배지)으로 그린다 — 3분할 고정 모드로 검증
         val top = baseState(now).copy(
-            instruction = "고가도로 진입 — 부평 방면", structureKind = "overpass", structureName = "부평고가교"
+            instruction = "고가도로 진입 — 부평 방면", structureKind = "overpass", structureName = "부평고가교",
+            perspectiveLaneAuto = false
         )
         val ground = baseState(now).copy(
-            instruction = "고가 옆길(지상) — 부평 방면", structureKind = "overpass_side", structureName = "부평고가교"
+            instruction = "고가 옆길(지상) — 부평 방면", structureKind = "overpass_side", structureName = "부평고가교",
+            perspectiveLaneAuto = false
         )
         val bmpTop = render(480, 640, top)
         val bmpGround = render(480, 640, ground)
-        val rect = HudRenderPolicy.tripleJunctionCompareRect(480f, 640f)
-        assertTrue("고가 진입 솔리드 픽셀", greenPixels(bmpTop, rect) > 120)
-        assertTrue("고가 옆길 솔리드 픽셀", greenPixels(bmpGround, rect) > 120)
-        // 상판 줄(비교 영역 위쪽 1/3)의 밝은 녹색 픽셀 — 고가 강조일 때 더 밝다
-        val deckBand = floatArrayOf(rect[0], rect[1], rect[2], rect[1] + (rect[3] - rect[1]) * 0.42f)
+        val row = HudRenderPolicy.tripleManeuverRect(480f, 640f)
+        val icon = floatArrayOf(row[0], row[1], row[0] + 62f, row[3])
+        assertTrue("고가 진입 도식 픽셀", greenPixels(bmpTop, icon) > 120)
+        assertTrue("고가 옆길 도식 픽셀", greenPixels(bmpGround, icon) > 120)
+        // 상판이 있는 위쪽 띠 — 고가 진입(밝은 상판+램프)이 고가 옆길(흐린 상판)보다 훨씬 밝다
+        val deckBand = floatArrayOf(icon[0], icon[1], icon[2], icon[1] + (icon[3] - icon[1]) * 0.45f)
         assertTrue(
             "상판 밝기 차이 ${brightGreenPixels(bmpTop, deckBand)} vs ${brightGreenPixels(bmpGround, deckBand)}",
-            brightGreenPixels(bmpTop, deckBand) > brightGreenPixels(bmpGround, deckBand) + 200
+            brightGreenPixels(bmpTop, deckBand) > brightGreenPixels(bmpGround, deckBand) + 80
         )
-        // 480×380 가로형도 같은 C 솔리드 실루엣이 들어간다
+        // 480×380 가로형도 같은 도식이 들어간다
         val land = render(480, 380, top)
-        val landRect = HudRenderPolicy.tripleJunctionCompareRect(480f, 380f)
-        assertTrue("가로형 고가 비교 픽셀", greenPixels(land, landRect) > 100)
+        val landRow = HudRenderPolicy.tripleManeuverRect(480f, 380f)
+        val landIcon = floatArrayOf(landRow[0], landRow[1], landRow[0] + 62f, landRow[3])
+        assertTrue("가로형 고가 도식 픽셀", greenPixels(land, landIcon) > 60)
         assertTrue(HudRenderPolicy.tripleJunctionCompareNoOverlap(480f, 380f))
     }
 
     @Test
     fun `V088_1 지하차도 비교 렌더 - 지상 옆길 쪽이 밝고 좌우가 음성과 동기한다`() {
         val now = System.currentTimeMillis()
+        // v0.93 (#1): 지하차도 옆길은 `옆길` 배지 + 흐린 아치 + 굵은 화살표 도식(3분할 고정 모드로 검증)
         val right = baseState(now).copy(
             instruction = "우측 지상 옆길 — 문학지하차도", underpass = "side", underpassName = "문학지하차도",
-            highwayGuideSide = "right"
+            highwayGuideSide = "right", perspectiveLaneAuto = false
         )
         val left = baseState(now).copy(
             instruction = "좌측 지상 옆길 — 문학지하차도", underpass = "side_left", underpassName = "문학지하차도",
-            highwayGuideSide = "left"
+            highwayGuideSide = "left", perspectiveLaneAuto = false
         )
         val bmpR = render(480, 640, right)
         val bmpL = render(480, 640, left)
-        val rect = HudRenderPolicy.tripleJunctionCompareRect(480f, 640f)
-        val mid = (rect[0] + rect[2]) / 2f
-        val leftHalf = floatArrayOf(rect[0], rect[1], mid, rect[3])
-        val rightHalf = floatArrayOf(mid, rect[1], rect[2], rect[3])
-        assertTrue("지하차도 비교 픽셀", greenPixels(bmpR, rect) > 100)
+        val row = HudRenderPolicy.tripleManeuverRect(480f, 640f)
+        val icon = floatArrayOf(row[0], row[1], row[0] + 62f, row[3])
+        val mid = (icon[0] + icon[2]) / 2f
+        // 배지(밝은 반전 박스)는 위쪽에 있으니 아래쪽 2/3 만으로 좌우 밝기를 비교한다
+        val y0 = icon[1] + 18f
+        val leftHalf = floatArrayOf(icon[0], y0, mid, icon[3])
+        val rightHalf = floatArrayOf(mid, y0, icon[2], icon[3])
+        assertTrue("지하차도 옆길 도식 픽셀", greenPixels(bmpR, icon) > 100)
         // 우측 옆길: 오른쪽 절반이 밝다 / 좌측 옆길: 왼쪽 절반이 밝다
         assertTrue(
             "우측 옆길 밝기 ${brightGreenPixels(bmpR, rightHalf)} vs ${brightGreenPixels(bmpR, leftHalf)}",

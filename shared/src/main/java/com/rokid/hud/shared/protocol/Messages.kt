@@ -261,6 +261,17 @@ data class StateMessage(
     /** v0.84 (HUD-BATTERY-BACK-TOP-01): 배터리 위치 하단(3분할 우측 상단) — 기본 false(화면 맨 상단) */
     val batteryBottom: Boolean = false,
     /**
+     * v0.93 (#2 BOTTOM-ONLY-PERSPECTIVE-LANE-01): `⚙️ 설정` 의 하단 원근 3차선 **자동 전환** 스위치 —
+     * true(기본)=고속 IC/JC·헷갈리는 다차로 분기에서 자동 전환/복귀, false=항상 기존 하단 3분할.
+     * (프로토콜 `plAuto`, false 일 때만 싣는다)
+     */
+    val perspectiveLaneAuto: Boolean = true,
+    /**
+     * v0.93 (#2): 차로별 노면 목적지 문구(`미아사거리|월곡동|양로`) — 무료 API 가 실제로 제공할 때만 싣는다.
+     * 없으면 빈 문자열이고 안경은 노면 목적지 글자를 그리지 않는다(추정 금지, 프로토콜 `lnDest`).
+     */
+    val laneDestinations: String = "",
+    /**
      * v0.73 (CENTER-01): 가운데 화면 보조 줄에 표시할 **중간 경유 지점** 문구 — 예: `가정교차로 · 계산역`.
      * 폰이 실제 경로 스텝(도로명·IC/JC·시설물·랜드마크)에서만 만들며, 없으면 빈 문자열(프로토콜 `viaP`).
      */
