@@ -140,7 +140,9 @@ data class DemoSegment(
     val highwayGuideSide: String = "",
     /** 전방 카메라 종류(`speed`·`signal_only`·`signal_speed`·`section`·`mobile`) — 없으면 빈 문자열 */
     val cameraKind: String = "",
-    val cameraIsMobile: Boolean = false
+    val cameraIsMobile: Boolean = false,
+    /** v0.92 (OPT-06): 해당 스텝의 랜드마크(`leg.next.landmark`) — 모의주행 표지판·랜드마크 우선 */
+    val landmark: String = ""
 ) {
     /** 구간 안 진행률 0.0~1.0 (시각이 구간 밖이면 0 또는 1). */
     fun progress(elapsedMs: Int): Float {
@@ -239,7 +241,9 @@ data class DemoFrame(
     /** v0.90 (W-08): 모의주행(기본·fromRoute) 다가오는 회전 탄력 예고 — 실주행 turnAhead 와 같은 필드 */
     val turnAheadManeuver: String = "",
     val turnAheadDistM: Int = -1,
-    val turnAheadInstruction: String = ""
+    val turnAheadInstruction: String = "",
+    /** v0.92 (OPT-06): 해당 스텝 랜드마크 — 실주행 `step.landmark` 와 같은 값 */
+    val landmark: String = ""
 ) {
     /** 폰·안경 과속 판정과 같은 식(제한속도 + 허용). */
     fun overSpeed(toleranceKmh: Int = 3): Boolean =
@@ -567,7 +571,8 @@ class NavigationDemoPlayer(
             alightAlert = alightNow,
             turnAheadManeuver = aheadNow.first,
             turnAheadDistM = aheadNow.second,
-            turnAheadInstruction = aheadNow.third
+            turnAheadInstruction = aheadNow.third,
+            landmark = if (finished) "" else seg.landmark
         )
     }
 
@@ -1066,6 +1071,12 @@ class NavigationDemoPlayer(
                 // v3.4: 승차 구간 정보는 이 구간에서 타고 있는 스텝(leg.ride) 기준 — 다음 스텝(하차 후 도보)이 아니다.
                 transitInfo(leg.ride ?: leg.next, remaining, moving)
             } else ""
+            // v0.92 (#2 CONFUSING-ROAD-STACKED-SIGN-AND-VOICE-01): fromRoute 모의주행에도 짧은 간격 연속 기동 예고
+            //   (`이어서 좌회전입니다.`)를 실주행과 같은 규칙으로 붙인다 — 간격은 경로선상 회전점 사이 거리.
+            val nextLeg = legs.getOrNull(i + 1)
+            val nextCue = if (mode == TravelMode.DRIVING && !riding && nextLeg != null) {
+                StepVoiceRules.nextCueText(nextLeg.next.maneuver, nextLeg.next.instruction, nextLeg.endM - leg.endM)
+            } else ""
             val voice = when {
                 leg.voice != null ->
                     // v3.4: 승차 구간부터 시작하는 경로는 시작 음성이 빠지지 않게 앞에 붙인다.
@@ -1078,7 +1089,7 @@ class NavigationDemoPlayer(
                     } else null
                     val start = listOfNotNull(
                         GuidanceVoice.START_TEXT,
-                        boardText ?: if (!riding) announceFor(leg.next, lenM, legSpeeds[i][1].toDouble()) else null
+                        boardText ?: if (!riding) announceFor(leg.next, lenM, legSpeeds[i][0].toDouble(), nextCue) else null
                     ).joinToString(" ")
                     start
                 }
@@ -1097,7 +1108,7 @@ class NavigationDemoPlayer(
                 else -> if (mode == TravelMode.TRANSIT && isRidingStep(leg.next)) {
                     // v3.4: 환승 도보 → 다음 승차 정류장/역까지 거리·시간과 무엇을 타는지 알려 준다.
                     TransitBoardingRules.walkToBoardText(leg.next, lenM)
-                } else announceFor(leg.next, lenM, legSpeeds[i][1].toDouble())
+                } else announceFor(leg.next, lenM, legSpeeds[i][0].toDouble(), nextCue)
             }
             // v0.76 (DEMO-EVENT-01): 차량·자전거 회전에 공개 차선 자료가 있으면 차선 전환 이벤트도 함께 읽는다.
             val laneVoice = if (voice != null && !riding && leg.next.lanes.isNotEmpty() &&
@@ -1207,7 +1218,8 @@ class NavigationDemoPlayer(
                         V53HighwayGuidancePolicy.guideFor(leg.next, legs.getOrNull(i + 1)?.next, legs.getOrNull(i - 1)?.next)?.kind?.key.orEmpty()
                     } else "",
                     cameraKind = if (hazard.cameraStartM >= 0 || hazard.cameraEndM >= 0)
-                        hazard.cameraKind.ifBlank { com.rokid.hud.shared.guide.CameraKindPolicy.SPEED } else ""
+                        hazard.cameraKind.ifBlank { com.rokid.hud.shared.guide.CameraKindPolicy.SPEED } else "",
+                    landmark = if (mode == TravelMode.DRIVING) leg.next.landmark else ""
                 )
             )
         }
@@ -1403,7 +1415,7 @@ class NavigationDemoPlayer(
     }
 
     /** 경로 위에 들어 있는지(카메라 경고를 이 구간에 띄울 수 있는지). */
-    private fun announceFor(next: NavigationStep, distM: Double, speedKmh: Double = Double.NaN): String? {
+    private fun announceFor(next: NavigationStep, distM: Double, speedKmh: Double = Double.NaN, nextCue: String = ""): String? {
         if (next.instruction.isBlank() && next.maneuver.isBlank()) return null
         if (WalkVoiceRules.isArriveManeuver(next.maneuver)) {
             return WalkVoiceRules.arriveText(distM.coerceAtLeast(0.0))
@@ -1435,11 +1447,12 @@ class NavigationDemoPlayer(
         if (!StepVoiceRules.isGuidanceTurn(next.maneuver, underpass)) return null
         val roadClass = HighwayClassifier.classifyStep(next) ?: RoadClass.GENERAL
         val fork = StepVoiceRules.isHighwayFork(next.maneuver, next.instruction)
-        val direction = StepVoiceRules.directionName(next.instruction, next.maneuver, next.landmark, underpass)
+        // v0.92 (#3): 회전 지점 좌표로 행정명칭 현행화 좌표 가드를 넘긴다
+        val direction = StepVoiceRules.directionName(next.instruction, next.maneuver, next.landmark, underpass, next.locationLat, next.locationLng)
         return when (StepVoiceRules.stageFor(distM, roadClass, fork, underpass, speedKmh)) {
-            StepVoiceRules.Stage.AT_TURN -> StepVoiceRules.atTurnText(next.instruction, next.maneuver, underpass, direction)
+            StepVoiceRules.Stage.AT_TURN -> StepVoiceRules.atTurnText(next.instruction, next.maneuver, underpass, direction, nextCue)
             StepVoiceRules.Stage.ADVANCE ->
-                StepVoiceRules.advanceText(next.instruction, next.maneuver, distM, roadClass, fork, underpass, direction)
+                StepVoiceRules.advanceText(next.instruction, next.maneuver, distM, roadClass, fork, underpass, direction, speedKmh, nextCue)
             null -> null
         }
     }

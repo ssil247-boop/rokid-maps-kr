@@ -27,6 +27,24 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         private const val NOTICE_ID_PREFIX = "guidance_notice_"
         /** v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 마지막 음성 진단 한 줄 — HudStreamingService 스냅샷·로그가 읽는다. */
         @Volatile var lastHealthLine: String = ""
+
+        /** v0.92 (#1): 안경 오디오 우선 설정 값(기본 ON) — 차량 BT 연결 때도 안경 연결·안내음성 우선. */
+        fun glassesPriorityEnabled(context: Context): Boolean = try {
+            context.getSharedPreferences(PREFS_GLASSES, Context.MODE_PRIVATE)
+                .getBoolean(
+                    com.rokid.hud.shared.guide.BtGlassesPriorityPolicy.PREF_GLASSES_PRIORITY,
+                    com.rokid.hud.shared.guide.BtGlassesPriorityPolicy.DEFAULT_GLASSES_PRIORITY
+                )
+        } catch (_: Exception) {
+            com.rokid.hud.shared.guide.BtGlassesPriorityPolicy.DEFAULT_GLASSES_PRIORITY
+        }
+
+        fun setGlassesPriorityEnabled(context: Context, enabled: Boolean) {
+            try {
+                context.getSharedPreferences(PREFS_GLASSES, Context.MODE_PRIVATE).edit()
+                    .putBoolean(com.rokid.hud.shared.guide.BtGlassesPriorityPolicy.PREF_GLASSES_PRIORITY, enabled).apply()
+            } catch (_: Exception) {}
+        }
     }
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -35,6 +53,19 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     private var a2dpProxy: BluetoothA2dp? = null
     private var headsetProxy: BluetoothHeadset? = null
     private var glassesDevice: BluetoothDevice? = null
+
+    // ── v0.92 (#1 BT-GLASSES-PRIORITY-OVER-CAR-01): 차량 BT 연결 시 안경 우선 보호 ──
+    /** 폰↔안경 SPP 세션이 살아 있는가 — 서비스가 연결 수 변화를 알려 준다. */
+    @Volatile private var glassesSessionActive = false
+    /** 차량 등 안경이 아닌 BT 기기가 붙어 있는가 */
+    @Volatile var carBtConnected = false; private set
+    @Volatile private var carDevice: BluetoothDevice? = null
+    /** 차량 BT 가 붙는 순간 서비스가 안경으로 캐시 상태(경로·안내)를 다시 보내도록 알린다. */
+    var onCarBtConnected: (() -> Unit)? = null
+    /** API 31+ 에서 우리가 지정한 통신 장치(안경) — 해제 시 clearCommunicationDevice() */
+    @Volatile private var preferredCommunicationDevice: android.media.AudioDeviceInfo? = null
+
+    fun setGlassesSessionActive(active: Boolean) { glassesSessionActive = active }
 
     var tts: TextToSpeech? = null; private set
     var ttsReady = false; private set
@@ -157,6 +188,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         val music = try { audioManager.isMusicActive } catch (_: Exception) { false }
         return "mode=$m scoOn=$sco scoConnected=$scoConnected a2dp=$a2dpConnected music=$music " +
             "ownCommunication=$ownCommunicationMode voip=$externalVoipMode ownGuard=${OwnAudioModeGuard.heldCount()} " +
+            "carBt=$carBtConnected glassesSession=$glassesSessionActive preferGlasses=${glassesPriorityEnabled(context)} " +
             "mirrorYield=false ttsReady=$ttsReady voiceGate=$lastGateReason@$lastGateWhere"
     }
 
@@ -355,8 +387,100 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
             val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
             val name = try { device?.name } catch (_: Exception) { "?" }
             Log.i(TAG, "A2DP state change: $state device=$name")
+            // v0.92 (#1): 안경 A2DP 가 아니면(차량 A2DP 등) `a2dpConnected` 를 덮지 않는다 —
+            //   차량 A2DP 연결이 안경 A2DP 연결 상태로 오인되던 것 수정.
+            val addr = try { device?.address } catch (_: Exception) { null }
+            val glassesAddr = try { glassesDevice?.address } catch (_: Exception) { null }
+            val isGlasses = addr == null || glassesAddr == null || addr.equals(glassesAddr, true)
+            if (!isGlasses) {
+                val connected = state == BluetoothProfile.STATE_CONNECTED
+                carBtConnected = connected
+                carDevice = if (connected) device else null
+                if (connected) onCarOrOtherBtConnected(addr ?: name ?: "?")
+                return
+            }
             a2dpConnected = (state == BluetoothProfile.STATE_CONNECTED)
         }
+    }
+
+    /** v0.92 (#1): 차량/HFP 등 안경 외 BT 기기 연결 감지 — 안경 우선 라우팅 재적용 + 서비스에 캐시 재전송 알림. */
+    private val carBtReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context, intent: Intent) {
+            val action = intent.action ?: return
+            if (!com.rokid.hud.shared.guide.BtGlassesPriorityPolicy.isCarBtEvent(action)) return
+            val device = try { intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) } catch (_: Exception) { null }
+            val addr = try { device?.address } catch (_: Exception) { null }
+            val glassesAddr = try { glassesDevice?.address } catch (_: Exception) { null }
+            val isGlasses = addr != null && glassesAddr != null && addr.equals(glassesAddr, true)
+            val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
+            val connected = when (action) {
+                BluetoothDevice.ACTION_ACL_CONNECTED -> true
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> false
+                BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED -> state == BluetoothAdapter.STATE_CONNECTED
+                else -> state == BluetoothProfile.STATE_CONNECTED
+            }
+            if (isGlasses) {
+                if (connected) ensureAudioRouted()
+                return
+            }
+            Log.i(TAG, "car/other BT $action connected=$connected addr=$addr")
+            if (connected) {
+                carBtConnected = true
+                carDevice = device
+                onCarOrOtherBtConnected(addr ?: "?")
+            } else {
+                carBtConnected = false
+                if (carDevice == device) carDevice = null
+            }
+        }
+    }
+
+    /**
+     * v0.92 (#1): 차량 BT 가 붙었을 때 — ① 안경 오디오 우선이면 안경 라우팅을 다시 잡고
+     * ② 서비스에 알려 안경 SPP 로 캐시 상태(경로·안내)를 즉시 재전송한다(SPP 데이터 링크는 끊지 않는다).
+     * Android OS 정책상 차량 HFP 통화(SCO)는 OS 가 강제 전환할 수 있다(한계 — 미디어·TTS 만 우리가 선호).
+     */
+    private fun onCarOrOtherBtConnected(addr: String) {
+        val prefer = glassesPriorityEnabled(context)
+        Log.i(TAG, "car BT connected ($addr) — glassesSession=$glassesSessionActive preferGlasses=$prefer " + diagnosticsLine())
+        if (com.rokid.hud.shared.guide.BtGlassesPriorityPolicy.shouldKeepGlassesAudio(glassesSessionActive, prefer)) {
+            applyGlassesPriorityRouting()
+        }
+        if (com.rokid.hud.shared.guide.BtGlassesPriorityPolicy.shouldResendCachedState(glassesSessionActive)) {
+            try { onCarBtConnected?.invoke() } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * v0.92 (#1): 안경 오디오 우선 라우팅 — 안경 A2DP 가 붙어 있으면 그대로, 없으면 API 31+ 통신 장치를 안경으로
+     * 지정하거나 안경 A2DP 재연결을 시도한다. 설정 OFF·안경 세션 없음이면 아무 것도 하지 않는다(기존 차량 우선 유지).
+     */
+    private fun applyGlassesPriorityRouting() {
+        val prefer = glassesPriorityEnabled(context)
+        if (!com.rokid.hud.shared.guide.BtGlassesPriorityPolicy.shouldKeepGlassesAudio(glassesSessionActive, prefer)) return
+        if (a2dpConnected) {
+            Log.i(TAG, "glasses priority: keep glasses A2DP")
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                val devices = audioManager.availableCommunicationDevices
+                val pick = devices.firstOrNull {
+                    it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                } ?: devices.firstOrNull {
+                    it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                }
+                if (pick != null) {
+                    val ok = audioManager.setCommunicationDevice(pick)
+                    preferredCommunicationDevice = pick
+                    Log.i(TAG, "glasses priority: setCommunicationDevice type=${pick.type} ok=$ok")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "glasses priority: setCommunicationDevice failed: ${e.message}")
+            }
+        }
+        // 안경 A2DP 가 끊겨 있으면 안경 기기로 다시 연결을 시도한다(차량으로 보내지 않는다).
+        glassesDevice?.let { connectA2dp(it) }
     }
 
     fun init() {
@@ -378,6 +502,18 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         // v6.0 A6-02: SCO 리시버와 A2DP 리시버의 액션을 분리한다
         context.registerReceiver(scoReceiver, IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED))
         context.registerReceiver(a2dpReceiver, IntentFilter(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED))
+        // v0.92 (#1): 차량 BT(ACL/HFP/어댑터 연결) 감지 — 안경 우선 라우팅·SPP 캐시 재전송
+        try {
+            val carFilter = IntentFilter().apply {
+                addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+                addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
+                addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
+            }
+            context.registerReceiver(carBtReceiver, carFilter)
+        } catch (e: Exception) {
+            Log.w(TAG, "car BT receiver register failed: ${e.message}")
+        }
         // v6.1 N-18: 외부 VoIP 통화 감지 리스너(API 31+)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             (modeChangedListener as? AudioManager.OnModeChangedListener)?.let {
@@ -546,11 +682,13 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         }
         if (text.isBlank()) return
         lastSpokenInstruction = text
+        // v0.92 (OPT-09): 큐 결정은 이전 발화 상태 기준으로 먼저 계산한다(새 문장 플래그로 덮기 전에).
+        val queue = followUpQueueMode()
         // v0.86: 발화 중인 회전 안내가 임박(≤150m·잠시 후)이면 경고가 끊지 않는다
         navAnnouncementSpeaking = true
         navImminentSpeaking = GuidanceAudioPolicy.isImminentTurnAnnouncement(text)
         ensureAudioRouted()
-        tts?.speak(text, followUpQueueMode(), null, "nav_step")
+        tts?.speak(text, queue, null, "nav_step")
     }
 
     /**
@@ -669,7 +807,9 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
     /** 안내 음성을 읽는 동안에는 앞 문장을 끊지 않고 큐에 쌓는다. */
     private fun followUpQueueMode(): Int =
         if (pendingSpeech.hasPendingNotice() ||
-            GuidanceAudioPolicy.queueForFollowUp(isGuidanceNoticePlaying()) == GuidanceAudioPolicy.Queue.ADD
+            GuidanceAudioPolicy.queueForFollowUp(isGuidanceNoticePlaying()) == GuidanceAudioPolicy.Queue.ADD ||
+            // v0.92 (OPT-09): 임박 회전 안내가 발화 중이고 다음도 임박 안내면 ADD — 짧은 연속 회전 문장이 잘리지 않게
+            GuidanceAudioPolicy.imminentGuidanceQueue(speaking, navAnnouncementSpeaking && navImminentSpeaking) == GuidanceAudioPolicy.Queue.ADD
         ) {
             TextToSpeech.QUEUE_ADD
         } else {
@@ -809,6 +949,11 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         tts?.stop()
         tts?.shutdown()
         tts = null
+        // v0.92 (#1): 우리가 지정한 통신 장치(안경 우선) 해제
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try { if (preferredCommunicationDevice != null) audioManager.clearCommunicationDevice() } catch (_: Exception) {}
+            preferredCommunicationDevice = null
+        }
         pendingSpeech.clear()
         ttsInitRequestedAtMs = 0L
         noticePlaying = false
@@ -909,7 +1054,13 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
             Log.d(TAG, "Audio via A2DP")
             return
         }
-
+        // v0.92 (#1): 안경 연동 중 · 안경 오디오 우선 설정 ON 이면 차량 SCO 대신 안경 라우팅을 다시 잡는다
+        if (com.rokid.hud.shared.guide.BtGlassesPriorityPolicy.shouldKeepGlassesAudio(
+                glassesSessionActive, glassesPriorityEnabled(context)
+            )) {
+            applyGlassesPriorityRouting()
+            return
+        }
         if (!scoConnected && audioManager.isBluetoothScoAvailableOffCall) {
             Log.i(TAG, "Starting SCO for TTS")
             startSco()

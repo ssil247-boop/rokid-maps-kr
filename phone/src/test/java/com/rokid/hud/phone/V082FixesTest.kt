@@ -61,7 +61,7 @@ class V082FixesTest {
             "junctionZoom = junctionZoomNow", "phoneBatteryPct = phoneBatteryPct()", "signalEstimated = false",
             "signalSource = if (demoSignalOn", "transitBoardText = frame.transitBoardText", "highwayGuide = if (demoDriving) frame.highwayGuide",
             "highwayGuideKind = if (demoDriving) frame.highwayGuideKind", "highwayGuideSide = if (demoDriving) frame.highwayGuideSide",
-            "mobileCameraNotice = false", "tollFareSource = demoTollSource", "highwayAheads = if (demoDriving) demoHighwayAheads(player, frame) else \"\"", "signBoard = if (demoDriving) demoSignBoard(frame, nextTurnManeuver, nextTurnDistM) else \"\"",
+            "mobileCameraNotice = false", "tollFareSource = demoTollSource", "highwayAheads = if (demoDriving) demoHighwayAheads(player, frame) else \"\"", "signBoard = if (demoDriving) demoSignBoard(frame) else \"\"",
             "eyeMode = eyeModeNow()", "eyeBadge = eyeBadgeNow()", "turnAheadManeuver = if (demoDriving) frame.turnAheadManeuver else \"\"",
             "turnAheadDistM = if (demoDriving) frame.turnAheadDistM else -1",
             "turnAheadInstruction = if (demoDriving) frame.turnAheadInstruction else \"\"", "doubleJct = doubleJctEncoded"

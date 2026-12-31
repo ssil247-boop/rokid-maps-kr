@@ -410,6 +410,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchTripleMapRight: android.widget.Switch
     /** v0.83 (MAP-HEADING-UP-TOGGLE-01): 안내방향 위쪽 지도회전 ON/OFF (기본 ON) */
     private lateinit var switchHeadingUp: android.widget.Switch
+    /** v0.92 (#1): 차량 BT 연결 시에도 안경 오디오 우선 ON/OFF (기본 ON) */
+    private lateinit var switchGlassesAudioPriority: android.widget.Switch
     /** v0.84 (HUD-BATTERY-BACK-TOP-01): 배터리 위치 하단(3분할 우측 상단) ON/OFF (기본 OFF=상단) */
     private lateinit var switchBatteryBottom: android.widget.Switch
     /** v5.6: 도착 시 자동 종료 ON/OFF 스위치(기본 ON) */
@@ -1739,6 +1741,8 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 // v6.4.1: 실시간 안경 소켓 수 반영 — 칩·상태줄·하단 `안경전송 N대` 갱신
                 glassesClients = connectedCount.coerceAtLeast(0)
+                // v0.92 (#1): 안경 연동 중이면 차량 BT 가 붙어도 안경 오디오·SPP 를 우선 보호한다
+                try { btAudioRouter.setGlassesSessionActive(connectedCount > 0) } catch (_: Exception) {}
                 updateStreamingUi(updateStatusLine = false)
                 updateGlassesStatus()
                 updateLinkStageUi()
@@ -1990,6 +1994,8 @@ class MainActivity : AppCompatActivity() {
         btAudioRouter.init()
         // v0.86 (VOICE-PREEMPT-AND-EXIT-ACK-01): 발화 완료(onDone)를 서비스에 넘겨 도착 종료 유예를 실제 발화 기준으로
         btAudioRouter.onUtteranceFinished = { id -> try { service?.onTtsUtteranceFinished(id) } catch (_: Exception) {} }
+        // v0.92 (#1): 차량 BT 가 붙으면 안경 SPP 세션을 유지한 채 캐시 상태(경로·안내)를 즉시 재전송
+        btAudioRouter.onCarBtConnected = { try { service?.onCarBtConnected() } catch (_: Exception) {} }
         // v6.3 N-P1-01: 폰 TTS 준비가 끝나면 phoneTtsActive 를 다시 알려 안경 자체 TTS 폴백을 맞춘다
         btAudioRouter.onTtsReadyChanged = { ready ->
             runOnUiThread { if (ready) try { sendCurrentSettings() } catch (_: Exception) {} }
@@ -2228,6 +2234,12 @@ class MainActivity : AppCompatActivity() {
             try { HeadingUpSetting.invalidateCache() } catch (_: Exception) {}
             try { service?.pushStateNow() } catch (_: Exception) {}
             sendCurrentSettings()
+        }
+        // v0.92 (#1 BT-GLASSES-PRIORITY-OVER-CAR-01): 차량 BT 연결 시에도 안경 연결·안내음성 우선 (기본 ON)
+        switchGlassesAudioPriority = findViewById(R.id.switchGlassesAudioPriority)
+        switchGlassesAudioPriority.isChecked = BluetoothAudioRouter.glassesPriorityEnabled(this)
+        switchGlassesAudioPriority.setOnCheckedChangeListener { _, checked ->
+            BluetoothAudioRouter.setGlassesPriorityEnabled(this, checked)
         }
         // v0.84 (HUD-BATTERY-BACK-TOP-01): 배터리 위치 상단(기본)/하단 스위치 — 켜면 하단 3분할 우측 상단
         switchBatteryBottom = findViewById(R.id.switchBatteryBottom)

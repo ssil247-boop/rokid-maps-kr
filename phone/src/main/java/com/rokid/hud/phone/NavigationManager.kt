@@ -3074,6 +3074,16 @@ class NavigationManager(
         // v2.28: 지하차도 진입·옆길은 직진 스텝(turnType 119·123)으로 와도 두 번 안내한다.
         val entry = entryGuidanceFor(target, index, dist, lat, lng)
 
+        // v0.92 (#2 CONFUSING-ROAD-STACKED-SIGN-AND-VOICE-01): 헷갈리는 연속 기동(IC 출구 → 바로 좌·우회전 등)
+        //   다음 스텝과의 간격이 CHAIN_MAX_GAP_M(300m) 안이면 문장 끝에 `이어서 좌회전입니다.` 를 붙인다.
+        val nextCue = run {
+            val ns = steps.getOrNull(index + 1) ?: return@run ""
+            if (ns.locationLat == 0.0 && ns.locationLng == 0.0) return@run ""
+            if (target.locationLat == 0.0 && target.locationLng == 0.0) return@run ""
+            val gap = haversineM(target.locationLat, target.locationLng, ns.locationLat, ns.locationLng)
+            StepVoiceRules.nextCueText(ns.maneuver, ns.instruction, gap)
+        }
+
         val landmark = target.landmark.ifBlank {
             try { TurnLandmarkClient.cached(target.locationLat, target.locationLng)?.landmark.orEmpty() }
             catch (_: Exception) { "" }
@@ -3115,13 +3125,19 @@ class NavigationManager(
                     if (guide.kind == HighwayGuideKind.EXIT && dist > V53HighwayGuidancePolicy.AT_TURN_M) {
                         val exitLine = highwayExitVoice.announce(index, guide, dist, speedKmhForExit)
                         if (exitLine != null) {
-                            mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(exitLine) }
+                            val withCue = if (nextCue.isNotBlank()) "${exitLine.trimEnd()} $nextCue" else exitLine
+                            mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(withCue) }
                         }
                         return
                     }
+                    // v0.92 (OPT-01 HWY-ENTRY-VOICE-DEDUP-01): ENTER 스텝은 v0.91 지정 문형(HighwayEntryVoiceTracker)이
+                    //   단독 소유한다 — 여기서 옛 V53 문형(`고속도로 입구입니다`/`진입하세요`)을 또 읽지 않는다.
+                    //   stepVoice.markSpoken 은 그대로 유지해 일반 회전 안내 중복도 막는다.
+                    if (guide.kind == HighwayGuideKind.ENTER) return
                     val line = highwayVoice.announce(index, guide, dist, roadClass)
                     if (line != null) {
-                        mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(line.text) }
+                        val withCue = if (nextCue.isNotBlank()) "${line.text.trimEnd()} $nextCue" else line.text
+                        mainHandler.post { if (isNavigating) callback.onStepVoiceAnnouncement(withCue) }
                         return
                     }
                 }
@@ -3139,7 +3155,12 @@ class NavigationManager(
             // v3.4: 출발 직후 정지 상태(실내)에서는 임박 회전 "좌회전입니다"를 보울한다.
             atTurnAllowed = moving,
             // v0.91 (#2): 속도×TTC 탄력 안내 시점(사전 13초·시점 5초)
-            speedKmh = speedNow.toDouble() * 3.6
+            speedKmh = speedNow.toDouble() * 3.6,
+            // v0.92 (#2): 이어지는 기동 예고(짧은 간격 연속 회전)
+            nextCue = nextCue,
+            // v0.92 (#3): 행정명칭 현행화 좌표
+            turnLat = target.locationLat,
+            turnLng = target.locationLng
         )
         // v5.7: 재탐색 시 같은 스텝의 발화 이력을 이관할 수 있게 마지막 안내 스텝을 기억한다.
         lastVoiceInstruction = target.instruction

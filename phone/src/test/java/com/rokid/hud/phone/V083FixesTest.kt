@@ -244,7 +244,7 @@ class V083FixesTest {
         assertTrue(svc.contains("private fun schoolZoneEffectiveLimitKmh(): Int"))
         assertTrue(svc.contains("inSchoolZone = true,"))
         assertTrue(svc.contains("private fun demoHighwayAheads(player: NavigationDemoPlayer?, frame: DemoFrame): String"))
-        assertTrue(svc.contains("private fun demoSignBoard(frame: DemoFrame, nextTurnManeuver: String, nextTurnDistM: Int): String"))
+        assertTrue(svc.contains("private fun demoSignBoard(frame: DemoFrame): String"))
         assertTrue(svc.contains("locationLabel = if (demoDriving) computeLocationLabel(pos.latitude, pos.longitude, demoRoadClass, frame.roadName,"))
         assertTrue(svc.contains("viaPoints = \"\","))
         // #35: 모의주행 nextTurnPreview 누적 거리·같은 방향 스킵 제거

@@ -215,7 +215,7 @@ class V091AutoUpgradeTest {
         val nav = repoFile("phone/src/main/java/com/rokid/hud/phone/NavigationManager.kt").readText()
         val demo = repoFile("phone/src/main/java/com/rokid/hud/phone/NavigationDemoPlayer.kt").readText()
         assertTrue(nav.contains("speedKmh = speedNow.toDouble() * 3.6"))
-        assertTrue(demo.contains("announceFor(leg.next, lenM, legSpeeds[i][1].toDouble())"))
+        assertTrue(demo.contains("announceFor(leg.next, lenM, legSpeeds[i][0].toDouble(), nextCue)"))
         assertTrue(demo.contains("StepVoiceRules.stageFor(distM, roadClass, fork, underpass, speedKmh)"))
     }
 

@@ -116,6 +116,8 @@ object ProtocolConstants {
     const val FIELD_NEXT_TURN_DIST = "ntD"
     /** v6.8: 연속 회전 주의요망(가운데 칸 경고·진한 표시) */
     const val FIELD_NEXT_TURN_CAUTION = "ntC"
+    /** v0.92 (#2): 다다음 회전 안내문 — 안경 2단 `이어서 ○○` 표지·연속 분기 도식 좌우 판독용. 없으면 생략. */
+    const val FIELD_NEXT_TURN_INSTRUCTION = "ntI"
     /** v3.5: 하단 3분할 HUD 왼쪽 아이콘 모드 — driving | walking | bus | subway. 없으면 생략. */
     const val FIELD_ICON_MODE = "icM"
     /** v3.5: 대중교통 실시간 도착 HUD 한 줄 (예: "72번 · 3분 후 도착"). 없으면 생략. */

@@ -3765,7 +3765,9 @@ class HudView @JvmOverloads constructor(
             ),
             structureKind = state.structureKind, underpass = state.underpass, highwayEntry = state.highwayEntry,
             instruction = activeInstruction(), firstManeuver = centerManeuver,
-            secondManeuver = state.nextTurnManeuver, gapM = state.nextTurnDistM.toDouble()
+            secondManeuver = state.nextTurnManeuver, gapM = state.nextTurnDistM.toDouble(),
+            // v0.92 (#2): 안경도 전화 빌더와 같은 인자(다음 안내문·고속 좌우)를 넘긴다
+            secondInstruction = state.nextTurnInstruction, highwaySide = state.highwayGuideSide
         ) else null
         if (transitTimelineOn) {
             // v0.87 (TRANSIT-RIGHT-PANEL-STOPS-01): 승차 중 우측 칸 — 수단 아이콘+현재 역명 헤더 + 슬라이딩 정류장 타임라인
@@ -3952,7 +3954,9 @@ class HudView @JvmOverloads constructor(
         //   다음 회전 랜드마크(state.nextLandmark)로 폴백한다 — 지난 지명이 방면 글자에 남던 문제 수정
         val dirLabel = if (isDriving()) com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.screenLabel(
             activeInstruction(), state.roadName,
-            (if (state.turnCleared) "" else state.landmark).ifBlank { state.nextLandmark }, state.destName
+            (if (state.turnCleared) "" else state.landmark).ifBlank { state.nextLandmark }, state.destName,
+            // v0.92 (#3): 현재 좌표로 행정명칭 현행화·인근 랜드마크 우선 가드
+            state.latitude, state.longitude
         ) else ""
         turnDirectionLabelNow = dirLabel
         val isTurnArrow = centerManeuver.isNotBlank() &&
@@ -3999,7 +4003,11 @@ class HudView @JvmOverloads constructor(
             com.rokid.hud.shared.guide.TripleRoadSignPolicy.build(
                 maneuver = centerManeuver, distanceText = signDistance,
                 dirLabel = dirLabel, roadName = state.roadName, fallbackText = roadText,
-                ref = state.roadRef
+                ref = state.roadRef,
+                // v0.92 (#2): IC 출구 이름(`부평IC 출구` 등)이 있으면 방면보다 우선 — 지어내지 않고 안내문에서만
+                icLabel = com.rokid.hud.shared.guide.DoubleJctPolicy.exitLabel(activeInstruction()),
+                // v0.92 (#3): 행정명칭 현행화 좌표 가드
+                lat = state.latitude, lng = state.longitude
             )
         } else null
         if (gantryOn && gantryBoard != null) {
@@ -5510,8 +5518,8 @@ class HudView @JvmOverloads constructor(
             textAlign = Paint.Align.LEFT
         }
         if (chain && state.nextTurnManeuver.isNotBlank()) {
-            // 2단 선화: 지금 갈래 → 점선 연결 → `이어서 Nm` + 다음 갈래 화살표
-            val base = "이어서 ${HudRenderPolicy.tripleNextTurnDistance(state.nextTurnDistM)}"
+            // 2단 선화: 지금 갈래 → 점선 연결 → `이어서 좌회전`(또는 `이어서 Nm`) + 다음 갈래 화살표
+            val base = HudRenderPolicy.tripleChainNextText(state.nextTurnDistM, state.nextTurnManeuver, state.nextTurnInstruction)
             val arrow = (sr[3] - sr[1]).coerceAtLeast(9f)
             val gap2 = 4f
             val txt = fitTextToWidth(base, subP, sr[2] - sr[0] - arrow * 2 - gap2 * 2, 0.65f)
@@ -5535,7 +5543,7 @@ class HudView @JvmOverloads constructor(
                 state.turnCleared, state.nextTurnManeuver, state.nextTurnDistM
             ) && state.nextTurnDistM in 0..HudRenderPolicy.TRIPLE_NEXT_TURN_MAX_M
         ) {
-            val base = HudRenderPolicy.tripleNextTurnText(state.nextTurnDistM)
+            val base = HudRenderPolicy.tripleChainNextText(state.nextTurnDistM, state.nextTurnManeuver, state.nextTurnInstruction)
             val arrow = (sr[3] - sr[1]).coerceAtLeast(9f)
             val gap2 = 4f
             val txt = fitTextToWidth(base, subP, sr[2] - sr[0] - arrow - gap2, 0.65f)
@@ -5652,8 +5660,9 @@ class HudView @JvmOverloads constructor(
         val nr = HudRenderPolicy.tripleNextTurnRect(w, h, state.mapOnRight)
         val caution = state.nextTurnCaution
         // v6.8 (A-07): 연속 회전(헷갈리는 구간) — 가운데 칸 맨 아래에 `주의요망` 경고 + 진한(굵은·밝은) 방향 표시
-        val base = if (caution) "주의요망 · ${HudRenderPolicy.tripleNextTurnText(state.nextTurnDistM)}"
-                   else HudRenderPolicy.tripleNextTurnText(state.nextTurnDistM)
+        // v0.92 (#2): 다음 기동을 알면 `이어서 ○○` 표지로 승격 — 모르면 기존 `이어서 120m`
+        val chainLabel = HudRenderPolicy.tripleChainNextText(state.nextTurnDistM, state.nextTurnManeuver, state.nextTurnInstruction)
+        val base = if (caution) "주의요망 · $chainLabel" else chainLabel
         val tp = ringPaint().apply {
             color = if (caution) hudBrightGreen else hudGreen
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -5932,7 +5941,7 @@ class HudView @JvmOverloads constructor(
                 path.moveTo(xs[0], ys[0])
                 for (i in 1 until wps.size) path.lineTo(xs[i], ys[i])
                 // v0.90 (#15): 회전 임박(≤80m)이면 경로 리본을 더 굵게 강조(밝은 #00FF66 유지)
-                val turnBold = isDriving() && HudRenderPolicy.tripleTurnImminentBold(state.distToNextStep)
+                val turnBold = isDriving() && HudRenderPolicy.tripleTurnImminentBold(state.distToNextStep, (state.speed * 3.6f).toDouble())
                 tripleRouteCasingPaint.strokeWidth = HudRenderPolicy.tripleRouteCasingStroke(turnBold)
                 tripleRouteCorePaint.strokeWidth = HudRenderPolicy.tripleRouteCoreStroke(turnBold)
                 // v4.6: 이중 리본 — 낮은 알파 케이싱 + 밝은 코어
@@ -6176,35 +6185,47 @@ class HudView @JvmOverloads constructor(
         val rows = com.rokid.hud.shared.guide.TripleRoadSignPolicy.textRows(spec, boxH)
         if (rows.isEmpty()) return
         val cwScale = HudRenderPolicy.tripleCenterWidthScale(width.toFloat(), state.mapOnRight).coerceIn(0.75f, 1f)
-        // v0.91 (#3 SIGN-TEXT-AUTO-FIT-WRAP-01): 가독 하한 픽셀 — 480 기준 10px(가로형은 비례해 9px) 밑으로 줄이지 않는다.
-        val floorPx = 10f * cwScale.coerceAtLeast(0.9f)
+        // v0.92 (OPT-05 TRIPLE-SIGN-2LINE-SCALE-01): 글자 크기에도 세로 배율 `tripleCenterScale(w,h)` 를 곱한다 —
+        //   480×380( s=0.8817 )에서 두 줄 블록(21.5px)이 상자(21.16px)보다 커지던 것 수정.
+        val vs = HudRenderPolicy.tripleCenterScale(width.toFloat(), height.toFloat())
+        // 가독 하한 픽셀 — 480 기준 10px × 가로·세로 배율. 둘째 줄은 이 하한 이상을 보장한다.
+        val floorPx = 10f * cwScale.coerceAtLeast(0.9f) * vs
         if (rows.size >= 2) {
-            val base1 = 10.5f * cwScale
-            val tp = ringPaint().apply {
+            var base1 = 10.5f * cwScale * vs
+            var tp = ringPaint().apply {
                 color = hudBrightGreen
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textSize = base1
                 textAlign = Paint.Align.LEFT
             }
-            val fit0 = fitTextToWidth(rows[0], tp, maxW, (floorPx / base1).coerceAtMost(1f))
-            val base2 = 9.5f * cwScale
-            val tp2 = ringPaint().apply {
+            var base2 = maxOf(9.5f * cwScale * vs, floorPx)
+            var tp2 = ringPaint().apply {
                 color = hudGreen
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textSize = base2
                 textAlign = Paint.Align.LEFT
             }
-            val fit1 = fitTextToWidth(rows[1], tp2, maxW, (floorPx / base2).coerceAtMost(1f))
+            var gap = 1.5f * cwScale * vs
+            // 두 줄 블록이 상자를 넘지 않도록 첫째 줄·줄간격만 줄여 맞춘다 — 둘째 줄은 가독 하한(floorPx) 이상 유지
+            var totalH = tp.textSize + tp2.textSize + gap
+            if (totalH > boxH - 1.5f) {
+                var need = totalH - (boxH - 1.5f)
+                val cut1 = minOf(need, (tp.textSize - floorPx).coerceAtLeast(0f))
+                tp.textSize -= cut1; need -= cut1
+                val cutG = minOf(need, (gap - 0.5f).coerceAtLeast(0f))
+                gap -= cutG
+                totalH = tp.textSize + tp2.textSize + gap
+            }
+            val fit0 = fitTextToWidth(rows[0], tp, maxW, (floorPx / tp.textSize).coerceAtMost(1f))
+            val fit1 = fitTextToWidth(rows[1], tp2, maxW, (floorPx / tp2.textSize).coerceAtMost(1f))
             // v0.91 (#3): 줄간격은 글자 높이 기준 — 두 줄 블록을 상자 세로 가운데에 둔다.
-            val gap = 1.5f * cwScale
-            val totalH = tp.textSize + tp2.textSize + gap
             val blockTop = cy - totalH / 2f
             val c1 = blockTop + tp.textSize / 2f
             val c2 = blockTop + tp.textSize + gap + tp2.textSize / 2f
             canvas.drawText(fit0, textLeft, c1 - (tp.descent() + tp.ascent()) / 2f, tp)
             canvas.drawText(fit1, textLeft, c2 - (tp2.descent() + tp2.ascent()) / 2f, tp2)
         } else {
-            val base1 = 11f * cwScale
+            val base1 = 11f * cwScale * vs
             val tp = ringPaint().apply {
                 color = hudBrightGreen
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)

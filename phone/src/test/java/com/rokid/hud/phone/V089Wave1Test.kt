@@ -188,9 +188,9 @@ class V089Wave1Test {
         assertNotNull(c2)
         assertEquals("right", c2!!.secondSide)
         val svc = repoFile("phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt").readText()
-        assertTrue(svc.contains("secondInstruction = nav?.nextTurnStep(lat, lng)?.instruction.orEmpty()"))
+        assertTrue(svc.contains("StateBuilderParityPolicy.confusingFork("))
         assertTrue(svc.contains("highwaySide = highwaySideKey(highwayGuide)"))
-        assertTrue(svc.contains("secondInstruction = nextTurnInstruction"))
+        assertTrue(svc.contains("nextInstruction = nextTurnInstruction"))
     }
 
     // ── #7 TOLL-VOICE-NOT-NOTICE-01 ──
@@ -279,7 +279,7 @@ class V089Wave1Test {
         assertTrue(demo.contains("val alightAlert: String = \"\""))
         assertTrue(demo.contains("SubwayHudPolicy.alightAlert(true, left, alightName)"))
         assertTrue(demo.contains("UnderpassClassifier.classifyStep(next)"))
-        assertTrue(demo.contains("StepVoiceRules.directionName(next.instruction, next.maneuver, next.landmark, underpass)"))
+        assertTrue(demo.contains("StepVoiceRules.directionName(next.instruction, next.maneuver, next.landmark, underpass, next.locationLat, next.locationLng)"))
         assertTrue(svc.contains("tollName = demoTollName"))
         assertTrue(svc.contains("tollFareSource = demoTollSource"))
         assertTrue(svc.contains("transitBoardText = frame.transitBoardText"))
@@ -292,9 +292,9 @@ class V089Wave1Test {
     fun `V089 버전은 95 와 0_89 이다`() {
         val phone = repoFile("phone/build.gradle.kts").readText()
         val glasses = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phone.contains("versionCode = 97"))
-        assertTrue(phone.contains("versionName = \"0.91\""))
-        assertTrue(glasses.contains("versionCode = 97"))
-        assertTrue(glasses.contains("versionName = \"0.91\""))
+        assertTrue(phone.contains("versionCode = 98"))
+        assertTrue(phone.contains("versionName = \"0.92\""))
+        assertTrue(glasses.contains("versionCode = 98"))
+        assertTrue(glasses.contains("versionName = \"0.92\""))
     }
 }

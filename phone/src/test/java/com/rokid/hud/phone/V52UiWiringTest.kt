@@ -187,7 +187,7 @@ class V52UiWiringTest {
         assertTrue(svc.contains("val rawManeuver = if (driving) {"))
         assertTrue(svc.contains("com.rokid.hud.shared.guide.CenterManeuverPolicy.inferFromInstruction("))
         assertEquals(2, Regex("""val rawManeuver = if \(driving\) \{""").findAll(svc).count())
-        assertTrue(svc.contains("stateManeuver = if (demoDriving) frame.maneuver else \"\""))
+        assertTrue(svc.contains("stateManeuver = if (demoDriving) com.rokid.hud.shared.guide.ElasticDisplayPolicy.gatedCenterManeuverForDisplay("))
         val view = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudView.kt").readText()
         assertTrue(view.contains("stateManeuver"))
     }

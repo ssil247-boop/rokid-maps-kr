@@ -65,7 +65,7 @@ class V090GlassesTest {
         assertFalse(HudRenderPolicy.tripleTurnImminentBold(81.0))
         assertTrue(HudRenderPolicy.tripleRouteCoreStroke(true) > HudRenderPolicy.tripleRouteCoreStroke(false))
         assertTrue(HudRenderPolicy.tripleRouteCasingStroke(true) > HudRenderPolicy.tripleRouteCasingStroke(false))
-        assertTrue(hudView.contains("val turnBold = isDriving() && HudRenderPolicy.tripleTurnImminentBold(state.distToNextStep)"))
+        assertTrue(hudView.contains("val turnBold = isDriving() && HudRenderPolicy.tripleTurnImminentBold(state.distToNextStep, (state.speed * 3.6f).toDouble())"))
         assertTrue(hudView.contains("tripleRouteCorePaint.strokeWidth = HudRenderPolicy.tripleRouteCoreStroke(turnBold)"))
     }
 

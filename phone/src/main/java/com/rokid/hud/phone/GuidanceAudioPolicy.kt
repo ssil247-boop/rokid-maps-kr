@@ -108,4 +108,12 @@ object GuidanceAudioPolicy {
         return t.contains("도착하였습니다") || t.contains("도착했습니다") ||
             t == GuidanceVoice.ARRIVAL_END_TEXT || t == ArrivalSpeechPolicy.END_TEXT
     }
+
+    /**
+     * v0.92 (OPT-09 IMMINENT-CHAIN-QUEUE-ADD-01): **임박 회전 안내가 발화 중이고 다음도 임박 회전 안내면 `ADD`** —
+     * 짧은 연속 회전에서 뒤따르는 시점 안내가 앞 문장(`우회전입니다.`)을 `FLUSH` 로 자르지 않게 한다.
+     * 일반 간격(앞 안내가 임박 회전이 아니거나 조용할 때)은 기존처럼 `FLUSH` (최신 안내 우선).
+     */
+    fun imminentGuidanceQueue(speaking: Boolean, imminent: Boolean): Queue =
+        if (speaking && imminent) Queue.ADD else Queue.FLUSH
 }

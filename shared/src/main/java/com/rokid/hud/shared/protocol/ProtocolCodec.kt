@@ -96,6 +96,8 @@ object ProtocolCodec {
         if (msg.nextTurnManeuver.isNotEmpty()) put(ProtocolConstants.FIELD_NEXT_TURN_MANEUVER, msg.nextTurnManeuver)
         if (msg.nextTurnDistM >= 0) put(ProtocolConstants.FIELD_NEXT_TURN_DIST, msg.nextTurnDistM)
         if (msg.nextTurnCaution) put(ProtocolConstants.FIELD_NEXT_TURN_CAUTION, true)
+        // v0.92 (#2): 다다음 회전 안내문 — 2단 `이어서 ○○` 표지·연속 분기 도식 좌우 판독
+        if (msg.nextTurnInstruction.isNotEmpty()) put(ProtocolConstants.FIELD_NEXT_TURN_INSTRUCTION, msg.nextTurnInstruction)
         // v0.77 (TURN-SPEED-LOOKAHEAD-01): 다가오는 회전(탄력 거리 안에서만 안경이 표시)
         if (msg.turnAheadManeuver.isNotEmpty()) put(ProtocolConstants.FIELD_TURN_AHEAD_MANEUVER, msg.turnAheadManeuver)
         if (msg.turnAheadDistM >= 0) put(ProtocolConstants.FIELD_TURN_AHEAD_DIST, msg.turnAheadDistM)
@@ -554,6 +556,7 @@ object ProtocolCodec {
                         nextTurnManeuver = json.optString(ProtocolConstants.FIELD_NEXT_TURN_MANEUVER, ""),
                         nextTurnDistM = json.optInt(ProtocolConstants.FIELD_NEXT_TURN_DIST, -1),
                         nextTurnCaution = json.optBoolean(ProtocolConstants.FIELD_NEXT_TURN_CAUTION, false),
+                        nextTurnInstruction = json.optString(ProtocolConstants.FIELD_NEXT_TURN_INSTRUCTION, ""),
                         // v0.77 (TURN-SPEED-LOOKAHEAD-01): 다가오는 회전 — 없으면 빈 문자열·-1
                         turnAheadManeuver = json.optString(ProtocolConstants.FIELD_TURN_AHEAD_MANEUVER, ""),
                         turnAheadDistM = json.optInt(ProtocolConstants.FIELD_TURN_AHEAD_DIST, -1),

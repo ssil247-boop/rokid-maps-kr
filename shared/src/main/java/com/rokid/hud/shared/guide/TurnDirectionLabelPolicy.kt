@@ -27,7 +27,7 @@ object TurnDirectionLabelPolicy {
 
     private val MANEUVER_ONLY = Regex("""^(좌회전|우회전|직진|유턴|대각선|급좌회전|급우회전|좌측|우측|왼쪽|오른쪽|계속|직행|진입|도착|출발)$""")
 
-    private val BANGMYEON = Regex("""([가-힣A-Za-z0-9 ]{2,24}?)\s*방면""")
+    private val BANGMYEON = Regex("""([가-힣A-Za-z0-9 ·ㆍ]{2,40}?)\s*방면""")
     private val CROSS = Regex("""([가-힣A-Za-z0-9 ]{1,20}?(?:사거리|교차로|삼거리|오거리|로터리|회전교차로))""")
     private val FROM = Regex("""([가-힣A-Za-z0-9 ]{1,20}?)\s*(?:에서|쪽으로|쪽)""")
     private val ROADISH = Regex("""([가-힣A-Za-z0-9]{1,15}(?:대로|로|길))(?=\s|$|[에서쪽방면])""")
@@ -92,8 +92,10 @@ object TurnDirectionLabelPolicy {
         instruction: String?,
         roadName: String? = null,
         landmark: String? = null,
-        destName: String? = null
-    ): String = toScreen(label(instruction, roadName, landmark, destName))
+        destName: String? = null,
+        lat: Double = Double.NaN,
+        lng: Double = Double.NaN
+    ): String = toScreen(label(instruction, roadName, landmark, destName, lat, lng))
 
     /** 방면/방면 라벨을 화면용 `○○ 방향` 으로 바꾼다. 도로명처럼 접미가 없으면 ` 방향` 을 붙인다. */
     fun toScreen(label: String?): String {
@@ -115,46 +117,78 @@ object TurnDirectionLabelPolicy {
         instruction: String?,
         roadName: String? = null,
         landmark: String? = null,
-        destName: String? = null
-    ): String = nameOnly(label(instruction, roadName, landmark, destName))
+        destName: String? = null,
+        lat: Double = Double.NaN,
+        lng: Double = Double.NaN
+    ): String = nameOnly(label(instruction, roadName, landmark, destName, lat, lng))
 
     /** 안내문·랜드마크·도로명·목적지에서 짧은 방면 라벨을 만든다. 없으면 빈 문자열. */
     fun label(
         instruction: String?,
         roadName: String? = null,
         landmark: String? = null,
-        destName: String? = null
+        destName: String? = null,
+        lat: Double = Double.NaN,
+        lng: Double = Double.NaN
+    ): String = chooseDirectionName(instruction, landmark, roadName, destName, lat, lng)
+
+    /**
+     * v0.92 (#3 NEARBY-LANDMARK-AND-NATIONAL-ADMIN-RENAME-01): **방면 라벨 단일 선택 함수** —
+     * 표지판 상자([label]·[screenLabel]·[voiceName])·문형 제목(`SignBoardPolicy.build`)·음성([StepVoiceRules.directionName])이
+     * 모두 이 함수를 쓴다.
+     *
+     * 우선순위: ① 안내문 교차로명 → ② 안내문 대시 뒤 지점명(`좌회전 — 롯데마트`) → ③ `…에서/쪽`
+     *         → ④ **검증된 근거리 랜드마크**(있다면 안내문의 원거리 `○○ 방면` 보다 우선) → ⑤ 안내문 `○○ 방면`
+     *         → ⑥ 안내문 속 도로명 → ⑦ 랜드마크 → ⑧ 도로명 → ⑨ 목적지. 없으면 빈 문자열(지어내지 않는다).
+     *
+     * 행정명칭 변경(`AdminRegionRenamePolicy`)은 좌표([lat]·[lng]) 가드 안에서 각 이름 조각에 먼저 적용한다.
+     */
+    fun chooseDirectionName(
+        instruction: String?,
+        landmark: String? = null,
+        roadName: String? = null,
+        destName: String? = null,
+        lat: Double = Double.NaN,
+        lng: Double = Double.NaN
     ): String {
-        val instr = instruction?.trim().orEmpty()
+        fun rename(s: String?): String = AdminRegionRenamePolicy.rename(s, lat, lng)
+        val instr = rename(instruction)
+        val lmRaw = cleanToken(rename(landmark))
         if (instr.isNotEmpty()) {
-            BANGMYEON.find(instr)?.groupValues?.getOrNull(1)?.let { raw ->
-                val t = cleanToken(raw)
-                if (t.isNotEmpty()) return "$t 방면"
-            }
+            // ① 교차로명
             CROSS.find(instr)?.groupValues?.getOrNull(1)?.let { raw ->
                 val t = cleanToken(raw)
                 if (t.isNotEmpty()) return "$t 방면"
             }
+            // ② 대시 뒤 지점명 — 단, `— 서구청 방면` 처럼 `방면` 문구는 원거리 방면으로 보고 인근 랜드마크에 양보한다
+            val dashParts = instr.split('—', '–')
+            if (dashParts.size > 1) {
+                val rawDash = dashParts.drop(1).joinToString(" ")
+                val t = cleanToken(rawDash)
+                if (t.isNotEmpty() && !rawDash.contains("방면")) return "$t 방면"
+            }
+            // ③ …에서 / …쪽
             FROM.find(instr)?.groupValues?.getOrNull(1)?.let { raw ->
                 val t = cleanToken(raw)
                 if (t.isNotEmpty()) return "$t 방면"
             }
+            // ④ 검증된 인근 랜드마크 우선 — 멀리 있는 `○○구청 방면` 보다 교차로 주변 시설을 먼저 쓴다
+            if (lmRaw.isNotEmpty()) return "$lmRaw 방면"
+            // ⑤ 안내문 `○○ 방면`(원거리 방면 문구)
+            BANGMYEON.find(instr)?.groupValues?.getOrNull(1)?.let { raw ->
+                val t = cleanToken(raw)
+                if (t.isNotEmpty()) return "$t 방면"
+            }
+            // ⑥ 안내문 속 도로명
             ROADISH.find(instr)?.groupValues?.getOrNull(1)?.let { raw ->
                 val t = cleanToken(raw)
                 if (t.isNotEmpty()) return t
             }
-            // v0.89 (#3): `좌회전 — 롯데마트` 처럼 경로 API 가 준 지점명(대시 뒤)도 방면 이름으로 쓴다
-            val dashParts = instr.split('—', '–')
-            if (dashParts.size > 1) {
-                val t = cleanToken(dashParts.drop(1).joinToString(" "))
-                if (t.isNotEmpty()) return "$t 방면"
-            }
         }
-        val lm = cleanToken(landmark?.trim().orEmpty())
-        if (lm.isNotEmpty()) return "$lm 방면"
-        val road = cleanToken(roadName?.trim().orEmpty())
+        if (lmRaw.isNotEmpty()) return "$lmRaw 방면"
+        val road = cleanToken(rename(roadName))
         if (road.isNotEmpty()) return road
-        val dest = cleanToken(destName?.trim().orEmpty())
+        val dest = cleanToken(rename(destName))
         if (dest.isNotEmpty()) return "$dest 방면"
         return ""
     }

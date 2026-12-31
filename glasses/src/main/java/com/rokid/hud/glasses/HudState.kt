@@ -234,6 +234,8 @@ data class HudState(
     val gpsEstimate: Boolean = false,
     /** v6.8: 연속 회전 주의요망 — 가운데 칸 `주의요망` 배지 + 진한 방향 표시 */
     val nextTurnCaution: Boolean = false,
+    /** v0.92 (#2): 다다음 회전 안내문 — 2단 `이어서 ○○` 표지·연속 분기 도식 좌우 판독 */
+    val nextTurnInstruction: String = "",
     /** v0.69 (6): 현재 주행 위치/도로명 강화 표시 — 고속도로명(`경부고속도로`) 또는 `인천 서구 가정동` */
     val locationLabel: String = "",
     /** v0.69 (8): 출발지·도착지 상세 명칭(건물명·관공서명·주차장명 + 행정동) */

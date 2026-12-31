@@ -159,7 +159,10 @@ object SignBoardPolicy {
         /** v0.87: 고속도로 안내 좌/우(`left`|`right`) — ramp/fork/exit/merge 의 갈래 방향 */
         highwayGuideSide: String = "",
         /** v0.87: 분기 문맥(다른 갈래·IC/JC 안내·방면 표지가 있는가) — 없으면 일반 직진에서 문형을 띄우지 않는다 */
-        branchContext: Boolean = false
+        branchContext: Boolean = false,
+        /** v0.92 (#3): 행정명칭 현행화·인근 랜드마크 우선 판정용 좌표(모르면 NaN) */
+        lat: Double = Double.NaN,
+        lng: Double = Double.NaN
     ): SignBoard? {
         // 분기 문맥 자동 판정: 좌우 안내·turn:lanes·방면 표지·안내문의 IC/JC/출구/분기 언급
         val branchCtx = branchContext || highwayGuideSide.isNotBlank() ||
@@ -170,8 +173,16 @@ object SignBoardPolicy {
         if (ourDir.isEmpty()) return null
         val phrase = parseDirectionPhrase(instruction)
         val tagTitle = destinationTag.split(';', ',').map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
-        var ourTitle = phrase.first.ifBlank { landmark.trim() }.ifBlank { tagTitle }
-        val ourSub1 = phrase.second
+        // v0.92 (#3 NEARBY-LANDMARK-AND-NATIONAL-ADMIN-RENAME-01): 문형 제목도 방면 라벨 단일 선택 함수를 쓴다 —
+        //   인근 랜드마크 우선·행정명칭 현행화가 우측 상자·음성과 한 값으로 움직인다.
+        val chosen = TurnDirectionLabelPolicy.nameOnly(
+            TurnDirectionLabelPolicy.chooseDirectionName(instruction, landmark, roadName, destinationTag, lat, lng)
+        )
+        val renamedTag = AdminRegionRenamePolicy.rename(tagTitle, lat, lng)
+        // v0.92 (#3): `청라·인천공항·영종` 처럼 · 로 묶인 방면은 첫 이름을 제목, 나머지를 보조로 나눈다(기존 문형과 같은 모양)
+        val chosenParts = chosen.split('·', 'ㆍ').map { it.trim() }.filter { it.isNotEmpty() }
+        var ourTitle = chosenParts.firstOrNull().orEmpty().ifBlank { renamedTag }
+        val ourSub1 = chosenParts.drop(1).joinToString("·").ifBlank { AdminRegionRenamePolicy.rename(phrase.second, lat, lng) }
         // 내 방향 제목은 16자 상한 — 안경 한 줄에 들어가게
         ourTitle = clean(ourTitle).take(16)
         val ourSub = clean(ourSub1).take(20)

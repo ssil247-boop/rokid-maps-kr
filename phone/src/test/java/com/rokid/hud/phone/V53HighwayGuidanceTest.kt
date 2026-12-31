@@ -120,7 +120,7 @@ class V53HighwayGuidanceTest {
         val jcGuide = V53HighwayGuidancePolicy.guideFor(kakaoStep("12시 방향", "서운JC", "경인고속도로"))!!
         assertEquals("서운JC 분기", V53HighwayGuidancePolicy.hudText(jcGuide))
         val dirGuide = V53HighwayGuidancePolicy.guideFor(kakaoStep("경인고속도로 서울 방면으로 왼쪽 방향", "가좌IC"))!!
-        assertEquals("서울 방면", V53HighwayGuidancePolicy.hudText(dirGuide))
+        assertEquals("서울 방향", V53HighwayGuidancePolicy.hudText(dirGuide))
         val tollGuide = V53HighwayGuidancePolicy.guideFor(kakaoStep("톨게이트 진입", "인천TG", "경인고속도로"))!!
         assertEquals("인천TG 요금소", V53HighwayGuidancePolicy.hudText(tollGuide))
         val toll = V53HighwayGuidancePolicy.guideFor(kakaoStep("톨게이트 진입", "인천TG", "경인고속도로"))!!

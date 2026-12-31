@@ -1859,6 +1859,20 @@ object HudRenderPolicy {
     /** v3.2: 예고 문구 중 화살표 글자를 뺀 글자(`이어서 110m`) — 안경 HudView 는 화살표를 도형으로 그린다. */
     fun tripleNextTurnText(distM: Int): String = if (distM < 0) "" else "이어서 ${tripleNextTurnDistance(distM)}"
 
+    /**
+     * v0.92 (#2 CONFUSING-ROAD-STACKED-SIGN-AND-VOICE-01): **2단 `이어서 ○○` 표지 문구** —
+     * 다음 기동 이름을 알 수 있고 간격이 300m([ConfusingForkPolicy.CHAIN_MAX_GAP_M]) 안이면 `이어서 좌회전`,
+     * 아니면 기존 거리 예고(`이어서 120m`)로 돌아간다(지어내지 않는다).
+     */
+    fun tripleChainNextText(distM: Int, maneuver: String?, instruction: String?): String {
+        if (maneuver.isNullOrBlank() || distM < 0) return ""
+        if (!com.rokid.hud.shared.guide.ConfusingForkPolicy.isChainGap(distM.toDouble())) {
+            return tripleNextTurnText(distM)
+        }
+        val lbl = com.rokid.hud.shared.guide.ConfusingForkPolicy.chainNextLabel(maneuver, instruction)
+        return lbl.ifBlank { tripleNextTurnText(distM) }
+    }
+
     // ── v0.87 (GANTRY-LAYOUT-ZONE-01 · GANTRY-OVERHEAD-SIGN-01): 문형(갠트리) 전용 레이아웃 ──
     /** 문형 헤더(거리·화살표) 줄 — 회전 줄·도로 줄 자리(52~131)를 대체한다 */
     const val TRIPLE_GANTRY_HEADER_TOP = 52f
@@ -2313,12 +2327,24 @@ object HudRenderPolicy {
     /** v0.90 (#15): 차량 미니맵 배율 상한(기준 배율 대비) — 기존 최대 2.25배 → 1.9배 */
     const val TRIPLE_MAP_MAX_ZOOM_FACTOR = 1.9f
 
-    /** v0.90 (#15): 회전 임박 기준 거리(m) — 이 안에서 경로선을 굵게 강조 */
+    /** v0.90 (#15): 회전 임박 기준 거리(m) — 속도를 모를 때 쓰는 기존 고정값 */
     const val TRIPLE_TURN_BOLD_DIST_M = 80.0
 
-    /** v0.90 (#15): 회전 임박(≤80m)인가 — 경로 리본 굵기 강조 판정 */
-    fun tripleTurnImminentBold(distM: Double): Boolean =
-        distM.isFinite() && distM in 0.0..TRIPLE_TURN_BOLD_DIST_M
+    /**
+     * v0.90 (#15): 회전 임박(≤80m)인가 — 경로 리본 굵기 강조 판정.
+     * v0.92 (OPT-02 TURN-TIMING-HUD-WIRE-01): 고정 80m → 속도×TTC([TurnTimingPolicy.atTurnRangeM] 5초) 기반.
+     *  - 40/60/80/100km/h → 55.6/83.3/111.1/138.9m (말이 나가는 시점 안내와 같은 임박 기준)
+     *  - 속도를 모르면(NaN·≤0) 기존 80m 고정값(호환).
+     */
+    fun tripleTurnImminentBold(distM: Double, speedKmh: Double = Double.NaN): Boolean {
+        if (!distM.isFinite() || distM < 0.0) return false
+        val limit = if (speedKmh.isFinite() && speedKmh > 0.0) {
+            com.rokid.hud.shared.guide.TurnTimingPolicy.atTurnRangeM(
+                com.rokid.hud.shared.guide.TurnTimingPolicy.GENERAL_AT_TURN_M, speedKmh
+            )
+        } else TRIPLE_TURN_BOLD_DIST_M
+        return distM <= limit
+    }
 
     /** v0.90 (#15): 경로선 코어 굵기 — 회전 임박이면 더 굵게(밝기는 #00FF66 유지) */
     fun tripleRouteCoreStroke(turnImminent: Boolean): Float =

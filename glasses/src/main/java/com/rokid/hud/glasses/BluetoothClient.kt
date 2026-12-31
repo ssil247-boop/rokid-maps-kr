@@ -373,6 +373,8 @@ class BluetoothClient(
                     doubleJct = parsed.msg.doubleJct,
                     gpsEstimate = parsed.msg.gpsEstimate,
                     nextTurnCaution = parsed.msg.nextTurnCaution,
+                    // v0.92 (#2): 다다음 회전 안내문 — 2단 `이어서 ○○` 표지·연속 분기 도식 좌우 판독
+                    nextTurnInstruction = parsed.msg.nextTurnInstruction,
                     // v0.69 (6)(8): 현재 위치/도로명 표시 · 출발/도착 상세와 건물 외곽선
                     locationLabel = parsed.msg.locationLabel,
                     originDetail = parsed.msg.originDetail,

@@ -119,7 +119,7 @@ class V087GlassesTest {
         // HudView: 2단 활성 시 doubleJct·confusingFork 를 이중 표시하지 않는다
         assertTrue(hudView.contains("val doubleJct = if (isDriving() && !gantryChainOn)"))
         assertTrue(hudView.contains("val confusingFork = if (isDriving() && !eyeMinimal && !gantryChainOn)"))
-        assertTrue(hudView.contains("이어서 \${HudRenderPolicy.tripleNextTurnDistance(state.nextTurnDistM)}"))
+        assertTrue(hudView.contains("HudRenderPolicy.tripleChainNextText(state.nextTurnDistM, state.nextTurnManeuver, state.nextTurnInstruction)"))
     }
 
     @Test

@@ -58,8 +58,8 @@ object TripleRoadSignPolicy {
      * 방면명 다듬기 — 앞머리 방향 동사·거리 꾸밈말·꼬리 `방면`/`까지`·구분자를 뗀다.
      * 예: `"좌회전 — 봉오대로"` → `"봉오대로"`, `"약 300m 앞 우회전"` → `""`(이름 없음), `"부평IC 출구 방면"` → `"부평IC 출구"`.
      */
-    fun cleanName(raw: String?): String {
-        var s = raw?.trim().orEmpty()
+    fun cleanName(raw: String?, lat: Double = Double.NaN, lng: Double = Double.NaN): String {
+        var s = AdminRegionRenamePolicy.rename(raw, lat, lng)
         if (s.isEmpty()) return ""
         s = s.replace(
             Regex("^(좌회전|우회전|직진|유턴|급\\s*(좌|우)회전|왼쪽\\s*대각선\\s*방향|오른쪽\\s*대각선\\s*방향|대각선)\\s*[—\\-:·/]?\\s*"),
@@ -134,9 +134,17 @@ object TripleRoadSignPolicy {
         roadName: String?,
         fallbackText: String?,
         /** v0.86: OSM `ref` 노선번호 — 없으면 빈 문자열(방패 생략) */
-        ref: String = ""
+        ref: String = "",
+        /** v0.92 (#2): IC/JC 출구 이름(`DoubleJctPolicy.exitLabel`) — 있으면 `○○ 방면` 보다 우선(지어내기 금지) */
+        icLabel: String = "",
+        /** v0.92 (#3): 행정명칭 현행화 좌표(모르면 NaN) */
+        lat: Double = Double.NaN,
+        lng: Double = Double.NaN
     ): SignSpec {
-        val name = sequenceOf(cleanName(dirLabel), cleanName(roadName), cleanName(fallbackText))
+        val name = sequenceOf(
+            cleanName(icLabel, lat, lng), cleanName(dirLabel, lat, lng),
+            cleanName(roadName, lat, lng), cleanName(fallbackText, lat, lng)
+        )
             .firstOrNull { it.isNotBlank() }.orEmpty()
         return SignSpec(
             arrowManeuver = arrowManeuver(maneuver),

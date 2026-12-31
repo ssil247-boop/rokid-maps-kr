@@ -26,6 +26,11 @@ object ConfusingForkPolicy {
     /** 연속 분기로 보는 최대 간격(m) */
     const val MAX_GAP_M = 150.0
     const val MIN_GAP_M = 5.0
+    /**
+     * v0.92 (#2 CONFUSING-ROAD-STACKED-SIGN-AND-VOICE-01): **2단 `이어서` 표지·연속 음성 안내 전용 간격 상한(m)**.
+     * 기존 연속 분기 도식([MAX_GAP_M] 150m)은 그대로 두고, 표지·음성의 `이어서 ○○` 예고만 300m 까지 확대한다(오탐 방지 분리).
+     */
+    const val CHAIN_MAX_GAP_M = 300.0
     /** 주의 문구 */
     const val CAUTION_TEXT = "잘못 진입 주의"
 
@@ -133,5 +138,44 @@ object ConfusingForkPolicy {
         KIND_OVERPASS -> "고가 분기"
         KIND_BRIDGE -> "대교 진입"
         else -> "연속 분기"
+    }
+
+    // ── v0.92 (#2): `이어서 ○○` 2단 표지·연속 음성 예고 ──────────────────────────
+
+    /** 2단 `이어서` 표지·연속 음성 예고를 띄우는 간격인가 — [MIN_GAP_M] .. [CHAIN_MAX_GAP_M]. */
+    fun isChainGap(gapM: Double): Boolean =
+        gapM.isFinite() && gapM >= MIN_GAP_M && gapM <= CHAIN_MAX_GAP_M
+
+    /**
+     * 다음 기동의 짧은 이름 — `좌회전`·`우회전`·`유턴`·`직진`·`회전교차로`·`진출`·`합류`·`진입`.
+     * 방향을 알 수 없거나 도착·출발이면 빈 문자열(지어내지 않는다).
+     */
+    fun nextActionWord(maneuver: String?, instruction: String? = null): String {
+        val m = maneuver?.trim()?.lowercase().orEmpty()
+        if (m.isEmpty()) return ""
+        if (m.contains("arrive") || m.contains("depart") || m.contains("start")) return ""
+        if (m.contains("roundabout") || m.contains("rotary")) return "회전교차로"
+        if (m.contains("uturn") || m.contains("u_turn") || m.contains("u turn") || m.contains("reverse")) return "유턴"
+        if (m.contains("sharp_left") || m.contains("sharp left")) return "급좌회전"
+        if (m.contains("sharp_right") || m.contains("sharp right")) return "급우회전"
+        if (m.contains("left")) return "좌회전"
+        if (m.contains("right")) return "우회전"
+        if (m.contains("straight") || m.contains("continue")) return "직진"
+        if (m.contains("merge")) return "합류"
+        if (m.contains("exit")) return "진출"
+        if (m.contains("ramp") || m.contains("fork")) {
+            return when (sideOf(m, instruction)) {
+                "left" -> "좌측 진출"
+                "right" -> "우측 진출"
+                else -> "진입"
+            }
+        }
+        return ""
+    }
+
+    /** 2단 표지용 `이어서 좌회전` — 다음 기동을 알 수 없으면 빈 문자열. */
+    fun chainNextLabel(maneuver: String?, instruction: String? = null): String {
+        val w = nextActionWord(maneuver, instruction)
+        return if (w.isEmpty()) "" else "이어서 $w"
     }
 }

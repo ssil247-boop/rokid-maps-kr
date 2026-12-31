@@ -248,7 +248,7 @@ class V090Wave2Test {
         assertTrue(svc.contains("val guidanceInstr = guidanceStep?.instruction.orEmpty()"))
         assertTrue(svc.contains("com.rokid.hud.shared.guide.RoundaboutPolicy.exitNumber(guidanceInstr) ?: -1"))
         assertTrue(svc.contains("firstInstruction = guidanceInstr"))
-        assertTrue(svc.contains("instruction = guidanceInstr, firstManeuver"))
+        assertTrue(svc.contains("instruction = guidanceInstr, rawManeuver = rawManeuver,"))
         assertTrue(svc.contains("signBoardEncoded(turn, rawManeuver, guidanceInstr"))
         assertTrue(svc.contains("val guidanceStep2 = turn?.step ?: navigationManager?.currentStep"))
         assertTrue(svc.contains("val guidanceInstr2 = guidanceStep2?.instruction.orEmpty()"))

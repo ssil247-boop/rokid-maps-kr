@@ -273,7 +273,8 @@ object V53HighwayGuidancePolicy {
                 ic.isNotBlank() -> "${d} 앞 ${ic}${dir}${side} 도로입니다."
                 else -> "${d} 앞 ${if (guide.kind == HighwayGuideKind.JUNCTION) "분기점" else "나들목"}입니다."
             }
-            HighwayGuideKind.DIRECTION -> "${d} 앞 ${guide.highwayName}${dir}${side} 방향입니다."
+            // v0.92 (OPT-04): 음성은 `방면` — 화면(`방향`)과 접미 역전 수정
+            HighwayGuideKind.DIRECTION -> "${d} 앞 ${guide.highwayName}${dir}${side} 방면입니다."
             HighwayGuideKind.TOLLGATE -> "${d} 앞 ${ic.ifBlank { "요금소" }}${if (ic.isNotBlank()) " 요금소" else ""}가 있습니다."
         }
     }
@@ -302,7 +303,7 @@ object V53HighwayGuidancePolicy {
                 ic.isNotBlank() -> "잠시 후 ${ic}${dir}${side} 도로입니다."
                 else -> "잠시 후 ${if (guide.kind == HighwayGuideKind.JUNCTION) "분기점" else "나들목"}입니다."
             }
-            HighwayGuideKind.DIRECTION -> "잠시 후 ${guide.highwayName}${dir}${side} 방향입니다."
+            HighwayGuideKind.DIRECTION -> "잠시 후 ${guide.highwayName}${dir}${side} 방면입니다."
             HighwayGuideKind.TOLLGATE -> "이어서 요금소가 있습니다."
         }
     }
@@ -377,7 +378,8 @@ object V53HighwayGuidancePolicy {
         HighwayGuideKind.JUNCTION -> if (guide.icName.isNotBlank()) "${guide.icName} 분기" else "분기"
         HighwayGuideKind.IC -> guide.icName.ifBlank { "나들목" }
         HighwayGuideKind.TOLLGATE -> if (guide.icName.isNotBlank()) "${guide.icName} 요금소" else "요금소"
-        HighwayGuideKind.DIRECTION -> if (guide.direction.isNotBlank()) "${guide.direction} 방면" else guide.highwayName
+        // v0.92 (OPT-04): 화면은 `방향` — 음성(`방면`)과 역전돼 있던 것을 바로잡는다
+        HighwayGuideKind.DIRECTION -> if (guide.direction.isNotBlank()) "${guide.direction} 방향" else guide.highwayName
     }
 }
 
