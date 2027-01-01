@@ -199,8 +199,10 @@ object VoiceFieldReportParser {
     }
 
     private fun isCancel(t: String): Boolean =
-        listOf("안내취소", "내비취소", "길안내종료", "내비종료", "경로취소", "안내종료", "내비게이션취소",
-            "안내그만", "내비그만", "그만해", "안내중지").any { t.contains(it) } ||
+        // v0.96 (#5 `v0.96-CANCEL-COMMAND-NOT-FEEDBACK-01`): "안내 종료"·"내비 종료"·"길안내 종료" 등은
+        //   음성제보가 아니라 **길안내 종료 명령**이다(공백·문장부호는 normalize 가 지운다).
+        VoiceCancelFeedbackPolicy.CANCEL_PHRASES.any { t.contains(it) } ||
+            listOf("그만해").any { t.contains(it) } ||
             t == "종료" || t == "취소" || t == "취소해" || t == "그만"
 
     /** v6.0 P5-11: 그 구역 문구 뒤쪽에서만 부정어를 찾아 등록/해제를 판정한다. */

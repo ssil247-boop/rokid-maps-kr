@@ -88,7 +88,8 @@ class V089Wave1Test {
         assertEquals("봉오대로 방향", TurnDirectionLabelPolicy.screenLabel("좌회전", "봉오대로"))
         assertEquals("삼산경찰서 방향", TurnDirectionLabelPolicy.screenLabel("우회전", "", "삼산경찰서"))
         assertEquals("롯데마트", TurnDirectionLabelPolicy.voiceName("좌회전 — 롯데마트", "봉오대로"))
-        assertEquals("가정역 사거리 방면", TurnDirectionLabelPolicy.label("가정역 사거리에서 좌회전", "봉오대로"))
+        // v0.96 (#1·#4): 교차로 위치명(사거리)은 방면 후보에서 빠지고 도로명이 먼저
+        assertEquals("봉오대로", TurnDirectionLabelPolicy.label("가정역 사거리에서 좌회전", "봉오대로"))
         val view = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudView.kt").readText()
         assertTrue(view.contains("TurnDirectionLabelPolicy.screenLabel("))
         assertTrue(view.contains("TurnDirectionLabelPolicy.toScreen(lbl.text)"))
@@ -279,7 +280,8 @@ class V089Wave1Test {
         assertTrue(demo.contains("val alightAlert: String = \"\""))
         assertTrue(demo.contains("SubwayHudPolicy.alightAlert(true, left, alightName)"))
         assertTrue(demo.contains("UnderpassClassifier.classifyStep(next)"))
-        assertTrue(demo.contains("StepVoiceRules.directionName(next.instruction, next.maneuver, next.landmark, underpass, next.locationLat, next.locationLng)"))
+        assertTrue(demo.contains("StepVoiceRules.directionName("))
+        assertTrue(demo.contains("roadName = next.roadName, destName = destinationName"))
         assertTrue(svc.contains("tollName = demoTollName"))
         assertTrue(svc.contains("tollFareSource = demoTollSource"))
         assertTrue(svc.contains("transitBoardText = frame.transitBoardText"))
@@ -292,9 +294,9 @@ class V089Wave1Test {
     fun `V089 버전은 95 와 0_89 이다`() {
         val phone = repoFile("phone/build.gradle.kts").readText()
         val glasses = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phone.contains("versionCode = 101"))
-        assertTrue(phone.contains("versionName = \"0.95\""))
-        assertTrue(glasses.contains("versionCode = 101"))
-        assertTrue(glasses.contains("versionName = \"0.95\""))
+        assertTrue(phone.contains("versionCode = 102"))
+        assertTrue(phone.contains("versionName = \"0.96\""))
+        assertTrue(glasses.contains("versionCode = 102"))
+        assertTrue(glasses.contains("versionName = \"0.96\""))
     }
 }

@@ -117,10 +117,11 @@ class V092PoliciesTest {
         assertEquals("서구청 방향", TurnDirectionLabelPolicy.screenLabel(
             "좌회전 — 서구청 방면", "봉오대로", null, null, 36.351, 127.384
         ))
-        // 기존 우선순위 유지(교차로명·대시 지점명·도로명·랜드마크 폴백)
-        assertEquals("가정역 사거리 방면", TurnDirectionLabelPolicy.label("가정역 사거리에서 좌회전", "봉오대로"))
+        // 기존 우선순위 유지(대시 지점명·도로명·랜드마크 폴백) — v0.96 (#1·#4): 교차로 위치명은 방면 1순위에서 빠지고 도로명이 먼저
+        assertEquals("봉오대로", TurnDirectionLabelPolicy.label("가정역 사거리에서 좌회전", "봉오대로"))
         assertEquals("롯데마트 방향", TurnDirectionLabelPolicy.screenLabel("좌회전 — 롯데마트", "봉오대로"))
-        assertEquals("봉오대로 방면", TurnDirectionLabelPolicy.label("봉오대로 방면으로 우회전", "가정로"))
+        // v0.96 (#4): 도로명은 접미 없이 최후 폴백(`봉오대로`) — 화면 `봉오대로 방향`·음성 `봉오대로 방면` 으로 같게 쓰인다
+        assertEquals("봉오대로", TurnDirectionLabelPolicy.label("봉오대로 방면으로 우회전", "가정로"))
         assertEquals("삼산경찰서 방향", TurnDirectionLabelPolicy.screenLabel("우회전", "", "삼산경찰서"))
     }
 

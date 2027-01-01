@@ -162,7 +162,10 @@ object SignBoardPolicy {
         branchContext: Boolean = false,
         /** v0.92 (#3): 행정명칭 현행화·인근 랜드마크 우선 판정용 좌표(모르면 NaN) */
         lat: Double = Double.NaN,
-        lng: Double = Double.NaN
+        lng: Double = Double.NaN,
+        /** v0.96 (#1 · #4): 진출 방위·랜드마크 방위(도) — 모르면 NaN(역방향 가드 생략) */
+        outgoingBearingDeg: Double = Double.NaN,
+        landmarkBearingDeg: Double = Double.NaN
     ): SignBoard? {
         // 분기 문맥 자동 판정: 좌우 안내·turn:lanes·방면 표지·안내문의 IC/JC/출구/분기 언급
         val branchCtx = branchContext || highwayGuideSide.isNotBlank() ||
@@ -173,10 +176,21 @@ object SignBoardPolicy {
         if (ourDir.isEmpty()) return null
         val phrase = parseDirectionPhrase(instruction)
         val tagTitle = destinationTag.split(';', ',').map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+        val osmSlots = parseOsmSlots(turnLanesRaw, destinationLanesRaw)
+        // v0.96 (#4): OSM destination:lanes 중 **내 진행 방향 칸**의 실제 방면 문자열만 보탠다(다른 차로 지명을 끌어오지 않는다)
+        val mineOsmDest = osmSlots.firstOrNull { it.dir == ourDir }
+            ?.let { listOf(it.title, it.sub1).filter { s -> s.isNotBlank() }.joinToString("·") }.orEmpty()
         // v0.92 (#3 NEARBY-LANDMARK-AND-NATIONAL-ADMIN-RENAME-01): 문형 제목도 방면 라벨 단일 선택 함수를 쓴다 —
         //   인근 랜드마크 우선·행정명칭 현행화가 우측 상자·음성과 한 값으로 움직인다.
+        // v0.96 (#1·#4): 진출 방위 역방향 랜드마크 탈락 · 신도시·권역 지명은 OSM destination 실제 값에서만.
+        //   OSM destination/destination:lanes 는 ‘목적지’가 아니라 방면 이름이므로 extraNames 로 넘긴다.
         val chosen = TurnDirectionLabelPolicy.nameOnly(
-            TurnDirectionLabelPolicy.chooseDirectionName(instruction, landmark, roadName, destinationTag, lat, lng)
+            TurnDirectionLabelPolicy.chooseDirectionName(
+                instruction, landmark, roadName, null, lat, lng,
+                outgoingBearingDeg = outgoingBearingDeg,
+                landmarkBearingDeg = landmarkBearingDeg,
+                extraNames = listOf(mineOsmDest, destinationTag).filter { it.isNotBlank() }.joinToString(";")
+            )
         )
         val renamedTag = AdminRegionRenamePolicy.rename(tagTitle, lat, lng)
         // v0.92 (#3): `청라·인천공항·영종` 처럼 · 로 묶인 방면은 첫 이름을 제목, 나머지를 보조로 나눈다(기존 문형과 같은 모양)
@@ -187,7 +201,7 @@ object SignBoardPolicy {
         ourTitle = clean(ourTitle).take(16)
         val ourSub = clean(ourSub1).take(20)
         val mine = SignSlot(ourDir, ourTitle, ourSub)
-        val others = parseOsmSlots(turnLanesRaw, destinationLanesRaw)
+        val others = osmSlots
             .filter { it.dir != ourDir && it.title.isNotBlank() }
             .map { it.copy(title = clean(it.title).take(10), sub1 = clean(it.sub1).take(16)) }
         // L → S → R/U 순으로 정렬, 최대 MAX_SLOTS 칸 — v0.71.1: 내 방향(U턴 등)이 4번째로 밀려 통째로 사라지지 않도록 내 방향 자리를 남겨 둔다

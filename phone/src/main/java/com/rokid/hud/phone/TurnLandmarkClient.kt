@@ -2,6 +2,7 @@ package com.rokid.hud.phone
 
 import android.content.Context
 import android.util.Log
+import com.rokid.hud.shared.guide.OutgoingDirectionGuardPolicy
 import com.rokid.hud.shared.protocol.LaneInfo
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,8 +24,17 @@ data class TurnPointInfo(
     val destinationLanesRaw: String = "",
     val destinationTag: String = "",
     /** v0.86 (ROUNDABOUT-ROUTE-SHIELD-OSM-01): OSM way `ref` 노선번호(예: `120`·`42`) — 없으면 빈 문자열(방패 생략) */
-    val ref: String = ""
+    val ref: String = "",
+    /** v0.96 (#1): 교차로 좌표 → 랜드마크 방위(도). 좌표가 있는 시설만 채워진다(모르면 NaN). */
+    val landmarkBearingDeg: Double = Double.NaN
 ) {
+    /**
+     * v0.96 (#1 `v0.96-INTERSECTION-OUTGOING-DIR-GUARD-01`): 진출 방위 역방향(|Δ| > 90°) 랜드마크는
+     * 방면·방향 안내에서 **무조건 탈락**시킨다. 방위를 모르면 그대로 쓴다(좌표가 있을 때만 탈락).
+     */
+    fun directionLandmark(outgoingBearingDeg: Double): String =
+        if (landmark.isNotBlank() && OutgoingDirectionGuardPolicy.allowed(outgoingBearingDeg, landmarkBearingDeg)) landmark else ""
+
     val isEmpty: Boolean get() = landmark.isBlank() && lanes.isEmpty() &&
         turnLanesRaw.isBlank() && destinationLanesRaw.isBlank() && destinationTag.isBlank() && ref.isBlank()
 
@@ -164,7 +174,8 @@ object TurnLandmarkClient {
                     turnLanesRaw = o.optString("tlr", ""),
                     destinationLanesRaw = o.optString("dlr", ""),
                     destinationTag = o.optString("dt", ""),
-                    ref = o.optString("ref", "")
+                    ref = o.optString("ref", ""),
+                    landmarkBearingDeg = o.optDouble("lmb", Double.NaN)
                 )
                 diskCache[k] = CacheEntry(info, at)
             }
@@ -188,6 +199,7 @@ object TurnLandmarkClient {
                 o.put("dlr", e.info.destinationLanesRaw)
                 o.put("dt", e.info.destinationTag)
                 o.put("ref", e.info.ref)
+                o.put("lmb", if (e.info.landmarkBearingDeg.isNaN()) JSONObject.NULL else e.info.landmarkBearingDeg)
                 val la = JSONArray()
                 for (lane in e.info.lanes) {
                     val lo = JSONObject()
@@ -236,6 +248,8 @@ object TurnLandmarkClient {
         lon: Double,
         maneuver: String,
         headingDeg: Double,
+        /** v0.96 (#1): 회전 뒤 진출 방위(도) — 역방향 랜드마크 후보 탈락에 쓴다. 모르면 NaN. */
+        outgoingBearingDeg: Double = Double.NaN,
         onResult: (TurnPointInfo) -> Unit
     ) {
         cached(lat, lon)?.let { onResult(it); return }
@@ -245,7 +259,7 @@ object TurnLandmarkClient {
         val app = context.applicationContext
         executor.execute {
             try {
-                val found = lookupBlocking(app, lat, lon, maneuver, headingDeg)
+                val found = lookupBlocking(app, lat, lon, maneuver, headingDeg, outgoingBearingDeg)
                 if (found != null && !found.isEmpty) onResult(found)
             } catch (e: Exception) {
                 Log.d(TAG, "회전 지점 조회 실패: ${e.message}")
@@ -256,15 +270,18 @@ object TurnLandmarkClient {
     }
 
     /** v0.90 (#13): 묶음 조회 대상 한 곳 — 좌표·방향 표기·접근 방위. */
-    data class BatchTarget(val lat: Double, val lon: Double, val maneuver: String, val headingDeg: Double)
+    data class BatchTarget(
+        val lat: Double, val lon: Double, val maneuver: String, val headingDeg: Double,
+        val outgoingBearingDeg: Double = Double.NaN
+    )
 
     /** 회전 스텝들의 좌표를 미리 조회해 둔다(경로 계산 직후 호출). v3.6: 직진 차선 안내용 스텝도 미리 조회한다. */
     fun prefetch(context: Context, steps: List<NavigationStep>) {
-        data class Target(val lat: Double, val lon: Double, val maneuver: String, val headingDeg: Double)
+        data class Target(val lat: Double, val lon: Double, val maneuver: String, val headingDeg: Double, val outgoingBearingDeg: Double)
         val all = steps.mapIndexedNotNull { i, s ->
             if (!isLaneStep(s)) return@mapIndexedNotNull null
             if (s.locationLat == 0.0 && s.locationLng == 0.0) return@mapIndexedNotNull null
-            Target(s.locationLat, s.locationLng, s.maneuver, approachHeading(steps, i))
+            Target(s.locationLat, s.locationLng, s.maneuver, approachHeading(steps, i), outgoingBearing(steps, i))
         }.filter { cached(it.lat, it.lon) == null }
         // 회전 스텝을 먼저, 그 다음 직진 스텝을 조회한다(직진이 많아 회전 조회를 굶기지 않게).
         val turns = all.filter { isTurnManeuver(it.maneuver) }.distinctBy { it.lat to it.lon }.take(MAX_PREFETCH)
@@ -276,7 +293,7 @@ object TurnLandmarkClient {
             // v0.90 (#13 TURN-LANE-FETCH-THROTTLE-01): 앞 회전 여러 곳은 **한 번의 Overpass 쿼리**로 묶어 조회한다
             var startIdx = 0
             if (turns.size >= 2) {
-                val batch = turns.map { BatchTarget(it.lat, it.lon, it.maneuver, it.headingDeg) }
+                val batch = turns.map { BatchTarget(it.lat, it.lon, it.maneuver, it.headingDeg, it.outgoingBearingDeg) }
                 try {
                     if (lookupBatchBlocking(appContext, batch)) startIdx = turns.size
                 } catch (e: Exception) {
@@ -286,7 +303,7 @@ object TurnLandmarkClient {
             for ((idx, t) in targets.withIndex()) {
                 if (idx < startIdx) continue
                 try {
-                    lookupBlocking(appContext, t.lat, t.lon, t.maneuver, t.headingDeg)
+                    lookupBlocking(appContext, t.lat, t.lon, t.maneuver, t.headingDeg, t.outgoingBearingDeg)
                 } catch (e: Exception) {
                     Log.w(TAG, "prefetch 실패 ${key(t.lat, t.lon)}: ${e.message}")
                 }
@@ -331,14 +348,16 @@ object TurnLandmarkClient {
                 val at = System.currentTimeMillis()
                 for (t in pending) {
                     val pick = pickLanes(json, t.lat, t.lon, t.maneuver, t.headingDeg)
+                    val namePick = pickBestName(json, t.lat, t.lon, t.headingDeg, t.outgoingBearingDeg)
                     val info = TurnPointInfo(
-                        landmark = pickBestName(json, t.lat, t.lon, t.headingDeg) ?: "",
+                        landmark = namePick?.name ?: "",
                         lanes = pick.lanes,
                         wayBearingDeg = pick.wayBearingDeg,
                         turnLanesRaw = pick.turnLanesRaw,
                         destinationLanesRaw = pick.destinationLanesRaw,
                         destinationTag = pick.destinationTag,
-                        ref = pickRoadRef(json, t.lat, t.lon, t.headingDeg)
+                        ref = pickRoadRef(json, t.lat, t.lon, t.headingDeg),
+                        landmarkBearingDeg = namePick?.bearingDeg ?: Double.NaN
                     )
                     val k = key(t.lat, t.lon)
                     cache[k] = CacheEntry(info, at)
@@ -370,6 +389,17 @@ object TurnLandmarkClient {
         return Double.NaN
     }
 
+    /**
+     * v0.96 (#1): [index] 회전 지점을 **통과한 뒤 진행 방위(진출 방위)** — 같은 좌표는 건너뛰고 다음에 나오는
+     * 서로 다른 스텝 좌표로 계산한다. 뒤쪽 지점이 없으면 NaN(판정 불가 → 가드 생략).
+     */
+    internal fun outgoingBearing(steps: List<NavigationStep>, index: Int): Double {
+        val cur = steps.getOrNull(index) ?: return Double.NaN
+        if (cur.locationLat == 0.0 && cur.locationLng == 0.0) return Double.NaN
+        val pts = steps.map { it.locationLat to it.locationLng }
+        return OutgoingDirectionGuardPolicy.outgoingBearing(pts, index)
+    }
+
     /** v5.7: way 방향과 차량 방위가 60° 이상 어긋나면 칸 순서를 뒤집어야 한다. */
     internal fun shouldReverseLaneOrder(wayBearingDeg: Double, headingDeg: Double): Boolean {
         if (wayBearingDeg.isNaN() || !headingDeg.isFinite()) return false
@@ -399,7 +429,9 @@ object TurnLandmarkClient {
         lon: Double,
         maneuver: String = "",
         /** v5.7: 차량 진행 방위(도) — way 와 방향이 어긋나면 차선 순서를 뒤집고 후보 정렬에 쓴다. 모르면 NaN. */
-        headingDeg: Double = Double.NaN
+        headingDeg: Double = Double.NaN,
+        /** v0.96 (#1): 회전 뒤 진출 방위(도) — 역방향 랜드마크는 후보에서 무조건 탈락. 모르면 NaN. */
+        outgoingBearingDeg: Double = Double.NaN
     ): TurnPointInfo {
         cached(lat, lon)?.let { return it }
         // v0.90 (#13): 디스크 캐시(7일)에 있으면 Overpass 를 다시 묻지 않는다
@@ -415,7 +447,7 @@ object TurnLandmarkClient {
             naverBuildingName(lat, lon, keys.naverClientId, keys.naverClientSecret)
         } else null
 
-        val osm = overpassInfo(lat, lon, maneuver, headingDeg)
+        val osm = overpassInfo(lat, lon, maneuver, headingDeg, outgoingBearingDeg)
         val landmark = when {
             osm.info.landmark.isNotBlank() -> osm.info.landmark
             naverBuilding != null -> naverBuilding
@@ -423,7 +455,7 @@ object TurnLandmarkClient {
         }
         val info = TurnPointInfo(
             landmark, osm.info.lanes, osm.info.wayBearingDeg, osm.info.turnLanesRaw,
-            osm.info.destinationLanesRaw, osm.info.destinationTag, osm.info.ref
+            osm.info.destinationLanesRaw, osm.info.destinationTag, osm.info.ref, osm.info.landmarkBearingDeg
         )
         // v0.86: OSM 조회가 성공했을 때만 캐시한다 — 실패(전 엔드포인트 오류·해석 실패)는 빈 값을 영구 캐시하지 않는다.
         if (osm.ok) {
@@ -485,7 +517,13 @@ object TurnLandmarkClient {
 
     private data class OsmLookup(val info: TurnPointInfo, val ok: Boolean)
 
-    private fun overpassInfo(lat: Double, lng: Double, maneuver: String, headingDeg: Double = Double.NaN): OsmLookup {
+    private fun overpassInfo(
+        lat: Double,
+        lng: Double,
+        maneuver: String,
+        headingDeg: Double = Double.NaN,
+        outgoingBearingDeg: Double = Double.NaN
+    ): OsmLookup {
         if (System.currentTimeMillis() < backoffUntil) return OsmLookup(TurnPointInfo(), false)
         val r = SEARCH_RADIUS_M
         val lr = LANE_SEARCH_RADIUS_M
@@ -511,14 +549,16 @@ object TurnLandmarkClient {
             try {
                 val json = JSONObject(body)
                 val pick = pickLanes(json, lat, lng, maneuver, headingDeg)
+                val namePick = pickBestName(json, lat, lng, headingDeg, outgoingBearingDeg)
                 val info = TurnPointInfo(
-                    landmark = pickBestName(json, lat, lng, headingDeg) ?: "",
+                    landmark = namePick?.name ?: "",
                     lanes = pick.lanes,
                     wayBearingDeg = pick.wayBearingDeg,
                     turnLanesRaw = pick.turnLanesRaw,
                     destinationLanesRaw = pick.destinationLanesRaw,
                     destinationTag = pick.destinationTag,
-                    ref = pickRoadRef(json, lat, lng, headingDeg)
+                    ref = pickRoadRef(json, lat, lng, headingDeg),
+                    landmarkBearingDeg = namePick?.bearingDeg ?: Double.NaN
                 )
                 backoffMs = INITIAL_BACKOFF_MS // v0.83: 성공하면 백오프 초기화
                 OverpassSharedGate.mark("turn", lat, lng) // v0.86: 성공 후에만 게이트 기록
@@ -596,10 +636,21 @@ object TurnLandmarkClient {
         }
     }
 
-    private fun pickBestName(json: JSONObject, lat: Double, lng: Double, headingDeg: Double = Double.NaN): String? {
+    /** v0.96 (#1): 고른 랜드마크 이름과 교차로 → 랜드마크 방위(도). */
+    internal data class NamePick(val name: String, val bearingDeg: Double)
+
+    private fun pickBestName(
+        json: JSONObject,
+        lat: Double,
+        lng: Double,
+        headingDeg: Double = Double.NaN,
+        outgoingBearingDeg: Double = Double.NaN
+    ): NamePick? {
         val elements = json.optJSONArray("elements") ?: return null
         // v0.83 (LANDMARK-DIRECTION-GUARD-01): 진행 방향 뒤편(각도 > 90°) 상점이 가깝다는 이유로 선택되던 것을 막는다
-        data class Candidate(val name: String, val priority: Int, val distance: Double, val behind: Boolean)
+        // v0.96 (#1 `v0.96-INTERSECTION-OUTGOING-DIR-GUARD-01`): **진출 방위(outgoing) 역방향(|Δ| > 90°) 후보는 무조건 탈락**시킨다.
+        //   계양구청 사거리에서 계양구청 반대 방향으로 회전할 때 교차로 옆 계양구청이 "계양구청 방면"으로 안내되던 오류.
+        data class Candidate(val name: String, val priority: Int, val distance: Double, val behind: Boolean, val bearing: Double)
 
         val candidates = ArrayList<Candidate>()
         for (i in 0 until elements.length()) {
@@ -610,8 +661,10 @@ object TurnLandmarkClient {
             if (name.all { it.isDigit() }) continue
             val (elLat, elLng) = centerOf(el) ?: continue
             val dist = haversineM(lat, lng, elLat, elLng)
-            val bearing = bearingDeg(lat, lng, elLat, elLng).toFloat()
-            val behind = headingDeg.isFinite() && angleDelta(bearing, headingDeg.toFloat()) > 90f
+            val bearing = bearingDeg(lat, lng, elLat, elLng).toFloat().toDouble()
+            // v0.96 (#1): 좌표가 있는 시설이 진출 방향의 역방향(|Δ| > 90°)이면 후보에서 무조건 탈락
+            if (!OutgoingDirectionGuardPolicy.allowed(outgoingBearingDeg, bearing)) continue
+            val behind = headingDeg.isFinite() && angleDelta(bearing.toFloat(), headingDeg.toFloat()) > 90f
             val priority = when {
                 tags.has("shop") -> 0
                 tags.has("amenity") -> {
@@ -626,11 +679,22 @@ object TurnLandmarkClient {
                 tags.has("building") -> 3
                 else -> 4
             }
-            candidates.add(Candidate(name, priority, dist, behind))
+            candidates.add(Candidate(name, priority, dist, behind, bearing))
         }
         if (candidates.isEmpty()) return null
         // 진행 방향 앞쪽 후보를 먼저 고르고, 앞쪽이 없으면 뒤쪽 후보로 폴백한다(지어내지 않음).
-        return candidates.sortedWith(compareBy({ it.behind }, { it.priority }, { it.distance })).first().name
+        // v0.96 (#1): 진출 방위와 정면으로 맞는(|Δ| ≤ 45°) 후보를 먼저 쓴다 — 옆·뒤쪽 시설보다 진행 방면 시설이 방면명답다.
+        val sorted = candidates.sortedWith(
+            compareBy<Candidate>(
+                { c ->
+                    val d = OutgoingDirectionGuardPolicy.angleDeltaDeg(outgoingBearingDeg, c.bearing)
+                    if (d.isFinite() && d > 45.0) 1 else 0
+                },
+                { it.behind }, { it.priority }, { it.distance }
+            )
+        )
+        val best = sorted.first()
+        return NamePick(best.name, best.bearing)
     }
 
     private data class LanePick(

@@ -804,6 +804,10 @@ class NavigationDemoPlayer(
             legs = ArrayList(pruneTransitWalkLegs(legs))
         }
 
+        // v0.96 (#1 `v0.96-INTERSECTION-OUTGOING-DIR-GUARD-01`): fromRoute 모의주행도 실주행과 같이
+        //   진출 방위(outgoing) 역방향(|Δ| > 90°) 랜드마크를 방면·방향 안내에서 탈락시킨다(3경로 공통).
+        if (mode == TravelMode.DRIVING) legs = ArrayList(guardDirectionLandmarks(legs))
+
         // 시간 배분 — ① 실주행 기록 재생 ② 도보·자전거·대중교통 1× 현실 속도 ③ 차량 30초 압축
         if (replay != null) {
             // v0.75 (DEMO-REPLAY-01): 기록된 속도·타이밍 그대로 — 각 구간 시각을 기록 타임라인에서 가져온다
@@ -1417,6 +1421,23 @@ class NavigationDemoPlayer(
         )
     }
 
+    /**
+     * v0.96 (#1): 각 구간의 랜드마크가 그 회전을 지나간 뒤 진행 방위(진출 방위)의 역방향(|Δ| > 90°)이면 지운다.
+     * 좌표(방위)를 모르는 랜드마크는 그대로 둔다(지어내지 않는다).
+     */
+    private fun guardDirectionLandmarks(legs: List<RouteLeg>): List<RouteLeg> {
+        if (legs.isEmpty()) return legs
+        val pts = legs.map { it.next.locationLat to it.next.locationLng }
+        return legs.mapIndexed { i, leg ->
+            val lm = leg.next.landmark
+            if (lm.isBlank()) leg else {
+                val outgoing = com.rokid.hud.shared.guide.OutgoingDirectionGuardPolicy.outgoingBearing(pts, i)
+                val ok = com.rokid.hud.shared.guide.OutgoingDirectionGuardPolicy.allowed(outgoing, leg.next.landmarkBearingDeg)
+                if (ok) leg else leg.copy(next = leg.next.copy(landmark = "", landmarkBearingDeg = Double.NaN))
+            }
+        }
+    }
+
     /** 경로 위에 들어 있는지(카메라 경고를 이 구간에 띄울 수 있는지). */
     private fun announceFor(next: NavigationStep, distM: Double, speedKmh: Double = Double.NaN, nextCue: String = ""): String? {
         if (next.instruction.isBlank() && next.maneuver.isBlank()) return null
@@ -1451,7 +1472,11 @@ class NavigationDemoPlayer(
         val roadClass = HighwayClassifier.classifyStep(next) ?: RoadClass.GENERAL
         val fork = StepVoiceRules.isHighwayFork(next.maneuver, next.instruction)
         // v0.92 (#3): 회전 지점 좌표로 행정명칭 현행화 좌표 가드를 넘긴다
-        val direction = StepVoiceRules.directionName(next.instruction, next.maneuver, next.landmark, underpass, next.locationLat, next.locationLng)
+        // v0.96 (#4): 도로명보다 목적지 지명을 먼저 고르도록 도로명·목적지를 함께 넘긴다(랜드마크는 이미 3경로 가드됨)
+        val direction = StepVoiceRules.directionName(
+            next.instruction, next.maneuver, next.landmark, underpass, next.locationLat, next.locationLng,
+            roadName = next.roadName, destName = destinationName
+        )
         return when (StepVoiceRules.stageFor(distM, roadClass, fork, underpass, speedKmh)) {
             StepVoiceRules.Stage.AT_TURN -> StepVoiceRules.atTurnText(next.instruction, next.maneuver, underpass, direction, nextCue)
             StepVoiceRules.Stage.ADVANCE ->

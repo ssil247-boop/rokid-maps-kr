@@ -281,12 +281,22 @@ class VoiceFeedbackUploader(private val context: Context) {
         }
         var uploaded = 0
         var failed = 0
+        var skipped = 0
         var permanent = false
         for (name in pending) {
             val jsonFile = File(dir, name)
             try {
                 val json = jsonFile.readText(Charsets.UTF_8)
                 val hasAudio = try { JSONObject(json).optBoolean("hasAudio", false) } catch (_: Exception) { false }
+                // v0.96 (#5 `v0.96-CANCEL-COMMAND-NOT-FEEDBACK-01`): 길안내 종료 명령(CancelNavigation)은
+                //   음성제보가 아니다 — 이미 로컬에 쌓여 있던 항목도 GitHub feedback/ 에 올리지 않고 지운다.
+                if (!VoiceCancelFeedbackPolicy.shouldUploadJson(json)) {
+                    val audioNameSkip = FeedbackBatchPolicy.audioNameFor(name, hasAudio)
+                    if (audioNameSkip != null) { try { File(dir, audioNameSkip).delete() } catch (_: Exception) {} }
+                    try { jsonFile.delete() } catch (_: Exception) {}
+                    skipped++
+                    continue
+                }
                 // ① 오디오 먼저 — 실패하면 JSON 을 지우지 않고 남겨 둔다(재시도 때 다시 함께 올린다)
                 val audioName = FeedbackBatchPolicy.audioNameFor(name, hasAudio)
                 val audioFile = audioName?.let { File(dir, it) }
@@ -315,7 +325,7 @@ class VoiceFeedbackUploader(private val context: Context) {
                 Log.w(TAG, "feedback batch item failed: ${e.javaClass.simpleName}")
             }
         }
-        val remaining = pending.size - uploaded
+        val remaining = (pending.size - uploaded - skipped).coerceAtLeast(0)
         lastStatus = when {
             permanent -> "업로드 중단 — 인증 실패 ${failed}건"
             failed == 0 -> "업로드 완료 ${uploaded}건"

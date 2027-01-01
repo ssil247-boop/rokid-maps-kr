@@ -373,17 +373,27 @@ class VoiceFieldReporter(private val context: Context, private val listener: Lis
             // v0.71 (FB-03): 미지원 전환 발화("일어로 바꿔")는 Unknown 과 구분해 기록만 한다(applied=false)
             val unsupportedSwitch = cmd as? FieldReportCommand.UnsupportedSwitch
             val unknown = cmd is FieldReportCommand.Unknown
-            saveFeedback(
-                sttText = best,
-                command = if (unknown) "Unknown" else cmd.javaClass.simpleName,
-                applied = !unknown && unsupportedSwitch == null,
-                note = when {
-                    unsupportedSwitch != null -> "unsupported_switch:${unsupportedSwitch.kind}"
-                    unknown -> "recorded_only"
-                    else -> ""
-                },
-                directPcm = directPcm
-            )
+            val commandName = if (unknown) "Unknown" else cmd.javaClass.simpleName
+            // v0.96 (#5 `v0.96-CANCEL-COMMAND-NOT-FEEDBACK-01`): "안내 종료"·"내비 종료" 같은 **길안내 종료 명령**은
+            //   버그·개선 음성제보가 아니므로 GitHub feedback/ 업로드(로컬 저장) 대상에서 뺀다 — 실행만 한다.
+            val appliedNow = !unknown && unsupportedSwitch == null
+            // v0.96 (#5): 길안내 종료·제한속도 변경·카메라 등록/삭제처럼 **명령으로 정상 파싱·적용된 발화**는
+            //   음성제보가 아니다 — 기기 안에서 즉시 실행만 하고 GitHub feedback/ 업로드 대상에서 뺀다.
+            if (VoiceCancelFeedbackPolicy.shouldRecord(commandName, applied = appliedNow)) {
+                saveFeedback(
+                    sttText = best,
+                    command = commandName,
+                    applied = appliedNow,
+                    note = when {
+                        unsupportedSwitch != null -> "unsupported_switch:${unsupportedSwitch.kind}"
+                        unknown -> "recorded_only"
+                        else -> ""
+                    },
+                    directPcm = directPcm
+                )
+            } else {
+                Log.i(TAG, "길안내 종료 명령($commandName) — 음성제보 저장·업로드 제외: $best")
+            }
             listener.onResult(best)
         }
     }

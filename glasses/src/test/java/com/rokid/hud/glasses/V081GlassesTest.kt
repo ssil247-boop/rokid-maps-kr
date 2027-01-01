@@ -103,7 +103,8 @@ class V081GlassesTest {
 
     @Test
     fun `V081_g4 방향 화살표에 방면 글자를 함께 표시한다`() {
-        assertEquals("가정역 사거리 방면", com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.label("가정역 사거리에서 좌회전", "봉오대로"))
+        // v0.96 (#1·#4): 교차로 위치명(사거리)은 방면 후보에서 빠지고 도로명이 먼저
+        assertEquals("봉오대로", com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.label("가정역 사거리에서 좌회전", "봉오대로"))
         assertEquals("봉오대로", com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.label("좌회전", "봉오대로"))
         // v0.89 (#3): 화면은 `○○ 방향` — screenLabel 로 통일
         assertTrue(hudView.contains("com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.screenLabel("))

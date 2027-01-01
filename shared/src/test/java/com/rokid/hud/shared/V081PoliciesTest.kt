@@ -154,9 +154,12 @@ class V081PoliciesTest {
     @Test
     fun `V081_7 방향 화살표 방면 글자는 안내문-교차로-랜드마크-도로명-목적지 순으로 폴백한다`() {
         // 안내문의 `방면`
-        assertEquals("봉오대로 방면", TurnDirectionLabelPolicy.label("봉오대로 방면으로 우회전", "가정로"))
-        // 교차로 이름
-        assertEquals("가정역 사거리 방면", TurnDirectionLabelPolicy.label("가정역 사거리에서 좌회전", "봉오대로"))
+        // v0.96 (#4): 도로명은 접미 없이 최후 폴백(`봉오대로`) — 화면 `봉오대로 방향`·음성 `봉오대로 방면` 으로 같게 쓰인다
+        assertEquals("봉오대로", TurnDirectionLabelPolicy.label("봉오대로 방면으로 우회전", "가정로"))
+        // 교차로 이름 — v0.96 (#1·#4): 회전 위치명(사거리)은 방면 후보에서 빼고 도로명을 먼저 쓴다
+        assertEquals("봉오대로", TurnDirectionLabelPolicy.label("가정역 사거리에서 좌회전", "봉오대로"))
+        // 도로명도 없으면 교차로 위치명이 최후 폴백
+        assertEquals("가정역 사거리 방면", TurnDirectionLabelPolicy.label("가정역 사거리에서 좌회전", ""))
         // `○○에서`
         assertEquals("가정역 방면", TurnDirectionLabelPolicy.label("가정역에서 좌회전", ""))
         // 방향 말뿐이면 도로명으로

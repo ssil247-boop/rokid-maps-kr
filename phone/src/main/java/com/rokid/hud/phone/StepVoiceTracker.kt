@@ -274,17 +274,33 @@ object StepVoiceRules {
         underpass: UnderpassState = UnderpassState.NONE,
         /** v0.92 (#3): 행정명칭 현행화 좌표(모르면 NaN) */
         lat: Double = Double.NaN,
-        lng: Double = Double.NaN
+        lng: Double = Double.NaN,
+        /** v0.96 (#1): 회전 뒤 진출 방위(도) — 역방향 랜드마크 탈락. 모르면 NaN. */
+        outgoingBearingDeg: Double = Double.NaN,
+        /** v0.96 (#1): 교차로 → 랜드마크 방위(도). 모르면 NaN. */
+        landmarkBearingDeg: Double = Double.NaN,
+        /** v0.96 (#4): 도로명·목적지 지명 — 도로명보다 목적지·신도시·랜드마크를 먼저 고른다 */
+        roadName: String = "",
+        destName: String = ""
     ): String {
         if (underpass.isActive) return ""
         val m = normalizeManeuver(maneuver)
         if (m.contains("merge") || m.contains("합류")) return ""
-        val (label, place) = splitInstruction(instruction, maneuver)
-        val actionLabels = setOf("좌회전", "우회전", "직진", "유턴", "급좌회전", "급우회전", "대각선", "왼쪽 방향", "오른쪽 방향",
-            "회전교차로", "직행", "갈림길", "진입로", "출구", "고속도로 출구", "고속도로 입구")
-        val isActionLead = label in actionLabels || label.contains("회전") || label.contains("방향") || label.contains("출구") || label.contains("입구")
-        val fromPlace = if (isActionLead) TurnDirectionLabelPolicy.nameOnly(place) else ""
-        val dir = if (fromPlace.isNotEmpty()) fromPlace else TurnDirectionLabelPolicy.nameOnly(landmark)
+        // v0.96 (#1·#4): 표지판 상자·문형 표지판과 **같은 단일 선택 함수**(SSOT)로 음성 방면 지명을 고른다 —
+        //   교차로 위치명(○○사거리)은 방면 후보에서 빠지고, 진출 방위 역방향 랜드마크는 탈락하며,
+        //   랜드마크·신도시·API 지명·목적지 지명이 도로명보다 먼저다.
+        val dir = TurnDirectionLabelPolicy.nameOnly(
+            TurnDirectionLabelPolicy.chooseDirectionName(
+                instruction = instruction,
+                landmark = landmark,
+                roadName = roadName.ifBlank { null },
+                destName = destName.ifBlank { null },
+                lat = lat,
+                lng = lng,
+                outgoingBearingDeg = outgoingBearingDeg,
+                landmarkBearingDeg = landmarkBearingDeg
+            )
+        )
         // v0.92 (#3): 좌표 가드 안에서 행정명칭 현행화(인천 서구청 → 서해구청 등)
         return com.rokid.hud.shared.guide.AdminRegionRenamePolicy.rename(dir, lat, lng).take(16)
     }
@@ -442,8 +458,22 @@ class StepVoiceTracker {
      * 우선순위: ① 경로 API 안내문의 지점명(`좌회전 — 만수사거리`) → ② 검증된 랜드마크. 없으면 빈 문자열(추측 금지).
      * 지하차도·합류 표준 문형은 방면을 쓰지 않는다.
      */
-    internal fun spokenDirection(instruction: String, maneuver: String, landmark: String, underpass: UnderpassState, lat: Double = Double.NaN, lng: Double = Double.NaN): String =
-        StepVoiceRules.directionName(instruction, maneuver, landmark, underpass, lat, lng)
+    internal fun spokenDirection(
+        instruction: String,
+        maneuver: String,
+        landmark: String,
+        underpass: UnderpassState,
+        lat: Double = Double.NaN,
+        lng: Double = Double.NaN,
+        outgoingBearingDeg: Double = Double.NaN,
+        landmarkBearingDeg: Double = Double.NaN,
+        roadName: String = "",
+        destName: String = ""
+    ): String =
+        StepVoiceRules.directionName(
+            instruction, maneuver, landmark, underpass, lat, lng,
+            outgoingBearingDeg, landmarkBearingDeg, roadName, destName
+        )
 
     /**
      * 다음 방향전환까지 [distM] 남았을 때 읽을 문장. 없으면 null.
@@ -472,7 +502,13 @@ class StepVoiceTracker {
         nextCue: String = "",
         /** v0.92 (#3): 행정명칭 현행화 좌표(모르면 NaN) */
         turnLat: Double = Double.NaN,
-        turnLng: Double = Double.NaN
+        turnLng: Double = Double.NaN,
+        /** v0.96 (#1): 진출 방위·랜드마크 방위(도) — 역방향 랜드마크 탈락 */
+        outgoingBearingDeg: Double = Double.NaN,
+        landmarkBearingDeg: Double = Double.NaN,
+        /** v0.96 (#4): 도로명·목적지 지명 — 도로명보다 목적지 지명 우선 */
+        roadName: String = "",
+        destName: String = ""
     ): String? {
         if (index != stepIndex) {
             stepIndex = index
@@ -487,7 +523,10 @@ class StepVoiceTracker {
 
         val stage = StepVoiceRules.stageFor(distM, roadClass, fork, underpass, speedKmh) ?: return null
         // v0.89 (#5): 방면 지명 — 안내문 지점명(경로 API) 우선, 없으면 랜드마크. 지어내지 않는다.
-        val direction = spokenDirection(instruction, maneuver, landmark, underpass, turnLat, turnLng)
+        val direction = spokenDirection(
+            instruction, maneuver, landmark, underpass, turnLat, turnLng,
+            outgoingBearingDeg, landmarkBearingDeg, roadName, destName
+        )
         when (stage) {
             StepVoiceRules.Stage.AT_TURN -> {
                 // v3.4: 출발 직후 정지 상태에서는 임박 회전 음성을 보류한다(단계 표시도 하지 않는다).

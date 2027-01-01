@@ -1470,10 +1470,17 @@ class HudStreamingService : Service() {
             val info = turn?.let {
                 com.rokid.hud.phone.TurnLandmarkClient.cached(it.step.locationLat, it.step.locationLng)
             }
+            // v0.96 (#1 `v0.96-INTERSECTION-OUTGOING-DIR-GUARD-01`): 진출 방위(outgoing) 역방향(|Δ| > 90°) 랜드마크는 탈락
+            val outgoing = turn?.let { navigationManager?.outgoingBearingAt(it.index) } ?: Double.NaN
+            val stepLm = step?.landmark.orEmpty()
+            val lmBearing = if (stepLm.isNotBlank() && step?.landmarkBearingDeg?.isFinite() == true) step.landmarkBearingDeg
+            else info?.landmarkBearingDeg ?: Double.NaN
+            val landmark = com.rokid.hud.shared.guide.OutgoingDirectionGuardPolicy
+                .let { if (it.allowed(outgoing, lmBearing)) stepLm.ifBlank { info?.landmark.orEmpty() } else "" }
             val board = com.rokid.hud.shared.guide.SignBoardPolicy.build(
                 maneuver = maneuver,
                 instruction = instruction,
-                landmark = step?.landmark.orEmpty().ifBlank { info?.landmark.orEmpty() },
+                landmark = landmark,
                 roadName = navigationManager?.currentRoadName.orEmpty(),
                 turnLanesRaw = info?.turnLanesRaw.orEmpty(),
                 destinationLanesRaw = info?.destinationLanesRaw.orEmpty(),
@@ -1483,7 +1490,10 @@ class HudStreamingService : Service() {
                 highwayGuideSide = highwayGuideSide,
                 // v0.92 (#3): 회전 지점 좌표로 행정명칭 현행화·인근 랜드마크 우선 가드를 넘긴다
                 lat = turn?.step?.locationLat ?: Double.NaN,
-                lng = turn?.step?.locationLng ?: Double.NaN
+                lng = turn?.step?.locationLng ?: Double.NaN,
+                // v0.96 (#1·#4): 같은 진출 방위·랜드마크 방위로 문형 제목도 SSOT 판정
+                outgoingBearingDeg = outgoing,
+                landmarkBearingDeg = lmBearing
             ) ?: return ""
             com.rokid.hud.shared.guide.SignBoardPolicy.encode(board)
         } catch (_: Exception) { "" }
@@ -3279,7 +3289,8 @@ class HudStreamingService : Service() {
             lanes = step.lanes,
             nextManeuver = next?.maneuver ?: "",
             nextInstruction = next?.instruction ?: "",
-            nextLandmark = next?.landmark ?: ""
+            // v0.96 (#1): 다음 회전 랜드마크도 진출 방위 역방향이면 거른다
+            nextLandmark = navigationManager?.nextDirectionSafeLandmark() ?: (next?.landmark ?: "")
         )
         // v6.0 B5-05: 재연결 복원용 캐시
         cachedStepMsg = msg

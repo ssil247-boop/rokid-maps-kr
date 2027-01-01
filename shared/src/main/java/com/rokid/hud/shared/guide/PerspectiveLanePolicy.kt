@@ -56,13 +56,15 @@ object PerspectiveLanePolicy {
         val turning = turningManeuver(maneuver)
         val near = distToNextStep >= 0.0 && distToNextStep <= TurnTimingPolicy.laneRangeM(speedKmh)
         // v0.95 (#5 SHORT-TURN-LANE-HIGHLIGHT-01): 공개 차선 자료가 없는 교차로라도 우회전·좌회전 임박이면
-        //   짧은 차선 + 회전 차선·화살표 강조 모드를 켠다(예전에는 차선 자료가 없으면 영원히 안 켜져 직진 3차선으로 보였다).
-        if (!lanePublic && turning && near) return true
+        //   짧은 차선 + 회전 차선·화살표 강조 모드를 켠다.
+        // v0.96 (#2 `v0.96-TURN-LANE-CURVED-SHORT-RIBBON-01`): `lanePublic` 여부와 무관하게 회전 임박이면
+        //   compact 회전 차선 모드를 켠다 — OSM turn:lanes 가 있는 일반 좌/우/유턴 교차로에서도 짧은 진입 스트립 +
+        //   교차로 도식 + 굵은 곡선 화살표가 나와야 한다(예전에는 nextTurnCaution && 권장≥2 일 때만 켜졌다).
+        if (turning && near) return true
         if (lanePublic && !laneTurns.isNullOrBlank()) {
             val codes = LaneGuidePolicy.parse(laneTurns)
             if (codes.size >= 2 && codes.count { LaneGuidePolicy.isRecommended(it) } >= 2) {
-                // 헷갈리는 다차로 분기(폰이 주의요망 = nextTurnCaution 으로 표시한 구간)에서 자동 전환한다 —
-                // 공개 차선 자료가 있는 일반 교차로의 평범한 다차로 회전에서는 기존 하단 3분할을 유지한다.
+                // 헷갈리는 다차로 분기(폰이 주의요망 = nextTurnCaution 으로 표시한 구간)에서도 자동 전환한다.
                 if (nextTurnCaution && turning && near) return true
             }
         }
@@ -140,6 +142,7 @@ object PerspectiveLanePolicy {
         val arrowCode = maneuverArrowCode(maneuver)
         val codes = if (lanePublic) LaneGuidePolicy.parse(laneTurns) else emptyList()
         var ribbon = when {
+            arrowCode == "U" -> 0
             side < 0 -> 0
             side > 0 -> LANES - 1
             else -> 1
@@ -168,7 +171,8 @@ object PerspectiveLanePolicy {
             }
         }
         arrows[ribbon] = arrowCode
-        val compact = arrowCode == "L" || arrowCode == "R"
+        // v0.96 (#2): 유턴(U)도 compact 회전 차선 모드에 포함한다
+        val compact = arrowCode == "L" || arrowCode == "R" || arrowCode == "U"
         return LaneSpec(ribbon, side, arrowCode, arrows.toList(), parseDestinations(laneDestinations), compact)
     }
 

@@ -121,7 +121,8 @@ class V092AutoUpgradeTest {
         // 실주행·fromRoute 모두 회전 지점 좌표를 넘긴다
         assertTrue(nav.contains("turnLat = target.locationLat,"))
         assertTrue(nav.contains("turnLng = target.locationLng"))
-        assertTrue(demo.contains("StepVoiceRules.directionName(next.instruction, next.maneuver, next.landmark, underpass, next.locationLat, next.locationLng)"))
+        assertTrue(demo.contains("StepVoiceRules.directionName("))
+        assertTrue(demo.contains("next.instruction, next.maneuver, next.landmark, underpass, next.locationLat, next.locationLng,"))
         // 우측 상자·문형 제목도 같은 좌표 가드
         assertTrue(svc.contains("lat = turn?.step?.locationLat ?: Double.NaN,"))
         assertTrue(view.contains("state.latitude, state.longitude"))

@@ -179,7 +179,7 @@ class V093AutoUpgradeTest {
         assertTrue(view.contains("spec.cardManeuver"))
         assertTrue(view.contains("PerspectiveLanePolicy.buildLaneSpec("))
         val roadStart = view.indexOf("private fun drawPerspectiveRoad(")
-        val roadBlock = view.substring(roadStart, roadStart + 3000)
+        val roadBlock = view.substring(roadStart, minOf(view.length, roadStart + 4600))
         assertTrue("리본은 spec.ribbonIndex", roadBlock.contains("spec.ribbonIndex.coerceIn(0, 2)"))
         assertTrue("차로 화살표는 spec.laneArrows", roadBlock.contains("spec.laneArrows.getOrElse(i)"))
         assertTrue("리본 휘는 쪽은 spec.side", roadBlock.contains("val vx = cx + spec.side * 12f"))

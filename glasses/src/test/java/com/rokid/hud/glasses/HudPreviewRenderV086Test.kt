@@ -60,7 +60,10 @@ class HudPreviewRenderV086Test {
                 LandmarkItem(lat + 0.0011, lng - 0.0008, "서부경찰서", "police"),
                 LandmarkItem(lat + 0.0016, lng + 0.0018, "인천타워", "famous")
             ),
-            eyeMode = 0
+            eyeMode = 0,
+            // v0.96 (#2): 회전 임박이면 자동으로 compact 회전 차선 모드(원근 영역)가 켜진다 —
+            //   이 테스트는 `항상 3분할` 설정에서의 v0.86 3분할 표지판·노선번호 방패 레이아웃을 검증한다.
+            perspectiveLaneAuto = false
         )
     }
 

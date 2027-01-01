@@ -258,7 +258,9 @@ class V090Wave2Test {
         assertTrue(svc.contains("signBoardEncoded(turn, rawManeuver, guidanceInstr2"))
         // 이정표 랜드마크는 지나온 스텝이 아니라 화면이 가리키는 스텝(turn.step) 기준
         assertTrue(svc.contains("val step = turn?.step ?: navigationManager?.currentStep"))
-        assertTrue(svc.contains("landmark = step?.landmark.orEmpty().ifBlank { info?.landmark.orEmpty() },"))
+        // v0.96 (#1): 랜드마크는 진출 방위 역방향 가드(OutgoingDirectionGuardPolicy)를 거친 값만 넘긴다
+        assertTrue(svc.contains("val landmark = com.rokid.hud.shared.guide.OutgoingDirectionGuardPolicy"))
+        assertTrue(svc.contains("if (it.allowed(outgoing, lmBearing)) stepLm.ifBlank { info?.landmark.orEmpty() } else \"\" }"))
     }
 
     // ── S2-N02 · W-08: 모의주행 패리티 ─────────────────────────────────────────
@@ -337,7 +339,8 @@ class V090Wave2Test {
         assertTrue(turnLm.contains("private fun lookupBatchBlocking(context: Context, targets: List<BatchTarget>): Boolean"))
         assertTrue(turnLm.contains("if (turns.size >= 2) {"))
         assertTrue(turnLm.contains("inFlightKeys"))
-        assertTrue("raw Thread 제거", nav.contains("TurnLandmarkClient.requestLookup(context, step.locationLat, step.locationLng, maneuver, headingForLookup)"))
+        assertTrue("raw Thread 제거", nav.contains("TurnLandmarkClient.requestLookup("))
+        assertTrue("v0.96 (#1): 진출 방위를 조회에 넘긴다", nav.contains("context, step.locationLat, step.locationLng, maneuver, headingForLookup, outgoing"))
         assertFalse("raw Thread 조회 금지", nav.contains("Thread {\n                val found = try {\n                    TurnLandmarkClient.lookupBlocking"))
         // OSRM·경로 API 보조 병합 — 빈 칸만 채우고 자리 보존
         val primary = listOf(LaneInfo(listOf("left")), LaneInfo(emptyList()), LaneInfo(listOf("right")))

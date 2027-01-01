@@ -267,7 +267,9 @@ class V083FixesTest {
         assertTrue(roadFeature.contains("cache.entries.removeIf"))
         assertTrue(roadFeature.contains("OverpassSharedGate.recentlyQueriedByOther(\"road\""))
         assertTrue(overpass.contains("OverpassSharedGate.recentlyQueriedByOther(\"speed\""))
-        assertTrue(turnLm.contains("headingDeg: Double = Double.NaN): String?"))
+        // v0.96 (#1): pickBestName 이 이름+방위(NamePick)를 돌려주고 진출 방위 역방향 후보를 탈락시킨다
+        assertTrue(turnLm.contains("outgoingBearingDeg: Double = Double.NaN\n    ): NamePick?"))
+        assertTrue(turnLm.contains("OutgoingDirectionGuardPolicy.allowed(outgoingBearingDeg, bearing)"))
         assertTrue(turnLm.contains("it.behind"))
         // OverpassSharedGate 동작
         OverpassSharedGate.clearForTests()

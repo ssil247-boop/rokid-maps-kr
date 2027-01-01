@@ -3988,7 +3988,9 @@ class HudView @JvmOverloads constructor(
             activeInstruction(), state.roadName,
             (if (state.turnCleared) "" else state.landmark).ifBlank { state.nextLandmark }, state.destName,
             // v0.92 (#3): 현재 좌표로 행정명칭 현행화·인근 랜드마크 우선 가드
-            state.latitude, state.longitude
+            state.latitude, state.longitude,
+            // v0.96 (#4): OSM destination:lanes 실제 값(laneDestinations) 속 신도시·권역 지명을 보탠다
+            extraNames = state.laneDestinations
         ) else ""
         turnDirectionLabelNow = dirLabel
         val isTurnArrow = centerManeuver.isNotBlank() &&
@@ -4735,6 +4737,12 @@ class HudView @JvmOverloads constructor(
         spec: com.rokid.hud.shared.guide.PerspectiveLanePolicy.LaneSpec
     ) {
         val r = HudRenderPolicy.perspRoadRect(w, h)
+        // v0.96 (#2 `v0.96-TURN-LANE-CURVED-SHORT-RIBBON-01`): 회전 임박(좌/우/유턴)이면 긴 직선 사다리꼴 대신
+        //   **짧은 3차로 진입 스트립 + 교차로 도식(+) + 굵은 곡선 화살표**로 그린다.
+        if (spec.compact) {
+            drawCompactTurnLane(canvas, r, spec)
+            return
+        }
         val l = r[0]; val rt = r[2]; val top = r[1]; val bottom = r[3]
         val cx = (l + rt) / 2f
         val vx = cx + spec.side * 12f
@@ -4798,6 +4806,160 @@ class HudView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * v0.96 (#2 `v0.96-TURN-LANE-CURVED-SHORT-RIBBON-01`): **회전 임박 compact 회전 차선 모드** —
+     * 하단에 **짧은 3차로 진입 스트립**만 압축해 두고, 그 위에 **간단한 교차로 도식(십자 `+`)**을 먼저 표시한 뒤
+     * 실제 안내 방향(`spec.arrowCode` — 좌 `L` · 우 `R` · 유턴 `U`, 표지판 카드와 같은 SSOT)의
+     * **굵은 곡선 화살표**가 교차로 출구로 나가게 그린다. 비활성 차선은 짧고 흐리게.
+     *
+     * 유턴 필수 디테일: 아치와 세로선을 **단일 연속 `Path`**로 잇고, 왼쪽에 **중앙선 + 반대 차로(유턴 복귀 공간)**를
+     * 함께 그려 화살표가 빈 공간이 아니라 실제 복귀 차로 안으로 내려오게 한다.
+     */
+    private fun drawCompactTurnLane(
+        canvas: Canvas, r: FloatArray,
+        spec: com.rokid.hud.shared.guide.PerspectiveLanePolicy.LaneSpec
+    ) {
+        val l = r[0]; val rt = r[2]; val top = r[1]; val bottom = r[3]
+        val rw = rt - l; val rh = bottom - top
+        val cx = (l + rt) / 2f
+        val arrow = spec.arrowCode.ifBlank { "L" }
+        val uturn = arrow == "U"
+        val leftTurn = arrow == "L"
+        // 유턴은 왼쪽에 반대 차로(복귀 공간)까지 4차로 폭이 필요해 조금 좁힌다
+        val laneW = if (uturn) minOf(rw / 4.7f, 42f) else minOf(rw / 4.1f, 48f)
+        val stripH = rh * 0.30f
+        val stripTop = bottom - stripH
+        // 하단 짧은 3차로 진입 스트립 (위로 갈수록 0.88 배로 살짝 좁아진다)
+        val bx = FloatArray(4) { i -> cx + (i - 1.5f) * laneW }
+        val tx = FloatArray(4) { i -> cx + (i - 1.5f) * laneW * 0.88f }
+        // 교차로 도식(십자 +) — 위쪽 영역 가운데
+        val roadTopHalfW = laneW * 1.34f
+        val leftTopX = cx - roadTopHalfW
+        val rightTopX = cx + roadTopHalfW
+        val crossY = top + rh * 0.38f
+        val crossHalfH = laneW * 0.46f
+
+        val edge = ringPaint().apply {
+            style = Paint.Style.STROKE; strokeWidth = 2.0f; color = hudGreen; alpha = 155
+            strokeCap = Paint.Cap.ROUND
+        }
+        val dim = ringPaint().apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.5f; color = hudGreen; alpha = 85
+            strokeCap = Paint.Cap.ROUND
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(6f, 5f), 0f)
+        }
+        val bright = ringPaint().apply { style = Paint.Style.FILL; color = hudBrightGreen }
+        val arrowStroke = ringPaint().apply {
+            style = Paint.Style.STROKE; strokeWidth = 5.2f; color = hudBrightGreen
+            strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        val blackStroke = ringPaint().apply {
+            style = Paint.Style.STROKE; strokeWidth = 4.4f; color = Color.BLACK
+            strokeCap = Paint.Cap.ROUND
+        }
+
+        // 1) 세로 도로 바깥 가장자리 2줄 — 하단 스트립에서 위 교차로까지
+        canvas.drawLine(bx[0], bottom, leftTopX, top, edge)
+        canvas.drawLine(bx[3], bottom, rightTopX, top, edge)
+
+        // 2) 유턴: 왼쪽에 중앙선 + 반대 차로(복귀 공간)
+        val oppLBottom = bx[0] - laneW
+        val oppLTop = leftTopX - laneW * 0.88f
+        if (uturn) {
+            canvas.drawLine(oppLBottom, bottom, oppLTop, top, edge) // 반대 차로 바깥 가장자리
+            canvas.drawLine(bx[0], bottom, leftTopX, top, ringPaint().apply {
+                style = Paint.Style.STROKE; strokeWidth = 2.2f; color = hudGreen; alpha = 200
+            }) // 중앙선
+        }
+
+        // 3) 교차로 도식 — 가로 도로 2줄 (십자 +)
+        canvas.drawLine(l + 1f, crossY - crossHalfH, rt - 1f, crossY - crossHalfH, edge)
+        canvas.drawLine(l + 1f, crossY + crossHalfH, rt - 1f, crossY + crossHalfH, edge)
+
+        // 4) 짧은 스트립 차로 구분 점선 (압축된 하단에만)
+        canvas.drawLine(bx[1], bottom, tx[1], stripTop, dim)
+        canvas.drawLine(bx[2], bottom, tx[2], stripTop, dim)
+
+        // 5) 밝게 채운 추천(회전) 차로 스트립 조각
+        val ri = spec.ribbonIndex.coerceIn(0, 2)
+        val ribbon = ringPath().apply {
+            moveTo(bx[ri], bottom); lineTo(tx[ri], stripTop)
+            lineTo(tx[ri + 1], stripTop); lineTo(bx[ri + 1], bottom); close()
+        }
+        canvas.drawPath(ribbon, bright)
+
+        // 6) 1~3차로 화살표 — 비활성 차선은 짧고 흐리게, 추천 차선만 진하게
+        val glyphY = bottom - 16f
+        for (i in 0 until 3) {
+            val code = spec.laneArrows.getOrElse(i) { "" }
+            if (code.isBlank()) continue
+            val lcx = (bx[i] + bx[i + 1]) / 2f
+            if (i == ri) drawTripleLaneShape(canvas, lcx, glyphY, code, Color.BLACK, 5.4f)
+            else drawTripleLaneShape(canvas, lcx, glyphY, code, hudGreen.let { alphaScale(it, 0.35f) }, 2.0f)
+        }
+
+        // 7) 굵은 곡선 화살표 — 추천 차로에서 출발해 교차로 출구로 나간다
+        val sx = (tx[ri] + tx[ri + 1]) / 2f
+        val glyphX = (bx[ri] + bx[ri + 1]) / 2f
+        // 스트립 안: 차선 화살표와 곡선 화살표를 잇는 검은 세로선
+        canvas.drawLine(glyphX, glyphY - 10f, sx, stripTop, blackStroke)
+
+        if (uturn) {
+            // 반대 차로 중심 x(y) — 위에서 아래로 살짝 기울어진 복귀 차로
+            fun oppCenter(y: Float): Float {
+                val t = ((y - top) / (bottom - top)).coerceIn(0f, 1f)
+                val topC = (oppLTop + leftTopX) / 2f
+                val botC = (oppLBottom + bx[0]) / 2f
+                return topC * (1f - t) + botC * t
+            }
+            val apexY = top + rh * 0.06f
+            val ox = oppCenter(crossY)
+            val downY = bottom - 14f
+            // **단일 연속 Path**: 스트립 → 교차로 → 아치(위로 솟음) → 반대 차로 복귀 → 아래로
+            val path = ringPath().apply {
+                moveTo(sx, stripTop)
+                lineTo(sx, crossY)
+                cubicTo(sx, apexY, ox, apexY, ox, crossY)
+                lineTo(oppCenter(downY), downY)
+            }
+            canvas.drawPath(path, arrowStroke)
+            drawCompactArrowHead(canvas, oppCenter(downY), downY, 90f, 9f)
+        } else if (leftTurn) {
+            val exitX = l + 6f
+            val path = ringPath().apply {
+                moveTo(sx, stripTop)
+                lineTo(sx, crossY - crossHalfH * 0.15f)
+                cubicTo(sx, crossY - crossHalfH * 1.25f, exitX + laneW * 0.85f, crossY, exitX, crossY)
+            }
+            canvas.drawPath(path, arrowStroke)
+            drawCompactArrowHead(canvas, exitX, crossY, 180f, 9f)
+        } else {
+            val exitX = rt - 6f
+            val path = ringPath().apply {
+                moveTo(sx, stripTop)
+                lineTo(sx, crossY - crossHalfH * 0.15f)
+                cubicTo(sx, crossY - crossHalfH * 1.25f, exitX - laneW * 0.85f, crossY, exitX, crossY)
+            }
+            canvas.drawPath(path, arrowStroke)
+            drawCompactArrowHead(canvas, exitX, crossY, 0f, 9f)
+        }
+    }
+
+    /** v0.96 (#2): 굵은 곡선 화살표 끝 삼각 화살촉 — [dirDeg] 0=오른쪽 · 90=아래 · 180=왼쪽. */
+    private fun drawCompactArrowHead(canvas: Canvas, x: Float, y: Float, dirDeg: Float, size: Float) {
+        val rad = Math.toRadians(dirDeg.toDouble())
+        val ux = kotlin.math.cos(rad).toFloat()
+        val uy = kotlin.math.sin(rad).toFloat()
+        val bxp = x - ux * size
+        val byp = y - uy * size
+        val px = -uy * size * 0.62f
+        val py = ux * size * 0.62f
+        val p = ringPath().apply {
+            moveTo(x, y); lineTo(bxp + px, byp + py); lineTo(bxp - px, byp - py); close()
+        }
+        canvas.drawPath(p, ringPaint().apply { style = Paint.Style.FILL; color = hudBrightGreen })
+    }
+
     /** v0.93 (#2): 속 채운 반전 표지판 카드 — 방향(SSOT)·거리·방면명 1~2줄 */
     private fun drawPerspectiveCard(
         canvas: Canvas, w: Float, h: Float,
@@ -4817,7 +4979,9 @@ class HudView @JvmOverloads constructor(
         val dirLabel = com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.screenLabel(
             activeInstruction(), state.roadName,
             (if (state.turnCleared) "" else state.landmark).ifBlank { state.nextLandmark }, state.destName,
-            state.latitude, state.longitude
+            state.latitude, state.longitude,
+            // v0.96 (#4): OSM 차로 목적지(laneDestinations) 속 신도시·권역 지명도 실제 값만 보탠다
+            extraNames = state.laneDestinations
         )
         val structureLabel = HudRenderPolicy.tripleStructureLabel(state.structureKind, state.structureName)
         val fallbackText = when {

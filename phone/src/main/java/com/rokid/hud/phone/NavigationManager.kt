@@ -1942,13 +1942,18 @@ class NavigationManager(
         if (info != null) turnPoints[index] = info
         // v5.7: 차량 진행 방위에 맞춰 차선 좌우를 정렬한다(way 와 반대 방향이면 뒤집음).
         val headingNow = lastFix?.bearingDeg
+        // v0.96 (#1 `v0.96-INTERSECTION-OUTGOING-DIR-GUARD-01`): 이 회전을 지나간 뒤 진행 방위(진출 방위).
+        //   좌표가 있는 랜드마크가 진출 방위의 역방향(|Δ| > 90°)이면 방면·방향 안내 후보에서 무조건 탈락시킨다.
+        val outgoing = TurnLandmarkClient.outgoingBearing(steps, index)
 
         if (info == null && TurnLandmarkClient.isLaneStep(step) && turnPointRequested.add(index)) {
             val maneuver = step.maneuver
             val headingForLookup = headingNow ?: Double.NaN
             // v0.90 (#13 TURN-LANE-FETCH-THROTTLE-01): raw Thread 대신 단일 스레드 대기열([TurnLandmarkClient.requestLookup])
             //   — 조회는 하나씩 순차 실행되고 같은 좌표는 중복 조회하지 않는다.
-            TurnLandmarkClient.requestLookup(context, step.locationLat, step.locationLng, maneuver, headingForLookup) { found ->
+            TurnLandmarkClient.requestLookup(
+                context, step.locationLat, step.locationLng, maneuver, headingForLookup, outgoing
+            ) { found ->
                 if (!found.isEmpty && isNavigating) {
                     turnPoints[index] = found
                     val current = steps.getOrNull(index) ?: return@requestLookup
@@ -1959,8 +1964,11 @@ class NavigationManager(
                     val mergedLanes = if (current.lanes.isEmpty()) osmLanes
                         else if (osmLanes.isEmpty()) current.lanes
                         else TurnLandmarkClient.mergeLaneAssist(osmLanes, current.lanes)
+                    // v0.96 (#1): 진출 방위 역방향 랜드마크는 탈락 — 대신 경로 API 가 준 랜드마크를 유지한다
+                    val guarded = found.directionLandmark(TurnLandmarkClient.outgoingBearing(steps, index))
                     val updated = current.copy(
-                        landmark = if (updateLandmark) found.landmark.ifBlank { current.landmark } else current.landmark,
+                        landmark = if (updateLandmark) guarded.ifBlank { current.landmark } else current.landmark,
+                        landmarkBearingDeg = if (updateLandmark && guarded.isNotBlank()) found.landmarkBearingDeg else current.landmarkBearingDeg,
                         lanes = mergedLanes
                     )
                     steps = steps.toMutableList().also { if (index < it.size) it[index] = updated }
@@ -1973,12 +1981,33 @@ class NavigationManager(
 
         if (info == null) return step
         val useLandmark = TurnLandmarkClient.isTurnStep(step) || TurnLandmarkClient.isStraightLaneStep(step)
+        val guarded = info.directionLandmark(outgoing)
         return step.copy(
-            landmark = if (useLandmark) info.landmark.ifBlank { step.landmark } else step.landmark,
+            landmark = if (useLandmark) guarded.ifBlank { step.landmark } else step.landmark,
+            landmarkBearingDeg = if (useLandmark && guarded.isNotBlank()) info.landmarkBearingDeg else step.landmarkBearingDeg,
             lanes = if (step.lanes.isEmpty()) info.lanesForHeading(headingNow)
                 else TurnLandmarkClient.mergeLaneAssist(info.lanesForHeading(headingNow), step.lanes)
         )
     }
+
+    /**
+     * v0.96 (#1): [index] 회전을 지나간 뒤 진행 방위(진출 방위, 도). 모르면 NaN.
+     * 표지판·음성·안경 StepMessage 가 모두 같은 값으로 역방향 랜드마크를 거른다.
+     */
+    fun outgoingBearingAt(index: Int): Double = TurnLandmarkClient.outgoingBearing(steps, index)
+
+    /**
+     * v0.96 (#1): 방면·방향 안내에 써도 되는 랜드마크 — 좌표로 찾은 랜드마크([NavigationStep.landmarkBearingDeg])가
+     * 진출 방위의 역방향(|Δ| > 90°)이면 빈 문자열을 돌려준다. 좌표를 모르는 랜드마크는 그대로 둔다.
+     */
+    fun directionSafeLandmark(step: NavigationStep?, index: Int): String {
+        if (step == null || step.landmark.isBlank()) return ""
+        val outgoing = outgoingBearingAt(index)
+        return if (com.rokid.hud.shared.guide.OutgoingDirectionGuardPolicy.allowed(outgoing, step.landmarkBearingDeg)) step.landmark else ""
+    }
+
+    /** v0.96 (#1): 다음 회전(`nextStep`) 방면 안내용 랜드마크 — 역방향이면 빈 문자열. */
+    fun nextDirectionSafeLandmark(): String = directionSafeLandmark(nextStep, currentStepIndex + 1)
 
     /** v6.0 R5-05: 경유지 좌표가 유한하고 한국 범위(33~39 / 124~132) 안인지. */
     private fun isValidWaypointCoord(lat: Double, lng: Double): Boolean =
@@ -3132,9 +3161,14 @@ class NavigationManager(
             StepVoiceRules.nextCueText(ns.maneuver, ns.instruction, gap)
         }
 
-        val landmark = target.landmark.ifBlank {
-            try { TurnLandmarkClient.cached(target.locationLat, target.locationLng)?.landmark.orEmpty() }
-            catch (_: Exception) { "" }
+        // v0.96 (#1 `v0.96-INTERSECTION-OUTGOING-DIR-GUARD-01`): 진출 방위 역방향(|Δ| > 90°) 랜드마크는 음성 방면명에서도 탈락
+        val outgoingHere = outgoingBearingAt(index)
+        val landmark = run {
+            val fromStep = directionSafeLandmark(target, index)
+            if (fromStep.isNotBlank()) return@run fromStep
+            val cached = try { TurnLandmarkClient.cached(target.locationLat, target.locationLng) } catch (_: Exception) { null }
+            val cachedLm = cached?.directionLandmark(outgoingHere).orEmpty()
+            cachedLm
         }
         // v5.3 (#4·#5): 고속도로 진입·진출·IC/JC·요금소는 카카오내비식 방면 안내가 이 스텝을 맡는다.
         //  - 지하차도 안내(entry.underpass)가 있으면 그쪽이 우선
@@ -3208,7 +3242,12 @@ class NavigationManager(
             nextCue = nextCue,
             // v0.92 (#3): 행정명칭 현행화 좌표
             turnLat = target.locationLat,
-            turnLng = target.locationLng
+            turnLng = target.locationLng,
+            // v0.96 (#1·#4): 진출 방위 역방향 랜드마크 탈락 · 도로명보다 목적지 지명 우선
+            outgoingBearingDeg = outgoingHere,
+            landmarkBearingDeg = target.landmarkBearingDeg,
+            roadName = target.roadName,
+            destName = destinationName
         )
         // v5.7: 재탐색 시 같은 스텝의 발화 이력을 이관할 수 있게 마지막 안내 스텝을 기억한다.
         lastVoiceInstruction = target.instruction

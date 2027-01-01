@@ -36,6 +36,11 @@ data class NavigationStep(
     val transitStops: List<TransitStop> = emptyList(),
     /** 회전 지점 주변의 대표 상점/건물 이름 (예: "스타벅스 강남역점") */
     val landmark: String = "",
+    /**
+     * v0.96 (#1 `v0.96-INTERSECTION-OUTGOING-DIR-GUARD-01`): 회전 지점 → 랜드마크 방위(도).
+     * 좌표로 찾은 시설만 채워진다(모르면 NaN — 역방향 가드 생략).
+     */
+    val landmarkBearingDeg: Double = Double.NaN,
     /** 차선 안내 (OSRM intersections.lanes 또는 OSM turn:lanes) */
     val lanes: List<LaneInfo> = emptyList(),
     /** 도보(WALK) 구간의 끝 좌표 — 환승 시 다음 승차 정류장/역, 마지막 도보는 목적지. 0이면 미상 */

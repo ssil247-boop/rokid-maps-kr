@@ -148,7 +148,8 @@ class V093PoliciesTest {
             lanePublic = true, laneTurns = "L,L,S,S", maneuver = "left", distToNextStep = 100.0, speedKmh = 50.0,
             nextTurnCaution = true
         ))
-        assertFalse("평범한 다차로 교차로는 3분할 유지", PerspectiveLanePolicy.autoTrigger(
+        // v0.96 (#2): 공개 차선이 있는 일반 좌회전 교차로에서도 회전 임박이면 compact 회전 차선 모드를 켠다
+        assertTrue("v0.96: 일반 좌회전 임박은 compact 회전 차선 모드", PerspectiveLanePolicy.autoTrigger(
             lanePublic = true, laneTurns = "L,L,S,S", maneuver = "left", distToNextStep = 100.0, speedKmh = 50.0,
             nextTurnCaution = false
         ))
