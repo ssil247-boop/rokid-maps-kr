@@ -119,7 +119,8 @@ class V093AutoUpgradeTest {
         // fromRoute 는 V53HighwayGuidancePolicy.guideFor 로 진입·진출·IC/JC 를 판정해 싣는다
         val demo by lazy { repoFile("phone/src/main/java/com/rokid/hud/phone/NavigationDemoPlayer.kt").readText() }
         assertTrue(demo.contains("V53HighwayGuidancePolicy.guideFor(leg.next, legs.getOrNull(i + 1)?.next, legs.getOrNull(i - 1)?.next)?.kind?.key.orEmpty()"))
-        assertTrue(demo.contains("UnderpassClassifier.classifyStep(leg.next).key"))
+        // v0.95 (#10): fromRoute 구조물·지하차도 필드는 실주행과 같은 DemoStructureParityPolicy(SSOT)가 채운다
+        assertTrue(demo.contains("DemoStructureParityPolicy.fields(leg.next, landingBearing, landingFeature)"))
     }
 
     // ── #2 하단 전용 원근 3차선 모드 ────────────────────────────────────────

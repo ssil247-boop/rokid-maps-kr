@@ -181,13 +181,16 @@ class V093PoliciesTest {
         assertEquals(2, right.ribbonIndex)
         assertEquals("R", right.arrowCode)
         assertEquals("right", right.cardManeuver)
-        assertEquals(listOf("S", "S", "R"), right.laneArrows)
+        // v0.95 (#5): 차선 자료가 없으면 직진("S") 3칸을 지어내지 않고 강조할 회전 차선 한 칸만 채운다
+        assertEquals(listOf("", "", "R"), right.laneArrows)
+        assertTrue("v0.95: 회전 임박 짧은 차선 모드", right.compact)
 
         val left = PerspectiveLanePolicy.buildLaneSpec(lanePublic = false, maneuver = "left")
         assertEquals(-1, left.side)
         assertEquals(0, left.ribbonIndex)
         assertEquals("L", left.arrowCode)
-        assertEquals(listOf("L", "S", "S"), left.laneArrows)
+        assertEquals(listOf("L", "", ""), left.laneArrows)
+        assertTrue(left.compact)
 
         val straight = PerspectiveLanePolicy.buildLaneSpec(lanePublic = false, maneuver = "straight")
         assertEquals(0, straight.side)

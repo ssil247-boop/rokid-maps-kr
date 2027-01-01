@@ -81,6 +81,9 @@ object UnderpassClassifier {
     /** 안내 대상이 아닌 표기 — 고가도로·터널은 지하차도 안내를 띄우지 않는다. */
     private val NOT_UNDERPASS_TOKENS = listOf("고가도로", "고가", "터널", "교량", "한강")
 
+    /** v0.95 (#8): 문구에서 진입을 확정하는 단서 — 비-TMAP 경로에서 `지하차도`라는 낱말만으로 진입을 단정하지 않는다. */
+    private val ENTER_TOKENS = listOf("진입", "지하차도로", "지하도로", "토끼굴")
+
     /**
      * TMAP `turnType` → 지하차도 상태.
      * 119(지하차도)·130(토끼굴 진입)은 진입, 123(지하차도옆)은 옆길이다.
@@ -132,7 +135,13 @@ object UnderpassClassifier {
         if (NOT_UNDERPASS_TOKENS.any { t.contains(it) } && !t.contains("지하차도")) {
             return UnderpassState.NONE
         }
-        return UnderpassState.ENTER
+        // v0.95 (#8 V95-UNDERPASS-OSM-SIDE-ENTER-MISCLASS-01): 옆길 토큰이 없어도 `지하차도` 라는 말이 스쳤다고
+        //   진입(ENTER)으로 단정하지 않는다. 진입 단서(진입·지하차도로…)가 있거나 안내문 맨 앞이 지하차도일 때만 진입.
+        val lead = t.substringBefore('—').substringBefore('-').trim()
+        if (ENTER_TOKENS.any { t.contains(it) } || lead.startsWith("지하차도")) {
+            return UnderpassState.ENTER
+        }
+        return UnderpassState.NONE
     }
 
     /**

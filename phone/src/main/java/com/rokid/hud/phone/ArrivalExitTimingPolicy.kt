@@ -57,17 +57,39 @@ object ArrivalExitTimingPolicy {
     /** v0.86: 안내 notice 발화 id 접두사 — `안내를 종료합니다.` 발화 완료 판별에 쓴다 */
     const val NOTICE_UTTERANCE_PREFIX = "guidance_notice_"
 
+    /**
+     * v0.95 (#11 V95-ARRIVAL-EXIT-SETTING-ACK-TTS-01): **도착 종료 문구 전용** 발화 id 접두사.
+     * v0.86 까지는 모든 notice(도착 안내 포함)가 `guidance_notice_` 를 써서, 도착 안내가 끝나기만 해도
+     * `안내를 종료합니다.` 발화 완료로 오판했다. 이제 도착 종료 문구만 이 접두사로 구분한다.
+     */
+    const val ARRIVAL_END_UTTERANCE_PREFIX = "guidance_notice_arrival_end_"
+
+    /** v0.95: 도착 종료 문구 발화 id 인가 */
+    fun isArrivalEndUtterance(utteranceId: String?): Boolean =
+        utteranceId != null && utteranceId.startsWith(ARRIVAL_END_UTTERANCE_PREFIX)
+
     /** v0.86: 이 발화 id 가 안내 notice(시작·종료·도착 종료 문장)인가. */
     fun isGuidanceNoticeUtterance(utteranceId: String?): Boolean =
         utteranceId != null && utteranceId.startsWith(NOTICE_UTTERANCE_PREFIX)
 
     /**
      * v0.86: **onDone 기반 종료 유예** — 도착 종료 대기 중이고, 아직 완료 처리 전이며,
-     * 끝난 발화가 안내 notice(`안내를 종료합니다.`)이면 추정 타이머를 기다리지 않고 배너로 넘어간다.
+     * 끝난 발화가 **도착 종료 문구(`안내를 종료합니다.`)** 이면 추정 타이머를 기다리지 않고 배너로 넘어간다.
      * (추정 시간 [speechGraceMs] 는 상한 타임아웃으로만 남는다.)
+     * v0.95 (#11): `guidance_notice_` 접두사만 보던 오판을 도착 종료 전용 접두사로 좁혔다.
      */
     fun shouldFinishSpeechWaitOnUtterance(pending: Boolean, speechDone: Boolean, utteranceId: String?): Boolean =
-        pending && !speechDone && isGuidanceNoticeUtterance(utteranceId)
+        pending && !speechDone && isArrivalEndUtterance(utteranceId)
+
+    /** v0.95 (#11): 도착 종료 단계가 어떤 콜백도 받지 못해도 반드시 끝내는 강제 타임아웃(ms) */
+    const val HARD_TIMEOUT_MS = 20_000L
+
+    /**
+     * v0.95 (#11): 종료 단계가 오래 머물면 강제 종료해야 하는가 — 음성·ack 콜백이 유실돼도
+     * 도착 안내 뒤 내비가 계속 진행되는 일을 막는다.
+     */
+    fun shouldForceFinish(pending: Boolean, elapsedSinceStartMs: Long): Boolean =
+        pending && elapsedSinceStartMs >= HARD_TIMEOUT_MS
 
     fun utteranceDoneDelayMs(): Long = UTTERANCE_DONE_DELAY_MS
     fun ackFinishDelayMs(): Long = ACK_FINISH_DELAY_MS

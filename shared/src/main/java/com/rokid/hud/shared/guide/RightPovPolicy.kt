@@ -29,6 +29,18 @@ object RightPovPolicy {
     const val KIND_HWY_ENTRY = "hwy_entry"
     /** #4 고속도로 출구 직후 연속 회전 — 2줄 텍스트 + 흐린 본선/고어 + 굵은 출구→연속회전 곡선 화살표 */
     const val KIND_EXIT_CHAIN = "exit_chain"
+    /** v0.95 (#9): 지하차도 옆길 — 아치·진입 화살표는 흐리게, 옆길 방향 화살표만 굵고 진하게 */
+    const val KIND_UNDERPASS_SIDE = "underpass_side"
+    /** v0.95 (#9): 고가 아래길 — 고가 상판은 흐리게, 아래 지상길 화살표만 굵고 진하게 */
+    const val KIND_OVERPASS_BELOW = "overpass_below"
+
+    /**
+     * v0.95 (#9): POV 도식 우선순위 — [HighwaySchematicPolicy] 와 같은 순서를 SSOT 로 둔다.
+     * 지하차도 옆길 > 지하차도 진입 > 고가 아래길 > 고가 진입 > 고속 진입 > 출구 연속 회전.
+     */
+    val PRIORITY: List<String> = listOf(
+        KIND_UNDERPASS_SIDE, KIND_UNDERPASS, KIND_OVERPASS_BELOW, KIND_OVERPASS, KIND_HWY_ENTRY, KIND_EXIT_CHAIN
+    )
 
     /** #4 출구 직후 `곧이어` 연속 회전으로 보는 다음 회전 최대 간격(m) — 기존 연속 회전 표지 상한과 동일 */
     const val CHAIN_NEXT_MAX_M = 300
@@ -132,8 +144,9 @@ object RightPovPolicy {
      * 없으면 `highwayGuide`(`부평IC 출구` · `부평IC`)에서만 뽑는다. 없으면 빈 문자열.
      */
     fun exitNameFrom(instruction: String?, highwayGuide: String?): String {
-        val fromInstr = DoubleJctPolicy.exitLabel(instruction)
-        if (fromInstr.isNotBlank() && !fromInstr.endsWith("번 출구")) return fromInstr
+        val instr = instruction?.trim().orEmpty()
+        val fromInstr = DoubleJctPolicy.exitLabel(instr)
+        if (fromInstr.isNotBlank() && !fromInstr.endsWith("번 출구") && !isDirectionOnlyIc(instr, fromInstr)) return fromInstr
         val g = highwayGuide?.trim().orEmpty()
         if (g.isEmpty()) return ""
         for (suffix in listOf(" 출구", " 분기", " 요금소")) {
@@ -146,6 +159,22 @@ object RightPovPolicy {
         IC_NAME_IN_TEXT.find(g)?.let { return it.groupValues[1] + it.groupValues[2] }
         return ""
     }
+
+    /**
+     * v0.95 (#3): 안내문의 IC 이름이 **`… 방면` 지명으로만** 쓰였으면 출구명이 아니다.
+     * 예: `좌회전 — 부평IC 방면` 의 `부평IC` 는 방면 지명이지 출구명이 아니다 → 출구명 후보에서 제외.
+     * `부평IC 출구 우회전`·`서인천IC 진출` 처럼 출구·진출 단서가 있으면 출구명으로 인정한다.
+     */
+    private fun isDirectionOnlyIc(instruction: String, icName: String): Boolean {
+        val dirIcs = DIRECTION_IC.findAll(instruction)
+            .map { it.groupValues[1].replace(" ", "").uppercase() }
+            .toList()
+        if (dirIcs.none { it == icName.replace(" ", "").uppercase() }) return false
+        return !EXIT_CUE.containsMatchIn(instruction)
+    }
+
+    private val DIRECTION_IC = Regex("([가-힣A-Za-z0-9]+\\s?(?:IC|JC))\\s*(?:방면|방향)")
+    private val EXIT_CUE = Regex("출구|진출|off ramp|나들목", RegexOption.IGNORE_CASE)
 
     /**
      * #4 방면명 — 다음 회전 안내문(`nextTurnInstruction`)에서만 뽑는다(`TurnDirectionLabelPolicy.label`).
@@ -203,7 +232,9 @@ object RightPovPolicy {
         nextTurnInstruction: String? = null,
         nextTurnDistM: Int = -1,
         distToNextStep: Double = -1.0,
-        speedKmh: Double = Double.NaN
+        speedKmh: Double = Double.NaN,
+        /** v0.95 (#3): 지금 출구 스텝이 이미 지났는가 — 지난 출구로 연속 회전 도식을 띄우지 않는다 */
+        exitStepPassed: Boolean = false
     ): Pov? {
         val guide = highwayGuideKind?.trim()?.lowercase().orEmpty()
         val entry = highwayEntry?.trim()?.lowercase().orEmpty()
@@ -211,9 +242,18 @@ object RightPovPolicy {
         val st = structureKind?.trim()?.lowercase().orEmpty()
         val dist = distOf(distToNextStep)
 
+        // v0.95 (#4·#9): 지하차도 옆길이 진입보다 최우선 — 옆길은 옆길 도식(아치 흐림 + 옆 화살표 진함)으로만
+        if (under == "side" || under == "side_left") {
+            val s = if (under == "side_left") -1 else 1
+            return Pov(KIND_UNDERPASS_SIDE, s, 0, underpassDisplayName(underpassName), "", "", dist)
+        }
         // #2 지하차도 진입
         if (under == "enter" || under == "underpass") {
             return Pov(KIND_UNDERPASS, 0, 0, underpassDisplayName(underpassName), "", "", dist)
+        }
+        // v0.95 (#4·#9): 고가 아래길 — 고가 진입보다 동일 우선순위 표(고가 아래길 > 고가 진입)
+        if (st == "overpass_side") {
+            return Pov(KIND_OVERPASS_BELOW, 0, 0, overpassName(structureName), "", "", dist)
         }
         // #1 고가도로 진입
         if (st == "overpass") {
@@ -227,17 +267,23 @@ object RightPovPolicy {
         }
         // #4 고속도로 출구 직후 연속 회전 — 출구 상태 + 곧이어(≤300m) 좌/우회전 + 속도 탄력 거리 안
         val isExit = guide == "exit" || guide == "ic" || guide == "jc" || st == "exit"
-        if (isExit) {
+        if (isExit && !exitStepPassed) {
             val ts = turnSideOf(nextTurnManeuver)
             if (ts != 0 && nextTurnDistM in 0..CHAIN_NEXT_MAX_M && exitChainVisible(distToNextStep, speedKmh)) {
                 val s = sideOrDefault(highwayGuideSide, maneuver, 1)
+                val exitName = exitNameFrom(instruction, highwayGuide)
+                var dirName = directionNameFrom(nextTurnInstruction)
+                // v0.95 (#3): 방면명이 현재 출구명과 같은 IC 를 그대로 반복하면 중복 표기를 제거한다
+                if (dirName.isNotBlank() && exitName.isNotBlank() &&
+                    dirName.replace(" ", "").removeSuffix("방면").equals(exitName.replace(" ", ""), ignoreCase = true)
+                ) dirName = ""
                 return Pov(
                     kind = KIND_EXIT_CHAIN,
                     side = s,
                     turnSide = ts,
                     name = "",
-                    exitName = exitNameFrom(instruction, highwayGuide),
-                    directionName = directionNameFrom(nextTurnInstruction),
+                    exitName = exitName,
+                    directionName = dirName,
                     distM = dist
                 )
             }

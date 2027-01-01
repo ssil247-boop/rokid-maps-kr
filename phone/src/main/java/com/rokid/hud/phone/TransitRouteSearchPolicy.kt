@@ -29,8 +29,9 @@ object TransitRouteSearchPolicy {
             else -> emptyList()
         }
         val auto = buildList {
-            if (hasTmap) add(RoutingProvider.TMAP)
+            // v0.95 (#6 PERSONAL-API-KEY-NOTICE-AND-ODSAY-FIRST-01): ODsay(일 1,000건)를 SK TMAP 대중교통(일 10건)보다 먼저 부른다.
             if (hasOdsay) add(RoutingProvider.ODSAY)
+            if (hasTmap) add(RoutingProvider.TMAP)
             if (hasGoogle) add(RoutingProvider.GOOGLE)
         }
         val base = (explicit + auto).distinct()

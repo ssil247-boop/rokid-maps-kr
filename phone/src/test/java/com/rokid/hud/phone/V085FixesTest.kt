@@ -118,7 +118,7 @@ class V085FixesTest {
         // 첫 실행 길안내 시작 멘트 · 첫 회전 안내 · 알림 · 도보 · 대중교통 모두 초기화 중이면 대기
         for (id in listOf("\"nav_step\"", "\"walk_step\"", "\"transit_stop\"", "\"transit_arrival\"", "NOTICE_ID_PREFIX"))
             assertTrue("$id 대기", btAudio.contains(id))
-        assertTrue(btAudio.contains("if (deferIfInitializing(text, NOTICE_ID_PREFIX + System.currentTimeMillis(), queue, notice = true)) return"))
+        assertTrue(btAudio.contains("if (deferIfInitializing(text, utteranceId, queue, notice = true)) return"))
         assertTrue("stopSpeech 는 대기열도 비운다", btAudio.contains("pendingSpeech.clear()"))
         // 부팅 후 첫 기동 음성 설정 복원 — onInit 에서 목소리·속도·볼륨·라우팅 재적용(기존 유지 + flush)
         assertTrue(btAudio.contains("applyVoiceSettings()"))
@@ -312,7 +312,9 @@ class V085FixesTest {
         assertTrue(svc.contains("if (arrivalEndBannerText.isNotBlank()) return arrivalEndBannerText"))
         assertTrue(svc.contains("private fun finishArrivalExitSequence()"))
         assertTrue(svc.contains("mainHandler.postDelayed(arrivalExitSignalRunnable, ArrivalExitTimingPolicy.bannerShownBeforeExitMs())"))
-        assertTrue(svc.contains("mainHandler.postDelayed({ finishArrivalExitSequence() }, ArrivalExitTimingPolicy.stopGraceMs())"))
+        // v0.95 (#11): flush 뒤에는 ack/유예를 shouldCloseSocket 으로 확인하는 폴링 러너가 소켓을 닫는다
+        assertTrue(svc.contains("mainHandler.postDelayed(arrivalExitCloseCheckRunnable, ArrivalExitTimingPolicy.stopGraceMs())"))
+        assertTrue(svc.contains("ArrivalExitTimingPolicy.shouldCloseSocket(arrivalExitAckReceived, elapsed)"))
         // v0.87 (ARRIVAL-EXIT-REAL-ONLY-01): 모의주행 도착은 앱을 닫지 않는다 — 종료 시퀀스는 실주행 전용
         val finishedBlock = svc.substringAfter("if (frame.finished) {").substringBefore("demoHandler.postDelayed(this, DEMO_TICK_MS)")
         assertFalse("모의주행 도착은 자동 종료 예약을 호출하지 않는다", finishedBlock.contains("scheduleDemoArrivalExit"))

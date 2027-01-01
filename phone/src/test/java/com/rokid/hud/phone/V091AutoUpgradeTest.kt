@@ -254,11 +254,11 @@ class V091AutoUpgradeTest {
             effectiveProvider = RoutingProvider.AUTO, hasTmap = true, hasOdsay = true, hasGoogle = false, searchPathType = 2
         )
         assertEquals(RoutingProvider.ODSAY, orderBus.first())
-        // 전체/최단/최소환승(0)은 기존 순서 유지
+        // v0.95 (#6): 전체/최단/최소환승(0)도 ODsay(일 1,000건)를 TMAP 대중교통(일 10건)보다 먼저 부른다
         val orderAll = TransitRouteSearchPolicy.engineOrder(
             effectiveProvider = RoutingProvider.AUTO, hasTmap = true, hasOdsay = true, hasGoogle = false, searchPathType = 0
         )
-        assertEquals(listOf(RoutingProvider.TMAP, RoutingProvider.ODSAY), orderAll)
+        assertEquals(listOf(RoutingProvider.ODSAY, RoutingProvider.TMAP), orderAll)
         // ODsay 키가 없으면 ODsay 를 넣지 않는다
         val noKey = TransitRouteSearchPolicy.engineOrder(
             effectiveProvider = RoutingProvider.TMAP, hasTmap = true, hasOdsay = false, hasGoogle = false, searchPathType = 1

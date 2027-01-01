@@ -61,6 +61,9 @@ data class RouteApiKeys(
     /** True when at least one source can give real-time transit arrivals. */
     val hasTransitRealtime: Boolean get() = hasDataGoKr || hasSeoulSubway
 
+    /** v0.95 (#6): 경로 API 키가 하나라도 입력돼 있는가 — 개인 API 키 필수 안내 배너 판정용 */
+    val hasAnyRouteKey: Boolean get() = hasTmap || hasOdsay || hasGoogle || hasNaver || hasKakao
+
     /**
      * 실제로 시도할 경로 엔진. Google을 골랐는데 Google 키가 없고 TMAP 키가 있으면
      * 실패하는 Google 대신 TMAP을 기본으로 쓴다.

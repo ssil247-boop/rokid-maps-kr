@@ -121,6 +121,8 @@ class HudStreamingService : Service() {
         private const val GUIDE_RETRY_MAX = 5
         /** v6.4: 도착/종료 자동 종료 시 안경 종료 신호 뒤 서비스 정리까지의 유예(ms) */
         private const val END_AUTO_EXIT_GRACE_MS = 400L
+        /** v0.95 (#11): 도착 종료 ack 확인 폴링 간격(ms) */
+        private const val ARRIVAL_EXIT_ACK_POLL_MS = 40L
         /** v6.4: 사용자 종료(취소·중지) 시 종료 음성을 마칠 때까지의 유예(ms) */
         private const val END_AUTO_EXIT_ANNOUNCE_GRACE_MS = 1_400L
         /** 대중교통 승차 중 GPS 음영 구간 — 시간 기반 진행 추정 갱신 간격 */
@@ -645,6 +647,8 @@ class HudStreamingService : Service() {
         mainHandler.removeCallbacks(endAutoExitRunnable)
         mainHandler.removeCallbacks(arrivalExitBannerRunnable)
         mainHandler.removeCallbacks(arrivalExitSignalRunnable)
+        mainHandler.removeCallbacks(arrivalExitCloseCheckRunnable)
+        mainHandler.removeCallbacks(arrivalExitHardTimeoutRunnable)
         endAutoExitScheduled = false
         autoExitSequencer.reset()
         // ① 종료 직전 피드백·로컬 스냅샷 비동기 업로드 예약(WorkManager) — 앱이 닫혀도 업로드가 이어진다
@@ -673,6 +677,34 @@ class HudStreamingService : Service() {
     @Volatile private var arrivalExitFlushAtMs = 0L
     /** v0.86: 안경이 종료 신호를 받고 보낸 ack(`auto_exit_ack`)를 받았는지 */
     @Volatile private var arrivalExitAckReceived = false
+    /** v0.95 (#11): 도착 종료 시퀀스 시작 시각(elapsedRealtime) — 강제 타임아웃 판정용 */
+    @Volatile private var arrivalExitStartedAtMs = 0L
+    /** v0.95 (#11): ack 폴링 간격(ms) */
+    private val arrivalExitCloseCheckRunnable = object : Runnable {
+        override fun run() {
+            if (!arrivalExitPending || arrivalExitFlushAtMs <= 0L) return
+            val elapsed = android.os.SystemClock.elapsedRealtime() - arrivalExitFlushAtMs
+            // v0.95 (#11): `ArrivalExitTimingPolicy.shouldCloseSocket` 로 소켓 종료 시점을 게이트한다 —
+            //   ack 를 받으면 즉시, 못 받아도 stopGraceMs 가 지나면 닫아 안경 종료가 멈추지 않는다.
+            if (ArrivalExitTimingPolicy.shouldCloseSocket(arrivalExitAckReceived, elapsed)) {
+                finishArrivalExitSequence()
+            } else {
+                mainHandler.postDelayed(this, ARRIVAL_EXIT_ACK_POLL_MS)
+            }
+        }
+    }
+    /** v0.95 (#11): 어떤 콜백도 오지 않을 때의 마지막 강제 종료 타이머 */
+    private val arrivalExitHardTimeoutRunnable = object : Runnable {
+        override fun run() {
+            if (ArrivalExitTimingPolicy.shouldForceFinish(
+                    arrivalExitPending, android.os.SystemClock.elapsedRealtime() - arrivalExitStartedAtMs
+                )
+            ) {
+                Log.w(TAG, "도착 종료 강제 타임아웃(${ArrivalExitTimingPolicy.HARD_TIMEOUT_MS}ms) — 남은 단계를 건너뛰고 종료")
+                finishArrivalExitSequence()
+            }
+        }
+    }
     private val arrivalExitBannerRunnable = object : Runnable {
         override fun run() {
             if (!arrivalExitPending) return
@@ -693,7 +725,9 @@ class HudStreamingService : Service() {
             broadcastStateAwaitFlush {
                 arrivalExitFlushAtMs = android.os.SystemClock.elapsedRealtime()
                 arrivalExitAckReceived = false
-                mainHandler.postDelayed({ finishArrivalExitSequence() }, ArrivalExitTimingPolicy.stopGraceMs())
+                // v0.95 (#11): flush 뒤에는 ack/유예를 `shouldCloseSocket` 로 확인하며 닫는다(고정 400ms 타이머 단독 아님)
+                mainHandler.removeCallbacks(arrivalExitCloseCheckRunnable)
+                mainHandler.postDelayed(arrivalExitCloseCheckRunnable, ArrivalExitTimingPolicy.stopGraceMs())
             }
         }
     }
@@ -704,6 +738,11 @@ class HudStreamingService : Service() {
         arrivalExitSpeechDone = false
         arrivalExitAckReceived = false
         arrivalExitFlushAtMs = 0L
+        arrivalExitStartedAtMs = 0L
+        mainHandler.removeCallbacks(arrivalExitBannerRunnable)
+        mainHandler.removeCallbacks(arrivalExitSignalRunnable)
+        mainHandler.removeCallbacks(arrivalExitCloseCheckRunnable)
+        mainHandler.removeCallbacks(arrivalExitHardTimeoutRunnable)
         try { SessionStateStore.clear(applicationContext) } catch (_: Exception) {}
         try { arrivalPolicy.onNavigationStopped() } catch (_: Exception) {}
         try { disconnectAndStop() } catch (_: Exception) {}
@@ -737,10 +776,15 @@ class HudStreamingService : Service() {
         arrivalExitSpeechDone = false
         arrivalExitAckReceived = false
         arrivalExitFlushAtMs = 0L
+        arrivalExitStartedAtMs = android.os.SystemClock.elapsedRealtime()
         mainHandler.removeCallbacks(arrivalExitBannerRunnable)
         mainHandler.removeCallbacks(arrivalExitSignalRunnable)
+        mainHandler.removeCallbacks(arrivalExitCloseCheckRunnable)
+        mainHandler.removeCallbacks(arrivalExitHardTimeoutRunnable)
         // v0.86: speechGraceMs 는 이제 상한 타임아웃 — 평소에는 onDone([onTtsUtteranceFinished])이 먼저 배너로 넘긴다
         mainHandler.postDelayed(arrivalExitBannerRunnable, speechGraceMs.coerceAtLeast(0L))
+        // v0.95 (#11): 음성·ack 콜백이 모두 유실돼도 반드시 폰·안경 종료까지 가는 강제 타임아웃 폴백
+        mainHandler.postDelayed(arrivalExitHardTimeoutRunnable, ArrivalExitTimingPolicy.HARD_TIMEOUT_MS)
     }
     /** 안경이 알려 준 배터리 잔량(%) — 폰 화면 표시용 */
     @Volatile var glassesBatteryPct: Int = -1
@@ -2476,8 +2520,10 @@ class HudStreamingService : Service() {
             mapOnRight = mapOnRightNow(),
             // v0.93 (#2): 하단 전용 원근 3차선 자동 전환 설정(기본 ON) — 3경로(모의주행) 공통
             perspectiveLaneAuto = perspectiveLaneAutoNow(),
-            // v0.93 (#2): 차로별 노면 목적지 — 무료 API 가 차로별 문구를 실제 제공할 때만(현재 미제공 → 빈 값, 지어내지 않음)
-            laneDestinations = "",
+            // v0.95 (#14 V95-LANE-DESTINATIONS-WIRING-01): OSM destination:lanes 캐시(실제 데이터)만 3칸 창으로 실어 보낸다
+            laneDestinations = if (demoDriving) com.rokid.hud.shared.guide.LaneDestinationPolicy.encode(
+                turn?.let { TurnLandmarkClient.cached(it.latitude, it.longitude)?.destinationLanesRaw }, frame.laneOffset
+            ) else "",
             cautionKind = frame.cautionKind,
             cautionText = frame.cautionText,
             cautionDistM = frame.cautionDistM,
@@ -5049,8 +5095,8 @@ class HudStreamingService : Service() {
             mapOnRight = mapOnRightNow(),
             // v0.93 (#2): 하단 전용 원근 3차선 자동 전환 설정(기본 ON) — 3경로(실주행) 공통
             perspectiveLaneAuto = perspectiveLaneAutoNow(),
-            // v0.93 (#2): 차로별 노면 목적지 — 무료 API 가 실제 제공할 때만(미제공 → 빈 값, 추정 금지)
-            laneDestinations = "",
+            // v0.95 (#14 V95-LANE-DESTINATIONS-WIRING-01): OSM destination:lanes 캐시(실제 데이터)만 3칸 창으로 실어 보낸다
+            laneDestinations = if (driving && hasFix) nav?.laneDestinationsAt(lat, lng).orEmpty() else "",
             cautionKind = v5.cautionKind,
             cautionText = v5.cautionText,
             cautionDistM = v5.cautionDistM,
@@ -5567,8 +5613,8 @@ class HudStreamingService : Service() {
                 mapOnRight = mapOnRightNow(),
                 // v0.93 (#2): 하단 전용 원근 3차선 자동 전환 설정(기본 ON) — 3경로(리싱크) 공통
                 perspectiveLaneAuto = perspectiveLaneAutoNow(),
-                // v0.93 (#2): 차로별 노면 목적지 — 무료 API 가 실제 제공할 때만(미제공 → 빈 값, 추정 금지)
-                laneDestinations = "",
+                // v0.95 (#14 V95-LANE-DESTINATIONS-WIRING-01): 리싱크 빌더도 같은 OSM destination:lanes 캐시를 싣는다
+                laneDestinations = if (driving) navigationManager?.laneDestinationsAt(outLat, outLng).orEmpty() else "",
                 cautionKind = v5.cautionKind,
                 cautionText = v5.cautionText,
                 cautionDistM = v5.cautionDistM,
@@ -6166,6 +6212,7 @@ class HudStreamingService : Service() {
                 if (arrivalExitPending && arrivalExitFlushAtMs > 0L) {
                     arrivalExitAckReceived = true
                     Log.i(TAG, "도착 종료 ack 수신 — ${ArrivalExitTimingPolicy.ackFinishDelayMs()}ms 뒤 소켓 정리")
+                    mainHandler.removeCallbacks(arrivalExitCloseCheckRunnable)
                     mainHandler.postDelayed({ finishArrivalExitSequence() }, ArrivalExitTimingPolicy.ackFinishDelayMs())
                 }
             }

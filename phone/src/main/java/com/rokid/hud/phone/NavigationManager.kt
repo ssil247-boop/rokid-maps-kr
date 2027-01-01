@@ -474,6 +474,7 @@ class NavigationManager(
             return EntryGuidance()
         }
         val turn = currentGuidanceTurn(lat, lng) ?: return EntryGuidance()
+        if (turn.passed) return EntryGuidance()
         return entryGuidanceFor(turn.step, turn.index, turn.distanceM, lat, lng)
     }
 
@@ -515,12 +516,9 @@ class NavigationManager(
             if (candidates.isNotEmpty()) {
                 val pick = com.rokid.hud.shared.guide.UnderpassDirectionGuardPolicy.chooseGuideable(candidates, lat, lng, bearing)
                 if (pick != null && pick.distM <= 150.0) {
-                    // v0.90 (W-02): OSM 폴백도 구간 축과 진행 방향이 정렬(≤20°)이고 포털 150m 전이면 **진입**(ENTER),
-                    //   측방이면 기존처럼 옆길(SIDE/SIDE_LEFT) 로 구분한다.
-                    val delta = angleDeltaDeg(bearing, pick.bearingDeg)
-                    underpass = if (delta >= 0.0 && delta <= 20.0) UnderpassState.ENTER
-                    else if (pick.bearingDeg < 0.0) UnderpassState.SIDE
-                    else UnderpassClassifier.sideFromBearings(bearing, pick.bearingDeg)
+                    // v0.95 (#8 V95-UNDERPASS-OSM-SIDE-ENTER-MISCLASS-01): 축 정렬 + 차로 위(측방 ≤5m)일 때만 ENTER,
+                    //   그 밖에는 옆길(좌/우). 차→최근접점 방위 ±20° 로 무조건 ENTER 로 만들던 오분류 수정.
+                    underpass = UnderpassApproachPolicy.classify(lat, lng, bearing, pick)
                 }
             } else if (com.rokid.hud.shared.guide.UnderpassDirectionGuardPolicy.shouldGuide(
                     lat, lng, bearing,
@@ -572,6 +570,8 @@ class NavigationManager(
     fun highwayGuideAt(lat: Double, lng: Double): HighwayGuide? {
         if (!isNavigating || travelMode != TravelMode.DRIVING || isWalkingGuidance || steps.isEmpty()) return null
         val turn = currentGuidanceTurn(lat, lng) ?: return null
+        // v0.95 (#1·#3): 지난 출구/IC 스텝으로 배·표지판 안내를 만들지 않는다
+        if (turn.passed) return null
         val step = turn.step
         val prev = steps.getOrNull(turn.index - 1)
         val next = steps.getOrNull(turn.index + 1)
@@ -640,8 +640,12 @@ class NavigationManager(
             val mention = listOf(s.guideName, s.guideText, s.instruction, s.landmark, s.facilityName)
                 .asSequence().mapNotNull { HighwaySignboardPolicy.parseMention(it) }.firstOrNull() ?: continue
             val straight = haversineM(pos.first, pos.second, s.locationLat, s.locationLng)
-            val d = alongRouteDistanceTo(s.locationLat, s.locationLng, straight)
-            if (d < 0.0 || d > HighwaySignboardPolicy.MAX_DIST_M) continue
+            // v0.95 (#1 HWY-SIGNBOARD-PASSED-IC-FILTER-01): 부호 있는 경로 진행거리로 이미 지난 IC를 즉시 제외한다
+            //   (예전 alongRouteDistanceTo 는 지난 것을 양수 직선거리로 뒤집어 죽은 d<0 필터를 만들었다).
+            val signed = alongRouteSignedDistanceTo(s.locationLat, s.locationLng, straight)
+            val ahead = aheadOfTravel(lat, lng, s)
+            val d = com.rokid.hud.shared.guide.AheadDistancePolicy.aheadDistance(signed, straight, ahead) ?: continue
+            if (d > HighwaySignboardPolicy.MAX_DIST_M) continue
             out.add(HighwayAheadItem(mention.first, mention.second, d.roundToInt()))
             if (out.size >= 12) break
         }
@@ -700,6 +704,7 @@ class NavigationManager(
             return Pair(StructureKind.NONE, "")
         }
         val turn = currentGuidanceTurn(lat, lng) ?: return Pair(StructureKind.NONE, "")
+        if (turn.passed) return Pair(StructureKind.NONE, "")
         val feature = RoadFeatureClient.cached(lat, lng)
         val fixBearing = lastFix?.bearingDeg?.takeIf { it.isFinite() && it >= 0f }?.toDouble() ?: Double.NaN
         val bearing = RoadFeatureClient.travelBearing(routeWaypoints, lat, lng, fixBearing)
@@ -795,7 +800,6 @@ class NavigationManager(
     }
 
     fun laneTurnsAt(lat: Double, lng: Double): String = laneTurnsInternal(lat, lng, gated = true)
-
     /**
      * v0.70 (LA-05): 폰 2.5D 분기 카드용 — **8초 게이트 없이** 지금 안내 중인 회전(currentGuidanceTurn)
      * 기준 차선 코드를 돌려준다. 거리·방향·문구·차선이 모두 같은 회전 기준이 된다.
@@ -810,6 +814,7 @@ class NavigationManager(
         if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return 0
         val stepList = steps
         val turn = currentGuidanceTurn(lat, lng) ?: return 0
+        if (turn.passed) return 0
         val speedKmhForLane = if (lastSpeed > 0f) lastSpeed * 3.6 else Double.NaN
         if (!com.rokid.hud.shared.guide.ElasticDisplayPolicy.withinLaneRange(speedKmhForLane, turn.distanceM)) return 0
         val idx = turn.index
@@ -831,6 +836,7 @@ class NavigationManager(
         if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return false
         val stepList = steps
         val turn = currentGuidanceTurn(lat, lng) ?: return false
+        if (turn.passed) return false
         val speedKmhForLane = if (lastSpeed > 0f) lastSpeed * 3.6 else Double.NaN
         if (!com.rokid.hud.shared.guide.ElasticDisplayPolicy.withinLaneRange(speedKmhForLane, turn.distanceM)) return false
         val idx = turn.index
@@ -842,6 +848,26 @@ class NavigationManager(
         if (lanes.any { it.directions.isNotEmpty() } && exact.cells.isNotEmpty()) return true
         val overrides = laneOverridesAt(lat, lng, turn)
         return overrides.isNotEmpty()
+    }
+
+    /**
+     * v0.95 (#14 V95-LANE-DESTINATIONS-WIRING-01): 지금 안내 중인 회전의 **차로별 노면 목적지**(3칸 `|` 구분).
+     * OSM `destination:lanes` 캐시([TurnLandmarkClient.cached])를 차선 창([LaneGuidePolicy] offset)에 맞춰 잘라 낸다.
+     * 실제 자료가 없으면 빈 문자열(지어내지 않는다).
+     */
+    fun laneDestinationsAt(lat: Double, lng: Double): String {
+        if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return ""
+        val stepList = steps
+        val turn = currentGuidanceTurn(lat, lng) ?: return ""
+        if (turn.passed) return ""
+        val speedKmhForLane = if (lastSpeed > 0f) lastSpeed * 3.6 else Double.NaN
+        if (!com.rokid.hud.shared.guide.ElasticDisplayPolicy.withinLaneRange(speedKmhForLane, turn.distanceM)) return ""
+        val idx = turn.index
+        val step = stepList.getOrNull(idx) ?: return ""
+        val info = TurnLandmarkClient.cached(step.locationLat, step.locationLng) ?: return ""
+        val lanes = laneListFor(step, idx, lastFix?.bearingDeg)
+        val offset = LaneGuidePolicy.laneCellsExactWithOffset(step.maneuver, lanes).offset
+        return com.rokid.hud.shared.guide.LaneDestinationPolicy.encode(info.destinationLanesRaw, offset)
     }
 
     /**
@@ -872,8 +898,11 @@ class NavigationManager(
             val s = steps[i]
             if (s.locationLat == 0.0 && s.locationLng == 0.0) continue
             val straight = haversineM(pos.first, pos.second, s.locationLat, s.locationLng)
-            val d = alongRouteDistanceTo(s.locationLat, s.locationLng, straight)
-            if (d < 0.0 || d > com.rokid.hud.shared.guide.IntermediatePointsPolicy.MAX_DIST_M) continue
+            // v0.95 (#7 V95-VIA-POINTS-PASSED-FILTER-01): 지난 경유지가 양수 거리로 되살아나던 문제 — #1 과 같은 부호 보존 필터
+            val signed = alongRouteSignedDistanceTo(s.locationLat, s.locationLng, straight)
+            val ahead = aheadOfTravel(lat, lng, s)
+            val d = com.rokid.hud.shared.guide.AheadDistancePolicy.aheadDistance(signed, straight, ahead) ?: continue
+            if (d > com.rokid.hud.shared.guide.IntermediatePointsPolicy.MAX_DIST_M) continue
             val name = viaNameForStep(s)
             if (name.isNotBlank()) out.add(com.rokid.hud.shared.guide.IntermediatePoint(name, d.roundToInt()))
         }
@@ -924,6 +953,17 @@ class NavigationManager(
         return com.rokid.hud.shared.guide.TransitMapIconPolicy.visible(out.values.toList(), lat, lng)
     }
 
+    /**
+     * v0.95 (#1·#7): 경로 매칭이 없을 때(부호 있는 거리 NaN) 직선거리 폴백을 허용할지 — 진행 방향 뒤쪽(>90°)이면 버린다.
+     * 진행 방위를 모르면 [RouteDirectionGuardPolicy.isAheadOfTravel] 가 true(가드 건너뛰기)를 돌려준다.
+     */
+    private fun aheadOfTravel(lat: Double, lng: Double, s: NavigationStep): Boolean {
+        val travelDeg = lastFix?.bearingDeg?.takeIf { it.isFinite() && it >= 0.0 } ?: Double.NaN
+        return com.rokid.hud.shared.guide.RouteDirectionGuardPolicy.isAheadOfTravel(
+            lat, lng, travelDeg, s.locationLat, s.locationLng
+        )
+    }
+
     /** 경유 지점 이름 후보 — 시설물 > IC/JC 안내명 > 안내문·랜드마크 속 IC/JC > 랜드마크 > 도로명. */
     private fun viaNameForStep(s: NavigationStep): String {
         val facility = s.facilityName.trim()
@@ -953,6 +993,8 @@ class NavigationManager(
         //   **지금 안내 중인 회전(currentGuidanceTurn)** 의 스텝 기준이다 — 회전을 지난 뒤에도 다음 스텝 차선이
         //   이전 스텝 차선으로 엇갈리던 문제를 고친다.
         val turn = currentGuidanceTurn(lat, lng)
+        // v0.95 (#1): 지나간 회전의 차선을 보내지 않는다
+        if (turn != null && turn.passed) return ""
         // v5.9 (1): 차선 안내도 속도별 탄력 거리 안에서만 띄운다 — 몇 km 전부터 미리 표시하지 않는다.
         val speedKmhForLane = if (lastSpeed > 0f) lastSpeed * 3.6 else Double.NaN
         if (gated) {
@@ -986,6 +1028,7 @@ class NavigationManager(
     fun nextTurnPreview(lat: Double, lng: Double): NextTurnPreview? {
         if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return null
         val cur = currentGuidanceTurn(lat, lng) ?: return null
+        if (cur.passed) return null
         val pos = matchedLatLng() ?: Pair(lat, lng)
         return NextTurnPreviewPolicy.find(steps, cur.index) { next ->
             val straightHere = haversineM(pos.first, pos.second, next.locationLat, next.locationLng)
@@ -1003,6 +1046,7 @@ class NavigationManager(
     fun nextTurnStep(lat: Double, lng: Double): NavigationStep? {
         if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return null
         val cur = currentGuidanceTurn(lat, lng) ?: return null
+        if (cur.passed) return null
         val pos = matchedLatLng() ?: Pair(lat, lng)
         for (i in (cur.index + 1) until steps.size) {
             val s = steps[i]
@@ -1065,7 +1109,10 @@ class NavigationManager(
     private val highwayEntryVoice = HighwayEntryVoiceTracker()
 
     /** v2.24: 지금 안내 중인 회전 지점(교차로) — 번호·스텝·남은 거리. */
-    data class GuidanceTurn(val index: Int, val step: NavigationStep, val distanceM: Double)
+    /**
+     * v0.95: 회전 지점 신원과 **이미 지나갔는지**를 함께 담는다. [passed] 는 경로 진행거리 기준 —1.5m 이하인 스텝.
+     */
+    data class GuidanceTurn(val index: Int, val step: NavigationStep, val distanceM: Double, val passed: Boolean = false)
 
     /** v2.24: 회전 지점 선택기(넘어온 회전점을 지날 때까지 유지). */
     private val turnTracker = GuidanceTurnTracker()
@@ -2990,7 +3037,10 @@ class NavigationManager(
         ) ?: return null
         val step = steps.getOrNull(idx) ?: return null
         val straight = haversineM(pos.first, pos.second, step.locationLat, step.locationLng)
-        return GuidanceTurn(idx, step, alongRouteDistanceTo(step.locationLat, step.locationLng, straight))
+        // v0.95 (#1): 현재 안내 회전이 이미 지나갔으면 passed=true · 남은 거리는 0으로 고정
+        val signed = alongRouteSignedDistanceTo(step.locationLat, step.locationLng, straight)
+        val distM = if (signed.isFinite()) signed.coerceAtLeast(0.0) else straight
+        return GuidanceTurn(idx, step, distM, passed = signed.isFinite() && signed < -1.5)
     }
 
     /** v2.27: 매칭된 현재 위치(없으면 null). */
@@ -2998,15 +3048,12 @@ class NavigationManager(
         lastFix?.let { Pair(it.lat, it.lng) }
 
     /**
-     * 회전 지점까지 **경로선을 따라** 잰 거리. 이미 지나갔거나 경로선이 없으면 직선거리를 돌려준다.
+     * 회전 지점까지 **경로선을 따라** 잰 거리(음수는 0으로 고정). 이미 지나간 판정은 [GuidanceTurn.passed] 가 따로 가진다.
+     * v0.95 (#1): 예전에는 지난 항목(d<0)을 양수 직선거리로 폴백해서 호출부 필터를 죽였다 — 이제 부호를 보존한다.
      */
     private fun alongRouteDistanceTo(turnLat: Double, turnLng: Double, straightM: Double): Double {
-        val fix = lastFix ?: return straightM
-        if (fix.progressM < 0.0 || !matcher.snapper.hasRoute()) return straightM
-        // v0.90 (S2-N03): 유턴·P턴·왕복에서 같은 좌표를 두 번 지날 때 **앞쪽 방문**의 progress 를 쓴다
-        val turnProgress = matcher.snapper.progressOfAhead(turnLat, turnLng, fix.progressM) ?: return straightM
-        val d = turnProgress - fix.progressM
-        return if (d >= 0.0) d else straightM
+        val signed = alongRouteSignedDistanceTo(turnLat, turnLng, straightM)
+        return if (signed.isFinite()) signed.coerceAtLeast(0.0) else straightM
     }
 
     /**
@@ -3040,6 +3087,7 @@ class NavigationManager(
     fun turnAhead(lat: Double, lng: Double): GuidanceTurn? {
         if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING) return null
         val cur = currentGuidanceTurn(lat, lng) ?: return null
+        if (cur.passed) return null
         if (cur.index == currentStepIndex) return null
         if (!cur.distanceM.isFinite() || cur.distanceM < 0.0) return null
         return cur

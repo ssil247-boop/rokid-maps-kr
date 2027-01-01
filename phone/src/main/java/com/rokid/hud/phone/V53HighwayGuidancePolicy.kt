@@ -230,12 +230,23 @@ object V53HighwayGuidancePolicy {
         var direction = dir.second
         var side = dir.third
         // 직전 스텝이 같은 고속도로의 방면 전환이면 방면·좌우를 이어받는다 — `서인천IC 서울 방면 오른쪽에 고속도로 입구입니다.`
+        // v0.95 (#3 EXIT-CHAIN-PASSED-IC-AND-LABELS-01): 직전 문구의 IC·고속도로가 현재 스텝과 **다른** 것이면 상속하지 않는다
+        //   (지난 서인천IC 방면이 현재 부평IC 출구 안내에 섞이던 문제).
         if ((kind == HighwayGuideKind.ENTER || kind == HighwayGuideKind.EXIT) && (direction.isBlank() || side.isBlank()) && prev != null) {
             val prevText = listOf(prev.guideText, prev.instruction).filter { it.isNotBlank() }.joinToString(" ")
             if (prevText.contains("방면") && isHighwayOrMain(prevText)) {
                 val p = parseDirectionLine(prevText)
-                if (direction.isBlank() && isHighwayName(p.first).let { it || p.first.contains("고속도로") || p.first.endsWith("대로") }) direction = p.second
-                if (side.isBlank() && p.third.isNotBlank() && p.third != "직진") side = p.third
+                // v0.95 (#3): 직전 문구가 `○○IC 방면` 처럼 **다른 IC 이름을 방면으로** 달고 있으면 상속하지 않는다
+                val dirIc = Regex("([가-힣A-Za-z0-9]+\\s?(?:IC|JC))\\s*방면").find(prevText)
+                    ?.groupValues?.get(1)?.replace(" ", "").orEmpty()
+                val sameIc = dirIc.isBlank() || ic.isBlank() || dirIc.equals(ic.replace(" ", ""), ignoreCase = true)
+                val prevHw = p.first.trim()
+                val sameHighway = prevHw.isBlank() || highway.isBlank() ||
+                    prevHw == highway || highway.contains(prevHw) || prevHw.contains(highway)
+                if (sameIc && sameHighway) {
+                    if (direction.isBlank() && isHighwayName(p.first).let { it || p.first.contains("고속도로") || p.first.endsWith("대로") }) direction = p.second
+                    if (side.isBlank() && p.third.isNotBlank() && p.third != "직진") side = p.third
+                }
             }
         }
         if (direction.isBlank() || direction.length > 16) {

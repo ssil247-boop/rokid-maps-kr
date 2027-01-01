@@ -30,6 +30,19 @@
         android:textSize="12sp"
         android:layout_marginBottom="8dp" />
 
+    <!-- v0.95 (#6): 공유 앱 개인 API 키 필수 안내 배너 — 키가 하나도 없을 때만 표시 -->
+    <TextView
+        android:id="@+id/tvPersonalKeyNotice"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="공유 앱에는 제작자 키가 포함되지 않으며, 본인 무료 API 키를 입력해야 동작합니다."
+        android:textColor="#A5D6A7"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:background="#1B3A24"
+        android:padding="10dp"
+        android:layout_marginBottom="8dp" />
+
     <Spinner
         android:id="@+id/spinnerRoutingProvider"
         android:layout_width="match_parent"

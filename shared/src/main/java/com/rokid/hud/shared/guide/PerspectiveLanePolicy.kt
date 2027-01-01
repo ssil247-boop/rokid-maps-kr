@@ -53,13 +53,16 @@ object PerspectiveLanePolicy {
         if (g == "exit" || g == "ic" || g == "jc") return true
         // v0.94: 지하차도(underpass)·고가도로(structureKind overpass/overpass_side)도 우측 칸 POV(#1·#2)로 이동.
         if (s == "exit" || s == "merge") return true
+        val turning = turningManeuver(maneuver)
+        val near = distToNextStep >= 0.0 && distToNextStep <= TurnTimingPolicy.laneRangeM(speedKmh)
+        // v0.95 (#5 SHORT-TURN-LANE-HIGHLIGHT-01): 공개 차선 자료가 없는 교차로라도 우회전·좌회전 임박이면
+        //   짧은 차선 + 회전 차선·화살표 강조 모드를 켠다(예전에는 차선 자료가 없으면 영원히 안 켜져 직진 3차선으로 보였다).
+        if (!lanePublic && turning && near) return true
         if (lanePublic && !laneTurns.isNullOrBlank()) {
             val codes = LaneGuidePolicy.parse(laneTurns)
             if (codes.size >= 2 && codes.count { LaneGuidePolicy.isRecommended(it) } >= 2) {
-                val turning = turningManeuver(maneuver)
-                val near = distToNextStep >= 0.0 && distToNextStep <= TurnTimingPolicy.laneRangeM(speedKmh)
-                // 헷갈리는 다차로 분기(폰이 주의요망 = nextTurnCaution 으로 표시한 구간)에서만 자동 전환한다 —
-                // 일반 교차로의 평범한 다차로 회전에서는 기존 하단 3분할을 유지한다.
+                // 헷갈리는 다차로 분기(폰이 주의요망 = nextTurnCaution 으로 표시한 구간)에서 자동 전환한다 —
+                // 공개 차선 자료가 있는 일반 교차로의 평범한 다차로 회전에서는 기존 하단 3분할을 유지한다.
                 if (nextTurnCaution && turning && near) return true
             }
         }
@@ -106,7 +109,9 @@ object PerspectiveLanePolicy {
         /** 1~3차로 화살표 코드 3개 — 빈 문자열이면 그 차로에 화살표를 그리지 않는다 */
         val laneArrows: List<String>,
         /** 노면 목적지 문구 3개 — 무료 API 가 실제 제공할 때만 채워진다(없으면 빈 문자열) */
-        val laneDestinations: List<String>
+        val laneDestinations: List<String>,
+        /** v0.95 (#5): 회전(좌/우) 임박 차선 강조 모드 — 차선을 짧게 압축하고 회전 차선만 진하게 그린다 */
+        val compact: Boolean = false
     ) {
         /** 표지판 카드 화살표(같은 SSOT `arrowCode` 를 drawManeuverArrow 기동 표기로) */
         val cardManeuver: String
@@ -139,7 +144,8 @@ object PerspectiveLanePolicy {
             side > 0 -> LANES - 1
             else -> 1
         }
-        val arrows = MutableList(LANES) { "S" }
+        // v0.95 (#5): 자료가 없을 때 직진("S") 3칸을 지어내지 않는다 — 강조할 회전 차선 한 칸만 화살표를 채운다
+        val arrows = MutableList(LANES) { "" }
         if (codes.size == LANES) {
             val emph = LaneGuidePolicy.emphasizeCells(codes, maneuver)
             val reco = emph.indexOfFirst { LaneGuidePolicy.isRecommended(it) }
@@ -162,7 +168,8 @@ object PerspectiveLanePolicy {
             }
         }
         arrows[ribbon] = arrowCode
-        return LaneSpec(ribbon, side, arrowCode, arrows.toList(), parseDestinations(laneDestinations))
+        val compact = arrowCode == "L" || arrowCode == "R"
+        return LaneSpec(ribbon, side, arrowCode, arrows.toList(), parseDestinations(laneDestinations), compact)
     }
 
     /** 차로별 목적지 문구(`미아사거리|월곡동|양로`) → 3칸. 없으면 모두 빈 문자열(지어내지 않는다). */

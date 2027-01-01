@@ -757,11 +757,23 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
      * 도착 안내("목적지에 도착하였습니다.") 뒤에 오는 종료 안내는 [appendAfterCurrent] 로 이어 읽는다.
      */
     fun speakGuidanceNotice(text: String, appendAfterCurrent: Boolean = false) {
+        speakNoticeWithId(text, appendAfterCurrent, NOTICE_ID_PREFIX + System.currentTimeMillis())
+    }
+
+    /**
+     * v0.95 (#11 V95-ARRIVAL-EXIT-SETTING-ACK-TTS-01): **도착 종료 문구(`안내를 종료합니다.`) 전용 발화** —
+     * 발화 id 를 `guidance_notice_arrival_end_…` 로 남겨, 도착 안내(`guidance_notice_…`)가 끝난 것과 구분한다.
+     */
+    fun speakArrivalEndNotice(text: String, appendAfterCurrent: Boolean = true) {
+        speakNoticeWithId(text, appendAfterCurrent, ArrivalExitTimingPolicy.ARRIVAL_END_UTTERANCE_PREFIX + System.currentTimeMillis())
+    }
+
+    private fun speakNoticeWithId(text: String, appendAfterCurrent: Boolean, utteranceId: String) {
         val queue = if (appendAfterCurrent) TextToSpeech.QUEUE_ADD else TextToSpeech.QUEUE_FLUSH
         // v0.80 (VOICE-GUIDANCE-SILENT-FIX-01): 굳은 VoIP 래치 해제 · TTS 재초기화 · 볼륨 0 복구를 거친다
         if (!prepareSpeech("speak")) {
             // v0.85: 초기화 완료 전 — 시작 멘트도 버리지 않고 대기열에 넣는다(notice 로 보관)
-            if (deferIfInitializing(text, NOTICE_ID_PREFIX + System.currentTimeMillis(), queue, notice = true)) return
+            if (deferIfInitializing(text, utteranceId, queue, notice = true)) return
             return
         }
         if (text.isBlank()) return
@@ -769,7 +781,7 @@ class BluetoothAudioRouter(private val context: Context) : TextToSpeech.OnInitLi
         noticePlaying = true
         // 콜백이 유실되더라도 1~2초 뒤에는 풀리는 안전장치(한국어 기준 대략 글자당 220ms).
         noticeUntilMs = System.currentTimeMillis() + 900L + text.length * 220L
-        tts?.speak(text, queue, null, NOTICE_ID_PREFIX + System.currentTimeMillis())
+        tts?.speak(text, queue, null, utteranceId)
     }
 
     /** v2.23: 지금 안내 시작·종료 음성을 읽는 중인지 — 경로 요약을 생략할지 판단할 때도 쓴다. */

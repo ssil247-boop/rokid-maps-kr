@@ -301,7 +301,7 @@ object ArrivalGatePolicy {
             val hasEntrance = distToEntranceM.isFinite() && distToEntranceM >= 0.0
             val entranceDist = if (hasEntrance) distToEntranceM else distToPinM
             if (entranceDist < closestEntranceM) closestEntranceM = entranceDist
-            val entranceRadius = ArrivalEntrancePolicy.entranceRadiusM(accuracyM, isHomeWork, isStation)
+            val entranceRadius = ArrivalEntrancePolicy.effectiveEntranceRadiusM(accuracyM, isHomeWork, isStation, pinOffRoadM)
             val withinEntrance = entranceDist <= entranceRadius ||
                 (closestEntranceM <= entranceRadius && entranceDist <= closestEntranceM + CLOSEST_APPROACH_TOLERANCE_M)
             val withinPin = if (precision) {
@@ -312,7 +312,7 @@ object ArrivalGatePolicy {
                     (closestDistM <= fbRadius && distToPinM <= closestDistM + CLOSEST_APPROACH_TOLERANCE_M)
             }
             val withinRouteEnd = if (hasEntrance) {
-                ArrivalEntrancePolicy.remainingRouteOk(remainingRouteM, accuracyM, isHomeWork)
+                ArrivalEntrancePolicy.remainingRouteOk(remainingRouteM, accuracyM, isHomeWork, pinOffRoadM)
             } else {
                 ArrivalStopPolicy.remainingRouteOk(remainingRouteM, accuracyM, isHomeWork)
             }

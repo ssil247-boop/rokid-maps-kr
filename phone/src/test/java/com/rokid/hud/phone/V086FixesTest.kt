@@ -224,13 +224,16 @@ class V086FixesTest {
 
     @Test
     fun `V086_8b 도착 종료는 axX flush-안경 ack 뒤 소켓을 닫고 onDone 으로 유예를 넘긴다`() {
-        // 정책: onDone 기반 유예
+        // 정책: onDone 기반 유예 — v0.95 (#11)부터 `안내를 종료합니다.` 전용 발화 id(guidance_notice_arrival_end_)만 인정
+        assertTrue(ArrivalExitTimingPolicy.isArrivalEndUtterance("guidance_notice_arrival_end_123"))
+        assertFalse("v0.95: 일반 notice(도착 안내 포함)는 종료 문구 완료가 아니다", ArrivalExitTimingPolicy.isArrivalEndUtterance("guidance_notice_123"))
         assertTrue(ArrivalExitTimingPolicy.isGuidanceNoticeUtterance("guidance_notice_123"))
         assertFalse(ArrivalExitTimingPolicy.isGuidanceNoticeUtterance("overspeed_alert"))
         assertFalse(ArrivalExitTimingPolicy.isGuidanceNoticeUtterance(null))
-        assertTrue(ArrivalExitTimingPolicy.shouldFinishSpeechWaitOnUtterance(true, false, "guidance_notice_123"))
-        assertFalse("대기 중이 아니면 무시", ArrivalExitTimingPolicy.shouldFinishSpeechWaitOnUtterance(false, false, "guidance_notice_123"))
-        assertFalse("이미 완료 처리했으면 중복 무시", ArrivalExitTimingPolicy.shouldFinishSpeechWaitOnUtterance(true, true, "guidance_notice_123"))
+        assertTrue(ArrivalExitTimingPolicy.shouldFinishSpeechWaitOnUtterance(true, false, "guidance_notice_arrival_end_123"))
+        assertFalse("v0.95: 도착 안내 notice 완료로는 종료 문구 대기를 넘기지 않는다", ArrivalExitTimingPolicy.shouldFinishSpeechWaitOnUtterance(true, false, "guidance_notice_123"))
+        assertFalse("대기 중이 아니면 무시", ArrivalExitTimingPolicy.shouldFinishSpeechWaitOnUtterance(false, false, "guidance_notice_arrival_end_123"))
+        assertFalse("이미 완료 처리했으면 중복 무시", ArrivalExitTimingPolicy.shouldFinishSpeechWaitOnUtterance(true, true, "guidance_notice_arrival_end_123"))
         assertFalse("다른 발화(도착·카메라)는 트리거가 아니다", ArrivalExitTimingPolicy.shouldFinishSpeechWaitOnUtterance(true, false, "arrival_voice"))
         assertEquals(150L, ArrivalExitTimingPolicy.utteranceDoneDelayMs())
         assertEquals(150L, ArrivalExitTimingPolicy.ackFinishDelayMs())
@@ -245,7 +248,9 @@ class V086FixesTest {
         val signalFn = svc.substringAfter("private val arrivalExitSignalRunnable = object : Runnable {").substringBefore("private fun finishArrivalExitSequence()")
         assertTrue("axX 를 flush 완료 뒤에 소켓 정리 예약", signalFn.contains("broadcastStateAwaitFlush {"))
         assertTrue(signalFn.contains("arrivalExitFlushAtMs = android.os.SystemClock.elapsedRealtime()"))
-        assertTrue(signalFn.contains("mainHandler.postDelayed({ finishArrivalExitSequence() }, ArrivalExitTimingPolicy.stopGraceMs())"))
+        // v0.95 (#11): 고정 400ms 타이머 대신 shouldCloseSocket 폴링 러너가 소켓 종료를 게이트한다
+        assertTrue(signalFn.contains("mainHandler.postDelayed(arrivalExitCloseCheckRunnable, ArrivalExitTimingPolicy.stopGraceMs())"))
+        assertTrue(svc.contains("ArrivalExitTimingPolicy.shouldCloseSocket(arrivalExitAckReceived, elapsed)"))
         assertFalse("예전 즉시 broadcastState(force=true) 경로 제거", signalFn.contains("try { broadcastState(force = true) }"))
         // flush 함수는 txExecutor 단일 큐에서 broadcastNow(write+flush) 뒤에만 onFlushed
         val flushFn = svc.substringAfter("private fun broadcastStateAwaitFlush(onFlushed: () -> Unit) {").substringBefore("    /**\n     * GPS 가 잠시 끊겨도")

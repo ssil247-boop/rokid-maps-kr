@@ -92,10 +92,12 @@ class V088GlassesTest {
         assertTrue(svc.contains("underpass = if (demoDriving) demoUnderpass else \"\""))
         assertTrue(svc.contains("underpass = if (liveSection.active && liveSection.kind == \"underpass\") \"enter\" else entry?.underpass?.key.orEmpty()"))
         // 모의주행 DemoSegment 생성부(fromRoute 포함)에 underpass/structureKind 가 모두 실린다
+        // v0.95 (#10): fromRoute 도 실주행과 같은 DemoStructureParityPolicy(SSOT)로 구조물·지하차도 필드를 채운다
         val demo = repoFile("phone/src/main/java/com/rokid/hud/phone/NavigationDemoPlayer.kt").readText()
         val routeSeg = demo.substringAfter("private fun routeSegments(").substringBefore("private fun demoLaneWindow(")
-        assertTrue(routeSeg.contains("underpass = if (mode == TravelMode.DRIVING) UnderpassClassifier.classifyStep(leg.next).key else \"\""))
-        assertTrue(routeSeg.contains("structureKind = if (mode != TravelMode.DRIVING) \"\" else when (leg.next.facilityKind) {"))
+        assertTrue(routeSeg.contains("DemoStructureParityPolicy.fields(leg.next, landingBearing, landingFeature)"))
+        assertTrue(routeSeg.contains("structureKind = demoStructure.structureKind,"))
+        assertTrue(routeSeg.contains("underpass = demoStructure.underpass,"))
         assertEquals("UNDERPASS_SPLIT", HudRenderPolicy.tripleJunctionCompareKind("side", "", "straight", "우측 지상 옆길"))
         assertEquals("OVERPASS_SPLIT", HudRenderPolicy.tripleJunctionCompareKind("", "overpass", "straight", "고가도로 진입"))
     }
@@ -190,9 +192,9 @@ class V088GlassesTest {
     }
 
     @Test
-    fun `V088_1 지하차도 비교 렌더 - 지상 옆길 쪽이 밝고 좌우가 음성과 동기한다`() {
+    fun `V088_1 지하차도 옆길 렌더 - v0_95 옆길 POV 는 아치를 흐리게, 옆길 화살표만 밝고 좌우가 동기한다`() {
         val now = System.currentTimeMillis()
-        // v0.93 (#1): 지하차도 옆길은 `옆길` 배지 + 흐린 아치 + 굵은 화살표 도식(3분할 고정 모드로 검증)
+        // v0.95 (#4·#9): 지하차도 옆길은 우측 칸 전용 POV(KIND_UNDERPASS_SIDE) — 아치·진입 화살표는 흐리고 옆길 화살표만 밝다
         val right = baseState(now).copy(
             instruction = "우측 지상 옆길 — 문학지하차도", underpass = "side", underpassName = "문학지하차도",
             highwayGuideSide = "right", perspectiveLaneAuto = false
@@ -201,17 +203,25 @@ class V088GlassesTest {
             instruction = "좌측 지상 옆길 — 문학지하차도", underpass = "side_left", underpassName = "문학지하차도",
             highwayGuideSide = "left", perspectiveLaneAuto = false
         )
+        val pR = com.rokid.hud.shared.guide.RightPovPolicy.resolve(
+            underpass = "side", underpassName = "문학지하차도", distToNextStep = 80.0
+        )!!
+        assertEquals(com.rokid.hud.shared.guide.RightPovPolicy.KIND_UNDERPASS_SIDE, pR.kind)
+        assertEquals(1, pR.side)
+        val pL = com.rokid.hud.shared.guide.RightPovPolicy.resolve(
+            underpass = "side_left", underpassName = "문학지하차도", distToNextStep = 80.0
+        )!!
+        assertEquals(com.rokid.hud.shared.guide.RightPovPolicy.KIND_UNDERPASS_SIDE, pL.kind)
+        assertEquals(-1, pL.side)
         val bmpR = render(480, 640, right)
         val bmpL = render(480, 640, left)
-        val row = HudRenderPolicy.tripleManeuverRect(480f, 640f)
-        val icon = floatArrayOf(row[0], row[1], row[0] + 62f, row[3])
+        val rect = HudRenderPolicy.povDiagramRect(480f, 640f, false, false)
+        val icon = floatArrayOf(rect[0], rect[1], rect[2], rect[3])
         val mid = (icon[0] + icon[2]) / 2f
-        // 배지(밝은 반전 박스)는 위쪽에 있으니 아래쪽 2/3 만으로 좌우 밝기를 비교한다
-        val y0 = icon[1] + 18f
-        val leftHalf = floatArrayOf(icon[0], y0, mid, icon[3])
-        val rightHalf = floatArrayOf(mid, y0, icon[2], icon[3])
-        assertTrue("지하차도 옆길 도식 픽셀", greenPixels(bmpR, icon) > 100)
-        // 우측 옆길: 오른쪽 절반이 밝다 / 좌측 옆길: 왼쪽 절반이 밝다
+        val leftHalf = floatArrayOf(icon[0], icon[1], mid, icon[3])
+        val rightHalf = floatArrayOf(mid, icon[1], icon[2], icon[3])
+        assertTrue("지하차도 옆길 POV 도식 픽셀", greenPixels(bmpR, icon) > 100)
+        // 우측 옆길: 오른쪽 절반이 밝다 / 좌측 옆길: 왼쪽 절반이 밝다(옆길 화살표 = 밝은 초록)
         assertTrue(
             "우측 옆길 밝기 ${brightGreenPixels(bmpR, rightHalf)} vs ${brightGreenPixels(bmpR, leftHalf)}",
             brightGreenPixels(bmpR, rightHalf) > brightGreenPixels(bmpR, leftHalf)

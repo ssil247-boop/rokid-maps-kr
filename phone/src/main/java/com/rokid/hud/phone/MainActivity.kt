@@ -1676,8 +1676,13 @@ class MainActivity : AppCompatActivity() {
                 if (text.isBlank()) return@runOnUiThread
                 if (!getPreferences(MODE_PRIVATE).getBoolean(PREF_TTS, true)) return@runOnUiThread
                 // 도착 안내("목적지에 도착하였습니다.")를 끊지 않도록 종료 안내는 그 뒤에 이어 읽는다.
-                val append = text == GuidanceVoice.END_TEXT || text == GuidanceVoice.ARRIVAL_END_TEXT
-                btAudioRouter.speakGuidanceNotice(text, appendAfterCurrent = append)
+                // v0.95 (#11): 도착 종료 문구는 전용 발화 id(`guidance_notice_arrival_end_`)로 읽어, 도착 안내 완료와 구분한다.
+                if (text == GuidanceVoice.ARRIVAL_END_TEXT) {
+                    btAudioRouter.speakArrivalEndNotice(text, appendAfterCurrent = true)
+                } else {
+                    val append = text == GuidanceVoice.END_TEXT
+                    btAudioRouter.speakGuidanceNotice(text, appendAfterCurrent = append)
+                }
             }
         }
         /**
@@ -2335,7 +2340,7 @@ class MainActivity : AppCompatActivity() {
         etSponsorUrl = findViewById(R.id.etSponsorUrl)
         btnSaveApiKeys = findViewById(R.id.btnSaveApiKeys)
         setupApiSettingsUi()
-
+        maybeShowPersonalApiKeyNoticeOnce()
         travelMode = TravelMode.fromKey(getSharedPreferences(PREFS_HUD, MODE_PRIVATE).getString(PREF_TRAVEL_MODE, TravelMode.DRIVING.key))
         when (travelMode) {
             TravelMode.DRIVING -> radioModeDriving.isChecked = true
@@ -5391,6 +5396,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * v0.95 (#6): 첫 실행 1회 — 공유 앱에는 제작자 키가 없으니 본인 무료 API 키를 넣어야 동작한다고 알린다.
+     * (키가 이미 있거나 한 번 보여 줬으면 띄우지 않는다. `PersonalApiKeyNoticePolicy` 순수 정책 판정.)
+     */
+    private fun maybeShowPersonalApiKeyNoticeOnce() {
+        try {
+            val prefs = getSharedPreferences(PREFS_HUD, MODE_PRIVATE)
+            val already = prefs.getBoolean(PersonalApiKeyNoticePolicy.PREF_FIRST_NOTICE_SHOWN, false)
+            val hasKey = RouteApiSettings.load(this).hasAnyRouteKey
+            if (!PersonalApiKeyNoticePolicy.shouldShowFirstRun(hasKey, already)) return
+            prefs.edit().putBoolean(PersonalApiKeyNoticePolicy.PREF_FIRST_NOTICE_SHOWN, true).apply()
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("개인 API 키 안내")
+                .setMessage(PersonalApiKeyNoticePolicy.NOTICE_TEXT)
+                .setPositiveButton("확인", null)
+                .show()
+        } catch (_: Exception) {}
+    }
+
     private fun setupApiSettingsUi() {
         val providers = RoutingProvider.entries
         spinnerRoutingProvider.adapter = ArrayAdapter(
@@ -5412,6 +5436,14 @@ class MainActivity : AppCompatActivity() {
         etSeoulSignalItstId.setText(keys.seoulSignalItstId)
         etPoliceSignalKey.setText(keys.policeSignalKey)
         etSponsorUrl.setText(RouteApiSettings.loadSponsorUrl(this))
+        // v0.95 (#6 PERSONAL-API-KEY-NOTICE-AND-ODSAY-FIRST-01): 키가 하나도 없으면 개인 API 키 필수 안내 배너를 보여 준다
+        fun refreshPersonalKeyNotice() {
+            try {
+                findViewById<TextView?>(R.id.tvPersonalKeyNotice)?.visibility =
+                    if (PersonalApiKeyNoticePolicy.shouldShowNotice(RouteApiSettings.load(this).hasAnyRouteKey)) View.VISIBLE else View.GONE
+            } catch (_: Exception) {}
+        }
+        refreshPersonalKeyNotice()
         // v6.2: 음성 피드백 비공개 저장소·토큰
         // v6.4.1: 저장소를 비워 두면 기본 비공개 저장소(ssil247-boop/Balni-navi-feedback-)를 쓴다 — 빈칸이면 힌트로 보인다.
         etFeedbackRepo.setText(FeedbackSettings.loadRepo(this))
@@ -5444,6 +5476,7 @@ class MainActivity : AppCompatActivity() {
             etSponsorUrl.setText(RouteApiSettings.loadSponsorUrl(this))
             hideKeyboard()
             Toast.makeText(this, "API 키를 저장했습니다", Toast.LENGTH_SHORT).show()
+            refreshPersonalKeyNotice()
         }
         // v5.2: 모든 API 키 입력 칸에 👁️ 보기/숨기기 + 📋 복사 (펌업 비밀번호는 대상 아님)
         wireApiKeyRevealAndCopy()

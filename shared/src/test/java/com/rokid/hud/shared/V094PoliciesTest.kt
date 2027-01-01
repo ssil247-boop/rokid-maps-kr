@@ -41,8 +41,10 @@ class V094PoliciesTest {
         assertEquals(RightPovPolicy.KIND_OVERPASS, noName.kind)
         assertEquals("", noName.name)
         assertFalse(noName.showsName)
-        // 고가 옆길(`overpass_side`)은 v0.94 우측 칸 POV 대상이 아니다
-        assertNull(RightPovPolicy.resolve(structureKind = "overpass_side"))
+        // 고가 옆길(`overpass_side`)은 v0.95(#9)부터 고가 아래길 POV(KIND_OVERPASS_BELOW)로 그린다
+        val below = RightPovPolicy.resolve(structureKind = "overpass_side")!!
+        assertEquals(RightPovPolicy.KIND_OVERPASS_BELOW, below.kind)
+        assertEquals(0, below.side)
         // 일반 교차로는 POV 아님
         assertNull(RightPovPolicy.resolve(maneuver = "left", distToNextStep = 80.0))
     }
@@ -65,8 +67,12 @@ class V094PoliciesTest {
             underpass = "enter", underpassName = "계양지하차도", structureKind = "overpass", structureName = "아현고가도로"
         )!!
         assertEquals(RightPovPolicy.KIND_UNDERPASS, both.kind)
-        // 지하차도 옆길(`side`)은 이 도식 대상이 아니다
-        assertNull(RightPovPolicy.resolve(underpass = "side"))
+        // 지하차도 옆길(`side`)은 v0.95(#9)부터 옆길 POV(KIND_UNDERPASS_SIDE)로 그린다 — 진입 도식 아님
+        val side = RightPovPolicy.resolve(underpass = "side", underpassName = "계양지하차도")!!
+        assertEquals(RightPovPolicy.KIND_UNDERPASS_SIDE, side.kind)
+        assertEquals(1, side.side)
+        assertEquals(RightPovPolicy.KIND_UNDERPASS_SIDE, RightPovPolicy.resolve(underpass = "side_left")!!.kind)
+        assertEquals(-1, RightPovPolicy.resolve(underpass = "side_left")!!.side)
     }
 
     // ── #3 고속도로 진입 ────────────────────────────────────────────────────

@@ -43,15 +43,51 @@ object GantrySignTextPolicy {
         "수도권제1순환고속도로" to "수도권1순환",
         "수도권제1순환" to "1순환",
         "수도권제2순환고속도로" to "수도권2순환",
-        "서울외곽순환고속도로" to "서울외곽순환",
         "제2경인고속도로" to "제2경인",
         "제3경인고속도로" to "제3경인",
         "경인고속도로" to "경인고속",
         "경부고속도로" to "경부고속",
         "서해안고속도로" to "서해안고속",
         "영동고속도로" to "영동고속",
-        "중부고속도로" to "중부고속"
+        "중부고속도로" to "중부고속",
+        // v0.95 (#13 SIGN-ABBR-STALE-AND-CITIES-01): 전국 고속도로 약칭 확충
+        "중부내륙고속도로" to "중부내륙고속",
+        "중앙고속도로" to "중앙고속",
+        "당진영덕고속도로" to "당진영덕고속",
+        "통영대전고속도로" to "통영대전고속",
+        "서천공주고속도로" to "서천공주고속",
+        "순천완주고속도로" to "순천완주고속",
+        "평택파주고속도로" to "평택파주고속",
+        "서울양양고속도로" to "서울양양고속",
+        "광주원주고속도로" to "광주원주고속",
+        "광주대구고속도로" to "광주대구고속",
+        "부산울산고속도로" to "부산울산고속",
+        "대구부산고속도로" to "대구부산고속",
+        "울산고속도로" to "울산고속",
+        "서울문산고속도로" to "서울문산고속",
+        "용인서울고속도로" to "용인서울고속",
+        "남해고속도로" to "남해고속",
+        "호남고속도로" to "호남고속"
     )
+
+    /**
+     * v0.95 (#13): **옛 명칭 → 현행 명칭** 별칭. 2020년 개칭된 `서울외곽순환고속도로` 는
+     * `수도권제1순환고속도로` 와 같은 도로다 — 옛 이름을 그대로 화면에 내보내지 않고 현행 약칭으로 통일한다.
+     * (구 입력 호환은 이 별칭으로만 유지한다.)
+     */
+    val STALE_ALIASES: List<Pair<String, String>> = listOf(
+        "서울외곽순환고속도로" to "수도권제1순환고속도로",
+        "서울외곽순환" to "수도권1순환"
+    )
+
+    /** 옛 명칭을 현행 명칭으로 바꾼다. */
+    fun normalizeStale(s: String): String {
+        var out = s
+        for ((old, new) in STALE_ALIASES) {
+            if (out.contains(old)) out = out.replace(old, new)
+        }
+        return out
+    }
 
     /** 행정 접두 — `인천광역시청 → 시청`, `인천광역시 가정지하차도 → 가정지하차도` 용 */
     val ADMIN_PREFIXES: List<String> = listOf(
@@ -63,7 +99,11 @@ object GantrySignTextPolicy {
     /** 도시·지역 접두(2차 축약 S6b — `수원신갈IC → 신갈IC`, `인천IC → IC` 처럼 너무 짧아지면 유지) */
     val CITY_PREFIXES: List<String> = listOf(
         "서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "수원", "춘천", "청주", "천안",
-        "전주", "포항", "창원", "제주", "안양", "성남", "고양", "용인", "화성", "김포", "파주", "평택", "안산", "부천"
+        "전주", "포항", "창원", "제주", "안양", "성남", "고양", "용인", "화성", "김포", "파주", "평택", "안산", "부천",
+        // v0.95 (#13): 전국 주요 도시 확충 — 표지판 축약 1단계를 전국에서 동일하게 적용
+        "군산", "목포", "여수", "순천", "경주", "구미", "원주", "강릉", "속초", "충주", "제천", "공주",
+        "익산", "양산", "진주", "통영", "김해", "안동", "김천", "나주", "광양", "시흥", "군포", "의정부",
+        "남양주", "하남", "오산", "이천", "여주", "논산", "보령", "서산", "당진", "아산", "영주", "상주"
     )
 
     /** 노선 종류 접미 — 약칭·꼬리 절단에서 끝까지 보존한다. */
@@ -230,7 +270,7 @@ object GantrySignTextPolicy {
 
     /** 축약 사다리 S1~S6b — 예산 안에 드는 첫 단계를 돌려준다. */
     fun abbreviate(raw: String, budgetEm: Float, kind: String = "road"): Pair<String, String> {
-        val s = TripleRoadSignPolicy.cleanName(raw)
+        val s = normalizeStale(TripleRoadSignPolicy.cleanName(raw))
         if (s.isEmpty()) return "" to "clean"
         if (widthEm(s) <= budgetEm) return s to "S0"
         val steps: List<Pair<String, (String) -> String>> = listOf(
@@ -259,7 +299,7 @@ object GantrySignTextPolicy {
         val area = textAreaWidth(n)
         val base = baseTextSize(n)
         val floor = floorTextSize(n)
-        val cleaned = TripleRoadSignPolicy.cleanName(raw)
+        val cleaned = normalizeStale(TripleRoadSignPolicy.cleanName(raw))
         if (cleaned.isEmpty()) return GantryLabel("", base, "clean", true)
         val sizes = if (floor < base) listOf(base, floor) else listOf(base)
         for (sz in sizes) {
@@ -297,7 +337,7 @@ object GantrySignTextPolicy {
                 val prev = seen[t]
                 if (prev != null) {
                     // 충돌: i 를 원문에서 조금 더 남겨(예산 + 여유) 접미를 보존한 채 다시 자른다
-                    val raw = TripleRoadSignPolicy.cleanName(raws.getOrNull(i))
+                    val raw = normalizeStale(TripleRoadSignPolicy.cleanName(raws.getOrNull(i)))
                     val alt = cTail(raw, budget + 0.62f * (guard + 1))
                     if (alt.isNotEmpty() && alt != t) {
                         out[i] = GantryLabel(alt, floor, "collision", widthPx(alt, floor) <= area + 0.01f)

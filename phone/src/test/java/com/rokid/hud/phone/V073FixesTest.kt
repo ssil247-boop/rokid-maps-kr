@@ -31,7 +31,9 @@ class V073FixesTest {
         val fn = nav.substringAfter("fun viaPointsLabel(lat: Double, lng: Double): String").substringBefore("/** 경유 지점 이름 후보")
         assertTrue(fn.contains("if (!isNavigating || isWalkingGuidance || travelMode != TravelMode.DRIVING || steps.isEmpty()) return \"\""))
         assertTrue(fn.contains("IntermediatePointsPolicy.MAX_DIST_M"))
-        assertTrue(fn.contains("alongRouteDistanceTo(s.locationLat, s.locationLng, straight)"))
+        // v0.95 (#7): 지난 경유지 필터 — 부호 있는 경로 진행거리 + AheadDistancePolicy
+        assertTrue(fn.contains("alongRouteSignedDistanceTo(s.locationLat, s.locationLng, straight)"))
+        assertTrue(fn.contains("AheadDistancePolicy.aheadDistance(signed, straight, ahead)"))
         assertTrue(fn.contains("IntermediatePointsPolicy.label(out)"))
         assertTrue("지명을 지어내면 안 된다", !fn.contains("가정교차로") && !fn.contains("계산역"))
 

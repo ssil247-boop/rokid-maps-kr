@@ -81,9 +81,9 @@ class V55UiWiringTest {
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/CrashRecorder.kt").exists())
         assertTrue(main.contains("WindowCompat.setDecorFitsSystemWindows"))
         // 버전
-        assertTrue(phoneGradle.contains("versionCode = 100"))
-        assertTrue(phoneGradle.contains("versionName = \"0.94\""))
-        assertTrue(glassesGradle.contains("versionCode = 100"))
-        assertTrue(glassesGradle.contains("versionName = \"0.94\""))
+        assertTrue(phoneGradle.contains("versionCode = 101"))
+        assertTrue(phoneGradle.contains("versionName = \"0.95\""))
+        assertTrue(glassesGradle.contains("versionCode = 101"))
+        assertTrue(glassesGradle.contains("versionName = \"0.95\""))
     }
 }

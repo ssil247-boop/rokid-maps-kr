@@ -237,7 +237,7 @@ object RoutingEngine {
         val attempts = transitAttempts(keys, fromLat, fromLng, toLat, toLng, searchPathType)
         if (attempts.isEmpty()) {
             throw RouteApiKeyRequiredException(
-                "대중교통 경로는 API 키가 필요합니다. '경로 API 설정'에서 TMAP·ODsay·Google 중 하나의 키를 입력해 주세요. (네이버 지도는 차량 경로만 제공합니다. 키 없이 차량·도보는 무료 OSRM으로 동작합니다.)"
+                "대중교통 경로는 API 키가 필요합니다. '경로 API 설정'에서 ODsay(권장·일 1,000건)·TMAP·Google 중 하나의 키를 입력해 주세요. (무료 TMAP 대중교통은 일 10건 한도입니다. 키 없이 차량·도보는 무료 OSRM으로 동작합니다.)"
             )
         }
         var lastError: Exception? = null
@@ -338,9 +338,9 @@ object RoutingEngine {
             RoutingProvider.GOOGLE -> addGoogle()
             else -> {}
         }
-        // 자동 우선순위: TMAP → ODsay → Google
-        addTmap()
+        // 자동 우선순위: ODsay → TMAP → Google
         addOdsay()
+        addTmap()
         addGoogle()
         return attempts
     }
@@ -403,12 +403,13 @@ object RoutingEngine {
                 addOsrm()
             }
             TravelMode.TRANSIT -> {
-                if (keys.hasTmap) addTmap()
+                // v0.95 (#6): ODsay(일 1,000건) 우선 — SK TMAP 대중교통은 Free 일 10건뿐이다
                 if (keys.hasOdsay) addOdsay()
+                if (keys.hasTmap) addTmap()
                 if (keys.hasGoogle) addGoogle()
                 if (attempts.isEmpty()) {
                     throw RouteApiKeyRequiredException(
-                        "대중교통 경로는 API 키가 필요합니다. '경로 API 설정'에서 TMAP·ODsay·Google 중 하나의 키를 입력해 주세요. (네이버 지도는 차량 경로만 제공합니다. 키 없이 차량·도보는 무료 OSRM으로 동작합니다.)"
+                        "대중교통 경로는 API 키가 필요합니다. '경로 API 설정'에서 ODsay(권장·일 1,000건)·TMAP·Google 중 하나의 키를 입력해 주세요. (무료 TMAP 대중교통은 일 10건 한도입니다. 키 없이 차량·도보는 무료 OSRM으로 동작합니다.)"
                     )
                 }
             }

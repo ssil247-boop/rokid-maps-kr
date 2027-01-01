@@ -1160,6 +1160,13 @@ class NavigationDemoPlayer(
                     rideStepForArrival.realtime
                 )
             } else ""
+            // v0.95 (#10 V95-DEMO-FROMROUTE-STRUCTURE-PARITY-01): 실주행과 같은 StructureAdvancePolicy 로 구조물을 가르고
+            //   지하차도 옆길 좌/우는 진행 방위·OSM 후보로 보정한다(고가 옆길 turnType 124 가 overpass 로 둔갑하던 버그 수정).
+            val landingBearing = try { routeBearingAtLeg(leg) } catch (_: Exception) { Double.NaN }
+            val landingFeature = try { RoadFeatureClient.cached(leg.next.locationLat, leg.next.locationLng) } catch (_: Exception) { null }
+            val demoStructure = if (mode == TravelMode.DRIVING)
+                DemoStructureParityPolicy.fields(leg.next, landingBearing, landingFeature)
+            else DemoStructureParityPolicy.Fields()
             out.add(
                 DemoSegment(
                     key = "leg_$i",
@@ -1200,14 +1207,10 @@ class NavigationDemoPlayer(
                     // v0.84 (DEMO-LANE-OFFSET-01): 5칸 절단 offset 도 실주행과 같이 싣는다.
                     laneTurns = LaneGuidePolicy.encode(laneWin.cells),
                     laneOffset = laneWin.offset,
-                    structureKind = if (mode != TravelMode.DRIVING) "" else when (leg.next.facilityKind) {
-                        "tunnel" -> "tunnel"
-                        "overpass" -> if (UnderpassClassifier.classifyStep(leg.next).isSide) "overpass_side" else "overpass"
-                        else -> ""
-                    },
-                    structureName = if (mode == TravelMode.DRIVING) leg.next.facilityName else "",
-                    underpass = if (mode == TravelMode.DRIVING) UnderpassClassifier.classifyStep(leg.next).key else "",
-                    underpassName = if (mode == TravelMode.DRIVING) UnderpassClassifier.underpassName(leg.next) else "",
+                    structureKind = demoStructure.structureKind,
+                    structureName = demoStructure.structureName,
+                    underpass = demoStructure.underpass,
+                    underpassName = demoStructure.underpassName,
                     highwayEntry = if (mode == TravelMode.DRIVING)
                         HighwayEntryPolicy.classifyStep(leg.next, RoadClass.fromKey(leg.next.roadClass) ?: RoadClass.GENERAL, legs.getOrNull(i + 1)?.next).key else "",
                     highwayGuide = if (mode == TravelMode.DRIVING) {

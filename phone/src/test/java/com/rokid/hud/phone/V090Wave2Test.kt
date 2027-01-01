@@ -193,8 +193,9 @@ class V090Wave2Test {
         assertTrue(nav.contains("osmStructureAt(feature, bearing)?.let { return it }"))
         assertTrue(nav.contains("if (feature.hasTunnel && feature.tunnelDistM <= 150.0)"))
         assertTrue(nav.contains("if (feature.hasBridge && feature.bridgeDistM <= 150.0)"))
-        // OSM 폴백에서 축 정렬(≤20°)이면 진입(ENTER)
-        assertTrue(nav.contains("if (delta >= 0.0 && delta <= 20.0) UnderpassState.ENTER"))
+        // v0.95 (#8): OSM 폴백은 축 정렬 + 차로 위(측방 ≤5m)일 때만 ENTER — UnderpassApproachPolicy 로 판정
+        assertTrue(nav.contains("UnderpassApproachPolicy.classify(lat, lng, bearing, pick)"))
+        assertTrue(nav.contains("val pick = com.rokid.hud.shared.guide.UnderpassDirectionGuardPolicy.chooseGuideable(candidates, lat, lng, bearing)"))
     }
 
     @Test
