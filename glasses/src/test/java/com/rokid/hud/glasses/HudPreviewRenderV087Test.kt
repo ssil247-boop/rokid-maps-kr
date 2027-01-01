@@ -179,8 +179,10 @@ class HudPreviewRenderV087Test {
         )
         val bmp = render(480, 640, st, "HUD_V087_SIDE_OUT", "preview_480x640_style_c_side_road.png")
         assertTrue(totalGreen(bmp) > 500)
-        val portal = HudRenderPolicy.tripleTunnelPortalRect(480f, 640f)
-        assertTrue("옆길 솔리드 픽셀", greenPixels(bmp, portal) > 80)
+        // v0.93~v0.94: 지하차도 옆길은 TMAP식 `옆길` 도식(메인 기동 칸)으로 그린다 — 옛 포털 자리 대신 도식 칸 확인
+        val row = HudRenderPolicy.tripleManeuverRect(480f, 640f)
+        val icon = floatArrayOf(row[0], row[1], row[0] + 62f, row[3])
+        assertTrue("옆길 도식 픽셀", greenPixels(bmp, icon) > 80)
         assertTopBandClean(bmp, 480, 640)
     }
 

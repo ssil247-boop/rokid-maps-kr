@@ -117,12 +117,20 @@ class V090HudPreviewRenderTest {
             laneTurns = "", lanePublic = false
         )
         val bmp = render(480, 640, st, "HUD_V090_UNDERPASS_OUT", "preview_480x640_underpass_side_clarity.png")
-        val portal = HudRenderPolicy.tripleTunnelPortalRect(480f, 640f, false)
-        assertTrue("지하차도 입구 픽셀 ${greenPixels(bmp, portal)}", greenPixels(bmp, portal) > 120)
-        // 오른쪽 흐린 옆길 힌트 화살표 영역에 흐린(낮은 알파) 녹색 픽셀이 존재한다
-        val hintRect = floatArrayOf(portal[2] - 26f, portal[1], portal[2], portal[3])
-        assertTrue("흐린 옆길 힌트 픽셀 ${greenPixels(bmp, hintRect)}", greenPixels(bmp, hintRect) > 6)
-        assertTrue("480×640 겹침 0px", HudRenderPolicy.tripleHasNoOverlap(480f, 640f, 4, false, batteryBottom = true))
+        // v0.94 (#2 UNDERPASS-POV-PERSPECTIVE-01): 지하차도 진입은 우측 칸 전용 POV 도식 —
+        //   터널 아치 + 굵은 ↑, 오른쪽 지상 옆길은 화살표·라벨·점선 없이 평행 외곽선 2줄만.
+        val diag = HudRenderPolicy.povDiagramRect(480f, 640f, false, false)
+        assertTrue("지하차도 POV 도식 픽셀 ${greenPixels(bmp, diag)}", greenPixels(bmp, diag) > 300)
+        val s = minOf((diag[2] - diag[0]) / 172f, (diag[3] - diag[1]) / 89f)
+        val ox = diag[0] + ((diag[2] - diag[0]) - 172f * s) / 2f
+        val sideZone = floatArrayOf(ox + 141f * s, diag[1], diag[2], diag[3])
+        assertTrue("옆길 평행 외곽선 픽셀 ${greenPixels(bmp, sideZone)}", greenPixels(bmp, sideZone) > 20)
+        var bright = 0
+        for (y in sideZone[1].toInt()..sideZone[3].toInt()) for (x in sideZone[0].toInt()..sideZone[2].toInt()) {
+            if (Color.green(bmp.getPixel(x, y)) >= 233) bright++
+        }
+        assertTrue("옆길 구역에 밝은 화살표 없음(밝은 픽셀 $bright)", bright == 0)
+        assertTrue("480×640 POV 겹침 0px", HudRenderPolicy.povHasNoOverlap(480f, 640f, com.rokid.hud.shared.guide.RightPovPolicy.KIND_UNDERPASS, false, false))
     }
 
     @Test

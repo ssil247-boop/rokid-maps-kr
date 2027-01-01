@@ -3244,4 +3244,151 @@ object HudRenderPolicy {
         }
         return true
     }
+
+    // ── v0.94 (#1~#4 RIGHT-COLUMN POV SCHEMATIC): 우측 칸 전용 운전석 시점(POV) 도식 레이아웃 ──
+    //  평상시 `하단 3분할` 그대로(좌 속도/ETA + 중앙 미니 지도 + 우 안내) → 고가·지하·고속 진입·출구 직후
+    //  연속 회전 구간에서만 **우측 칸(안내 구역)** 이 POV 도식 + 시설 이름(탄력 글씨)으로 바뀐다.
+    //  상단은 건드리지 않는다(하단 띠 안). 아래 rect 는 모두 우측 칸 안 + 카메라 칩 자리(158*s~) 위에서 끝난다.
+
+    /** POV 도식 좌우 여백(px) */
+    const val POV_PAD_X = 3f
+    /** 배터리 하단 배치(batteryBottom)일 때 우측 칸 내용을 배터리(18px) 아래로 내리는 오프셋 */
+    const val POV_BATTERY_OFFSET = 20f
+
+    /** #1~#3 공통: 도식 → 거리 → (탄력) 시설 이름 순서 */
+    const val POV_DIAGRAM_TOP = 2f
+    const val POV_DIAGRAM_H = 86f
+    const val POV_DIST_TOP = 89f
+    const val POV_DIST_H = 24f
+    const val POV_NAME_TOP = 114f
+    const val POV_NAME_H = 44f
+    /** 카메라 경고 칩이 올라오는 우측 칸 아래 자리 시작(px) — POV 내용은 여기서 끝난다 */
+    const val POV_CHIP_FREE_TOP = 158f
+
+    /** #4 출구→연속회전: 2줄 텍스트(위) + 통합 곡선 도식(아래) */
+    const val POV_CHAIN_LINE1_TOP = 2f
+    const val POV_CHAIN_LINE1_H = 28f
+    const val POV_CHAIN_LINE2_TOP = 31f
+    const val POV_CHAIN_LINE2_H = 22f
+    const val POV_CHAIN_DIAGRAM_TOP = 56f
+    const val POV_CHAIN_DIAGRAM_H = 102f
+
+    private fun povShift(batteryBottom: Boolean, mapOnRight: Boolean): Float =
+        if (batteryBottom && !mapOnRight) POV_BATTERY_OFFSET else 0f
+
+    /** POV 가 그려지는 칸 — 우측 안내 구역(기본) 또는 지도를 오른쪽에 둔 설정이면 가운데 40% 구역 */
+    fun povZoneRect(w: Float, h: Float, mapOnRight: Boolean = false): FloatArray =
+        tripleGuideZone(w, h, mapOnRight)
+
+    private fun povRect(
+        w: Float, h: Float, top: Float, height: Float, mapOnRight: Boolean, batteryBottom: Boolean
+    ): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
+        val s = tripleCenterScale(w, h)
+        val shift = povShift(batteryBottom, mapOnRight)
+        val t = z[1] + (top + shift) * s
+        return floatArrayOf(z[0] + POV_PAD_X, t, z[2] - POV_PAD_X, t + height * s)
+    }
+
+    /** #1~#3: POV 도식 상자 (left, top, right, bottom) */
+    fun povDiagramRect(w: Float, h: Float, mapOnRight: Boolean = false, batteryBottom: Boolean = false): FloatArray {
+        val shift = povShift(batteryBottom, mapOnRight)
+        val shrink = if (shift > 0f) 16f else 0f
+        return povRect(w, h, POV_DIAGRAM_TOP + shift, POV_DIAGRAM_H - shrink, mapOnRight, false)
+    }
+
+    /** #1~#3: 거리 줄(`300m`) 상자 */
+    fun povDistanceRect(w: Float, h: Float, mapOnRight: Boolean = false, batteryBottom: Boolean = false): FloatArray {
+        val shift = povShift(batteryBottom, mapOnRight)
+        val up = if (shift > 0f) 16f else 0f
+        return povRect(w, h, POV_DIST_TOP + shift - up, POV_DIST_H, mapOnRight, false)
+    }
+
+    /** #1~#3: 탄력 글씨 시설 이름 상자 — 카메라 칩 자리(158*s) 위에서 끝난다 */
+    fun povNameRect(w: Float, h: Float, mapOnRight: Boolean = false, batteryBottom: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
+        val s = tripleCenterScale(w, h)
+        val shift = povShift(batteryBottom, mapOnRight)
+        val top = z[1] + (POV_NAME_TOP + shift) * s
+        val bottom = z[1] + POV_CHIP_FREE_TOP * s
+        return floatArrayOf(z[0] + POV_PAD_X, top, z[2] - POV_PAD_X, bottom)
+    }
+
+    /** #4: 첫 줄(`[↱] 부평IC 300m`) 상자 */
+    fun povChainLine1Rect(w: Float, h: Float, mapOnRight: Boolean = false, batteryBottom: Boolean = false): FloatArray {
+        val shift = povShift(batteryBottom, mapOnRight)
+        val squeeze = if (shift > 0f) 4f else 0f
+        return povRect(w, h, POV_CHAIN_LINE1_TOP + shift, POV_CHAIN_LINE1_H - squeeze, mapOnRight, false)
+    }
+
+    /** #4: 둘째 줄(`[↰] 부평방면`) 상자 */
+    fun povChainLine2Rect(w: Float, h: Float, mapOnRight: Boolean = false, batteryBottom: Boolean = false): FloatArray {
+        val shift = povShift(batteryBottom, mapOnRight)
+        val squeeze = if (shift > 0f) 4f else 0f
+        return povRect(w, h, POV_CHAIN_LINE2_TOP + shift, POV_CHAIN_LINE2_H - squeeze * 0.5f, mapOnRight, false)
+    }
+
+    /** #4: 통합 곡선 도식 상자 — 카메라 칩 자리(158*s) 위에서 끝난다 */
+    fun povChainDiagramRect(w: Float, h: Float, mapOnRight: Boolean = false, batteryBottom: Boolean = false): FloatArray {
+        val z = tripleGuideZone(w, h, mapOnRight)
+        val s = tripleCenterScale(w, h)
+        val shift = povShift(batteryBottom, mapOnRight)
+        val top = z[1] + (POV_CHAIN_DIAGRAM_TOP + shift) * s
+        val bottom = z[1] + POV_CHIP_FREE_TOP * s
+        return floatArrayOf(z[0] + POV_PAD_X, top, z[2] - POV_PAD_X, bottom)
+    }
+
+    /** POV 요소 사각형 — 겹침 0px·상단 순검정 검사용(종류별로 도식·글자 상자가 다르다) */
+    fun povElementRects(
+        w: Float, h: Float, kind: String, mapOnRight: Boolean = false, batteryBottom: Boolean = false
+    ): List<Pair<String, FloatArray>> {
+        val out = ArrayList<Pair<String, FloatArray>>(12)
+        out.add("gauge" to tripleGaugeRect(w, h))
+        out.add("limit" to tripleLimitRect(w, h))
+        out.add("eta" to tripleEtaRect(w, h))
+        out.add("etaDuration" to tripleEtaDurationRect(w, h))
+        out.add("remain" to tripleRemainRect(w, h))
+        if (kind == com.rokid.hud.shared.guide.RightPovPolicy.KIND_EXIT_CHAIN) {
+            out.add("povLine1" to povChainLine1Rect(w, h, mapOnRight, batteryBottom))
+            out.add("povLine2" to povChainLine2Rect(w, h, mapOnRight, batteryBottom))
+            out.add("povChainDiagram" to povChainDiagramRect(w, h, mapOnRight, batteryBottom))
+        } else {
+            out.add("povDiagram" to povDiagramRect(w, h, mapOnRight, batteryBottom))
+            out.add("povDistance" to povDistanceRect(w, h, mapOnRight, batteryBottom))
+            out.add("povName" to povNameRect(w, h, mapOnRight, batteryBottom))
+        }
+        out.add("map" to tripleMapRect(w, h, mapOnRight))
+        out.add("status" to tripleStatusRect(w, h))
+        if (batteryBottom) out.add("batteryBottom" to tripleBatteryRect(w, h))
+        return out
+    }
+
+    /**
+     * POV 요소끼리 겹침 0 + 모두 하단 띠 안(상단 순검정 유지) + 카메라 경고 칩 자리(158*s~) 침범 없음.
+     */
+    fun povHasNoOverlap(
+        w: Float, h: Float, kind: String, mapOnRight: Boolean = false, batteryBottom: Boolean = false
+    ): Boolean {
+        val rects = povElementRects(w, h, kind, mapOnRight, batteryBottom)
+        val bandTop = tripleBandTop(w, h)
+        val z = tripleGuideZone(w, h, mapOnRight)
+        val s = tripleCenterScale(w, h)
+        val chipTop = z[1] + POV_CHIP_FREE_TOP * s
+        for (i in rects.indices) {
+            val a = rects[i].second
+            if (a[0] < -0.01f || a[2] > w + 0.01f || a[1] < -0.01f || a[3] > h + 0.01f) return false
+            if (a[1] < bandTop - 0.01f) return false
+            // POV 글자·도식 상자만 카메라 경고 칩 자리(158*s~) 위에서 끝나야 한다
+            if (rects[i].first.startsWith("pov") && a[3] > chipTop + 0.01f) return false
+            for (j in i + 1 until rects.size) {
+                if (rectsIntersect(a, rects[j].second)) return false
+            }
+        }
+        // POV 글자·도식 상자는 안내 구역(우측 칸) 안에 머문다
+        for ((name, r) in rects) {
+            if (!name.startsWith("pov")) continue
+            if (r[0] < z[0] - 0.01f || r[2] > z[2] + 0.01f) return false
+        }
+        return true
+    }
 }

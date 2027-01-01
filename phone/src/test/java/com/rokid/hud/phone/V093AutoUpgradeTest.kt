@@ -163,7 +163,8 @@ class V093AutoUpgradeTest {
         // 원근 모드 자동 전환/복귀
         assertTrue(view.contains("private fun perspectiveModeActive(): Boolean"))
         assertTrue(view.contains("if (!state.perspectiveLaneAuto) return false"))
-        assertTrue(view.contains("if (perspectiveModeActive()) {"))
+        // v0.94: 우측 칸 POV(rightPovNow)가 있으면 원근 모드는 켜지지 않는다 — 조건에 pov == null 이 앞에 붙는다
+        assertTrue(view.contains("if (pov == null && perspectiveModeActive()) {"))
         assertTrue(view.contains("drawPerspectiveZone(canvas, w, h)"))
         assertTrue(view.contains("PerspectiveLanePolicy.autoTrigger("))
         // 상단 순검정 유지 — 원근 모드에서는 상단 이정표·3분할을 건너뛰고 하단만 그린다

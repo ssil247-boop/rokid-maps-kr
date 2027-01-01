@@ -127,14 +127,19 @@ class V093PoliciesTest {
 
     @Test
     fun `V093_2 자동 전환 트리거 - 고속 IC JC·지하·고가·헷갈리는 다차로 분기에서만 켜진다`() {
-        for (g in listOf("enter", "exit", "ic", "jc")) {
+        for (g in listOf("exit", "ic", "jc")) {
             assertTrue("고속 $g", PerspectiveLanePolicy.autoTrigger(highwayGuideKind = g))
         }
-        assertTrue(PerspectiveLanePolicy.autoTrigger(highwayEntry = "enter"))
-        assertTrue(PerspectiveLanePolicy.autoTrigger(underpass = "enter"))
-        assertTrue(PerspectiveLanePolicy.autoTrigger(underpass = "side"))
-        assertTrue(PerspectiveLanePolicy.autoTrigger(structureKind = "overpass"))
-        assertTrue(PerspectiveLanePolicy.autoTrigger(structureKind = "overpass_side"))
+        assertTrue(PerspectiveLanePolicy.autoTrigger(structureKind = "exit"))
+        assertTrue(PerspectiveLanePolicy.autoTrigger(structureKind = "merge"))
+        // v0.94 (2027-01-01): 고속 진입·지하차도·고가도로 진입은 전체 원근 3차선 모드에서 빠지고
+        //   `RightPovPolicy` 의 우측 칸 전용 POV 도식으로 옮겼다(발니님 최종 선택).
+        assertFalse("v0.94: 고속 진입은 우측 칸 POV", PerspectiveLanePolicy.autoTrigger(highwayGuideKind = "enter"))
+        assertFalse("v0.94: highwayEntry=enter 는 우측 칸 POV", PerspectiveLanePolicy.autoTrigger(highwayEntry = "enter"))
+        assertFalse("v0.94: 지하차도는 우측 칸 POV", PerspectiveLanePolicy.autoTrigger(underpass = "enter"))
+        assertFalse("v0.94: 지하차도 옆길은 우측 칸 POV", PerspectiveLanePolicy.autoTrigger(underpass = "side"))
+        assertFalse("v0.94: 고가도로는 우측 칸 POV", PerspectiveLanePolicy.autoTrigger(structureKind = "overpass"))
+        assertFalse("v0.94: 고가 옆길은 우측 칸 POV", PerspectiveLanePolicy.autoTrigger(structureKind = "overpass_side"))
         // 평상시(일반도로 직선·차선 자료 없음)는 3분할 유지
         assertFalse(PerspectiveLanePolicy.autoTrigger())
         assertFalse(PerspectiveLanePolicy.autoTrigger(lanePublic = false, laneTurns = "L,L,S,S"))

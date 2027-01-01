@@ -156,9 +156,10 @@ class HudPreviewRenderV088Test {
         )
         val bmp = render(480, 640, st, "HUD_V088_UNDERPASS_OUT", "preview_480x640_underpass_compare.png")
         assertTrue(totalGreen(bmp) > 500)
-        val rect = HudRenderPolicy.tripleJunctionCompareRect(480f, 640f)
-        assertTrue("지하차도 비교 솔리드 픽셀 ${greenPixels(bmp, rect)}", greenPixels(bmp, rect) > 120)
-        assertTrue("지하차도 비교 컷아웃 ${blackPixels(bmp, rect)}", blackPixels(bmp, rect) > 300)
+        // v0.93~v0.94: 지하차도 옆길은 TMAP식 `옆길` 도식(메인 기동 칸)으로 그린다
+        val row = HudRenderPolicy.tripleManeuverRect(480f, 640f)
+        val icon = floatArrayOf(row[0], row[1], row[0] + 62f, row[3])
+        assertTrue("지하차도 옆길 도식 픽셀 ${greenPixels(bmp, icon)}", greenPixels(bmp, icon) > 120)
         assertEquals("UNDERPASS_SPLIT", HudRenderPolicy.tripleJunctionCompareKind("side", "", "straight", "우측 지상 옆길 — 문학지하차도"))
     }
 

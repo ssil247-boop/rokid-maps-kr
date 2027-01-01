@@ -6,8 +6,9 @@ package com.rokid.hud.shared.guide
  *
  * 발니님 안전 원칙(2026-12-31 20:36): *"상단까지 표시하면 운전방해돼."*
  * 확정 규칙(2026-12-31 21:00): 평상시 기존 심플한 `하단 3분할` 유지 →
- * 고속도로 진입·진출(IC/JC) · 헷갈리는 다차로 분기(및 데이터 있는 지하/고가) 진입 시에만 자동 전환 →
+ * 고속도로 진출(IC/JC)·헷갈리는 다차로 분기 진입 시에만 자동 전환 →
  * 구간을 통과하면(폰이 해당 안내 필드를 지우면) 자동으로 `하단 3분할` 복귀.
+ * (v0.94 2027-01-01: 고가도로·지하차도·고속도로 **진입**은 [RightPovPolicy] 우측 칸 전용 POV 도식으로 옮겼다.)
  * `⚙️ 설정` 스위치로 `자동 전환(기본)` / `항상 3분할` 선택.
  *
  * **단일 방향 SSOT**: 우측 반전 표지판 카드 화살표 · 중앙 원근 유도 리본(휘는 쪽) · 1~3차로 화살표가
@@ -27,8 +28,12 @@ object PerspectiveLanePolicy {
     fun settingMode(auto: Boolean): String = if (auto) MODE_AUTO else MODE_ALWAYS_TRIPLE
 
     /**
-     * 자동 전환 트리거 — 고속도로 진입/진출(IC/JC)·지하차도/고가(데이터 있는 구간)·
-     * 헷갈리는 다차로 분기에서만 참. 폰이 해당 상태를 지우면 자동으로 거짓이 되어 3분할로 복귀한다.
+     * 자동 전환 트리거 — 고속도로 진출(IC/JC · OUT)과 구조물 진출·합류,
+     * 그리고 헷갈리는 다차로 분기에서만 참. 폰이 해당 상태를 지우면 자동으로 거짓이 되어 3분할로 복귀한다.
+     *
+     * v0.94 (2027-01-01): **고가도로 진입 · 지하차도 진입 · 고속도로 진입은 더 이상 이 전체 원근 3차선 모드로
+     * 전환하지 않는다** — 그 구간들은 [RightPovPolicy] 의 **우측 칸 전용 운전석 시점(POV) 도식 모드**가 맡는다
+     * (발니님 최종 선택: 하단 3분할 유지 · 우측 칸만 POV 도식으로 전환).
      */
     fun autoTrigger(
         highwayGuideKind: String? = null,
@@ -43,13 +48,11 @@ object PerspectiveLanePolicy {
         nextTurnCaution: Boolean = false
     ): Boolean {
         val g = highwayGuideKind?.trim()?.lowercase().orEmpty()
-        val e = highwayEntry?.trim()?.lowercase().orEmpty()
-        val u = underpass?.trim()?.lowercase().orEmpty()
         val s = structureKind?.trim()?.lowercase().orEmpty()
-        if (g == "enter" || g == "exit" || g == "ic" || g == "jc") return true
-        if (e == "enter") return true
-        if (u == "enter" || u == "side" || u == "side_left") return true
-        if (s == "overpass" || s == "overpass_side" || s == "exit" || s == "merge") return true
+        // v0.94: 고속 진입(enter)은 우측 칸 POV(#3)가 맡는다 — highwayEntry(진입)도 여기서 제외한다.
+        if (g == "exit" || g == "ic" || g == "jc") return true
+        // v0.94: 지하차도(underpass)·고가도로(structureKind overpass/overpass_side)도 우측 칸 POV(#1·#2)로 이동.
+        if (s == "exit" || s == "merge") return true
         if (lanePublic && !laneTurns.isNullOrBlank()) {
             val codes = LaneGuidePolicy.parse(laneTurns)
             if (codes.size >= 2 && codes.count { LaneGuidePolicy.isRecommended(it) } >= 2) {
