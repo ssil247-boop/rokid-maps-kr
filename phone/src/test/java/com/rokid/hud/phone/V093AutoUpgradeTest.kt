@@ -170,7 +170,7 @@ class V093AutoUpgradeTest {
         assertTrue(view.contains("PerspectiveLanePolicy.autoTrigger("))
         // 상단 순검정 유지 — 원근 모드에서는 상단 이정표·3분할을 건너뛰고 하단만 그린다
         val layoutStart = view.indexOf("private fun drawTripleLayout(")
-        val layoutBlock = view.substring(layoutStart, layoutStart + 1200)
+        val layoutBlock = view.substring(layoutStart, minOf(view.length, layoutStart + 3600))
         assertTrue(layoutBlock.contains("return"))
         assertFalse("원근 모드에서 상단 이정표를 그리지 않는다", layoutBlock.substring(0, layoutBlock.indexOf("// 상단 2/3")).contains("drawTripleHighwaySignboard"))
         // 방향 SSOT — 카드·리본·차로 화살표가 PerspectiveLanePolicy.LaneSpec 하나에서 나온다

@@ -96,7 +96,8 @@ class V069FixesTest {
         // 공개 OSM Overpass(무료·키 불필요)의 building 만 조회
         val src = repoFile("phone/src/main/java/com/rokid/hud/phone/PlaceDetailClient.kt").readText()
         assertTrue(src.contains("way(around:") && src.contains("building"))
-        assertTrue(src.contains("overpass-api.de/api/interpreter"))
+        // v0.98 (A1): 공용 OverpassEndpoints(1순위 private.coffee → 폴백 overpass-api.de) 사용
+        assertTrue(src.contains("OverpassEndpoints.ENDPOINTS"))
         assertTrue(src.contains("/map-reversegeocode/v2/gc?coords="))
         // 토큰류 하드코딩 없음
         assertFalse(src.contains("ghp_"))
@@ -115,7 +116,8 @@ class V069FixesTest {
         assertTrue(svc.contains("destOutline = outlinePair.second"))
         assertTrue(svc.contains("loadPlaceDetailsAsync(destLat, destLng)"))
         assertTrue(svc.contains("PlaceDetailPolicy.enrichSummary(result.summaryPoints, originDetail, destDetail)"))
-        assertTrue(svc.contains("LocationLabelPolicy.locationLabelFor(roadClass, roadName, adminLabelCache, guideText)"))
+        // v0.98 (A4): 역지오코딩 공란이면 OSM 동 이름 폴백
+        assertTrue(svc.contains("LocationLabelPolicy.locationLabelFor(roadClass, roadName, admin, guideText)"))
         // 프로토콜 왕복
         val msg = StateMessage(
             37.5, 126.6, 0f, 0f, 5f,
@@ -141,10 +143,10 @@ class V069FixesTest {
     fun `V069_6 버전 72 와 0_69 그리고 보존 항목이 남아 있다`() {
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phoneGradle.contains("versionCode = 103"))
-        assertTrue(phoneGradle.contains("versionName = \"0.97\""))
-        assertTrue(glassesGradle.contains("versionCode = 103"))
-        assertTrue(glassesGradle.contains("versionName = \"0.97\""))
+        assertTrue(phoneGradle.contains("versionCode = 104"))
+        assertTrue(phoneGradle.contains("versionName = \"0.98\""))
+        assertTrue(glassesGradle.contains("versionCode = 104"))
+        assertTrue(glassesGradle.contains("versionName = \"0.98\""))
         // 절대 보존: BT SPP UUID·비공개 저장소 기본값·토큰 0
         val spp = repoFile("shared/src/main/java/com/rokid/hud/shared/protocol/ProtocolConstants.kt").readText()
         val sppPolicy = repoFile("shared/src/main/java/com/rokid/hud/shared/guide/SppLinkPolicy.kt").readText()

@@ -183,6 +183,7 @@ object ProtocolCodec {
         if (msg.destDetail.isNotEmpty()) put(ProtocolConstants.FIELD_DEST_DETAIL, msg.destDetail)
         if (msg.originOutline.isNotEmpty()) put(ProtocolConstants.FIELD_ORIGIN_OUTLINE, msg.originOutline)
         if (msg.destOutline.isNotEmpty()) put(ProtocolConstants.FIELD_DEST_OUTLINE, msg.destOutline)
+        if (msg.nearbyOutline.isNotEmpty()) put(ProtocolConstants.FIELD_NEARBY_OUTLINE, msg.nearbyOutline)
         // v0.70 (휴게소-01): 고속도로 휴게소 안내
         if (msg.restAreaName.isNotEmpty()) put(ProtocolConstants.FIELD_REST_AREA_NAME, msg.restAreaName)
         if (msg.restAreaDistM >= 0) put(ProtocolConstants.FIELD_REST_AREA_DIST, msg.restAreaDistM)
@@ -640,6 +641,7 @@ object ProtocolCodec {
                         destDetail = json.optString(ProtocolConstants.FIELD_DEST_DETAIL, ""),
                         originOutline = json.optString(ProtocolConstants.FIELD_ORIGIN_OUTLINE, ""),
                         destOutline = json.optString(ProtocolConstants.FIELD_DEST_OUTLINE, ""),
+                        nearbyOutline = json.optString(ProtocolConstants.FIELD_NEARBY_OUTLINE, ""),
                         // v0.70 (휴게소-01) → v0.86 (PROTOCOL-RA-KEY-COLLISION-01): 새 키(`rsaT`/`rsaD`) 우선,
                         //   구버전 폰은 도로 알림(`raK`)이 없을 때만 구 키(`raT`/`raD`)를 휴게소 값으로 읽는다.
                         restAreaName = json.optString(ProtocolConstants.FIELD_REST_AREA_NAME, ""),

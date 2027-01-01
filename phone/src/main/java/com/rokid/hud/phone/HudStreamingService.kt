@@ -224,9 +224,7 @@ class HudStreamingService : Service() {
      *  "API KEY REQUIRED" 안내 이미지를 돌려주므로 뒤로 내렸다.)
      */
     private val TILE_URLS = arrayOf(
-        "https://tile.openstreetmap.org/%d/%d/%d.png",
-        "https://basemaps.cartocdn.com/dark_all/%d/%d/%d@2x.png",
-        "https://basemaps.cartocdn.com/dark_all/%d/%d/%d.png"
+        "https://tile.openstreetmap.org/%d/%d/%d.png"
     )
     private val USER_AGENT = "RokidHudMaps/1.0 (Phone proxy)"
 
@@ -384,6 +382,9 @@ class HudStreamingService : Service() {
     @Volatile private var cachedLandmarks: LandmarksMessage? = null
     private val landmarkExecutor = Executors.newSingleThreadExecutor()
     @Volatile private var landmarkQuerying = false
+    /** v0.98 (#1): 모의주행 도착 구간 진입 시 캐시/틱 대기 없이 즉시 선조회(prefetch) — 세션당 1회 */
+    @Volatile private var demoArrivalPrefetched = false
+    @Volatile private var landmarkPrefetchPending = false
     @Volatile private var lastLandmarkAtMs = 0L
     @Volatile private var lastLandmarkLat = 0.0
     @Volatile private var lastLandmarkLng = 0.0
@@ -535,6 +536,8 @@ class HudStreamingService : Service() {
     @Volatile private var destDetail: String = ""
     @Volatile private var originOutline: String = ""
     @Volatile private var destOutline: String = ""
+    /** v0.98 (#5 A3): 주변 대형 건물(5층↑) 외곽선 캐시 — 하단 미니맵·도보용 */
+    @Volatile private var nearbyOutline: String = ""
     private var placeDetailGen: Int = 0
 
     // ── v2.22: 어린이보호구역(공공데이터 표준데이터 내장 DB) ──
@@ -2042,6 +2045,8 @@ class HudStreamingService : Service() {
             lastLandmarkLat = 0.0
             lastLandmarkLng = 0.0
             lastLandmarkAtMs = 0L
+            demoArrivalPrefetched = false
+            landmarkPrefetchPending = false
             demoSection = LongSectionNamePolicy.Active()
         } catch (_: Exception) {}
         modeArbiter.markDemoStarted()
@@ -2161,7 +2166,7 @@ class HudStreamingService : Service() {
         demoLastSegmentIndex = -1
         demoStartedAtMs = 0L
         // v0.84 (DEMO-LANDMARK-VIRTUAL-COORD-01): 모의주행 종료 후 실제 GPS 기준으로 다시 조회되게 초기화
-        try { lastLandmarkLat = 0.0; lastLandmarkLng = 0.0; lastLandmarkAtMs = 0L } catch (_: Exception) {}
+        try { lastLandmarkLat = 0.0; lastLandmarkLng = 0.0; lastLandmarkAtMs = 0L; demoArrivalPrefetched = false; landmarkPrefetchPending = false } catch (_: Exception) {}
         demoHandler.removeCallbacks(demoTicker)
         modeArbiter.onDemoStopped()
         resetEyeComfortSession()
@@ -2506,6 +2511,7 @@ class HudStreamingService : Service() {
             destDetail = destDetail,
             originOutline = "",
             destOutline = "",
+            nearbyOutline = nearbyOutlineFor(pos.latitude, pos.longitude, true),
             // v3.5: 하단 3분할 왼쪽 아이콘 모드·대중교통 실시간 도착 HUD 한 줄
             iconMode = frame.iconMode,
             transitArrivalText = frame.transitArrivalText,
@@ -3689,14 +3695,33 @@ class HudStreamingService : Service() {
             lng = lastLng
         }
         val now = System.currentTimeMillis()
+        // v0.98 (#1): 목적지 좌표 — 모의주행은 가상 경로의 마지막 점을 우선 쓰고, 없으면 안내 목적지 좌표
+        val demoDest = demo?.routeResult()?.waypoints?.lastOrNull()
+        val destLat = when {
+            demoDest != null && (demoDest.latitude != 0.0 || demoDest.longitude != 0.0) -> demoDest.latitude
+            else -> destinationLat
+        }
+        val destLng = when {
+            demoDest != null && (demoDest.latitude != 0.0 || demoDest.longitude != 0.0) -> demoDest.longitude
+            else -> destinationLng
+        }
+        // v0.98 (#1 `v0.98-APARTMENT-QUERY-RELATION-AND-DEDICATED-CAP-01`): 모의주행 도착 구간(≤1.2km) 진입 시
+        //   캐시·틱 주기(30초)·재스캔(60초)을 기다리지 않고 즉시 선조회(prefetch)한다(세션당 1회).
+        val arrivalZone = demo != null && destLat != 0.0 && destLng != 0.0 &&
+            MajorLandmarkRanker.haversineM(lat, lng, destLat, destLng) <= 1200.0
+        val prefetch = arrivalZone && !demoArrivalPrefetched
+        if (prefetch) demoArrivalPrefetched = true
         val neverQueried = lastLandmarkLat == 0.0 && lastLandmarkLng == 0.0
         val moved = neverQueried ||
             MajorLandmarkRanker.haversineM(lat, lng, lastLandmarkLat, lastLandmarkLng) > LANDMARK_MOVE_M
-        if (!moved && now - lastLandmarkAtMs < LANDMARK_RESCAN_INTERVAL_MS) return
-        if (landmarkQuerying) return
+        if (!prefetch && !moved && now - lastLandmarkAtMs < LANDMARK_RESCAN_INTERVAL_MS) return
+        if (landmarkQuerying) {
+            if (prefetch) landmarkPrefetchPending = true
+            return
+        }
         val key = landmarkCellKey(lat, lng)
         val cached = landmarkCells[key]
-        if (cached != null && now - cached.first < LANDMARK_CACHE_TTL_MS) {
+        if (!prefetch && cached != null && now - cached.first < LANDMARK_CACHE_TTL_MS) {
             lastLandmarkAtMs = now
             lastLandmarkLat = lat
             lastLandmarkLng = lng
@@ -3713,16 +3738,24 @@ class HudStreamingService : Service() {
             val walkingNow = navigationManager?.activeModeKey == TravelMode.WALKING.key || navigationManager?.isWalkingGuidance == true
             val radiusM = if (walkingNow) 250 else MajorLandmarkClient.QUERY_RADIUS_M
             val items = try {
-                MajorLandmarkClient.fetch(lat, lng, radiusM = radiusM, tmapKey = tmapKey)
+                MajorLandmarkClient.fetch(lat, lng, radiusM = radiusM, tmapKey = tmapKey, destLat = destLat, destLng = destLng)
             } catch (e: Exception) {
                 Log.w(TAG, "주요 지점 조회 실패: ${e.message}")
                 emptyList()
             } finally {
                 landmarkQuerying = false
             }
+            // v0.98 (#5 A3·A4): 주변 대형 건물(높이·외곽선)과 동 이름 폴백도 같은 좌표로 함께 갱신한다(3경로 공통)
+            try { NearbyBuildingClient.refresh(lat, lng) } catch (_: Exception) {}
+            try { PlaceNeighborhoodClient.refresh(lat, lng) } catch (_: Exception) {}
             landmarkCells[key] = now to items
             purgeOldLandmarkCells(now)
             mainHandler.post { sendLandmarks(items) }
+            // 조회 중 들어온 선조회 요청은 끝나자마자 바로 이어서 처리한다.
+            if (landmarkPrefetchPending) {
+                landmarkPrefetchPending = false
+                mainHandler.post { try { refreshLandmarks() } catch (_: Exception) {} }
+            }
         }
     }
 
@@ -4787,6 +4820,12 @@ class HudStreamingService : Service() {
      * 행정동은 백그라운드 역지오코딩(약 150m 이동 또는 45초마다) 캐시를 쓰고,
      * 없으면(오프라인·실패) 기존 roadName 으로 안전 폴백한다.
      */
+    /** v0.98 (#5 A3): 주변 대형 건물 외곽선 — 실주행·모의주행 공용 헬퍼(두 State 빌더가 같은 값을 쓴다). */
+    private fun nearbyOutlineFor(lat: Double, lng: Double, active: Boolean): String {
+        if (!active) return ""
+        return try { NearbyBuildingClient.outlineForHud(lat, lng) } catch (_: Exception) { "" }
+    }
+
     private fun computeLocationLabel(
         lat: Double, lng: Double, roadClass: String, roadName: String, highwayGuide: HighwayGuide?,
         demo: Boolean = false
@@ -4794,7 +4833,9 @@ class HudStreamingService : Service() {
         val guideText = if (highwayGuide != null) V53HighwayGuidancePolicy.hudText(highwayGuide) else ""
         val highway = roadClass.trim().lowercase() == "highway" || LocationLabelPolicy.isHighwayName(roadName)
         if (!highway) updateAdminLabelAsync(lat, lng, demo = demo)
-        return LocationLabelPolicy.locationLabelFor(roadClass, roadName, adminLabelCache, guideText)
+        // v0.98 (#5 A4): 역지오코딩 행정동이 공란이면 OSM place(동·읍·면) 이름으로 폴백한다(합성 없음).
+        val admin = adminLabelCache.ifBlank { try { PlaceNeighborhoodClient.cached(lat, lng) } catch (_: Exception) { "" } }
+        return LocationLabelPolicy.locationLabelFor(roadClass, roadName, admin, guideText)
     }
 
     /**
@@ -4833,7 +4874,7 @@ class HudStreamingService : Service() {
         val oLat = if (lastLat != 0.0 || lastLng != 0.0) lastLat else 0.0
         val oLng = if (lastLat != 0.0 || lastLng != 0.0) lastLng else 0.0
         val dName = destinationName
-        originDetail = ""; destDetail = ""; originOutline = ""; destOutline = ""
+        originDetail = ""; destDetail = ""; originOutline = ""; destOutline = ""; nearbyOutline = ""
         Thread {
             try {
                 val o = if (oLat != 0.0 || oLng != 0.0) PlaceDetailClient.detailAndOutline(applicationContext, oLat, oLng, "") else Pair("", "")
@@ -5134,6 +5175,7 @@ class HudStreamingService : Service() {
             destDetail = destDetail,
             originOutline = outlinePair.first,
             destOutline = outlinePair.second,
+            nearbyOutline = nearbyOutlineFor(lat, lng, driving || hasLocationFix),
             // v0.70 (휴게소-01): 고속도로 휴게소 사전 안내
             restAreaName = restAreaName,
             restAreaDistM = restAreaDistM,
@@ -5646,6 +5688,7 @@ class HudStreamingService : Service() {
                 destDetail = destDetail,
                 originOutline = outlinePair.first,
                 destOutline = outlinePair.second,
+                nearbyOutline = nearbyOutlineFor(outLat, outLng, driving),
                 // v0.70 (P1-1): fix 마다 빠지던 5개 필드 복원 — resync·도착 요약·내릴 역 배너가 0.8초마다 지워지던 회귀 수정
                 guideSeq = guideSeq,
                 guideActive = navigationManager?.isNavigating == true || isDemoRunning(),

@@ -256,19 +256,20 @@ class NavigationDemoTest {
         assertEquals("곧 남동구청 정류장 지납니다. 하차할 구월사거리 정류장까지 3정류장 남았습니다.", voices[5])
         assertEquals("현재 남동구청 정류장, 하차할 구월사거리 정류장까지 2정류장 남았습니다.", voices[6])
         assertEquals("곧 만수동 정류장 지납니다. 하차할 구월사거리 정류장까지 2정류장 남았습니다.", voices[7])
+        // v0.98 (#2): 하차 1정거장 전·하차 시점에 실주행과 같은 하차 후 환승 안내가 붙는다
         assertEquals(
-            "현재 만수동 정류장, 1정류장 남았습니다. 다음 구월사거리 정류장에서 내리세요.",
+            "현재 만수동 정류장, 1정류장 남았습니다. 다음 구월사거리 정류장에서 내리세요. 도보 120미터 이동해 1호선 승차입니다.",
             voices[8]
         )
-        assertEquals("이번 정류장 구월사거리에서 하차하세요.", voices[9])
+        assertEquals("이번 정류장 구월사거리에서 하차하세요. 도보 120미터 이동해 1호선 승차입니다.", voices[9])
         // v3.5: 환승 도보 → 지하철역 도착·대기(실시간 도착 음성) → v3.7 자동 승차 확인
         assertEquals("도보로 120미터 약 2분 이동 후 부평역에서 1호선 인천 방면 지하철을 타세요.", voices[10])
         assertEquals("부평역에 도착했습니다. 1호선 인천 방면 열차에 탑승하세요. 하차할 인천역까지 2정류장 남았습니다.", voices[11])
         assertTrue("v0.91 시각 포함: ${voices[12]}", voices[12].startsWith("약 2분 후, ") && voices[12].endsWith(" 1호선 인천 방면 열차 도착 예정입니다."))
         assertEquals("1호선 열차에 탑승한 것으로 확인되어 안내를 시작합니다.", voices[13])
         assertEquals("곧 동암역 지납니다. 하차할 인천역까지 2정류장 남았습니다.", voices[14])
-        assertEquals("현재 동암역, 1정류장 남았습니다. 다음 인천역에서 내리세요.", voices[15])
-        assertEquals("이번 역 인천에서 하차하세요.", voices[16])
+        assertEquals("현재 동암역, 1정류장 남았습니다. 다음 인천역에서 내리세요. 도보 100미터 이동하면 목적지입니다.", voices[15])
+        assertEquals("이번 역 인천에서 하차하세요. 도보 100미터 이동하면 목적지입니다.", voices[16])
         assertEquals("내렸습니다. 목적지까지 도보 100미터입니다.", voices[17])
         assertEquals(GuidanceVoice.ARRIVAL_TEXT, voices[18])
         // 같은 문장이 두 번 나가지 않는다
@@ -644,7 +645,8 @@ class NavigationDemoTest {
         assertTrue("승차 안내", voices.any { it.contains("탑승하세요") })
         assertTrue("첫 접근 $voices", voices.any { it.contains("곧 남동구청 정류장 지납니다. 하차할 구월사거리 정류장까지 5정류장 남았습니다.") })
         assertTrue("통과 $voices", voices.any { it.contains("현재 송내역 정류장, 1정류장 남았습니다. 다음 구월사거리 정류장에서 내리세요.") })
-        assertTrue("하차", voices.any { it == "이번 정류장 구월사거리에서 하차하세요." })
+        // v0.98 (#2): 하차 후 후속 안내는 실주행과 같은 공용 헬퍼 문구(이 스텝은 WALK 태그가 없어 '잠시 후 목적지입니다.')
+        assertTrue("하차 + 하차 후 안내 $voices", voices.any { it == "이번 정류장 구월사거리에서 하차하세요. 잠시 후 목적지입니다." })
         // 표시줄·정거장 수도 실제 노선을 따른다
         val infos = demo.segments.map { it.transitStopInfo }.filter { it.isNotBlank() }
         assertTrue("노선 표기 $infos", infos.any { it.contains("72번 버스") })

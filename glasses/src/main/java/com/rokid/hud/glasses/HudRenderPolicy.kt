@@ -3299,6 +3299,29 @@ object HudRenderPolicy {
         return true
     }
 
+    // ── v0.98 (#4 `v0.98-CONFUSING-ROAD-MID-HUD-EXPAND-01`): 헷갈리는 구간 중앙 확장 레이어 ──
+    //  하단 3분할 위쪽 y ≈ 50% ~ 하단 띠 위(66.7% / 480×640)에만 단색 녹색 벡터 원근 도식을 그린다.
+    //  상단 0~48% 는 순검정 유지. 가로형(480×380)은 띠가 50%에서 시작해 확장 공간이 없다.
+
+    /** v0.98 (#4): 중앙 확장 레이어 사각형 — y ≥ 0.50h, 하단 3분할 띠 위에서 끝난다. */
+    fun confusingExpandRect(w: Float, h: Float): FloatArray =
+        com.rokid.hud.shared.guide.ConfusingRoadExpandPolicy.midRect(w, h, tripleBandTop(w, h))
+
+    /** v0.98 (#4): 확장 레이어가 상단 48% 순검정을 침범하지 않고 하단 띠와도 겹치지 않는지(0px). */
+    fun confusingExpandHasNoOverlap(w: Float, h: Float): Boolean {
+        val bandTop = tripleBandTop(w, h)
+        if (!com.rokid.hud.shared.guide.ConfusingRoadExpandPolicy.canExpand(w, h, bandTop)) return false
+        val r = confusingExpandRect(w, h)
+        if (r[0] < -0.01f || r[2] > w + 0.01f) return false
+        if (r[1] < h * com.rokid.hud.shared.guide.ConfusingRoadExpandPolicy.PURE_BLACK_TOP_FRACTION - 0.01f) return false
+        if (r[3] > bandTop + 0.01f) return false
+        if (r[3] <= r[1]) return false
+        // 상단 배터리·도로알림 칩 자리(y<0.48h)와 겹치지 않는다
+        val battery = tripleBatteryRect(w, h)
+        val alert = roadAlertChipRect(w, h)
+        return !rectsIntersect(r, battery) && !rectsIntersect(r, alert)
+    }
+
     // ── v0.94 (#1~#4 RIGHT-COLUMN POV SCHEMATIC): 우측 칸 전용 운전석 시점(POV) 도식 레이아웃 ──
     //  평상시 `하단 3분할` 그대로(좌 속도/ETA + 중앙 미니 지도 + 우 안내) → 고가·지하·고속 진입·출구 직후
     //  연속 회전 구간에서만 **우측 칸(안내 구역)** 이 POV 도식 + 시설 이름(탄력 글씨)으로 바뀐다.

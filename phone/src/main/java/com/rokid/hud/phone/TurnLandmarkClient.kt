@@ -64,11 +64,9 @@ data class TurnPointInfo(
 object TurnLandmarkClient {
 
     private const val TAG = "TurnLandmark"
-    private val OVERPASS_URLS = listOf(
-        "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter"
-    )
-    private const val USER_AGENT = "RokidHudMaps-KR/2.3 (turn info: landmark, lanes)"
+    /** v0.98 (A1): 공용 엔드포인트·UA 단일 출처 */
+    private val OVERPASS_URLS = OverpassEndpoints.ENDPOINTS
+    private const val USER_AGENT = OverpassEndpoints.USER_AGENT
     private const val SEARCH_RADIUS_M = 50
     /**
      * v0.90 (#13 TURN-LANE-FETCH-THROTTLE-01): 차선(`turn:lanes`) 조회 반경 30 → 55m.
@@ -613,8 +611,8 @@ object TurnLandmarkClient {
                 setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("User-Agent", USER_AGENT)
-                connectTimeout = 8000
-                readTimeout = 10000
+                connectTimeout = OverpassEndpoints.CONNECT_TIMEOUT_MS
+                readTimeout = OverpassEndpoints.READ_TIMEOUT_MS
                 doOutput = true
             }
             try {
@@ -624,9 +622,13 @@ object TurnLandmarkClient {
                 val code = conn.responseCode
                 if (code != 200) {
                     Log.d(TAG, "Overpass HTTP $code ($endpoint)")
+                    OverpassEndpoints.recordFailure(endpoint, code, conn.getHeaderField("Retry-After"))
                     return null
                 }
-                conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                val text = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                if (!OverpassEndpoints.isUsableBody(text)) return null
+                OverpassEndpoints.recordSuccess(endpoint)
+                text
             } finally {
                 conn.disconnect()
             }

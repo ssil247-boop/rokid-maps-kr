@@ -114,12 +114,10 @@ object RoadFeatureClient {
     /** v0.83: 본선 이름을 쓰는 간선 — 고속도로·자동차전용도로 */
     private val TRUNK_HIGHWAYS = setOf("motorway", "trunk")
 
-    private val USER_AGENT = "RokidHudMaps-KR/2.28 (road feature: underpass, motorway_link)"
+    /** v0.98 (A1): 공용 UA·엔드포인트 단일 출처 */
+    private val USER_AGENT = OverpassEndpoints.USER_AGENT
 
-    private val ENDPOINTS = listOf(
-        "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter"
-    )
+    private val ENDPOINTS = OverpassEndpoints.ENDPOINTS
 
     // v0.83 (ROAD-FEATURE-CACHE-CONCURRENCY-01): HashMap → ConcurrentHashMap, TTL(20분) 만료 정리
     private val cache = ConcurrentHashMap<String, RoadFeature>()
@@ -254,6 +252,7 @@ object RoadFeatureClient {
             "way(around:$r,$lat,$lng)[\"highway\"~\"^(trunk_link|primary_link|trunk)$\"];" +
             ");out tags geom 60;"
         for (endpoint in ENDPOINTS) {
+            if (OverpassEndpoints.isBackedOff(endpoint)) continue
             val body = post(endpoint, query) ?: continue
             return parse(body, lat, lng)
         }
@@ -267,14 +266,21 @@ object RoadFeatureClient {
                 setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("User-Agent", USER_AGENT)
-                connectTimeout = 6000
-                readTimeout = 9000
+                connectTimeout = OverpassEndpoints.CONNECT_TIMEOUT_MS
+                readTimeout = OverpassEndpoints.READ_TIMEOUT_MS
                 doOutput = true
             }
             try {
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write("data=$query") }
-                if (conn.responseCode != 200) return null
-                conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                val code = conn.responseCode
+                if (code != 200) {
+                    OverpassEndpoints.recordFailure(endpoint, code, conn.getHeaderField("Retry-After"))
+                    return null
+                }
+                val text = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                if (!OverpassEndpoints.isUsableBody(text)) return null
+                OverpassEndpoints.recordSuccess(endpoint)
+                text
             } finally {
                 conn.disconnect()
             }

@@ -124,9 +124,10 @@ class V097FixesTest {
 
     @Test
     fun `V097_3 아파트는 OSM Overpass 무료 데이터에서만 조회하고 랭킹에서 별도로 고른다`() {
-        // 합법·무료 OSM 데이터 (building=apartments · 이름 있는 landuse=residential)
-        assertTrue(client.contains("[building=apartments][name]"))
-        assertTrue(client.contains("[landuse=residential][name]"))
+        // 합법·무료 OSM 데이터 — v0.98 (#1/A2): 아파트는 전용 경량 쿼리(fetchApartments, relation 포함·out center tags 80)
+        assertTrue(client.contains("internal fun fetchApartments("))
+        assertTrue(client.contains("relation(\$around)") && client.contains("out center tags 80"))
+        assertTrue(client.contains("ApartmentPoiPolicy.isNumericDongName(name)"))
         assertTrue(client.contains("return \"apartment\""))
         // 비공식 크롤링·하드코딩 추정 없음
         assertFalse(client.contains("scrap"))
@@ -158,7 +159,7 @@ class V097FixesTest {
     @Test
     fun `V097_3 폰 지도 아파트 마커는 건물 아이콘+축약 이름과 저줌·겹침 숨김을 쓴다`() {
         assertTrue(main.contains("private fun updateApartmentPoiMarkers()"))
-        assertTrue(main.contains("ApartmentPoiPolicy.selectForMap(items, navMapZoom, lat, lng)"))
+        assertTrue(main.contains("ApartmentPoiPolicy.selectForMap(items, navMapZoom, lat, lng, destLat = destLat, destLng = destLng)"))
         assertTrue(main.contains("private fun buildApartmentMarkerIcon(label: String)"))
         assertTrue(main.contains("updateApartmentPoiMarkers()"))
         assertTrue("지도 갱신 루프에서 호출", main.contains("updateLandmarkPoiMarkers()\n                // v0.97 (#3): 주요 아파트"))
@@ -171,7 +172,7 @@ class V097FixesTest {
     fun `V097_3 아파트 목록은 실주행·기본 모의주행·fromRoute 3경로 모두 같은 경로로 안경에 전달된다`() {
         // 실주행: 현재 위치 기준 조회 / 모의주행(기본·fromRoute 공용): demoPlayer.positionAt 가상 좌표 기준 조회
         assertTrue(svc.contains("val pos = try { demo.positionAt(elapsed) }"))
-        assertTrue(svc.contains("MajorLandmarkClient.fetch(lat, lng, radiusM = radiusM, tmapKey = tmapKey)"))
+        assertTrue(svc.contains("MajorLandmarkClient.fetch(lat, lng, radiusM = radiusM, tmapKey = tmapKey, destLat = destLat, destLng = destLng)"))
         assertTrue(svc.contains("\"landmarks\" to { cachedLandmarks?.let { ProtocolCodec.encodeLandmarks(it) } }"))
         assertTrue(svc.contains("sendLandmarks(items)"))
         assertTrue(svc.contains("fun sendLandmarks(items: List<LandmarkItem>)"))

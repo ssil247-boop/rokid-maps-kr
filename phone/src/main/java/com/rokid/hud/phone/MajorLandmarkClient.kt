@@ -26,15 +26,11 @@ import java.net.URLEncoder
 object MajorLandmarkClient {
 
     private const val TAG = "MajorLandmark"
-    /** OSM 오버패스 공개 서버 — 첫 서버가 응답하지 않으면 다음 서버로 넘어간다. */
-    private val OVERPASS_HOSTS = listOf(
-        "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter",
-        "https://overpass.private.coffee/api/interpreter"
-    )
+    /** v0.98 (A1 `v0.98-OSM-OVERPASS-ENDPOINT-RESILIENCE-01`): 공용 엔드포인트(1순위 private.coffee → 2순위 overpass-api.de) */
+    private val OVERPASS_HOSTS = OverpassEndpoints.ENDPOINTS
     private const val TMAP_POI_URL = "https://apis.openapi.sk.com/tmap/pois"
     private const val WIKI_URL = "https://ko.wikipedia.org/w/api.php"
-    private const val USER_AGENT = "BalniHudMaps/2.16 (personal navigation app)"
+    private const val USER_AGENT = OverpassEndpoints.USER_AGENT
 
     /** 조회 반경(m) — 안경 지도 한 화면(줌 16)에 보이는 범위와 비슷하게 둔다. */
     const val QUERY_RADIUS_M = 800
@@ -44,12 +40,16 @@ object MajorLandmarkClient {
         lat: Double,
         lng: Double,
         radiusM: Int = QUERY_RADIUS_M,
-        tmapKey: String = ""
+        tmapKey: String = "",
+        /** v0.98 (#1): 목적지 주변 아파트 우선 가점용 도착지 좌표(모르면 0,0) */
+        destLat: Double = 0.0,
+        destLng: Double = 0.0
     ): List<LandmarkItem> {
         if (lat == 0.0 && lng == 0.0) return emptyList()
         val candidates = ArrayList<LandmarkCandidate>()
         var overpassAnswered = false
         for (host in OVERPASS_HOSTS) {
+            if (OverpassEndpoints.isBackedOff(host)) continue
             try {
                 val list = fetchOverpass(host, lat, lng, radiusM)
                 overpassAnswered = true
@@ -58,6 +58,17 @@ object MajorLandmarkClient {
             } catch (e: Exception) {
                 Log.w(TAG, "Overpass(${host.substringAfter("//").substringBefore("/")}) 조회 실패: ${e.message}")
             }
+        }
+        // v0.98 (#1 + A2 `v0.98-APARTMENT-QUERY-RELATION-AND-DEDICATED-CAP-01`): 아파트는 **전용 경량 쿼리**로 분리 조회한다.
+        //   기존 150건 상한에 동 번호 way 가 먼저 차거나 relation 대단지가 빠지던 문제를 없앤다. 3경로(실주행·기본·fromRoute) 공통.
+        try {
+            val apts = fetchApartments(lat, lng, radiusM)
+            if (apts.isNotEmpty()) {
+                overpassAnswered = true
+                candidates.addAll(apts)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Overpass 아파트 조회 실패: ${e.message}")
         }
         // 오버패스가 아무것도 못 찾았을 때만 TMAP 키워드 검색으로 보강한다(무료 한도를 아끼기 위해).
         if (candidates.isEmpty() && tmapKey.isNotBlank()) {
@@ -73,7 +84,7 @@ object MajorLandmarkClient {
         } catch (e: Exception) {
             Log.w(TAG, "위키백과 주변 지점 조회 실패: ${e.message}")
         }
-        val ranked = MajorLandmarkRanker.rank(candidates)
+        val ranked = MajorLandmarkRanker.rank(candidates, destLat = destLat, destLng = destLng)
         Log.i(TAG, "주요 지점 ${candidates.size}곳 조회 → ${ranked.size}곳 표시: ${ranked.joinToString { it.name }}")
         return ranked
     }
@@ -97,10 +108,6 @@ object MajorLandmarkClient {
             // 위키데이터 항목이 붙은 곳 = 백과사전에 등재된 ‘인터넷상 유명한 지점’(예: 성심당)
             "node($around)[wikidata][name];" +
             "way($around)[wikidata][name];" +
-            // v0.97 (#3 `v0.97-MAP-LANDMARK-APARTMENT-ICON-01`): 주요 아파트 단지 — 무료·합법 OSM 데이터만
-            //   (building=apartments · 이름 있는 landuse=residential). 비공식 크롤링·하드코딩 추정 0건.
-            "way($around)[building=apartments][name];" +
-            "way($around)[landuse=residential][name];" +
             ");out center tags 150;"
         val body = "data=" + URLEncoder.encode(query, "UTF-8")
         val conn = URL(host).openConnection() as HttpURLConnection
@@ -108,14 +115,20 @@ object MajorLandmarkClient {
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
         conn.setRequestProperty("User-Agent", USER_AGENT)
-        conn.connectTimeout = 8000
-        conn.readTimeout = 9000
+        conn.connectTimeout = OverpassEndpoints.CONNECT_TIMEOUT_MS
+        conn.readTimeout = OverpassEndpoints.READ_TIMEOUT_MS
         val text = try {
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            conn.inputStream.bufferedReader().readText()
+            if (conn.responseCode != 200) {
+                OverpassEndpoints.recordFailure(host, conn.responseCode, conn.getHeaderField("Retry-After"))
+                throw java.io.IOException("HTTP ${conn.responseCode}")
+            }
+            conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
         } finally {
             conn.disconnect()
         }
+        if (!OverpassEndpoints.isUsableBody(text)) throw java.io.IOException("Overpass 오류 응답")
+        OverpassEndpoints.recordSuccess(host)
         val elements = JSONObject(text).optJSONArray("elements") ?: return emptyList()
         val out = ArrayList<LandmarkCandidate>(elements.length())
         for (i in 0 until elements.length()) {
@@ -134,6 +147,55 @@ object MajorLandmarkClient {
             if (elat == 0.0 && elng == 0.0) continue
             // 분류를 모르더라도 위키데이터 항목이 붙은 곳은 백과사전에 실린 유명 지점으로 본다.
             val kind = kindOf(tags) ?: if (tags.has("wikidata")) "famous" else continue
+            out.add(
+                LandmarkCandidate(
+                    name = name,
+                    lat = elat,
+                    lng = elng,
+                    kind = kind,
+                    distanceM = MajorLandmarkRanker.haversineM(lat, lng, elat, elng)
+                )
+            )
+        }
+        return out
+    }
+
+    /**
+     * v0.98 (#1 `v0.98-APARTMENT-QUERY-RELATION-AND-DEDICATED-CAP-01` / A2): **아파트 전용 경량 쿼리**.
+     *  - 주요 지점 150건 상한과 분리(`out center tags 80`), `relation` 대단지 포함.
+     *  - 숫자·`N동` 동 번호 이름은 제외(`ApartmentPoiPolicy.isNumericDongName`) — 삼산동 실측 172동 중 156동이 동 번호였다.
+     *  - 무료·합법 OSM(ODbL) 데이터만. 비공식 크롤링·하드코딩 추정 0건.
+     */
+    internal fun fetchApartments(lat: Double, lng: Double, radiusM: Int = QUERY_RADIUS_M): List<LandmarkCandidate> {
+        if (lat == 0.0 && lng == 0.0) return emptyList()
+        val around = "around:$radiusM,$lat,$lng"
+        val query = "[out:json][timeout:10][maxsize:1048576];(" +
+            "relation($around)[\"landuse\"=\"residential\"][name];" +
+            "relation($around)[\"building\"=\"apartments\"][name];" +
+            "way($around)[\"landuse\"=\"residential\"][name];" +
+            "way($around)[\"building\"=\"apartments\"][name];" +
+            ");out center tags 80;"
+        val text = OverpassEndpoints.post(query) ?: return emptyList()
+        val elements = JSONObject(text).optJSONArray("elements") ?: return emptyList()
+        val out = ArrayList<LandmarkCandidate>(elements.length())
+        for (i in 0 until elements.length()) {
+            val e = elements.optJSONObject(i) ?: continue
+            val tags = e.optJSONObject("tags") ?: continue
+            val name = tags.optString("name", "").trim()
+            if (name.isBlank()) continue
+            if (com.rokid.hud.shared.guide.ApartmentPoiPolicy.isNumericDongName(name)) continue
+            val elat = when {
+                e.has("lat") -> e.optDouble("lat", 0.0)
+                else -> e.optJSONObject("center")?.optDouble("lat", 0.0) ?: 0.0
+            }
+            val elng = when {
+                e.has("lon") -> e.optDouble("lon", 0.0)
+                else -> e.optJSONObject("center")?.optDouble("lon", 0.0) ?: 0.0
+            }
+            if (elat == 0.0 && elng == 0.0) continue
+            val isRelation = e.optString("type") == "relation"
+            // relation 대단지(landuse=residential)도 이름이 있으면 아파트 단지로 채택한다.
+            val kind = if (isRelation || tags.optString("building") == "apartments" || tags.optString("landuse") == "residential") "apartment" else "apartment"
             out.add(
                 LandmarkCandidate(
                     name = name,

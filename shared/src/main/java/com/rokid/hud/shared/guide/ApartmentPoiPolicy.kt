@@ -27,12 +27,38 @@ object ApartmentPoiPolicy {
     /** 안경 HUD 에 띄울 최대 거리(m) — 너무 먼 아파트는 표시하지 않는다 */
     const val HUD_MAX_RADIUS_M = 700.0
 
-    /** 종류·이름으로 아파트 후보인지 판정한다. */
+    /**
+     * v0.98 (#1 + A2): **동 번호만 있는 이름** — 아파트 단지 이름이 아니라 개별 동(101동·712 등)이다.
+     * 삼산동 실측: `building=apartments` 172동 중 156동(91%)이 `712`·`101`·`가` 같은 동 번호 이름이라
+     * 지도 라벨로 쓰면 단지명이 가려진다. 숫자만·`숫자+동`·한 글자(가/나…)·`…동`만 있는 이름을 제외한다.
+     */
+    fun isNumericDongName(name: String?): Boolean {
+        val n = name?.trim().orEmpty()
+        if (n.isEmpty()) return true
+        if (n.length <= 1) return true
+        if (Regex("^\\d+$").matches(n)) return true
+        if (Regex("^\\d+\\s*(동|호|차)$").matches(n)) return true
+        if (Regex("^[가-힣]\\s*동?$").matches(n) && n.length <= 2) return true
+        if (Regex("^[A-Za-z]?\\d+\\s*(동|호)$").matches(n)) return true
+        return false
+    }
+
+    /** 종류·이름으로 아파트 후보인지 판정한다. v0.98: 동 번호 이름은 아파트 이름으로 인정하지 않는다. */
     fun isApartment(kind: String?, name: String?): Boolean {
         val k = kind?.trim()?.lowercase().orEmpty()
-        if (k == KIND || k == "apartments" || k == "residential") return true
         val n = name?.trim().orEmpty()
+        if (isNumericDongName(n)) return false
+        if (k == KIND || k == "apartments" || k == "residential") return true
         return n.endsWith("아파트") || n.endsWith("아파트단지")
+    }
+
+    /** v0.98 (#1): 목적지 주변 가점 — 목적지까지 거리(m)를 우선 정렬 키로 쓴다. 도착지 좌표가 없으면 현재 위치 거리. */
+    fun rankDistanceM(currentDistM: Double, itemLat: Double, itemLng: Double, destLat: Double, destLng: Double): Double {
+        val hasDest = destLat != 0.0 || destLng != 0.0
+        if (!hasDest) return currentDistM
+        val dd = haversineM(destLat, destLng, itemLat, itemLng)
+        // 목적지에서 500m 안이면 목적지 거리 중심으로 먼저 고른다(현재 위치 거리보다 우선).
+        return if (dd <= 500.0) dd else currentDistM + dd * 0.25
     }
 
     data class Chip(val label: String, val item: LandmarkItem)
@@ -43,15 +69,18 @@ object ApartmentPoiPolicy {
         lat: Double,
         lng: Double,
         max: Int = HUD_MAX,
-        maxRadiusM: Double = HUD_MAX_RADIUS_M
+        maxRadiusM: Double = HUD_MAX_RADIUS_M,
+        destLat: Double = 0.0,
+        destLng: Double = 0.0
     ): List<Chip> {
         if (landmarks.isEmpty()) return emptyList()
         val hasFix = lat != 0.0 || lng != 0.0
+        val hasDest = destLat != 0.0 || destLng != 0.0
         val sorted = landmarks
             .filter { isApartment(it.kind, it.name) && it.name.isNotBlank() }
             .map { it to (if (hasFix) haversineM(lat, lng, it.lat, it.lng) else 0.0) }
-            .filter { !hasFix || it.second <= maxRadiusM }
-            .sortedBy { it.second }
+            .filter { !hasFix || it.second <= maxRadiusM || (hasDest && haversineM(destLat, destLng, it.first.lat, it.first.lng) <= 500.0) }
+            .sortedBy { rankDistanceM(it.second, it.first.lat, it.first.lng, destLat, destLng) }
         val out = ArrayList<Chip>(max)
         val seen = HashSet<String>()
         for ((item, _) in sorted) {
@@ -83,14 +112,16 @@ object ApartmentPoiPolicy {
         lat: Double,
         lng: Double,
         max: Int = MAP_MAX,
-        minGapPx: Double = MAP_MIN_GAP_PX
+        minGapPx: Double = MAP_MIN_GAP_PX,
+        destLat: Double = 0.0,
+        destLng: Double = 0.0
     ): List<LandmarkItem> {
         if (zoom < MAP_MIN_ZOOM) return emptyList()
         val hasFix = lat != 0.0 || lng != 0.0
         val candidates = landmarks
             .filter { isApartment(it.kind, it.name) && it.name.isNotBlank() }
             .map { it to (if (hasFix) haversineM(lat, lng, it.lat, it.lng) else 0.0) }
-            .sortedBy { it.second }
+            .sortedBy { rankDistanceM(it.second, it.first.lat, it.first.lng, destLat, destLng) }
         val chosen = ArrayList<LandmarkItem>(max)
         val chosenPx = ArrayList<DoubleArray>(max)
         for ((item, _) in candidates) {

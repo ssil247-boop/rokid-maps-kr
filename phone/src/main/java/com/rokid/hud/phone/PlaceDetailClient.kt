@@ -29,11 +29,9 @@ data class PlaceInfo(
 object PlaceDetailClient {
 
     private const val TAG = "PlaceDetailClient"
-    private const val OVERPASS_USER_AGENT = "RokidHudMaps-KR/0.69 (OSM public Overpass; building outline)"
-    private val OVERPASS_URLS = listOf(
-        "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter"
-    )
+    /** v0.98 (A1): 공용 엔드포인트·UA 단일 출처 */
+    private const val OVERPASS_USER_AGENT = OverpassEndpoints.USER_AGENT
+    private val OVERPASS_URLS = OverpassEndpoints.ENDPOINTS
     /** 건물 외곽선을 찾는 반경(m) */
     const val OUTLINE_RADIUS_M = 25.0
     /** 역지오코딩 실패 후 재시도 대기(ms) */
@@ -202,12 +200,13 @@ object PlaceDetailClient {
             "relation(around:$r,$lat,$lng)[\"landuse\"~\"residential|apartments\"];" +
             ");out geom 120;"
         for (endpoint in OVERPASS_URLS) {
+            if (OverpassEndpoints.isBackedOff(endpoint)) continue
             try {
                 val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     doOutput = true
-                    connectTimeout = 5000
-                    readTimeout = 8000
+                    connectTimeout = OverpassEndpoints.CONNECT_TIMEOUT_MS
+                    readTimeout = OverpassEndpoints.READ_TIMEOUT_MS
                     setRequestProperty("User-Agent", OVERPASS_USER_AGENT)
                     setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
                 }
@@ -216,7 +215,12 @@ object PlaceDetailClient {
                 val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
                     ?.bufferedReader()?.use { it.readText() }.orEmpty()
                 conn.disconnect()
-                if (code !in 200..299) continue
+                if (code !in 200..299) {
+                    OverpassEndpoints.recordFailure(endpoint, code, null)
+                    continue
+                }
+                if (!OverpassEndpoints.isUsableBody(body)) continue
+                OverpassEndpoints.recordSuccess(endpoint)
                 // v0.71 (APT-01): 아파트 단지·개별 동 레이어 우선, 없으면 기존 단일 건물 외곽선
                 val site = try { ApartmentOutlinePolicy.parseOverpass(body, lat, lng) } catch (_: Exception) { null }
                 var encoded = if (site != null && site.polygons.isNotEmpty()) ApartmentOutlinePolicy.encode(site.polygons) else ""

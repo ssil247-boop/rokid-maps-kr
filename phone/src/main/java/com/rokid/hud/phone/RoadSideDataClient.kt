@@ -20,28 +20,34 @@ import kotlin.math.sin
  * 화면·음성은 캐시만 동기적으로 읽으므로 네트워크가 느려도 안내가 멈추지 않는다.
  */
 internal object OverpassMini {
-    private const val USER_AGENT = "RokidHudMaps-KR/3.9 (OSM public Overpass)"
-    private val ENDPOINTS = listOf(
-        "https://overpass-api.de/api/interpreter",
-        "https://overpass.kumi.systems/api/interpreter"
-    )
+    /** v0.98 (A1): 공용 UA·엔드포인트·타임아웃 단일 출처 */
+    private const val USER_AGENT = OverpassEndpoints.USER_AGENT
+    private val ENDPOINTS = OverpassEndpoints.ENDPOINTS
 
-    fun post(query: String, timeoutMs: Int = 8000): String? {
+    fun post(query: String, timeoutMs: Int = OverpassEndpoints.READ_TIMEOUT_MS): String? {
         for (endpoint in ENDPOINTS) {
+            if (OverpassEndpoints.isBackedOff(endpoint)) continue
             try {
                 val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
                     setRequestProperty("Accept", "application/json")
                     setRequestProperty("User-Agent", USER_AGENT)
-                    connectTimeout = 5000
+                    connectTimeout = OverpassEndpoints.CONNECT_TIMEOUT_MS
                     readTimeout = timeoutMs
                     doOutput = true
                 }
                 try {
                     OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write("data=$query") }
-                    if (conn.responseCode != 200) continue
-                    return conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                    val code = conn.responseCode
+                    if (code != 200) {
+                        OverpassEndpoints.recordFailure(endpoint, code, conn.getHeaderField("Retry-After"))
+                        continue
+                    }
+                    val text = conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                    if (!OverpassEndpoints.isUsableBody(text)) continue
+                    OverpassEndpoints.recordSuccess(endpoint)
+                    return text
                 } finally {
                     conn.disconnect()
                 }

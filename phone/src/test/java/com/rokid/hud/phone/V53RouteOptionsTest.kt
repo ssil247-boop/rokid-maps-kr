@@ -108,8 +108,8 @@ class V53RouteOptionsTest {
                 DrivingRouteCandidate(low2, "ALT2", 0, "kakao")
             )
         )
-        // 추천 + 무료우선(통행료 0) 까지만 — 큰길 비중 0 이라 큰길 카드 없음
-        assertEquals(listOf("실시간 추천", "무료우선"), cards.map { it.title })
+        // v0.98 (#3): 추천 + 무료우선 + 국도(일반도로) 까지 — 큰길 비중 0 이라 큰길 카드 없음
+        assertEquals(listOf("실시간 추천", "무료우선", "국도(일반도로)"), cards.map { it.title })
     }
 
     @Test

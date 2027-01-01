@@ -121,7 +121,11 @@ class HudPreviewRenderV087Test {
     }
 
     private fun assertTopBandClean(bmp: Bitmap, w: Int, h: Int) {
-        val bandTop = HudRenderPolicy.tripleBandTop(w.toFloat(), h.toFloat()).toInt()
+        // v0.98 (#4): 헷갈리는 구간 중앙 확장은 y≥50% 부터 — 상단 순검정 기준은 0~48%
+        val bandTop = minOf(
+            HudRenderPolicy.tripleBandTop(w.toFloat(), h.toFloat()).toInt(),
+            (h * com.rokid.hud.shared.guide.ConfusingRoadExpandPolicy.PURE_BLACK_TOP_FRACTION).toInt()
+        )
         val topBat = HudRenderPolicy.topBatteryRect(w.toFloat(), h.toFloat())
         val pixels = IntArray(w * h)
         bmp.getPixels(pixels, 0, w, 0, 0, w, h)

@@ -88,6 +88,8 @@ data class StateMessage(
     /** v0.69 (8): 출발지·도착지 건물 외곽선 폴리곤 — `PlaceOutlineCodec` 형식(`lat,lng;lat,lng;…`) */
     val originOutline: String = "",
     val destOutline: String = "",
+    /** v0.98 (#5 A3 `v0.98-NEARBY-BUILDING-HEIGHT-OUTLINE-01`): 주변 대형 건물(5층↑) 외곽선 — level 3 faint `PlaceOutlineCodec` 형식 */
+    val nearbyOutline: String = "",
     /**
      * v3.5: 하단 3분할 HUD 왼쪽 아이콘 모드 — `driving`(승용차) | `walking`(사람) | `bus` | `subway`.
      * 빈 문자열이면 안경이 [travelMode] 로 추정한다(구버전 폰 호환).

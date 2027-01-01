@@ -45,15 +45,13 @@ class TileManager(context: Context, cacheSizeMb: Int = 100, private val onTileLo
         private const val TAG = "TileManager"
 
         /**
-         * 무료·키 없이 동작하는 타일을 먼저 쓴다.
-         * 윤곽선 추출에는 대비가 큰 밝은 타일(OSM)이 가장 깔끔하다.
-         * (2026-12-16 확인: CartoDB basemaps 는 키 없이 요청하면 HTTP 200 으로
-         *  "API KEY REQUIRED" 안내 이미지를 돌려주므로 뒤로 내렸다.)
+         * 무료·키 없이 동작하는 OSM 타일만 쓴다(v0.98 A5 `v0.98-TILE-FALLBACK-CARTO-REMOVE-01`).
+         * 기존 CartoDB 폴백은 키 없이 HTTP 200 으로 "API KEY REQUIRED" 안내 이미지를 돌려줘
+         * 실패 시 그 이미지가 타일 윤곽선으로 캐시되는 오염 위험이 있어 삭제했다.
+         * (OSM 타일 정책: 정확한 URL·앱 UA·7일 캐시·일괄 다운로드 금지 — DiskTileCache 가 정합)
          */
         private val TILE_URLS = arrayOf(
-            "https://tile.openstreetmap.org/%d/%d/%d.png",
-            "https://basemaps.cartocdn.com/dark_all/%d/%d/%d@2x.png",
-            "https://basemaps.cartocdn.com/dark_all/%d/%d/%d.png"
+            "https://tile.openstreetmap.org/%d/%d/%d.png"
         )
         private const val USER_AGENT = "RokidHudMaps/1.0 (Android; Rokid Glasses)"
         /** 메모리 캐시 상한(Byte) — 도보 타일은 512px 윤곽선(1MB/장)으로 묶어 처리한다. */

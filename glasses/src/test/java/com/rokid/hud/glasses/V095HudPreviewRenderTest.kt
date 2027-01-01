@@ -132,7 +132,9 @@ class V095HudPreviewRenderTest {
         else 58
         var total = 0
         var lit = 0
-        for (y in 0 until bandTop) for (x in 0 until bmp.width) {
+        // v0.98 (#4): 헷갈리는 구간 중앙 확장은 y≥50% 부터 — 상단 순검정 기준은 0~48%
+        val strictTop = minOf(bandTop, (bmp.height * com.rokid.hud.shared.guide.ConfusingRoadExpandPolicy.PURE_BLACK_TOP_FRACTION).toInt())
+        for (y in 0 until strictTop) for (x in 0 until bmp.width) {
             if (x in bx0..bx1 && y in by0..by1) continue
             total++
             if ((bmp.getPixel(x, y) and 0x00FFFFFF) != 0) lit++

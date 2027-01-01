@@ -465,7 +465,8 @@ class V084FixesTest {
     // ── #27 SPEED-OVERPASS-MIRROR-01 ────────────────────────────────────────
     @Test
     fun `V084_27 속도 조회 Overpass 는 다중 미러를 로테이션한다`() {
-        assertTrue(overpass.contains("private val ENDPOINTS = listOf(\n            \"https://overpass-api.de/api/interpreter\",\n            \"https://overpass.kumi.systems/api/interpreter\"\n        )"))
+        // v0.98 (A1): 엔드포인트는 공용 OverpassEndpoints(1순위 private.coffee → 폴백 overpass-api.de) 단일 출처
+        assertTrue(overpass.contains("private val ENDPOINTS = OverpassEndpoints.ENDPOINTS"))
         assertTrue(overpass.contains("val start = ((endpointCursor % n) + n) % n"))
         assertTrue(overpass.contains("endpointCursor = idx"))
         assertTrue(overpass.contains("private fun postOverpassTo(endpoint: String, query: String, timeoutMs: Int): String?"))

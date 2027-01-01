@@ -19,7 +19,9 @@ import kotlin.math.roundToInt
  */
 enum class DrivingOptionKind(val key: String, val labelKo: String) {
     RECOMMENDED("recommended", "실시간 추천"),
+    FASTEST("fastest", "최단시간"),
     FREE("free", "무료우선"),
+    NATIONAL_ROAD("national", "국도(일반도로)"),
     MAIN_ROAD("main", "큰길")
 }
 
@@ -50,7 +52,19 @@ data class RouteOptionCard(
     val distanceM: Double,
     val durationSec: Double,
     val tollWon: Int,
+    /** v0.98 (#3): 차종 감면·출처 반영 통행료 한 줄 — `무료` / `통행료 2,100원 (경로 요금)` / `(예상)` */
+    val tollText: String = "",
+    /** v0.98 (#3): 목적지까지 거리 상시 표시 — `목적지까지 124.0km` */
+    val destLine: String = "",
     val result: RouteResult
+)
+
+/** v0.98 (#3): 경로 총 통행료 요약(차종 감면 반영). */
+data class RouteTollSummary(
+    val tollWon: Int,
+    val source: String,
+    val isFree: Boolean,
+    val text: String
 )
 
 object V53RouteOptionsPolicy {
@@ -63,6 +77,61 @@ object V53RouteOptionsPolicy {
 
     /** `큰길` 후보로 볼 최소 큰길 비중. */
     const val MAIN_ROAD_MIN_SHARE = 0.25
+
+    /** v0.98 (#3): `국도(일반도로)` 후보로 볼 최소 일반도로 비중. */
+    const val NATIONAL_ROAD_MIN_SHARE = 0.60
+
+    /** v0.98 (#3): 일반도로(비고속) 주행 거리 비중(0..1) — 국도 후보 판정용. */
+    fun nationalRoadShare(result: RouteResult): Double {
+        var general = 0.0
+        var total = 0.0
+        for (s in result.steps) {
+            val d = s.distance.coerceAtLeast(0.0)
+            if (d <= 0.0) continue
+            total += d
+            val rc = RoadClass.fromKey(s.roadClass) ?: RoadClass.GENERAL
+            if (!rc.isHighway) general += d
+        }
+        if (total <= 0.0) return 0.0
+        return (general / total).coerceIn(0.0, 1.0)
+    }
+
+    /**
+     * v0.98 (#3 `v0.98-DRIVING-ROUTE-OPTIONS-AND-TOLL-DISPLAY-01`): 경로 총 통행료 요약.
+     *  - 경로 API 가 준 실제 요금(`fareWon` > 0)은 `source == "tmap"` 이면 `경로 요금`, 그 외는 `예상`
+     *  - 없으면 고속도로 주행거리 × 43원/km 추정(`예상`), 고속 구간이 없으면 `무료`
+     *  - 차종 감면(TollFarePolicy) 반영
+     */
+    fun routeTollSummary(
+        result: RouteResult,
+        source: String = "",
+        vehicle: VehicleClass = VehicleClass.DEFAULT
+    ): RouteTollSummary {
+        val base = result.fareWon.coerceAtLeast(0)
+        if (base > 0) {
+            val won = TollFarePolicy.discountedWon(base, vehicle)
+            val srcKey = if (source.trim().lowercase() == "tmap") TollFareSource.TMAP_ROUTE.key else TollFareSource.DISTANCE_ESTIMATE.key
+            val tag = if (srcKey == TollFareSource.TMAP_ROUTE.key) "경로 요금" else "예상"
+            return RouteTollSummary(won, srcKey, false, "통행료 ${TollFarePolicy.formatWon(won)}원 ($tag)")
+        }
+        var hw = 0.0
+        for (s in result.steps) {
+            val rc = RoadClass.fromKey(s.roadClass) ?: RoadClass.GENERAL
+            if (rc.isHighway) hw += s.distance.coerceAtLeast(0.0)
+        }
+        val estBase = TollFarePolicy.estimateBaseFareWon(hw)
+        if (estBase > 0) {
+            val won = TollFarePolicy.discountedWon(estBase, vehicle)
+            return RouteTollSummary(won, TollFareSource.DISTANCE_ESTIMATE.key, false, "통행료 ${TollFarePolicy.formatWon(won)}원 (예상)")
+        }
+        return RouteTollSummary(0, TollFareSource.NONE.key, true, "무료")
+    }
+
+    /** v0.98 (#3): 목적지까지 거리 상시 표시 문구 — `목적지까지 124.0km` / `목적지까지 850m`. */
+    fun destDistanceLine(distanceM: Double): String {
+        if (distanceM >= 1000.0) return "목적지까지 " + String.format(java.util.Locale.US, "%.1fkm", distanceM / 1000.0)
+        return "목적지까지 ${distanceM.roundToInt().coerceAtLeast(0)}m"
+    }
 
     /** 도로명이 큰길(대로·고속도로)인가. */
     fun isMainRoadName(name: String): Boolean {
@@ -126,22 +195,40 @@ object V53RouteOptionsPolicy {
      * 후보 목록에서 화면에 보여 줄 카드 3종(추천·무료우선·큰길)을 고른다.
      * 반환은 `[실시간 추천, (무료우선), (큰길)]` 순서이며 없는 종류는 빠진다.
      */
-    fun buildCards(candidates: List<DrivingRouteCandidate>, nowMs: Long = 0L): List<RouteOptionCard> {
+    fun buildCards(
+        candidates: List<DrivingRouteCandidate>,
+        nowMs: Long = 0L,
+        vehicle: VehicleClass = VehicleClass.DEFAULT
+    ): List<RouteOptionCard> {
         val list = distinct(candidates)
         if (list.isEmpty()) return emptyList()
         val rec = list.first()
         val rest = list.drop(1)
+        val used = HashSet<DrivingRouteCandidate>()
         val chosen = ArrayList<Pair<DrivingOptionKind, DrivingRouteCandidate>>()
         chosen.add(DrivingOptionKind.RECOMMENDED to rec)
+        used.add(rec)
         if (rest.isNotEmpty()) {
-            val free = rest.minWithOrNull(compareBy<DrivingRouteCandidate> { tollOf(it) }.thenBy { it.result.totalDuration })
-            if (free != null) chosen.add(DrivingOptionKind.FREE to free)
-            val remaining = rest.filter { it !== free }
-            if (remaining.isNotEmpty()) {
-                val main = remaining.maxWithOrNull(
+            // v0.98 (#3): 최단시간 — 남은 후보 중 추천보다 의미 있게(0.5%) 빠른 가장 빠른 경로(없으면 표시하지 않는다)
+            val fastest = rest
+                .filter { it.result.totalDuration > 0.0 && it.result.totalDuration < rec.result.totalDuration * 0.995 }
+                .minByOrNull { it.result.totalDuration }
+            if (fastest != null && used.add(fastest)) chosen.add(DrivingOptionKind.FASTEST to fastest)
+            // 무료우선 — 남은 후보 중 통행료 최소(통행료 0이면 무료우선, 모두 유료면 통행료 최소)
+            val forFree = rest.filter { !used.contains(it) }
+            val free = forFree.minWithOrNull(compareBy<DrivingRouteCandidate> { tollOf(it) }.thenBy { it.result.totalDuration })
+            if (free != null && used.add(free)) chosen.add(DrivingOptionKind.FREE to free)
+            // 국도(일반도로) — 남은 후보 중 일반도로 비중 최대(≥60%) & 통행료 0
+            val national = rest.filter { !used.contains(it) && tollOf(it) == TOLL_FREE_WON && nationalRoadShare(it.result) >= NATIONAL_ROAD_MIN_SHARE }
+                .maxWithOrNull(compareBy<DrivingRouteCandidate> { nationalRoadShare(it.result) }.thenByDescending { it.result.totalDuration })
+            if (national != null && used.add(national)) chosen.add(DrivingOptionKind.NATIONAL_ROAD to national)
+            // 큰길 — 남은 후보 중 고속·대로 비중 최대
+            val forMain = rest.filter { !used.contains(it) }
+            if (forMain.isNotEmpty()) {
+                val main = forMain.maxWithOrNull(
                     compareBy<DrivingRouteCandidate> { mainRoadShare(it.result) }.thenByDescending { it.result.totalDuration }
                 )
-                if (main != null && mainRoadShare(main.result) >= MAIN_ROAD_MIN_SHARE) {
+                if (main != null && mainRoadShare(main.result) >= MAIN_ROAD_MIN_SHARE && used.add(main)) {
                     chosen.add(DrivingOptionKind.MAIN_ROAD to main)
                 }
             }
@@ -154,6 +241,7 @@ object V53RouteOptionsPolicy {
                 kind == DrivingOptionKind.FREE && toll > TOLL_FREE_WON -> "통행료 최소"
                 else -> kind.labelKo
             }
+            val tollSummary = routeTollSummary(c.result, c.source, vehicle)
             RouteOptionCard(
                 kind = kind,
                 title = title,
@@ -164,6 +252,8 @@ object V53RouteOptionsPolicy {
                 distanceM = c.result.totalDistance,
                 durationSec = c.result.totalDuration,
                 tollWon = toll,
+                tollText = tollSummary.text,
+                destLine = destDistanceLine(c.result.totalDistance),
                 result = c.result
             )
         }

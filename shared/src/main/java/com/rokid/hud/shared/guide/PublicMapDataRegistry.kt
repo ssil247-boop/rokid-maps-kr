@@ -71,7 +71,7 @@ object PublicMapDataRegistry {
         Source(
             SRC_OSM_OVERPASS, "OpenStreetMap Overpass API",
             "OpenStreetMap contributors", "ODbL 1.0",
-            "회전 지점 차선(turn:lanes)·랜드마크·지하차도/램프 구조물·주변 POI", bundled = false
+            "회전 지점 차선(turn:lanes)·랜드마크·지하차도/램프 구조물·주변 POI·아파트 relation 단지/동 번호 제외·주변 대형 건물 높이(height/building:levels) 외곽선·동 지명(place=suburb/quarter/neighbourhood) 폴백", bundled = false
         ),
         Source(
             SRC_OSM_TILES, "OpenStreetMap 타일",

@@ -109,7 +109,7 @@ class StateBuilderGoldenTest {
     fun `V070_G2b 모의주행 빌더도 핵심 12필드를 싣는다`() {
         val critical = listOf(
             "guideSeq", "guideActive", "arrivalSummary", "arrivalEco", "alightAlert",
-            "originDetail", "destDetail", "originOutline", "destOutline",
+            "originDetail", "destDetail", "originOutline", "destOutline", "nearbyOutline",
             "restAreaName", "restAreaDistM", "restAreaText"
         )
         val block = blockDemo()

@@ -248,6 +248,8 @@ data class HudState(
     /** v0.69 (8): 출발지·도착지 건물 외곽선 폴리곤 — `PlaceOutlineCodec` 형식 */
     val originOutline: String = "",
     val destOutline: String = "",
+    /** v0.98 (#5 A3): 주변 대형 건물(5층↑) 흐린 외곽선 — 하단 미니맵·도보만 */
+    val nearbyOutline: String = "",
     /** v0.70 (휴게소-01): 전방 고속도로 휴게소 이름·남은 거리·표시 한 줄 */
     val restAreaName: String = "",
     val restAreaDistM: Int = -1,

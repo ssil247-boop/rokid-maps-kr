@@ -385,6 +385,7 @@ class BluetoothClient(
                     // v0.70 (opt P1-4): 폰이 외곽선을 첫 2건 State 에만 싣는다 — 빈 값이면 직전 외곽선 유지(안내 중), 안내 밖이면 비움
                     originOutline = parsed.msg.originOutline.ifEmpty { if (parsed.msg.guideActive) currentState.originOutline else "" },
                     destOutline = parsed.msg.destOutline.ifEmpty { if (parsed.msg.guideActive) currentState.destOutline else "" },
+                    nearbyOutline = parsed.msg.nearbyOutline.ifEmpty { if (parsed.msg.guideActive) currentState.nearbyOutline else "" },
                     // v0.70 (휴게소-01)
                     restAreaName = parsed.msg.restAreaName,
                     restAreaDistM = parsed.msg.restAreaDistM,

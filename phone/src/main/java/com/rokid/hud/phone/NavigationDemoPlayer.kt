@@ -962,7 +962,7 @@ class NavigationDemoPlayer(
      */
     private fun splitTransitLegs(legs: List<RouteLeg>): List<RouteLeg> {
         val out = ArrayList<RouteLeg>(legs.size)
-        for (leg in legs) {
+        for ((legIdx, leg) in legs.withIndex()) {
             val ride = leg.ride
             val stops = ride?.transitStops.orEmpty()
             if (ride == null || stops.size < 2) {
@@ -982,6 +982,14 @@ class NavigationDemoPlayer(
             val infos = ArrayList<String>(picked.size * 2)
             // v0.88 (DEMO-REALROUTE-TRANSIT-STOPS-01): 하위 구간별 현재 정류장 인덱스 — 우측 슬라이딩 타임라인 커서
             val cursors = ArrayList<Int>(picked.size * 2)
+            // v0.98 (#2 `v0.98-DEMO-TRANSIT-TRANSFER-PARITY-01`): 실주행과 같은 공용 헬퍼(TransitAfterRidePolicy)로
+            //   하차 후 환승/도보 후속 안내를 만든다 — 하차 1정거장 전(`after` 문구) + 하차 시점 음성·화면 모두.
+            val nextAfter = TransitAfterRidePolicy.nextAfterLeg(legIdx, legs.size) { i ->
+                val l = legs[i]
+                TransitAfterRidePolicy.LegView(l.riding, l.ride, l.next, l.next.distance.coerceAtLeast(0.0))
+            }
+            val afterSuffix = TransitAfterRidePolicy.suffixFor(nextAfter)
+            val afterSpoken = TransitAfterRidePolicy.spokenFor(nextAfter)
             for (j in picked) {
                 if (j < alightIndex) {
                     val remainingBefore = alightIndex - j + 1
@@ -989,14 +997,18 @@ class NavigationDemoPlayer(
                     voices.add(TransitStopVoiceRules.beforeText(unit, stops[j].name, remainingBefore, stops.last().name))
                     infos.add("$label 이동 중 · 현재 ${TransitStopVoiceRules.label(unit, stops[j - 1].name)} · 하차할 ${alightName}까지 ${remainingBefore}정거장 남음")
                     cursors.add((j - 1).coerceAtLeast(0))
-                    voices.add(TransitStopVoiceRules.afterText(unit, stops[j].name, remainingAfter, stops.last().name))
+                    val afterBase = TransitStopVoiceRules.afterText(unit, stops[j].name, remainingAfter, stops.last().name)
+                    val afterVoice = if (remainingAfter <= 1 && afterSpoken.isNotBlank()) "$afterBase $afterSpoken" else afterBase
+                    voices.add(afterVoice)
                     infos.add("$label 이동 중 · 현재 ${TransitStopVoiceRules.label(unit, stops[j].name)} · " +
-                        if (remainingAfter <= 1) "1정거장 남음 · 다음 ${alightName}에서 내리세요"
-                        else "하차할 ${alightName}까지 ${remainingAfter}정거장 남음")
+                        (if (remainingAfter <= 1) "1정거장 남음 · 다음 ${alightName}에서 내리세요"
+                        else "하차할 ${alightName}까지 ${remainingAfter}정거장 남음") +
+                        (if (remainingAfter <= 1 && afterSuffix.isNotBlank()) " · $afterSuffix" else ""))
                     cursors.add(j)
                 } else {
-                    voices.add(TransitStopVoiceRules.alightText(unit, stops[j].name))
-                    infos.add("이번 $unit: ${TransitStopVoiceRules.cleanName(stops[j].name)} · 여기서 하차")
+                    voices.add(TransitStopVoiceRules.alightText(unit, stops[j].name, afterSpoken))
+                    infos.add("이번 $unit: ${TransitStopVoiceRules.cleanName(stops[j].name)} · 여기서 하차" +
+                        (if (afterSuffix.isNotBlank()) " · $afterSuffix" else ""))
                     cursors.add(j)
                 }
             }
@@ -1772,6 +1784,14 @@ class NavigationDemoPlayer(
         val subwayHud = TransitArrivalRules.hudText(subwayArrivalInfo)    // 1호선 인천행 · 2분 후
         val subwayVoice = TransitArrivalRules.speechText(subwayArrivalInfo) // 약 2분 후 1호선 인천 방면 열차 도착 예정입니다.
         val subwayUnit = TransitStopVoiceRules.unit(true)
+        // v0.98 (#2): 기본 대중교통 시나리오의 하차 후 후속 안내(SSOT) — 버스 하차 후 120m 도보 → 1호선,
+        //   지하철 하차 후 100m 도보 → 목적지. 실주행 NavigationManager 와 같은 TransitAfterRidePolicy 문구.
+        val busNextAfter = TransitAfterRidePolicy.NextAfterRide(true, 120.0, SummaryBuilder.rideLabel(subwayRide))
+        val subwayNextAfter = TransitAfterRidePolicy.NextAfterRide(false, 100.0, "목적지")
+        val busAfterSuffix = TransitAfterRidePolicy.alightGuide(busNextAfter)
+        val busAfterSpoken = TransitAfterRidePolicy.spokenNextAfterRide(busNextAfter)
+        val subwayAfterSuffix = TransitAfterRidePolicy.alightGuide(subwayNextAfter)
+        val subwayAfterSpoken = TransitAfterRidePolicy.spokenNextAfterRide(subwayNextAfter)
         val out = ArrayList<DemoSegment>()
 
         // 1) 정류장까지 도보 — 사람(걷는) 아이콘
@@ -1873,11 +1893,13 @@ class NavigationDemoPlayer(
                     instruction = "72번 버스 이동 중", maneuver = "straight",
                     distStartM = 0.0, distEndM = 0.0,
                     speedStartKmh = 28f, speedEndKmh = 28f,
-                    transitStopInfo = demoTransitInfo("72번 버스 이동 중", TRANSIT_UNIT, stops[j], stops.last(), remainingAfter),
+                    transitStopInfo = demoTransitInfo("72번 버스 이동 중", TRANSIT_UNIT, stops[j], stops.last(), remainingAfter) +
+                        (if (remainingAfter <= 1) " · $busAfterSuffix" else ""),
                     transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(stops, j, alightIndex),
                     iconMode = "bus", transitType = "bus", transitLine = "72",
                     boardStop = stops.first(), alightStop = stops.last(),
-                    voice = TransitStopVoiceRules.afterText(TRANSIT_UNIT, stops[j], remainingAfter, stops.last())
+                    voice = TransitStopVoiceRules.afterText(TRANSIT_UNIT, stops[j], remainingAfter, stops.last()) +
+                        (if (remainingAfter <= 1) " $busAfterSpoken" else "")
                 )
             )
             t += RIDE_SEGMENT_MS
@@ -1888,11 +1910,11 @@ class NavigationDemoPlayer(
                 instruction = "${stops[alightIndex]} 하차", maneuver = "straight",
                 distStartM = 0.0, distEndM = 0.0,
                 speedStartKmh = 28f, speedEndKmh = 4.5f,
-                transitStopInfo = "이번 정류장: ${stops[alightIndex]} · 여기서 하차",
+                transitStopInfo = "이번 정류장: ${stops[alightIndex]} · 여기서 하차 · $busAfterSuffix",
                 transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(stops, alightIndex, alightIndex),
                 iconMode = "bus", transitType = "bus", transitLine = "72",
                 boardStop = stops.first(), alightStop = stops.last(),
-                voice = TransitStopVoiceRules.alightText(TRANSIT_UNIT, stops[alightIndex])
+                voice = TransitStopVoiceRules.alightText(TRANSIT_UNIT, stops[alightIndex], busAfterSpoken)
             )
         )
         t += RIDE_SEGMENT_MS
@@ -1987,11 +2009,13 @@ class NavigationDemoPlayer(
                     instruction = "1호선 지하철 이동 중", maneuver = "straight",
                     distStartM = 0.0, distEndM = 0.0,
                     speedStartKmh = 24f, speedEndKmh = 24f,
-                    transitStopInfo = demoTransitInfo("1호선 지하철 이동 중", subwayUnit, subwayStops[j], subwayStops.last(), remainingAfter),
+                    transitStopInfo = demoTransitInfo("1호선 지하철 이동 중", subwayUnit, subwayStops[j], subwayStops.last(), remainingAfter) +
+                        (if (remainingAfter <= 1) " · $subwayAfterSuffix" else ""),
                     transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(subwayStops, j, subwayAlight),
                     iconMode = "subway", transitType = "subway", transitLine = "1호선",
                     boardStop = subwayStops.first(), alightStop = subwayStops.last(),
-                    voice = TransitStopVoiceRules.afterText(subwayUnit, subwayStops[j], remainingAfter, subwayStops.last())
+                    voice = TransitStopVoiceRules.afterText(subwayUnit, subwayStops[j], remainingAfter, subwayStops.last()) +
+                        (if (remainingAfter <= 1) " $subwayAfterSpoken" else "")
                 )
             )
             t += RIDE_SEGMENT_MS
@@ -2002,11 +2026,11 @@ class NavigationDemoPlayer(
                 instruction = "${subwayStops[subwayAlight]} 하차", maneuver = "straight",
                 distStartM = 0.0, distEndM = 0.0,
                 speedStartKmh = 24f, speedEndKmh = 4.5f,
-                transitStopInfo = "이번 역: ${subwayStops[subwayAlight]} · 여기서 하차",
+                transitStopInfo = "이번 역: ${subwayStops[subwayAlight]} · 여기서 하차 · $subwayAfterSuffix",
                 transitStops = com.rokid.hud.shared.guide.TransitTimelinePolicy.encode(subwayStops, subwayAlight, subwayAlight),
                 iconMode = "subway", transitType = "subway", transitLine = "1호선",
                 boardStop = subwayStops.first(), alightStop = subwayStops.last(),
-                voice = TransitStopVoiceRules.alightText(subwayUnit, subwayStops[subwayAlight])
+                voice = TransitStopVoiceRules.alightText(subwayUnit, subwayStops[subwayAlight], subwayAfterSpoken)
             )
         )
         t += RIDE_SEGMENT_MS

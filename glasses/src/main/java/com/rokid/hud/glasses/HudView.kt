@@ -3195,6 +3195,20 @@ class HudView @JvmOverloads constructor(
         //   (좌 속도/ETA + 중앙 미니 지도 + 우 안내)에서 **우측 칸만** 운전석 시점 도식 + 시설 이름으로 바꾼다.
         //   구간을 통과해 폰이 상태를 지우면 `pov == null` 이 되어 자동으로 원래 3분할 안내 화면으로 복귀한다.
         val pov = rightPovNow()
+        // v0.98 (#4 `v0.98-CONFUSING-ROAD-MID-HUD-EXPAND-01`): 헷갈리는 구간(터널 진입·IC/JC 분기·지하차도 옆길·
+        //   고가 아래길·출구 직후 연속 회전)에서만 하단 3분할 위쪽 y≈50%~띠 위로 도식을 확장한다. 통과 즉시 자동 복귀.
+        val midExpand = if (pov == null || pov.kind == com.rokid.hud.shared.guide.RightPovPolicy.KIND_UNDERPASS_SIDE ||
+            pov.kind == com.rokid.hud.shared.guide.RightPovPolicy.KIND_OVERPASS_BELOW ||
+            pov.kind == com.rokid.hud.shared.guide.RightPovPolicy.KIND_EXIT_CHAIN) confusingExpandNow() else null
+        if (midExpand != null && com.rokid.hud.shared.guide.ConfusingRoadExpandPolicy.canExpand(
+                w, h, HudRenderPolicy.tripleBandTop(w, h))) {
+            drawTripleLeftZone(canvas, w, h)
+            if (pov != null) drawTripleRightPovZone(canvas, w, h, pov) else drawTripleCenterZone(canvas, w, h)
+            drawTripleMiniMap(canvas, w, h)
+            drawConfusingMidExpand(canvas, w, h, midExpand)
+            drawEyeBreakBadge(canvas, w, h)
+            return
+        }
         // v0.93 (#2 BOTTOM-ONLY-PERSPECTIVE-LANE-01): 상단 정면 시야 100% 순검정 유지 —
         //   하단 원근 3차선 모드가 자동 전환 조건(고속 IC/JC·헷갈리는 다차로 분기)에 들면
         //   상단 이정표 없이 하단 영역에만 좌(속도) + 중(원근 3차선 유도 리본) + 우(반전 표지판·TG)를 그린다.
@@ -5191,6 +5205,189 @@ class HudView @JvmOverloads constructor(
             // v0.95 (#3): 방금 지나간 회전(turnCleared)이면 지난 출구로 연속 회전 도식을 띄우지 않는다
             exitStepPassed = state.turnCleared
         )
+    }
+
+    /** v0.98 (#4): 지금 헷갈리는 구간 중앙 확장을 켜야 하는지 — null 이면 평상시 하단 3분할 */
+    private fun confusingExpandNow(): com.rokid.hud.shared.guide.ConfusingRoadExpandPolicy.Expand? {
+        if (!isDriving() || isWalkingHud() || isArrivedScreen() || state.instruction.isBlank()) return null
+        if (state.indoorParking || !state.v5ExtrasEnabled) return null
+        if (eyeMinimalNow()) return null
+        return com.rokid.hud.shared.guide.ConfusingRoadExpandPolicy.resolve(
+            highwayGuideKind = state.highwayGuideKind, highwayGuide = state.highwayGuide,
+            highwayGuideSide = state.highwayGuideSide, highwayEntry = state.highwayEntry,
+            underpass = state.underpass, underpassName = state.underpassName,
+            structureKind = state.structureKind, structureName = state.structureName,
+            instruction = state.instruction, maneuver = tripleCenterManeuver(),
+            roadName = state.roadName,
+            nextTurnManeuver = state.nextTurnManeuver, nextTurnInstruction = state.nextTurnInstruction,
+            nextTurnDistM = state.nextTurnDistM, distToNextStep = effectiveStepDistance(),
+            speedKmh = (state.speed * 3.6f).toDouble(),
+            exitStepPassed = state.turnCleared
+        )
+    }
+
+    /** v0.98 (#4): 중앙 확장 레이어 — y 0.50h ~ 하단 띠 위. 단색 녹색 벡터 원근 도식만(가로등·가드레일·배경 지형 없음). */
+    private fun drawConfusingMidExpand(
+        canvas: Canvas, w: Float, h: Float,
+        e: com.rokid.hud.shared.guide.ConfusingRoadExpandPolicy.Expand
+    ) {
+        val r = HudRenderPolicy.confusingExpandRect(w, h)
+        val top = r[1]; val bottom = r[3]; val mh = bottom - top
+        if (mh < 20f) return
+        // 이 구간만 검정으로 비운다(위쪽 0~48% 는 손대지 않는다 — 상단 이정표·간판은 이 모드에서 그리지 않는다)
+        canvas.drawRect(r[0], r[1], r[2], r[3], ringPaint().apply { color = Color.BLACK; style = Paint.Style.FILL })
+        val cx = w / 2f
+        val bright = hudBrightGreen
+        val dim = hudGreen
+        val K = com.rokid.hud.shared.guide.ConfusingRoadExpandPolicy
+        when (e.kind) {
+            K.KIND_TUNNEL -> {
+                // 원근 도로 + 가운데 녹색 카펫 + 터널 아치 2겹 + 이름/거리(실데이터만)
+                val roadTop = top + mh * 0.30f
+                val halfBot = w * 0.30f
+                val halfTop = w * 0.045f
+                val road = ringPath().apply {
+                    moveTo(cx - halfBot, bottom); lineTo(cx - halfTop, roadTop)
+                    lineTo(cx + halfTop, roadTop); lineTo(cx + halfBot, bottom); close()
+                }
+                canvas.drawPath(road, povPaint(dim, 55, 0f, fill = true))
+                povPolyline(canvas, listOf(floatArrayOf(cx - halfBot, bottom), floatArrayOf(cx - halfTop, roadTop)), povPaint(dim, 150, 2.2f))
+                povPolyline(canvas, listOf(floatArrayOf(cx + halfBot, bottom), floatArrayOf(cx + halfTop, roadTop)), povPaint(dim, 150, 2.2f))
+                // 가운데 녹색 카펫
+                val carpet = ringPath().apply {
+                    moveTo(cx - halfBot * 0.42f, bottom); lineTo(cx - halfTop * 0.55f, roadTop + mh * 0.12f)
+                    lineTo(cx + halfTop * 0.55f, roadTop + mh * 0.12f); lineTo(cx + halfBot * 0.42f, bottom); close()
+                }
+                canvas.drawPath(carpet, povPaint(bright, 120, 0f, fill = true))
+                // 진행 화살촉 2개(∧) — 앞으로 들어가는 방향
+                for ((t, sz) in listOf(0.55f to 1.0f, 0.82f to 1.35f)) {
+                    val y = roadTop + (bottom - roadTop) * t
+                    val hw = (halfTop + (halfBot - halfTop) * t) * 0.42f * sz
+                    povPolyline(canvas, listOf(floatArrayOf(cx - hw, y + hw * 0.7f), floatArrayOf(cx, y), floatArrayOf(cx + hw, y + hw * 0.7f)), povPaint(bright, 255, 5.2f))
+                }
+                // 터널 아치 2겹
+                val archW = halfBot * 0.66f
+                val archBot = roadTop + mh * 0.16f
+                val archTop = top + mh * 0.04f
+                for ((inset, alpha) in listOf(0f to 235, 0.16f to 120)) {
+                    val aw = archW * (1f - inset)
+                    val path = ringPath().apply {
+                        moveTo(cx - aw, archBot)
+                        cubicTo(cx - aw, archTop - mh * 0.02f, cx + aw, archTop - mh * 0.02f, cx + aw, archBot)
+                    }
+                    canvas.drawPath(path, povPaint(bright, alpha, 3.2f))
+                }
+                // 옆 지형 대신 얇은 원근 안내선 2줄
+                povPolyline(canvas, listOf(floatArrayOf(cx - halfBot * 1.45f, bottom), floatArrayOf(cx - halfTop * 1.8f, roadTop + mh * 0.1f)), povPaint(dim, 90, 1.6f))
+                povPolyline(canvas, listOf(floatArrayOf(cx + halfBot * 1.45f, bottom), floatArrayOf(cx + halfTop * 1.8f, roadTop + mh * 0.1f)), povPaint(dim, 90, 1.6f))
+                val label = listOfNotNull(
+                    e.name.takeIf { it.isNotBlank() },
+                    if (e.showsDist) K.distanceLabel(e.distM) else null
+                ).joinToString(" · ")
+                if (label.isNotBlank()) drawMidExpandLabel(canvas, cx, roadTop + mh * 0.10f, label, bright)
+            }
+            K.KIND_IC_FORK -> {
+                val mirror = e.side < 0
+                val b = PovBox(floatArrayOf(r[0] + 6f, top + 2f, r[2] - 6f, bottom - 2f), 220f, 100f, mirror)
+                // 흐린 직진 본선 2줄(왼쪽)
+                povPolyline(canvas, listOf(b.p(24f, 100f), b.p(48f, 18f)), povPaint(dim, 140, b.sz(2.4f)))
+                povPolyline(canvas, listOf(b.p(62f, 100f), b.p(70f, 40f)), povPaint(dim, 140, b.sz(2.4f)))
+                povPolyline(canvas, listOf(b.p(36f, 100f), b.p(54f, 30f)), povPaint(dim, 80, b.sz(1.6f)))
+                // 밝은 램프 곡선(오른쪽으로 휘어 올라감)
+                val ctrl = listOf(
+                    floatArrayOf(96f, 100f), floatArrayOf(104f, 86f), floatArrayOf(116f, 72f), floatArrayOf(132f, 60f),
+                    floatArrayOf(150f, 49f), floatArrayOf(170f, 42f), floatArrayOf(190f, 37f), floatArrayOf(208f, 31f)
+                )
+                val curve = povSpline(ctrl, 8)
+                // 램프 녹색 띠(채움) + 바깥 외곽선
+                val edge = povOffsetPolyline(curve, 11f, rightHand = true)
+                povPolyline(canvas, edge.map { b.p(it[0], it[1]) }, povPaint(dim, 120, b.sz(1.8f)))
+                povFilledArrow(canvas, curve.map { b.p(it[0], it[1]) }, bright, b.sz(11f), b.sz(24f), b.sz(16f), halo = true)
+                // 라벨 박스: `북여주IC →`
+                val label = listOf(e.exitName, if (e.showsDist) K.distanceLabel(e.distM) else "").filter { it.isNotBlank() }.joinToString(" ")
+                if (label.isNotBlank()) {
+                    val lx = if (mirror) w * 0.30f else w * 0.70f
+                    drawMidExpandLabel(canvas, lx, top + 15f, if (mirror) "← $label" else "$label →", bright)
+                }
+            }
+            K.KIND_UNDERPASS_SIDE, K.KIND_OVERPASS_BELOW -> {
+                val mirror = e.side < 0
+                val b = PovBox(floatArrayOf(r[0] + 6f, top + 2f, r[2] - 6f, bottom - 2f), 220f, 100f, mirror)
+                if (e.kind == K.KIND_UNDERPASS_SIDE) {
+                    // 흐린 지하차도 아치(왼쪽)
+                    val arch = ringPath().apply {
+                        moveTo(b.x(18f), b.y(96f)); lineTo(b.x(18f), b.y(52f))
+                        cubicTo(b.x(18f), b.y(12f), b.x(92f), b.y(12f), b.x(92f), b.y(52f)); lineTo(b.x(92f), b.y(96f))
+                    }
+                    canvas.drawPath(arch, povPaint(dim, 130, b.sz(2.2f)))
+                    povPolyline(canvas, listOf(b.p(38f, 96f), b.p(50f, 44f)), povPaint(dim, 80, b.sz(1.4f)))
+                    povPolyline(canvas, listOf(b.p(72f, 96f), b.p(64f, 44f)), povPaint(dim, 80, b.sz(1.4f)))
+                    povPolyline(canvas, listOf(b.p(1f, 94f), b.p(20f, 57f)), povPaint(dim, 90, b.sz(1.4f)))
+                    if (e.name.isNotBlank()) {
+                        val p = ringPaint().apply { color = dim; alpha = 170; textAlign = Paint.Align.CENTER; textSize = b.sz(11f) }
+                        canvas.drawText(e.name, b.x(55f), b.y(60f), p)
+                    }
+                    // 밝은 옆길 화살표(오른쪽)
+                    val ctrl = listOf(floatArrayOf(120f, 100f), floatArrayOf(132f, 86f), floatArrayOf(150f, 68f), floatArrayOf(176f, 44f), floatArrayOf(194f, 27f))
+                    val curve = povSpline(ctrl, 8)
+                    povPolyline(canvas, povOffsetPolyline(curve, -9f, rightHand = true).map { b.p(it[0], it[1]) }, povPaint(dim, 110, b.sz(1.6f)))
+                    povFilledArrow(canvas, curve.map { b.p(it[0], it[1]) }, bright, b.sz(12f), b.sz(24f), b.sz(15f), halo = true)
+                    val label = listOf("옆길", if (e.showsDist) K.distanceLabel(e.distM) else "").filter { it.isNotBlank() }.joinToString(" ")
+                    drawMidExpandLabel(canvas, if (mirror) w * 0.30f else w * 0.70f, top + 15f, if (mirror) "$label ↖" else "$label ↗", bright)
+                } else {
+                    // 고가 아래길: 흐린 상판(위) + 아래 지상길 밝은 직진 화살표
+                    povPolyline(canvas, listOf(b.p(10f, 40f), b.p(210f, 30f)), povPaint(dim, 150, b.sz(3.0f)))
+                    povPolyline(canvas, listOf(b.p(10f, 52f), b.p(210f, 42f)), povPaint(dim, 110, b.sz(1.8f)))
+                    val ctrl = listOf(floatArrayOf(108f, 100f), floatArrayOf(108f, 76f), floatArrayOf(110f, 58f), floatArrayOf(112f, 44f))
+                    val curve = povBezier(ctrl[0], ctrl[1], ctrl[2], ctrl[3], 24)
+                    povFilledArrow(canvas, curve.map { b.p(it[0], it[1]) }, bright, b.sz(12f), b.sz(24f), b.sz(15f), halo = true)
+                    val label = listOf("아래길", if (e.showsDist) K.distanceLabel(e.distM) else "").filter { it.isNotBlank() }.joinToString(" ")
+                    drawMidExpandLabel(canvas, w / 2f, top + 15f, "$label ↑", bright)
+                }
+            }
+            K.KIND_EXIT_CHAIN -> {
+                val mirror = e.side < 0
+                val b = PovBox(floatArrayOf(r[0] + 6f, top + 2f, r[2] - 6f, bottom - 2f), 220f, 100f, mirror)
+                // 흐린 본선(왼쪽 직진)
+                povPolyline(canvas, listOf(b.p(18f, 100f), b.p(34f, 24f)), povPaint(dim, 140, b.sz(2.4f)))
+                povPolyline(canvas, listOf(b.p(38f, 100f), b.p(46f, 44f)), povPaint(dim, 140, b.sz(2.4f)))
+                // 굵은 출구→연속 회전 곡선(아래 오른쪽에서 위로 휘어 왼쪽 화살촉)
+                val opposite = e.turnSide * e.side < 0
+                val ctrl = if (opposite) listOf(
+                    floatArrayOf(108f, 100f), floatArrayOf(124f, 86f), floatArrayOf(146f, 72f), floatArrayOf(168f, 58f),
+                    floatArrayOf(184f, 46f), floatArrayOf(190f, 34f), floatArrayOf(178f, 26f), floatArrayOf(150f, 23f),
+                    floatArrayOf(112f, 22f), floatArrayOf(78f, 23f), floatArrayOf(46f, 25f), floatArrayOf(16f, 26f)
+                ) else listOf(
+                    floatArrayOf(104f, 100f), floatArrayOf(118f, 84f), floatArrayOf(136f, 68f), floatArrayOf(158f, 50f),
+                    floatArrayOf(178f, 32f), floatArrayOf(196f, 18f)
+                )
+                val curve = povSpline(ctrl, 8)
+                povPolyline(canvas, povOffsetPolyline(curve, 11f, rightHand = true).map { b.p(it[0], it[1]) }, povPaint(dim, 110, b.sz(1.8f)))
+                povFilledArrow(canvas, curve.map { b.p(it[0], it[1]) }, bright, b.sz(12f), b.sz(26f), b.sz(17f), halo = true)
+                val turnLabel = when { e.turnSide < 0 -> "곧 좌회전"; e.turnSide > 0 -> "곧 우회전"; else -> "" }
+                val label = listOf(e.exitName.takeIf { it.isNotBlank() }?.let { "${it} 출구" }.orEmpty(), turnLabel)
+                    .filter { it.isNotBlank() }.joinToString(" → ")
+                if (label.isNotBlank()) drawMidExpandLabel(canvas, if (mirror) w * 0.33f else w * 0.67f, top + 15f, label, bright)
+            }
+        }
+    }
+
+    /** v0.98 (#4): 중앙 확장 레이어 라벨 박스 — 단색 녹색 테두리 + 검정 배경(실데이터 문구만). */
+    private fun drawMidExpandLabel(canvas: Canvas, cx: Float, cy: Float, text: String, tint: Int) {
+        val p = ringPaint().apply {
+            color = tint; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = 15.5f; textAlign = Paint.Align.CENTER
+        }
+        val tw = p.measureText(text)
+        val padX = 8f; val boxH = 24f
+        val l = (cx - tw / 2f - padX).coerceAtLeast(4f)
+        val r = (cx + tw / 2f + padX).coerceAtMost(canvas.width - 4f)
+        val t = cy - boxH / 2f; val b = cy + boxH / 2f
+        canvas.drawRoundRect(l, t, r, b, 5f, 5f, ringPaint().apply { color = Color.BLACK; style = Paint.Style.FILL })
+        canvas.drawRoundRect(l, t, r, b, 5f, 5f, ringPaint().apply {
+            color = tint; style = Paint.Style.STROKE; strokeWidth = 1.6f
+        })
+        canvas.drawText(text, (l + r) / 2f, cy - (p.descent() + p.ascent()) / 2f, p)
     }
 
     /** v0.94: 우측 칸 POV 도식 — 하단 3분할의 우측(안내) 칸만 대신 그린다(좌 속도/ETA·중앙 지도는 그대로). */
@@ -7467,6 +7664,8 @@ class HudView @JvmOverloads constructor(
                 val ay = ((aFy * TILE_SIZE - gpxY) * scale + cy).toFloat()
                 drawTripleRouteArrow(canvas, ax, ay, arrow.bearingDeg.toFloat())
             }
+            // v0.98 (#5 A3): 주변 대형 건물(5층↑) 흐린 외곽선 — 하단 미니맵·도보 전용(상단 50% 순검정 유지)
+            drawTriplePlaceOutline(canvas, state.nearbyOutline, gpxX, gpxY, n, scale, cx, cy, hudGreen)
             // v0.69 (8): 출발·도착 건물 윤곽(외곽선) — OSM building 폴리곤
             drawTriplePlaceOutline(canvas, state.destOutline, gpxX, gpxY, n, scale, cx, cy, hudBrightGreen)
             drawTriplePlaceOutline(canvas, state.originOutline, gpxX, gpxY, n, scale, cx, cy, hudGreen)

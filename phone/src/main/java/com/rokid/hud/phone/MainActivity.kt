@@ -493,6 +493,9 @@ class MainActivity : AppCompatActivity() {
     private val landmarkPoiMarkers = HashMap<String, Marker>()
     /** v0.97 (#3 `v0.97-MAP-LANDMARK-APARTMENT-ICON-01`): 폰 지도 주요 아파트 아이콘+축약 이름 마커 */
     private val apartmentPoiMarkers = HashMap<String, Marker>()
+    /** v0.98 (#5 A3): 주변 대형 건물(5층↑) 흐린 외곽선 오버레이 + 다시 그린 기준 키 */
+    private val nearbyBuildingOverlays = ArrayList<Polygon>()
+    private var nearbyBuildingOverlayKey: String = ""
     /** v5.9 (3): 나침반(북쪽 표시) 회전용 뷰 */
     private var navCompass: TextView? = null
     private val navMapUpdateRunnable = object : Runnable {
@@ -562,6 +565,8 @@ class MainActivity : AppCompatActivity() {
                 updateLandmarkPoiMarkers()
                 // v0.97 (#3): 주요 아파트 — 저줌 숨김·라벨 겹침 숨김 후 건물 픽토그램 + 축약 이름
                 updateApartmentPoiMarkers()
+                // v0.98 (#5 A3): 주변 대형 건물(높이·층수 있는 5층↑) 얇은 외곽선 + 이름 있는 건물 라벨
+                updateNearbyBuildingOutlines()
                 navMapView.invalidate()
             } catch (e: Exception) {
                 // v5.1: 200ms 틱에서 예외가 나도 앱을 죽이지 않고 기록만 남긴다.
@@ -1203,7 +1208,9 @@ class MainActivity : AppCompatActivity() {
                     if (reqId != drivingOptionsRequestId) return@runOnUiThread
                     if (selectedDest != dest || travelMode != TravelMode.DRIVING || navStatus.visibility == View.VISIBLE) return@runOnUiThread
                     drivingOptions = list
-                    drivingOptionCards = V53RouteOptionsPolicy.buildCards(list, System.currentTimeMillis())
+                    // v0.98 (#3): 차종 감면 반영 총 통행료 표시를 위해 차종을 넘긴다
+                    val veh = try { VehicleClassStore.load(applicationContext) } catch (_: Exception) { VehicleClass.DEFAULT }
+                    drivingOptionCards = V53RouteOptionsPolicy.buildCards(list, System.currentTimeMillis(), veh)
                     selectedDrivingOptionIndex = 0
                     renderDrivingOptions()
                     applySelectedDrivingOption()
@@ -1284,6 +1291,20 @@ class MainActivity : AppCompatActivity() {
                 textSize = 12f
                 setPadding(0, (2 * density).toInt(), 0, 0)
             })
+            // v0.98 (#3): 차종 감면·출처 반영 통행료(`무료` / `통행료 ○,○○○원 (경로 요금|예상)`) 상시 표시
+            box.addView(TextView(this).apply {
+                text = card.tollText
+                setTextColor(if (card.tollText.startsWith("무료")) 0xFF69F0AE.toInt() else 0xFFFFCC80.toInt())
+                textSize = 11.5f
+                setPadding(0, (1 * density).toInt(), 0, 0)
+            })
+            // v0.98 (#3): 목적지까지 거리(`목적지까지 124.0km`) 상시 표시
+            box.addView(TextView(this).apply {
+                text = card.destLine
+                setTextColor(0xFF90A4AE.toInt())
+                textSize = 11.5f
+                setPadding(0, (1 * density).toInt(), 0, 0)
+            })
             // 도착 예정 시각(알면)
             val arrival = V53RouteOptionsPolicy.arrivalText(System.currentTimeMillis(), card.durationSec)
             if (arrival.isNotBlank()) {
@@ -1330,6 +1351,8 @@ class MainActivity : AppCompatActivity() {
         val card = drivingOptionCards.getOrNull(selectedDrivingOptionIndex) ?: return
         service?.cancelVoicePrompt()
         routeInfoText.text = "선택한 경로: ${card.title} · ${card.headline} · ${card.detailLine}" +
+            (if (card.tollText.isNotBlank()) " · ${card.tollText}" else "") +
+            (if (card.destLine.isNotBlank()) " · ${card.destLine}" else "") +
             (if (card.compareLine.isNotBlank()) " · ${card.compareLine}" else "")
         drawIdleRouteOnMap(card.result)
     }
@@ -1540,7 +1563,13 @@ class MainActivity : AppCompatActivity() {
                     fullRouteSteps = result.steps
                     val mode = TravelMode.fromKey(result.mode)
                     val farePart = if (result.fareWon > 0) " · 총 요금 ${formatWon(result.fareWon)}" else ""
-                    routeInfoText.text = "${mode.labelKo} · ${formatDist(result.totalDistance)} · ${formatTime(result.totalDuration)}$farePart"
+                    // v0.98 (#3): 차량 안내 요약에 통행료(`무료`/`통행료 ○,○○○원 (경로 요금|예상)`)와 목적지까지 거리 상시 표시
+                    val tollPart = if (mode == TravelMode.DRIVING) {
+                        val veh = try { VehicleClassStore.load(applicationContext) } catch (_: Exception) { VehicleClass.DEFAULT }
+                        val ts = V53RouteOptionsPolicy.routeTollSummary(result, "", veh)
+                        " · ${ts.text} · ${V53RouteOptionsPolicy.destDistanceLine(result.totalDistance)}"
+                    } else ""
+                    routeInfoText.text = "${mode.labelKo} · ${formatDist(result.totalDistance)} · ${formatTime(result.totalDuration)}$farePart$tollPart"
                     showNavStatus()
                     updateNavMap()
                     updateFullStepsList()
@@ -5788,7 +5817,10 @@ class MainActivity : AppCompatActivity() {
         if (!::navMapView.isInitialized) return
         val items = try { service?.landmarkPoisNow().orEmpty() } catch (_: Exception) { emptyList() }
         val (lat, lng) = try { service?.getLastLocation() ?: Pair(0.0, 0.0) } catch (_: Exception) { Pair(0.0, 0.0) }
-        val visible = com.rokid.hud.shared.guide.ApartmentPoiPolicy.selectForMap(items, navMapZoom, lat, lng)
+        // v0.98 (#1): 목적지 주변 우선 가점 — 도착지 아파트가 먼저 보이게(세대수 미표시)
+        val destLat = selectedDest?.lat ?: 0.0
+        val destLng = selectedDest?.lng ?: 0.0
+        val visible = com.rokid.hud.shared.guide.ApartmentPoiPolicy.selectForMap(items, navMapZoom, lat, lng, destLat = destLat, destLng = destLng)
         val wanted = LinkedHashMap<String, com.rokid.hud.shared.protocol.LandmarkItem>()
         for (it in visible) {
             val key = String.format(java.util.Locale.US, "%.4f", it.lat) + "|" +
@@ -5817,6 +5849,33 @@ class MainActivity : AppCompatActivity() {
             }
             apartmentPoiMarkers[key] = m
             navMapView.overlays.add(m)
+        }
+    }
+
+    /**
+     * v0.98 (#5 A3 `v0.98-NEARBY-BUILDING-HEIGHT-OUTLINE-01`): 주변 대형 건물(160m 안 5층↑, 최대 8동)
+     * 얇은 외곽선을 폰 지도에 그린다 — 이름 있는 건물은 마커 라벨. 데이터 없으면 아무것도 그리지 않는다.
+     */
+    private fun updateNearbyBuildingOutlines() {
+        if (!::navMapView.isInitialized) return
+        val (lat, lng) = try { service?.getLastLocation() ?: Pair(0.0, 0.0) } catch (_: Exception) { Pair(0.0, 0.0) }
+        if (lat == 0.0 && lng == 0.0) return
+        val items = try { NearbyBuildingClient.forPhone(lat, lng) } catch (_: Exception) { emptyList() }
+        val key = items.joinToString("|") { "${it.lat.toFloat()}:${it.lng.toFloat()}:${it.heightM.toInt()}" }
+        if (key == nearbyBuildingOverlayKey) return
+        nearbyBuildingOverlayKey = key
+        for (o in nearbyBuildingOverlays) navMapView.overlays.remove(o)
+        nearbyBuildingOverlays.clear()
+        for (b in items) {
+            val poly = Polygon().apply {
+                setPoints(b.polygon.map { GeoPoint(it[0], it[1]) })
+                outlinePaint.color = Color.parseColor("#6642A5F5")
+                outlinePaint.strokeWidth = 3f
+                fillPaint.color = Color.parseColor("#1442A5F5")
+                title = b.name.ifBlank { "건물 (OSM)" }
+            }
+            nearbyBuildingOverlays.add(poly)
+            navMapView.overlays.add(poly)
         }
     }
 

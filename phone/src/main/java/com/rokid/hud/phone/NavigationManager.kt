@@ -2910,47 +2910,20 @@ class NavigationManager(
     }
 
 
-    /** 승차 스텝 다음에 오는 도보 + (환승 승차 또는 목적지) 정보 */
-    private data class NextAfterRide(
-        val isTransfer: Boolean,
-        val walkDistanceM: Double,
-        val label: String
-    )
-
-    private fun nextAfterRide(rideIdx: Int): NextAfterRide? {
-        var j = rideIdx + 1
-        if (j >= steps.size) return null
-        var walkDist = 0.0
-        while (j < steps.size && isWalkStep(steps[j])) {
-            walkDist += steps[j].distance.coerceAtLeast(0.0)
-            j++
-        }
-        val after = steps.getOrNull(j) ?: return NextAfterRide(false, walkDist, "목적지")
-        if (isRideStep(after)) return NextAfterRide(true, walkDist, rideLabel(after))
-        return NextAfterRide(false, walkDist, "목적지")
-    }
+    /**
+     * 승차 스텝 다음에 오는 도보 + (환승 승차 또는 목적지) 정보 — v0.98 (#2): 공용 SSOT
+     * [TransitAfterRidePolicy] 에 위임한다(모의주행 기본·`fromRoute` 와 같은 함수를 쓴다).
+     */
+    private fun nextAfterRide(rideIdx: Int): TransitAfterRidePolicy.NextAfterRide? =
+        TransitAfterRidePolicy.nextAfterRide(steps, rideIdx)
 
     /** 하차 후 안내 문구: "하차 후 환승 · 도보 240m → 72번 버스" / "하차 후 도보 320m → 목적지" */
-    private fun alightGuide(n: NextAfterRide, includeAlightPrefix: Boolean = true): String = buildString {
-        if (includeAlightPrefix) append("하차 후 ")
-        if (n.walkDistanceM >= 1.0) {
-            if (n.isTransfer) append("환승 · ")
-            append("도보 ").append(formatDistShort(n.walkDistanceM)).append(" → ").append(n.label)
-        } else {
-            if (n.isTransfer) append("환승 → ").append(n.label) else append(n.label)
-        }
-    }
+    private fun alightGuide(n: TransitAfterRidePolicy.NextAfterRide, includeAlightPrefix: Boolean = true): String =
+        TransitAfterRidePolicy.alightGuide(n, includeAlightPrefix)
 
     /** TTS용 하차 후 안내: "도보 240미터 이동해 72번 버스 승차입니다." */
-    private fun spokenNextAfterRide(n: NextAfterRide): String {
-        return if (n.isTransfer) {
-            if (n.walkDistanceM >= 1.0) "도보 ${formatDistSpoken(n.walkDistanceM)} 이동해 ${n.label} 승차입니다."
-            else "${n.label}로 환승하세요."
-        } else {
-            if (n.walkDistanceM >= 1.0) "도보 ${formatDistSpoken(n.walkDistanceM)} 이동하면 목적지입니다."
-            else "잠시 후 목적지입니다."
-        }
-    }
+    private fun spokenNextAfterRide(n: TransitAfterRidePolicy.NextAfterRide): String =
+        TransitAfterRidePolicy.spokenNextAfterRide(n)
 
     /** 다음 승차 노선 이름 (예: "2호선", "72번 버스", "지하철") */
     private fun rideLabel(step: NavigationStep): String = SummaryBuilder.rideLabel(step)

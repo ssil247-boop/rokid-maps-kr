@@ -33,11 +33,8 @@ class OverpassSpeedLimitClient {
 
     companion object {
         private const val TAG = "OverpassSpeed"
-        /** v0.84 (SPEED-OVERPASS-MIRROR-01): 구조물 클라이언트와 같은 다중 미러 로테이션 */
-        private val ENDPOINTS = listOf(
-            "https://overpass-api.de/api/interpreter",
-            "https://overpass.kumi.systems/api/interpreter"
-        )
+        /** v0.98 (A1): 공용 엔드포인트(1순위 private.coffee → 폴백 overpass-api.de) */
+        private val ENDPOINTS = OverpassEndpoints.ENDPOINTS
         /** 같은 위치라도 이 간격(ms)보다 자주 조회하지 않는다. */
         private const val QUERY_INTERVAL_MS = 15_000L
         /** 이 거리(m) 이상 이동하면 새로 조회한다. */
@@ -256,7 +253,9 @@ class OverpassSpeedLimitClient {
         val start = ((endpointCursor % n) + n) % n
         for (k in 0 until n) {
             val idx = (start + k) % n
-            val body = postOverpassTo(ENDPOINTS[idx], query, timeoutMs)
+            val ep = ENDPOINTS[idx]
+            if (OverpassEndpoints.isBackedOff(ep)) continue
+            val body = postOverpassTo(ep, query, maxOf(timeoutMs, OverpassEndpoints.READ_TIMEOUT_MS))
             if (body != null) {
                 endpointCursor = idx
                 return body
@@ -271,12 +270,20 @@ class OverpassSpeedLimitClient {
         return try {
             conn.requestMethod = "POST"
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            conn.setRequestProperty("User-Agent", "BalniHudMaps/2.15")
-            conn.connectTimeout = timeoutMs
+            conn.setRequestProperty("User-Agent", OverpassEndpoints.USER_AGENT)
+            conn.connectTimeout = OverpassEndpoints.CONNECT_TIMEOUT_MS
             conn.readTimeout = timeoutMs
             conn.doOutput = true
             OutputStreamWriter(conn.outputStream).use { it.write("data=" + URLEncoder.encode(query, "UTF-8")) }
-            return if (conn.responseCode == 200) conn.inputStream.bufferedReader().readText() else null
+            val code = conn.responseCode
+            if (code != 200) {
+                OverpassEndpoints.recordFailure(endpoint, code, conn.getHeaderField("Retry-After"))
+                return null
+            }
+            val text = conn.inputStream.bufferedReader().readText()
+            if (!OverpassEndpoints.isUsableBody(text)) return null
+            OverpassEndpoints.recordSuccess(endpoint)
+            return text
         } catch (e: Exception) {
             Log.d(TAG, "Overpass 실패($endpoint): ${e.message}")
             null

@@ -81,6 +81,8 @@ object ProtocolConstants {
     const val FIELD_DEST_DETAIL = "dstDt"
     const val FIELD_ORIGIN_OUTLINE = "orgOl"
     const val FIELD_DEST_OUTLINE = "dstOl"
+    /** v0.98 (#5 A3): 주변 대형 건물(5층↑) 외곽선 level 3 faint 문자열 */
+    const val FIELD_NEARBY_OUTLINE = "nbOl"
     /**
      * v2.28: 좌·우회전 차선 칸 코드 — `L,L,-,-` (L 좌회전 · R 우회전 · U 유턴 · S 직진 · `-` 불가).
      * 안경은 칸 수만큼 하단 회전 화살표 옆에 차선 박스를 그린다.

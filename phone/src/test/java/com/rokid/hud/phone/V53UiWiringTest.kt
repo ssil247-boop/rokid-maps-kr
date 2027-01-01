@@ -174,7 +174,8 @@ class V53UiWiringTest {
     fun `9 11 차량 경로 비교 카드가 하단 가로 스크롤로 보이고 선택 경로로 안내를 시작한다`() {
         assertTrue(mainXml.contains("android:id=\"@+id/routeOptionScroll\""))
         assertTrue(mainXml.contains("android:id=\"@+id/routeOptionList\""))
-        assertTrue(main.contains("V53RouteOptionsPolicy.buildCards(list, System.currentTimeMillis())"))
+        // v0.98 (#3): 차종 감면 통행료 표시를 위해 차종을 넘긴다
+        assertTrue(main.contains("V53RouteOptionsPolicy.buildCards(list, System.currentTimeMillis(), veh)"))
         assertTrue(main.contains("private fun renderDrivingOptions()"))
         assertTrue(main.contains("text = card.headline"))
         assertTrue(main.contains("text = card.detailLine"))

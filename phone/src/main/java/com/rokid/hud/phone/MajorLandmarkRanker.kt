@@ -1,5 +1,7 @@
 package com.rokid.hud.phone
 
+import com.rokid.hud.shared.guide.ApartmentLabelShortener
+import com.rokid.hud.shared.guide.ApartmentPoiPolicy
 import com.rokid.hud.shared.protocol.LandmarkItem
 import kotlin.math.*
 
@@ -47,32 +49,65 @@ object MajorLandmarkRanker {
     /** 거리 100m 마다 깎는 점수 */
     private const val DISTANCE_PENALTY_PER_100M = 2.0
 
-    fun rank(candidates: List<LandmarkCandidate>, max: Int = MAX_LANDMARKS): List<LandmarkItem> {
+    fun rank(
+        candidates: List<LandmarkCandidate>,
+        max: Int = MAX_LANDMARKS,
+        /** v0.98 (#1): 목적지 주변 아파트 우선 가점 — 도착지 좌표(모르면 0,0) */
+        destLat: Double = 0.0,
+        destLng: Double = 0.0
+    ): List<LandmarkItem> {
         if (candidates.isEmpty()) return emptyList()
         val valid = candidates.filter {
             it.name.isNotBlank() && (it.lat != 0.0 || it.lng != 0.0)
         }
         // v0.97 (#3): 아파트는 주요 지점(최대 5)과 별도로 가까운 순 최대 4곳을 골라 뒤에 붙인다.
-        //   이름은 긴 단지명 축약 정책(ApartmentLabelShortener)을 쓰고 지도·HUD 에서 건물 아이콘으로 그린다.
+        // v0.98 (#1 + A2): 동 번호 이름 제외 · 같은 단지명 중복 병합 · 목적지 주변 우선 가점(세대수 미표시).
         val major = valid.filter { it.kind.lowercase() != "apartment" }
-        val apartments = valid.filter { it.kind.lowercase() == "apartment" }
+        val apartments = valid.filter {
+            it.kind.lowercase() == "apartment" && !ApartmentPoiPolicy.isNumericDongName(it.name)
+        }
         val chosen = pickMajor(major, max)
         val out = chosen.map { LandmarkItem(it.lat, it.lng, it.name, it.kind) }.toMutableList()
         if (apartments.isNotEmpty()) {
+            val hasDest = destLat != 0.0 || destLng != 0.0
+            val ranked = apartments.sortedBy { c ->
+                if (hasDest) ApartmentPoiPolicy.rankDistanceM(c.distanceM, c.lat, c.lng, destLat, destLng) else c.distanceM
+            }
             val aptChosen = ArrayList<LandmarkCandidate>()
-            for (c in apartments.sortedBy { it.distanceM }) {
+            for (c in ranked) {
                 if (aptChosen.size >= MAX_APARTMENTS) break
-                if (aptChosen.any { samePlace(it, c) }) continue
+                if (aptChosen.any { sameComplex(it, c) || samePlace(it, c) }) continue
                 if (chosen.any { samePlace(it, c) }) continue
                 aptChosen.add(c)
             }
             for (c in aptChosen) {
-                val label = com.rokid.hud.shared.guide.ApartmentLabelShortener.shorten(c.name)
+                val label = ApartmentLabelShortener.shorten(c.name)
                 if (label.isBlank()) continue
                 out.add(LandmarkItem(c.lat, c.lng, label, "apartment"))
             }
         }
         return out
+    }
+
+    /** v0.98 (#1): 같은 단지(동 단위 이름·단지명 변형) 병합 — 240m 안에서 축약 전 이름이 같으면 한 곳만 남긴다. */
+    private fun sameComplex(a: LandmarkCandidate, b: LandmarkCandidate): Boolean {
+        val d = haversineM(a.lat, a.lng, b.lat, b.lng)
+        if (d > SAME_PLACE_MAX_M) return false
+        val la = ApartmentLabelShortener.shorten(a.name)
+        val lb = ApartmentLabelShortener.shorten(b.name)
+        if (la.isNotBlank() && la == lb) return true
+        val na = baseComplexName(a.name)
+        val nb = baseComplexName(b.name)
+        return na.isNotBlank() && na == nb
+    }
+
+    /** 단지명에서 `N단지`·`아파트`·`주공` 같은 꼬리표를 떼어 비교용 기본 이름으로 만든다. */
+    internal fun baseComplexName(raw: String): String {
+        var t = raw.trim()
+        t = t.replace(Regex("\\([^)]*\\)"), "").trim()
+        t = t.replace(Regex("\\s*\\d+\\s*(단지|차)"), "").trim()
+        for (suf in listOf("아파트단지", "아파트", "단지", "주공아파트")) t = t.removeSuffix(suf).trim()
+        return t.replace(Regex("[\\s]"), "")
     }
 
     private fun pickMajor(major: List<LandmarkCandidate>, max: Int): List<LandmarkCandidate> {

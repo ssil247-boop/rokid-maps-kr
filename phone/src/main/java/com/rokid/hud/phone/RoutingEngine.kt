@@ -164,11 +164,11 @@ object RoutingEngine {
                 Log.w(TAG, "카카오 차량 경로 실패: ${e.message}")
             }
         }
-        // 2) TMAP — searchOption 0·1·2
+        // 2) TMAP — v0.98 (#3): searchOption 0(추천)·1(최소시간=최단시간 후보)·2(최단거리) 보강
         if (keys.hasTmap) {
             try {
                 val out = ArrayList<DrivingRouteCandidate>()
-                for ((opt, label) in listOf("0" to "RECOMMEND", "1" to "OPTIMAL", "2" to "SHORTEST")) {
+                for ((opt, label) in listOf("0" to "RECOMMEND", "1" to "TIME", "2" to "SHORTEST")) {
                     try {
                         val r = if (opt == "0") route(keys, TravelMode.DRIVING, fromLat, fromLng, toLat, toLng, via)
                         else TmapClient.getRoute(fromLat, fromLng, toLat, toLng, TravelMode.DRIVING, keys.tmapKey, via, searchOption = opt)
