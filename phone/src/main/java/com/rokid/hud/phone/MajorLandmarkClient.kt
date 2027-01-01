@@ -97,7 +97,11 @@ object MajorLandmarkClient {
             // 위키데이터 항목이 붙은 곳 = 백과사전에 등재된 ‘인터넷상 유명한 지점’(예: 성심당)
             "node($around)[wikidata][name];" +
             "way($around)[wikidata][name];" +
-            ");out center tags 80;"
+            // v0.97 (#3 `v0.97-MAP-LANDMARK-APARTMENT-ICON-01`): 주요 아파트 단지 — 무료·합법 OSM 데이터만
+            //   (building=apartments · 이름 있는 landuse=residential). 비공식 크롤링·하드코딩 추정 0건.
+            "way($around)[building=apartments][name];" +
+            "way($around)[landuse=residential][name];" +
+            ");out center tags 150;"
         val body = "data=" + URLEncoder.encode(query, "UTF-8")
         val conn = URL(host).openConnection() as HttpURLConnection
         conn.requestMethod = "POST"
@@ -145,6 +149,9 @@ object MajorLandmarkClient {
 
     /** OSM 태그 → 중요도 종류. 주요 지점이 아니면 null. */
     private fun kindOf(tags: JSONObject): String? {
+        // v0.97 (#3): 아파트 단지 — 건물이 아파트이거나 이름 있는 주거 단지(landuse=residential)
+        if (tags.optString("building") == "apartments") return "apartment"
+        if (tags.optString("landuse") == "residential" && tags.optString("name", "").isNotBlank()) return "apartment"
         when (tags.optString("amenity")) {
             "police" -> return "police"
             "fire_station" -> return "fire"

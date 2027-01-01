@@ -3245,6 +3245,60 @@ object HudRenderPolicy {
         return true
     }
 
+    // ── v0.97 (#3 `v0.97-MAP-LANDMARK-APARTMENT-ICON-01`): 하단 교차로 영역 아파트 칩(최대 2개) ──
+    //  상단은 100% 순검정 유지. compact 회전 차선 도식의 **위쪽 빈 영역(교차로 가로선 위·오른쪽 가장자리 선 안쪽)**
+    //  에만 소형 단색 녹색 아이콘 + 축약 이름을 2줄까지 쌓는다 — 속도(좌 구역)·표지판 카드(우 구역)·화살표와
+    //  절대 겹치지 않는다.
+    const val APARTMENT_HUD_MAX = 2
+
+    /** HUD 하단 교차로 영역 아파트 칩 [i] 번째 줄 (left, top, right, bottom) */
+    fun apartmentHudRect(w: Float, h: Float, index: Int): FloatArray {
+        val cz = tripleCenterZone(w, h)
+        val cw = cz[2] - cz[0]
+        val s = tripleCenterScale(w, h)
+        val right = cz[0] + cw * 0.80f
+        val left = cz[0] + cw * 0.36f
+        val rowH = 16f * s
+        val top = cz[1] + 5f * s + index.coerceIn(0, APARTMENT_HUD_MAX - 1) * (rowH + 2f * s)
+        return floatArrayOf(left, top, right, top + rowH)
+    }
+
+    /**
+     * 아파트 칩 자리가 하단 띠 안 + 좌 속도(게이지·제한·ETA·남은거리)·우 표지판 카드/TG/차선라벨/체인·
+     * compact 교차로 가로선과 겹치지 않는지(0px) 검사한다. 상단 순검정도 지킨다.
+     */
+    fun apartmentHudHasNoOverlap(w: Float, h: Float, batteryBottom: Boolean = false): Boolean {
+        val bandTop = tripleBandTop(w, h)
+        val cz = tripleCenterZone(w, h)
+        val rects = (0 until APARTMENT_HUD_MAX).map { apartmentHudRect(w, h, it) }
+        // compact 교차로: perspRoadRect 안 crossY - crossHalfH(가로 도로 위쪽 선)보다 위에 있어야 화살표·교차로 선과 안 겹친다
+        val road = perspRoadRect(w, h)
+        val laneW = minOf((road[2] - road[0]) / 4.1f, 48f)
+        val rh = road[3] - road[1]
+        val crossTop = road[1] + rh * 0.38f - laneW * 0.46f
+        // 교차로 세로 가장자리 선(위쪽일수록 안쪽) — 오른쪽 가장자리 선보다 왼쪽에 있어야 한다
+        val cx = (road[0] + road[2]) / 2f
+        val rightEdgeTop = cx + laneW * 1.34f
+        val leftEdgeTop = cx - laneW * 1.34f
+        val others = listOf(
+            tripleGaugeRect(w, h), tripleLimitRect(w, h), tripleEtaRect(w, h),
+            tripleEtaDurationRect(w, h), tripleRemainRect(w, h),
+            perspCardRect(w, h, batteryBottom), perspTgRect(w, h, batteryBottom),
+            perspLaneLabelRect(w, h, batteryBottom), perspChainRect(w, h, batteryBottom)
+        ) + (if (batteryBottom) listOf(tripleBatteryRect(w, h)) else emptyList())
+        for (i in rects.indices) {
+            val a = rects[i]
+            if (a[0] < -0.01f || a[2] > w + 0.01f || a[1] < bandTop - 0.01f || a[3] > cz[3] + 0.01f) return false
+            if (a[0] < cz[0] - 0.01f || a[2] > cz[2] + 0.01f) return false
+            if (a[1] < bandTop - 0.01f) return false
+            if (a[3] > crossTop - 1f) return false
+            if (a[0] < leftEdgeTop + 1f || a[2] > rightEdgeTop - 2f) return false
+            if (i > 0 && rectsIntersect(a, rects[i - 1])) return false
+            for (o in others) if (rectsIntersect(a, o)) return false
+        }
+        return true
+    }
+
     // ── v0.94 (#1~#4 RIGHT-COLUMN POV SCHEMATIC): 우측 칸 전용 운전석 시점(POV) 도식 레이아웃 ──
     //  평상시 `하단 3분할` 그대로(좌 속도/ETA + 중앙 미니 지도 + 우 안내) → 고가·지하·고속 진입·출구 직후
     //  연속 회전 구간에서만 **우측 칸(안내 구역)** 이 POV 도식 + 시설 이름(탄력 글씨)으로 바뀐다.

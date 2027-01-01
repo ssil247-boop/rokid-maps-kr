@@ -41,13 +41,43 @@ object MajorLandmarkRanker {
     /** 안경 HUD 이름 최대 글자 수 */
     private const val NAME_MAX_CHARS = 12
 
+    /** v0.97 (#3 `v0.97-MAP-LANDMARK-APARTMENT-ICON-01`): 지도·HUD 에 함께 보낼 주요 아파트 최대 개수 */
+    const val MAX_APARTMENTS = 4
+
     /** 거리 100m 마다 깎는 점수 */
     private const val DISTANCE_PENALTY_PER_100M = 2.0
 
     fun rank(candidates: List<LandmarkCandidate>, max: Int = MAX_LANDMARKS): List<LandmarkItem> {
         if (candidates.isEmpty()) return emptyList()
-        val scored = candidates
-            .filter { it.name.isNotBlank() && (it.lat != 0.0 || it.lng != 0.0) }
+        val valid = candidates.filter {
+            it.name.isNotBlank() && (it.lat != 0.0 || it.lng != 0.0)
+        }
+        // v0.97 (#3): 아파트는 주요 지점(최대 5)과 별도로 가까운 순 최대 4곳을 골라 뒤에 붙인다.
+        //   이름은 긴 단지명 축약 정책(ApartmentLabelShortener)을 쓰고 지도·HUD 에서 건물 아이콘으로 그린다.
+        val major = valid.filter { it.kind.lowercase() != "apartment" }
+        val apartments = valid.filter { it.kind.lowercase() == "apartment" }
+        val chosen = pickMajor(major, max)
+        val out = chosen.map { LandmarkItem(it.lat, it.lng, it.name, it.kind) }.toMutableList()
+        if (apartments.isNotEmpty()) {
+            val aptChosen = ArrayList<LandmarkCandidate>()
+            for (c in apartments.sortedBy { it.distanceM }) {
+                if (aptChosen.size >= MAX_APARTMENTS) break
+                if (aptChosen.any { samePlace(it, c) }) continue
+                if (chosen.any { samePlace(it, c) }) continue
+                aptChosen.add(c)
+            }
+            for (c in aptChosen) {
+                val label = com.rokid.hud.shared.guide.ApartmentLabelShortener.shorten(c.name)
+                if (label.isBlank()) continue
+                out.add(LandmarkItem(c.lat, c.lng, label, "apartment"))
+            }
+        }
+        return out
+    }
+
+    private fun pickMajor(major: List<LandmarkCandidate>, max: Int): List<LandmarkCandidate> {
+        if (major.isEmpty()) return emptyList()
+        val scored = major
             .map { it.copy(name = shortName(it.name)) to score(it) }
             .filter { it.first.name.isNotBlank() }
             .sortedWith(
@@ -60,7 +90,7 @@ object MajorLandmarkRanker {
             if (chosen.any { samePlace(it, candidate) }) continue
             chosen.add(candidate)
         }
-        return chosen.map { LandmarkItem(it.lat, it.lng, it.name, it.kind) }
+        return chosen
     }
 
     /** 종류별 중요도 − 거리 감점. */

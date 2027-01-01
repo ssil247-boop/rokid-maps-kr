@@ -24,6 +24,8 @@ object MapPoiIconPolicy {
     const val HOSPITAL = "hospital"
     const val GOV = "gov"
     const val LANDMARK = "landmark"
+    /** v0.97 (#3 `v0.97-MAP-LANDMARK-APARTMENT-ICON-01`): 주요 아파트 단지 — 건물 픽토그램 + 축약 이름 */
+    const val APARTMENT = "apartment"
     const val NONE = ""
 
     /** 글자 크기(px) — v0.87: 지도 아이콘에는 글자를 쓰지 않는다(참고용 상수 유지). */
@@ -58,7 +60,10 @@ object MapPoiIconPolicy {
         if (k == "hospital" || HOSPITAL_WORDS.any { n.contains(it) }) return HOSPITAL
         if (k == "townhall" || k == "government" || k == "post_office" || GOV_WORDS.any { n.contains(it) }) return GOV
         if (k == "famous") return LANDMARK
+        // v0.97 (#3): OSM 에서 온 실제 아파트 단지 — 건물 픽토그램 + 축약 이름
+        if (k == ApartmentPoiPolicy.KIND || k == "apartments" || k == "residential") return APARTMENT
         if (n.contains("지하철") || n.endsWith("역") && n.length in 2..10 && !n.endsWith("기차역") && !n.contains("초등학교")) return SUBWAY
+        if (n.endsWith("아파트") || n.endsWith("아파트단지")) return APARTMENT
         if (LANDMARK_WORDS.any { n.contains(it) }) return LANDMARK
         if (LANDMARK_SUFFIX.any { n.endsWith(it) } && n.length in 2..10) return LANDMARK
         return NONE
@@ -73,6 +78,7 @@ object MapPoiIconPolicy {
         HOSPITAL -> "hospital_cross"
         GOV -> "gov_pillar"
         LANDMARK -> "landmark_star"
+        APARTMENT -> "apartment_building"
         else -> ""
     }
 
@@ -84,6 +90,8 @@ object MapPoiIconPolicy {
      */
     fun showsLabel(category: String?): Boolean = when (category?.trim()?.lowercase()) {
         POLICE, FIRE, SCHOOL, HOSPITAL, GOV -> true
+        // v0.97 (#3): 아파트는 발니님 요청대로 그림 + 축약 이름을 함께 단다
+        APARTMENT -> true
         else -> false
     }
 
@@ -99,6 +107,8 @@ object MapPoiIconPolicy {
         if (!showsLabel(category)) return ""
         val raw = name?.trim().orEmpty()
         if (raw.isEmpty()) return ""
+        // v0.97 (#3): 아파트는 긴 단지명 축약 정책(브랜드·행정 접두 제거, 말줄임 없음)을 그대로 쓴다
+        if (category?.trim()?.lowercase() == APARTMENT) return ApartmentLabelShortener.shorten(raw)
         var s = raw
         // 1) 긴 접미사를 짧은 말로 줄인다(초·중·고교는 학교 이름을 가장 앞 글자로 남긴다)
         val repl = listOf(

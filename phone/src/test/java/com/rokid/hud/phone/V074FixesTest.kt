@@ -321,9 +321,9 @@ class V074FixesTest {
     fun `V074_f12 버전은 0_74 과 versionCode 79 다`() {
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phoneGradle.contains("versionCode = 102"))
-        assertTrue(phoneGradle.contains("versionName = \"0.96\""))
-        assertTrue(glassesGradle.contains("versionCode = 102"))
-        assertTrue(glassesGradle.contains("versionName = \"0.96\""))
+        assertTrue(phoneGradle.contains("versionCode = 103"))
+        assertTrue(phoneGradle.contains("versionName = \"0.97\""))
+        assertTrue(glassesGradle.contains("versionCode = 103"))
+        assertTrue(glassesGradle.contains("versionName = \"0.97\""))
     }
 }

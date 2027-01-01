@@ -234,25 +234,54 @@ object StepVoiceRules {
         val head = "약 ${advanceDistancePhrase(shown)} 앞"
         val dir = direction.trim()
         val tail = if (nextCue.isNotBlank()) " $nextCue" else ""
-        // v0.89 (#5): 분기 후 합류 — 참고표 표준 문형
-        if (isMergeFork(maneuver)) {
-            return "$head 양쪽으로 갈라진 후 다시 만나는 도로입니다.$tail"
+        val out = when {
+            // v0.89 (#5): 분기 후 합류 — 참고표 표준 문형
+            isMergeFork(maneuver) -> "$head 양쪽으로 갈라진 후 다시 만나는 도로입니다.$tail"
+            underpass.isActive ->
+                if (dir.isNotEmpty()) "$head ${dir} 방면 ${underpassAdvanceSentence(underpass)}$tail"
+                else "$head ${UnderpassClassifier.phraseKo(underpass)}입니다.$tail"
+            else -> {
+                val phrase = turnPhrase(instruction, maneuver, underpass)
+                if (dir.isNotEmpty()) "$head ${directionActionPhrase(dir, phrase)}입니다.$tail"
+                else "$head ${phrase}입니다.$tail"
+            }
         }
-        if (underpass.isActive) {
-            if (dir.isNotEmpty()) return "$head ${dir} 방면 ${underpassAdvanceSentence(underpass)}$tail"
-            return "$head ${UnderpassClassifier.phraseKo(underpass)}입니다.$tail"
-        }
-        val phrase = turnPhrase(instruction, maneuver, underpass)
-        if (dir.isNotEmpty()) return "$head ${directionActionPhrase(dir, phrase)}입니다.$tail"
-        return "$head ${phrase}입니다.$tail"
+        // v0.97 (#2 `v0.97-DEDUP-BANGMYEON-TTS-01`): 최종 문장 안전 가드 — 연속 중복 방면 구절 축약
+        return com.rokid.hud.shared.guide.VoicePhraseDedupPolicy.collapse(out)
     }
 
-    /** v0.89 (#5): 방면 + 동작 표준 어순 — `{방면}으로 좌회전` / `{방면} 지하차도로 진입` / `{방면} 고속도로 출구`. */
-    internal fun directionActionPhrase(dir: String, phrase: String): String = when {
-        phrase.isBlank() -> dir
-        phrase.contains("진입") || phrase.contains("옆길") || phrase.contains("출구") || phrase.contains("입구") ||
-            phrase.contains("회전교차로") || phrase.contains("로터리") -> "$dir 방면 $phrase"
-        else -> "$dir 방면으로 $phrase"
+    /**
+     * v0.89 (#5): 방면 + 동작 표준 어순 — `{방면}으로 좌회전` / `{방면} 지하차도로 진입` / `{방면} 고속도로 출구`.
+     *
+     * v0.97 (#2 `v0.97-DEDUP-BANGMYEON-TTS-01`): 발니님 실주행 제보 *"방면으로 방면으로 중복 음성안내 수정"* —
+     *  1) `dir` 끝의 중복 조사(`방면으로|방면|방향으로|방향|쪽으로|쪽`)를 떼고,
+     *  2) `phrase` 앞머리의 `방면으로 …` 절을 떼어 낸 뒤 결합하며,
+     *  3) `phrase` 안에 이미 방면 구절이 들어 있으면 앞에 `방면` 절을 또 붙이지 않고,
+     *  4) 마지막에 연속 중복 구절을 한 번 더 축약한다([VoicePhraseDedupPolicy.collapse]).
+     */
+    internal fun directionActionPhrase(dir: String, phrase: String): String {
+        val rawPhrase = phrase.trim()
+        val head = com.rokid.hud.shared.guide.VoicePhraseDedupPolicy.normalizeDirection(dir)
+        val verb = if (rawPhrase.contains("진입") || rawPhrase.contains("옆길") || rawPhrase.contains("출구") ||
+            rawPhrase.contains("입구") || rawPhrase.contains("회전교차로") || rawPhrase.contains("로터리")
+        ) "방면" else "방면으로"
+        var body = rawPhrase
+        if (head.isNotEmpty() && com.rokid.hud.shared.guide.VoicePhraseDedupPolicy.hasParticle(body)) {
+            val stripped = com.rokid.hud.shared.guide.VoicePhraseDedupPolicy.stripLeadingParticle(body)
+            if (stripped.isNotEmpty() && stripped != body) {
+                // `방면으로 좌회전` → `좌회전` : 앞의 중복 방면 절을 떼고 지명과 한 번만 결합
+                body = stripped
+            } else {
+                // `청라 방면으로 좌회전` 처럼 phrase 안에 이미 방면 구절이 있다 — 그대로 쓴다
+                return com.rokid.hud.shared.guide.VoicePhraseDedupPolicy.collapse(body)
+            }
+        }
+        val combined = when {
+            body.isEmpty() -> head.ifEmpty { rawPhrase }
+            head.isEmpty() -> body
+            else -> "$head $verb $body"
+        }
+        return com.rokid.hud.shared.guide.VoicePhraseDedupPolicy.collapse(combined)
     }
 
     /** v0.89 (#5): 지하차도 사전 문형 — `지하차도로 진입하세요` / `지하차도 우측 옆길입니다` (거리 말머리 뒤에 붙인다). */
@@ -338,15 +367,21 @@ object StepVoiceRules {
     ): String {
         val dir = direction.trim()
         val tail = if (nextCue.isNotBlank()) " $nextCue" else ""
-        if (isMergeFork(maneuver)) return "잠시 후 양쪽으로 갈라진 후 다시 만나는 도로입니다.$tail"
-        if (underpass.isActive) {
-            val base = UnderpassClassifier.atTurnVoice(underpass, dir)
-            return if (tail.isEmpty()) base else base.trimEnd('.') + ".$tail"
+        val out = when {
+            isMergeFork(maneuver) -> "잠시 후 양쪽으로 갈라진 후 다시 만나는 도로입니다.$tail"
+            underpass.isActive -> {
+                val base = UnderpassClassifier.atTurnVoice(underpass, dir)
+                if (tail.isEmpty()) base else base.trimEnd('.') + ".$tail"
+            }
+            else -> {
+                val phrase = turnPhrase(instruction, maneuver)
+                if (dir.isNotEmpty()) "잠시 후 ${directionActionPhrase(dir, phrase)}입니다.$tail"
+                // v3.6: `좌회전입니다.` `우회전입니다.` `직진입니다.` `유턴입니다.` — 거리·수식어 없이 동작만 깔끔하게.
+                else "$phrase 입니다.$tail".replace(" 입니다", "입니다")
+            }
         }
-        val phrase = turnPhrase(instruction, maneuver)
-        if (dir.isNotEmpty()) return "잠시 후 ${directionActionPhrase(dir, phrase)}입니다.$tail"
-        // v3.6: `좌회전입니다.` `우회전입니다.` `직진입니다.` `유턴입니다.` — 거리·수식어 없이 동작만 깔끔하게.
-        return "$phrase 입니다.$tail".replace(" 입니다", "입니다")
+        // v0.97 (#2 `v0.97-DEDUP-BANGMYEON-TTS-01`): 최종 문장 안전 가드
+        return com.rokid.hud.shared.guide.VoicePhraseDedupPolicy.collapse(out)
     }
 
     /** 사전 안내 거리 문구 — `300미터`, `500미터`, `1킬로미터`, `1.2킬로미터`. */

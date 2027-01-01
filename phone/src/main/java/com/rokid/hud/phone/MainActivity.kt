@@ -491,6 +491,8 @@ class MainActivity : AppCompatActivity() {
     private val transitPoiMarkers = HashMap<String, Marker>()
     /** v0.83 (MAP-SUBWAY-GOV-ICON-01): 폰 지도 주요 지점(지하철역·관공서·랜드마크) 작은 아이콘 마커 */
     private val landmarkPoiMarkers = HashMap<String, Marker>()
+    /** v0.97 (#3 `v0.97-MAP-LANDMARK-APARTMENT-ICON-01`): 폰 지도 주요 아파트 아이콘+축약 이름 마커 */
+    private val apartmentPoiMarkers = HashMap<String, Marker>()
     /** v5.9 (3): 나침반(북쪽 표시) 회전용 뷰 */
     private var navCompass: TextView? = null
     private val navMapUpdateRunnable = object : Runnable {
@@ -558,6 +560,8 @@ class MainActivity : AppCompatActivity() {
                 updateTransitPoiMarkers()
                 // v0.83 (MAP-SUBWAY-GOV-ICON-01): 지하철역·관공서·랜드마크를 작은 아이콘+이름으로
                 updateLandmarkPoiMarkers()
+                // v0.97 (#3): 주요 아파트 — 저줌 숨김·라벨 겹침 숨김 후 건물 픽토그램 + 축약 이름
+                updateApartmentPoiMarkers()
                 navMapView.invalidate()
             } catch (e: Exception) {
                 // v5.1: 200ms 틱에서 예외가 나도 앱을 죽이지 않고 기록만 남긴다.
@@ -1342,6 +1346,9 @@ class MainActivity : AppCompatActivity() {
                 outlinePaint.color = 0xFF2F80ED.toInt()
                 outlinePaint.strokeWidth = 12f
                 outlinePaint.isAntiAlias = true
+                // v0.97 (#1): 경로선 꾸임을 둥글게 — 날카로운 모서리 대신 부드러운 둥근 곡선
+                outlinePaint.strokeCap = Paint.Cap.ROUND
+                outlinePaint.strokeJoin = Paint.Join.ROUND
             }
             navMapView.overlays.add(line)
             idleRouteOverlays = listOf(line)
@@ -5665,7 +5672,8 @@ class MainActivity : AppCompatActivity() {
         val wanted = LinkedHashMap<String, com.rokid.hud.shared.protocol.LandmarkItem>()
         for (lm in items) {
             val cat = com.rokid.hud.shared.guide.MapPoiIconPolicy.category(lm.kind, lm.name)
-            if (cat.isEmpty()) continue
+            // v0.97 (#3): 아파트는 updateApartmentPoiMarkers 가 저줌/겹침 숨김과 함께 따로 그린다
+            if (cat.isEmpty() || cat == com.rokid.hud.shared.guide.MapPoiIconPolicy.APARTMENT) continue
             val key = cat + "|" + String.format(java.util.Locale.US, "%.4f", lm.lat) + "|" + String.format(java.util.Locale.US, "%.4f", lm.lng) + "|" + lm.name
             if (wanted.size < 6) wanted[key] = lm
         }
@@ -5738,6 +5746,16 @@ class MainActivity : AppCompatActivity() {
                 for (dx in listOf(-r * 0.55f, 0f, r * 0.55f)) c.drawLine(cx + dx, cy - r * 0.2f, cx + dx, cy + r * 0.55f, p)
                 c.drawLine(cx - r, cy + r * 0.75f, cx + r, cy + r * 0.75f, p)
             }
+            com.rokid.hud.shared.guide.MapPoiIconPolicy.APARTMENT -> {
+                // v0.97 (#3): 아파트 건물 픽토그램 — 낮은 동 + 높은 동 + 창문 점 + 바닥선
+                p.color = Color.parseColor("#1E88E5")
+                c.drawRoundRect(cx - r * 1.05f, cy + r * 0.05f, cx - r * 0.10f, cy + r * 0.80f, r * 0.08f, r * 0.08f, p)
+                c.drawRoundRect(cx + r * 0.02f, cy - r * 0.85f, cx + r * 1.05f, cy + r * 0.80f, r * 0.08f, r * 0.08f, p)
+                c.drawCircle(cx - r * 0.58f, cy + r * 0.45f, r * 0.10f, p)
+                c.drawCircle(cx + r * 0.35f, cy - r * 0.30f, r * 0.10f, p)
+                c.drawCircle(cx + r * 0.35f, cy + r * 0.30f, r * 0.10f, p)
+                c.drawLine(cx - r * 1.25f, cy + r * 0.85f, cx + r * 1.25f, cy + r * 0.85f, p)
+            }
             else -> {
                 p.color = Color.parseColor("#EF6C00")
                 val path = android.graphics.Path()
@@ -5752,6 +5770,93 @@ class MainActivity : AppCompatActivity() {
                 c.drawPath(path, p)
             }
         }
+        if (label.isNotBlank()) {
+            val ty = cy - (txt.descent() + txt.ascent()) / 2f
+            val tx = size + 2f
+            stroke.textSize = txt.textSize
+            c.drawText(label, tx, ty, stroke)
+            c.drawText(label, tx, ty, txt)
+        }
+        return BitmapDrawable(resources, bmp)
+    }
+
+    /**
+     * v0.97 (#3 `v0.97-MAP-LANDMARK-APARTMENT-ICON-01`): 폰 지도 주요 아파트 마커 — 건물 픽토그램 + 축약 이름.
+     * `ApartmentPoiPolicy.selectForMap` 이 **저줌 숨김(줌 [MAP_MIN_ZOOM] 미만)·라벨 겹침 숨김**을 먼저 적용한다.
+     */
+    private fun updateApartmentPoiMarkers() {
+        if (!::navMapView.isInitialized) return
+        val items = try { service?.landmarkPoisNow().orEmpty() } catch (_: Exception) { emptyList() }
+        val (lat, lng) = try { service?.getLastLocation() ?: Pair(0.0, 0.0) } catch (_: Exception) { Pair(0.0, 0.0) }
+        val visible = com.rokid.hud.shared.guide.ApartmentPoiPolicy.selectForMap(items, navMapZoom, lat, lng)
+        val wanted = LinkedHashMap<String, com.rokid.hud.shared.protocol.LandmarkItem>()
+        for (it in visible) {
+            val key = String.format(java.util.Locale.US, "%.4f", it.lat) + "|" +
+                String.format(java.util.Locale.US, "%.4f", it.lng) + "|" + it.name
+            wanted[key] = it
+        }
+        val iter = apartmentPoiMarkers.entries.iterator()
+        while (iter.hasNext()) {
+            val e = iter.next()
+            if (!wanted.containsKey(e.key)) {
+                navMapView.overlays.remove(e.value)
+                iter.remove()
+            }
+        }
+        for ((key, apt) in wanted) {
+            val existing = apartmentPoiMarkers[key]
+            if (existing != null) { existing.position = GeoPoint(apt.lat, apt.lng); continue }
+            val label = com.rokid.hud.shared.guide.ApartmentLabelShortener.shorten(apt.name)
+            val m = Marker(navMapView).apply {
+                position = GeoPoint(apt.lat, apt.lng)
+                icon = buildApartmentMarkerIcon(label)
+                setAnchor(0.12f, Marker.ANCHOR_CENTER)
+                setOnMarkerClickListener(null)
+                isDraggable = false
+                title = apt.name
+            }
+            apartmentPoiMarkers[key] = m
+            navMapView.overlays.add(m)
+        }
+    }
+
+    /** v0.97 (#3): 폰 지도 아파트 마커 그림 — 흰 원 + 건물 픽토그램 + 축약 이름(검은 외곽선). */
+    private fun buildApartmentMarkerIcon(label: String): BitmapDrawable {
+        val size = (16 * resources.displayMetrics.density).toInt().coerceAtLeast(30)
+        val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = size * 0.52f
+            typeface = android.graphics.Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            style = Paint.Style.STROKE
+            strokeWidth = size * 0.12f
+            typeface = android.graphics.Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val textW = if (label.isBlank()) 0f else txt.measureText(label)
+        val width = (size + 4 + textW + 6).toInt().coerceAtLeast(size)
+        val bmp = Bitmap.createBitmap(width, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val cx = size / 2f
+        val cy = size / 2f
+        p.style = Paint.Style.FILL
+        p.color = Color.WHITE
+        c.drawCircle(cx, cy, size * 0.46f, p)
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = size * 0.055f
+        p.strokeCap = Paint.Cap.ROUND
+        p.strokeJoin = Paint.Join.ROUND
+        p.color = Color.parseColor("#1E88E5")
+        val h = size * 0.36f; val w = size * 0.40f
+        // 건물 픽토그램 — 낮은 동 + 높은 동 + 창문 점 + 바닥선
+        c.drawRoundRect(cx - w * 0.58f, cy + h * 0.05f, cx - w * 0.04f, cy + h * 0.52f, size * 0.03f, size * 0.03f, p)
+        c.drawRoundRect(cx + w * 0.04f, cy - h * 0.55f, cx + w * 0.58f, cy + h * 0.52f, size * 0.03f, size * 0.03f, p)
+        p.style = Paint.Style.FILL
+        c.drawCircle(cx - w * 0.31f, cy + h * 0.28f, size * 0.028f, p)
+        c.drawCircle(cx + w * 0.31f, cy - h * 0.22f, size * 0.028f, p)
+        c.drawCircle(cx + w * 0.31f, cy + h * 0.18f, size * 0.028f, p)
         if (label.isNotBlank()) {
             val ty = cy - (txt.descent() + txt.ascent()) / 2f
             val tx = size + 2f
@@ -5913,6 +6018,7 @@ class MainActivity : AppCompatActivity() {
                     outlinePaint.color = Color.parseColor("#2B7BFF")
                     outlinePaint.strokeWidth = 14f
                     outlinePaint.strokeCap = Paint.Cap.ROUND
+                    outlinePaint.strokeJoin = Paint.Join.ROUND
                     outlinePaint.pathEffect = DashPathEffect(floatArrayOf(0.1f, 26f), 0f)
                 } else {
                     // 버스·지하철·차량 — 굵은 파란 실선(v4.6: 짙은 남색 케이싱 위에 밝은 파란 코어로 시인성 강화)
