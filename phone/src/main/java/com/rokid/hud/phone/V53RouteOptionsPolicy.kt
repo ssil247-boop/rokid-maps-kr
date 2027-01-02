@@ -111,7 +111,8 @@ object V53RouteOptionsPolicy {
         if (base > 0) {
             val won = TollFarePolicy.discountedWon(base, vehicle)
             val srcKey = if (source.trim().lowercase() == "tmap") TollFareSource.TMAP_ROUTE.key else TollFareSource.DISTANCE_ESTIMATE.key
-            val tag = if (srcKey == TollFareSource.TMAP_ROUTE.key) "경로 요금" else "예상"
+            // v0.99 (#2 `v0.99-MUSE-REVIEW-CHECKS-01`): 실제 경로 요금과 추정을 명확히 구분(글자만 '예상'이면 실제와 혼동)
+            val tag = if (srcKey == TollFareSource.TMAP_ROUTE.key) "경로 요금" else "예상 · 출처 미확인"
             return RouteTollSummary(won, srcKey, false, "통행료 ${TollFarePolicy.formatWon(won)}원 ($tag)")
         }
         var hw = 0.0
@@ -122,7 +123,7 @@ object V53RouteOptionsPolicy {
         val estBase = TollFarePolicy.estimateBaseFareWon(hw)
         if (estBase > 0) {
             val won = TollFarePolicy.discountedWon(estBase, vehicle)
-            return RouteTollSummary(won, TollFareSource.DISTANCE_ESTIMATE.key, false, "통행료 ${TollFarePolicy.formatWon(won)}원 (예상)")
+            return RouteTollSummary(won, TollFareSource.DISTANCE_ESTIMATE.key, false, "통행료 ${TollFarePolicy.formatWon(won)}원 (예상 · 출처 미확인)")
         }
         return RouteTollSummary(0, TollFareSource.NONE.key, true, "무료")
     }

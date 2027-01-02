@@ -3304,8 +3304,8 @@ object HudRenderPolicy {
     //  상단 0~48% 는 순검정 유지. 가로형(480×380)은 띠가 50%에서 시작해 확장 공간이 없다.
 
     /** v0.98 (#4): 중앙 확장 레이어 사각형 — y ≥ 0.50h, 하단 3분할 띠 위에서 끝난다. */
-    fun confusingExpandRect(w: Float, h: Float): FloatArray =
-        com.rokid.hud.shared.guide.ConfusingRoadExpandPolicy.midRect(w, h, tripleBandTop(w, h))
+    fun confusingExpandRect(w: Float, h: Float, maxBottomFraction: Float = com.rokid.hud.shared.guide.ConfusingRoadExpandPolicy.MAX_BOTTOM_FRACTION): FloatArray =
+        com.rokid.hud.shared.guide.ConfusingRoadExpandPolicy.midRect(w, h, tripleBandTop(w, h), maxBottomFraction)
 
     /** v0.98 (#4): 확장 레이어가 상단 48% 순검정을 침범하지 않고 하단 띠와도 겹치지 않는지(0px). */
     fun confusingExpandHasNoOverlap(w: Float, h: Float): Boolean {

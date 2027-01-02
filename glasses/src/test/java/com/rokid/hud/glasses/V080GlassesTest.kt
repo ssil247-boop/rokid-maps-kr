@@ -203,7 +203,8 @@ class V080GlassesTest {
         assertTrue(hudView.contains("private fun drawTripleUnderpassPortal("))
         assertTrue(hudView.contains("arcTo(RectF(cx - outerR, archTop, cx + outerR, archTop + 2f * outerR), 180f, 180f, false)"))
         val cmp = hudView.substringAfter("private fun drawTripleUnderpassCompare(").substringBefore("private fun drawTripleOverpassCompare(")
-        assertTrue("v0.88 C·솔리드 비교 도식", cmp.contains("solidDimGreen()") && cmp.contains("drawSolidCutoutArrow(") && cmp.contains("drawSolidGreenArrow("))
+        // v0.99 (#11): 지하차도 몸통 안 직진 컷아웃 화살표 제거 — 흐린 실루엣 + X 컷아웃 + 중앙→옆길 곡선 화살표
+        assertTrue("v0.99 지하차도 비교 도식", cmp.contains("solidDimGreen()") && cmp.contains("drawSolidCutoutX(") && cmp.contains("UnderpassSideArrowPolicy.sample(") && !cmp.contains("drawSolidCutoutArrow("))
         // 다리 그림·고속도로 방패 표지
         assertTrue(hudView.contains("private fun drawTripleBridgeGraphic("))
         assertTrue(hudView.contains("private fun drawHighwayShieldGlyph("))

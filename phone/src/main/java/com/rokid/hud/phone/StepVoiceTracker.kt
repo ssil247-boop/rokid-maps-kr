@@ -86,6 +86,33 @@ object StepVoiceRules {
     }
 
     /**
+     * v0.99 (#9 `v0.99-HWY-EXIT-FIRST-AND-AREA-OVER-POI-01`): **고속도로 출구 문형**인가 —
+     * 안내문에 `출구`·`나들목`·IC/JC 가 있거나 기동이 `exit` 일 때. 이때는 출구명+거리 먼저 → 방면 뒤 어순으로 읽는다.
+     */
+    fun isHighwayExitTurn(instruction: String, maneuver: String): Boolean {
+        val m = normalizeManeuver(maneuver)
+        if (m.contains("exit") || m.contains("ramp") || m.contains("fork")) return true
+        val t = instruction.trim()
+        return t.contains("출구") || t.contains("나들목") || t.contains("진출") || t.contains("분기")
+    }
+
+    /** v0.99 (#9): 안내문에서 고속도로 출구 이름을 뽑는다 — `부평IC 출구 우회전` → `부평IC`. 없으면 빈 문자열. */
+    fun highwayExitName(instruction: String, maneuver: String = ""): String {
+        val t = instruction.trim()
+        // `○○IC 출구`·`○○IC`·`○○JC`·`○○TG`·`○○나들목`
+        Regex("""([가-힣A-Za-z0-9]+\s?(?:IC|JC|JCT|TG|나들목))""").find(t)?.let { m ->
+            val n = m.groupValues[1].replace(Regex("\\s+"), "")
+            if (n.isNotBlank()) return n
+        }
+        // `○○ 출구` — IC 이름 없이 출구만 있는 경우
+        Regex("""([가-힣A-Za-z0-9]{2,12})\s?출구""").find(t)?.let { m ->
+            val n = m.groupValues[1].removeSuffix("고속도로").trim()
+            if (n.isNotBlank() && n != "고속도로") return "$n 출구"
+        }
+        return ""
+    }
+
+    /**
      * 지금 남은 거리 [distM] 에서 읽어야 할 단계.
      * 해당 단계가 아니면 null(아무 말도 하지 않는다).
      *
@@ -240,6 +267,18 @@ object StepVoiceRules {
             underpass.isActive ->
                 if (dir.isNotEmpty()) "$head ${dir} 방면 ${underpassAdvanceSentence(underpass)}$tail"
                 else "$head ${UnderpassClassifier.phraseKo(underpass)}입니다.$tail"
+            // v0.99 (#9): 고속도로 출구 — 출구명 + 거리 먼저, 방면은 뒤에 자연스럽게
+            //   예: `약 1.2킬로미터 앞 부평IC 출구입니다. 계양 방면으로 나가세요.`
+            isHighwayExitTurn(instruction, maneuver) && dir.isNotEmpty() -> {
+                val exitName = highwayExitName(instruction, maneuver)
+                val sameName = exitName.replace(" ", "") == dir.replace(" ", "") ||
+                    exitName.replace(" ", "") == dir.replace(" ", "") + "IC"
+                when {
+                    exitName.isEmpty() -> "$head 출구입니다. $dir 방면으로 나가세요.$tail"
+                    sameName -> "$head $exitName 출구입니다.$tail"
+                    else -> "$head $exitName 출구입니다. $dir 방면으로 나가세요.$tail"
+                }
+            }
             else -> {
                 val phrase = turnPhrase(instruction, maneuver, underpass)
                 if (dir.isNotEmpty()) "$head ${directionActionPhrase(dir, phrase)}입니다.$tail"
@@ -327,7 +366,9 @@ object StepVoiceRules {
                 lat = lat,
                 lng = lng,
                 outgoingBearingDeg = outgoingBearingDeg,
-                landmarkBearingDeg = landmarkBearingDeg
+                landmarkBearingDeg = landmarkBearingDeg,
+                // v0.99 (#9): 고속도로 출구에서는 공식 지역 방면(`계양`)이 시설 POI(`계양경찰서`)보다 우선
+                isHighwayExit = isHighwayExitTurn(instruction, maneuver)
             )
         )
         // v0.92 (#3): 좌표 가드 안에서 행정명칭 현행화(인천 서구청 → 서해구청 등)
@@ -372,6 +413,18 @@ object StepVoiceRules {
             underpass.isActive -> {
                 val base = UnderpassClassifier.atTurnVoice(underpass, dir)
                 if (tail.isEmpty()) base else base.trimEnd('.') + ".$tail"
+            }
+            // v0.99 (#9): 고속도로 출구 시점 안내 — 출구로 나가라는 말 먼저, 방면은 뒤에
+            //   예: `부평IC 출구로 나가세요. 계양 방면입니다.`
+            isHighwayExitTurn(instruction, maneuver) && dir.isNotEmpty() -> {
+                val exitName = highwayExitName(instruction, maneuver)
+                val sameName = exitName.replace(" ", "") == dir.replace(" ", "") ||
+                    exitName.replace(" ", "") == dir.replace(" ", "") + "IC"
+                when {
+                    exitName.isEmpty() -> "출구로 나가세요. $dir 방면입니다.$tail"
+                    sameName -> "$exitName 출구로 나가세요.$tail"
+                    else -> "$exitName 출구로 나가세요. $dir 방면입니다.$tail"
+                }
             }
             else -> {
                 val phrase = turnPhrase(instruction, maneuver)

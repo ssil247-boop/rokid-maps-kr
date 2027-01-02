@@ -63,9 +63,11 @@ class V088GlassesTest {
         assertTrue(body.contains("canvas.drawRect(r[0], r[1], r[2], r[3], solidBlack())"))
         // 고대비 녹색 면 채움 + 검정 컷아웃 화살표, 강조 쪽 밝게·비진행 쪽 흐리게
         assertTrue(body.contains("solidDimGreen()"))
-        assertTrue(body.contains("drawSolidCutoutArrow("))
+        // v0.99 (#11): 지하차도 몸통 안 직진 컷아웃 화살표 제거 · 옆길은 중앙→옆길 곡선 화살표
+        assertFalse(body.contains("drawSolidCutoutArrow("))
+        assertTrue(body.contains("drawSolidCutoutX("))
         assertTrue(body.contains("solidGreen()"))
-        assertTrue(body.contains("drawSolidGreenArrow("))
+        assertTrue(body.contains("UnderpassSideArrowPolicy.sample("))
         assertFalse("구형 선화 잔존", body.contains("forkStroke("))
         assertFalse("구형 아치 선화 잔존", body.contains("arcTo("))
     }

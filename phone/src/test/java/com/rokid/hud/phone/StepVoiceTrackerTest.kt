@@ -116,10 +116,10 @@ class StepVoiceTrackerTest {
         val t = StepVoiceTracker()
         val instr = "고속도로 출구 — 서울외곽순환JC"
         assertEquals(
-            "약 1킬로미터 앞 서울외곽순환JC 방면 고속도로 출구입니다.",
+            "약 1킬로미터 앞 서울외곽순환JC 출구입니다.",
             t.announce(0, instr, "ramp", 1000.0, RoadClass.HIGHWAY, fork = true)
         )
-        assertEquals("잠시 후 서울외곽순환JC 방면 고속도로 출구입니다.", t.announce(0, instr, "ramp", 140.0, RoadClass.HIGHWAY, fork = true))
+        assertEquals("서울외곽순환JC 출구로 나가세요.", t.announce(0, instr, "ramp", 140.0, RoadClass.HIGHWAY, fork = true))
     }
 
     @Test

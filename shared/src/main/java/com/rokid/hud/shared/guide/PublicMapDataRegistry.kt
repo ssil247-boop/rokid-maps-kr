@@ -36,6 +36,14 @@ object PublicMapDataRegistry {
     const val SRC_SCHOOL_ZONE = "school_zone_db"
     const val SRC_HIGHWAY_LIMIT = "highway_speed_limit"
     const val SRC_REST_AREA = "rest_area"
+    /** v0.99 (#3): 한국도로공사 고속도로 출입시설(IC/JC) 위치정보 525행 */
+    const val SRC_EX_IC_JC = "ex_ic_jc"
+    /** v0.99 (#6): 한국도로공사 영업소(톨게이트) 위치정보 398행 */
+    const val SRC_EX_TOLLGATE = "ex_tollgate"
+    /** v0.99 (#5): 국토교통부 표준노드링크 경량 인덱스 113,439링크 */
+    const val SRC_NODELINK_HYBRID = "nodelink_hybrid_index"
+    /** v0.99 (#7): 국토교통부 표준노드링크 회전제한(TURNINFO) 44,108행 */
+    const val SRC_NODELINK_TURNINFO = "nodelink_turninfo"
     const val SRC_OSM_OVERPASS = "osm_overpass"
     const val SRC_OSM_TILES = "osm_tiles"
     const val SRC_TMAP = "tmap_route"
@@ -63,6 +71,26 @@ object PublicMapDataRegistry {
             SRC_REST_AREA, "전국 휴게소 정보",
             "한국도로공사 (data.go.kr 15025446)", "이용허락범위 제한 없음",
             "고속도로 휴게소 사전 안내", bundled = true
+        ),
+        Source(
+            SRC_EX_IC_JC, "고속도로 출입시설(IC/JC) 위치정보 (2026.11)",
+            "한국도로공사 (data.ex.co.kr / data.go.kr 15112762)", "이용허락범위 제한 없음",
+            "공식 IC/JC 명칭·노선·좌표 525행 — IC/JC 중앙 확장 출구명 보강·방면 안내 보조(내장 CSV)", bundled = true
+        ),
+        Source(
+            SRC_EX_TOLLGATE, "고속도로 영업소(톨게이트) 위치정보",
+            "한국도로공사 (data.ex.co.kr 영업소 현황)", "이용허락범위 제한 없음",
+            "공식 영업소 398곳 좌표 — 톨게이트 접근 안내·중앙 확장 보조(내장 CSV · 민자 운영사 영업소 미포함)", bundled = true
+        ),
+        Source(
+            SRC_NODELINK_HYBRID, "표준노드링크 경량 인덱스(고속·도시고속+인천 수도권)",
+            "국토교통부 표준노드링크 (NODELINKDATA_20261217)", "공공누리 1유형",
+            "고유 113,439링크 — 제한속도·도로등급·높이/중량 제한 보강(링크 중점 1점/링크, 적응 반경 매칭 · 내장 CSV)", bundled = true
+        ),
+        Source(
+            SRC_NODELINK_TURNINFO, "표준노드링크 회전제한(TURNINFO)",
+            "국토교통부 표준노드링크 (NODELINKDATA_20261217)", "공공누리 1유형",
+            "회전제한 44,108행(40,380교차로 ≈ 전국 4.5%) — 공식 보조 경고만(미수록=허용 아님, 시간제·조건부 분리 · 내장 CSV)", bundled = true
         )
     )
 

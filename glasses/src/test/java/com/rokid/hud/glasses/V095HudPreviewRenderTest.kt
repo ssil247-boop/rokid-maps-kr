@@ -236,13 +236,16 @@ class V095HudPreviewRenderTest {
         val s = minOf((diag[2] - diag[0]) / 172f, (diag[3] - diag[1]) / 89f)
         val ox = diag[0] + ((diag[2] - diag[0]) - 172f * s) / 2f
         val oy = diag[1] + ((diag[3] - diag[1]) - 89f * s) / 2f
-        // 왼쪽 절반 = 흐린 아치·진입 화살표(dim) — 밝은 초록(≥230)이 없어야 한다
-        val archZone = floatArrayOf(ox + 20f * s, oy + 12f * s, ox + 106f * s, oy + 86f * s)
-        val rampZone = floatArrayOf(ox + 120f * s, oy + 18f * s, ox + 168f * s, oy + 86f * s)
-        assertTrue("아치 dim 픽셀 ${greenPixels(bmp, archZone, 60)}", greenPixels(bmp, archZone, 60) > 60)
-        assertTrue("아치·진입 화살표는 흐리게(최대 G ${maxGreenIn(bmp, archZone)})", maxGreenIn(bmp, archZone) < 200)
+        // v0.99 (#11): 아치 왼쪽 벽면 = 흐린 실루엣(dim)만 — 밝은 초록이 없어야 한다(아치 안 진행 화살표 제거)
+        val archWall = floatArrayOf(ox + 20f * s, oy + 14f * s, ox + 46f * s, oy + 86f * s)
+        val rampZone = floatArrayOf(ox + 120f * s, oy + 14f * s, ox + 168f * s, oy + 86f * s)
+        assertTrue("아치 dim 픽셀 ${greenPixels(bmp, archWall, 60)}", greenPixels(bmp, archWall, 60) > 40)
+        assertTrue("아치 실루엣은 흐리게(최대 G ${maxGreenIn(bmp, archWall)})", maxGreenIn(bmp, archWall) < 200)
         assertTrue("옆길 화살표 진하게(최대 G ${maxGreenIn(bmp, rampZone)})", maxGreenIn(bmp, rampZone) >= 230)
-        assertTrue("옆길 화살표 픽셀 ${greenPixels(bmp, rampZone, 200)}", greenPixels(bmp, rampZone, 200) > 80)
+        assertTrue("옆길 화살표 픽셀 ${greenPixels(bmp, rampZone, 200)}", greenPixels(bmp, rampZone, 200) > 60)
+        // v0.99 (#11): 화살표는 중앙(지하차도 방향, 로컬 x≈69 → 픽셀 ox+69*s) 부근에서 위로 출발한다(밝은 픽셀 존재)
+        val startCol = floatArrayOf(ox + 60f * s, oy + 40f * s, ox + 80f * s, oy + 86f * s)
+        assertTrue("중앙 출발 밝은 화살표 픽셀 ${greenPixels(bmp, startCol, 200)}", greenPixels(bmp, startCol, 200) > 10)
     }
 
     // ── 4. 우회전 직전 짧은 차선 + 우회전 화살표 강조 ──────────────────────────

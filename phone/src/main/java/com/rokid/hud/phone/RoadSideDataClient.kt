@@ -138,6 +138,8 @@ object RoadSignClient {
                     "nwr(around:$r,$lat,$lng)[\"icy_road\"];" +
                     "nwr(around:$r,$lat,$lng)[\"falling_rocks\"];" +
                     "nwr(around:$r,$lat,$lng)[\"steep_incline\"];" +
+                    // v0.99 (#4 `v0.99-TRAFFIC-CALMING-3PATH-01`): 과속방지턱
+                    "nwr(around:$r,$lat,$lng)[\"traffic_calming\"];" +
                     ");out tags center 120;"
                 val body = OverpassMini.post(q)
                 if (body != null) {

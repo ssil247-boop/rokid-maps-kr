@@ -169,8 +169,11 @@ class V095AutoUpgradeTest {
         // 옆길 POV: 아치·진입 화살표는 흐리게(dim), 옆길 화살표만 밝게(hudBrightGreen)
         val fn = view.substringAfter("private fun drawPovUnderpassSide(").substringBefore("private fun drawPovOverpassBelow(")
         assertTrue(fn.contains("povPaint(hudGreen, 120, b.sz(2.4f))"))
-        assertTrue(fn.contains("povFilledArrow(canvas, ramp, bright, b.sz(13.5f), b.sz(28f), b.sz(22f), halo = true)"))
-        assertTrue(fn.contains("povFilledArrow(canvas, listOf(b.p(68f, 80f), b.p(68f, 40f)), hudGreen, b.sz(8f), b.sz(17f), b.sz(12f), alpha = 105)"))
+        // v0.99 (#11): 아치 안 진행 화살표 제거 — 중앙에서 수직 상승해 곡선으로 옆길로 빠지는 단일 베지어
+        assertFalse(fn.contains("povFilledArrow(canvas, listOf(b.p(68f, 80f), b.p(68f, 40f))"))
+        assertTrue(fn.contains("underpassSideArrowPts(side = 1, lw = 172f, lh = 89f"))
+        // v0.99 (#11): 지하차도 아치 안 진행 화살표는 완전히 제거됐다(비진행은 흐린 아치 실루엣만)
+        assertFalse(fn.contains("b.p(68f, 80f), b.p(68f, 40f)"))
         // 우측 칸 POV 는 지난 회전(turnCleared)이면 출구 연속 회전을 띄우지 않는다
         assertTrue(view.contains("exitStepPassed = state.turnCleared"))
     }

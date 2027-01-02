@@ -24,7 +24,14 @@ enum class RoadSignKind(
     ICY_ROAD("icy_road", "결빙 주의구간", "전방 결빙 주의구간입니다."),
     FALLING_ROCKS("falling_rocks", "낙석 주의구간", "전방 낙석 주의구간입니다."),
     STEEP_INCLINE("steep_incline", "급경사 주의구간", "전방 급경사 주의구간입니다."),
-    SCHOOL_ZONE("school_zone", "어린이보호구역", "전방 어린이보호구역입니다. 서행하세요.");
+    SCHOOL_ZONE("school_zone", "어린이보호구역", "전방 어린이보호구역입니다. 서행하세요."),
+    /** v0.99 (#4 `v0.99-TRAFFIC-CALMING-3PATH-01`): OSM `traffic_calming` */
+    TRAFFIC_CALMING("traffic_calming", "과속방지턱", "전방 과속방지턱입니다. 서행하세요."),
+    /**
+     * v0.99 (#7 `v0.99-NODELINK-TURNINFO-BUNDLE-01`): 표준노드링크 회전제한 공식 보조 경고.
+     * 목록에 없다고 회전·유턴이 허용된다는 뜻이 아니다(제한이 있는 곳만 수록 ≈ 4.5%).
+     */
+    TURN_RESTRICTED("turn_restricted", "회전 제한", "전방 교차로 회전 제한 구간입니다.");
 
     companion object {
         fun fromKey(key: String?): RoadSignKind? = entries.firstOrNull { it.key == key }
@@ -38,7 +45,9 @@ data class RoadSignFeature(
     val lat: Double,
     val lng: Double,
     /** 시설/표지 이름(모르면 빈 문자열). 어린이보호구역은 대상시설명이 들어온다. */
-    val name: String = ""
+    val name: String = "",
+    /** v0.99 (#7): 회전제한처럼 종류별 문구가 다른 표지의 전용 음성 문장(비면 [RoadSignKind.speech]) */
+    val speech: String = ""
 )
 
 object RoadSignAlertPolicy {
@@ -93,6 +102,10 @@ object RoadSignAlertPolicy {
         if (v("steep_incline").let { it.isNotBlank() && it != "no" && it != "false" } ||
             trafficSign.contains("steep") || trafficSign.contains("incline") || trafficSign.contains("grade")
         ) return RoadSignKind.STEEP_INCLINE
+        // v0.99 (#4): 과속방지턱 — OSM traffic_calming (no/false 제외)
+        if (v("traffic_calming").let { it.isNotBlank() && it != "no" && it != "false" }) {
+            return RoadSignKind.TRAFFIC_CALMING
+        }
         // 보행자 주의구간 — 횡단보도(crossing=marked/zebra, highway=crossing) 또는 보행자 표지
         if (crossing == "marked" || crossing == "zebra" || crossing == "uncontrolled" ||
             highway == "crossing" || any("pedestrian", "crossing") ||
@@ -201,7 +214,8 @@ object RoadSignAlertPolicy {
             announced[b.key] = b.lat to b.lng
             kindStates[b.kind] = KindState(nowMs, lat, lng)
             anchors.addLast(Anchor(b.kind, b.lat, b.lng))
-            return Alert(b, bestDist.toInt(), b.kind.speech)
+            // v0.99 (#7): 표지별 전용 문장(회전제한 등)이 있으면 그것을, 없으면 종류 기본 문장
+            return Alert(b, bestDist.toInt(), b.speech.ifBlank { b.kind.speech })
         }
 
         /** 지금 HUD 에 띄울 가장 가까운 전방 위험구간(표지는 어린이보호구역 포함) — 없으면 null. */

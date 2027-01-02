@@ -139,17 +139,29 @@ object TripleRoadSignPolicy {
         icLabel: String = "",
         /** v0.92 (#3): 행정명칭 현행화 좌표(모르면 NaN) */
         lat: Double = Double.NaN,
-        lng: Double = Double.NaN
+        lng: Double = Double.NaN,
+        /**
+         * v0.99 (#9 `v0.99-HWY-EXIT-FIRST-AND-AREA-OVER-POI-01`): 고속도로 출구의 **공식 지역 방면**
+         * (`계양 방향`) — 출구명([icLabel])을 덮지 않고 둘째 줄에 함께 표시한다(예: `480m 부평IC` / `계양`).
+         */
+        areaLabel: String = ""
     ): SignSpec {
-        val name = sequenceOf(
+        val primary = sequenceOf(
             cleanName(icLabel, lat, lng), cleanName(dirLabel, lat, lng),
             cleanName(roadName, lat, lng), cleanName(fallbackText, lat, lng)
         )
             .firstOrNull { it.isNotBlank() }.orEmpty()
+        val area = cleanName(areaLabel, lat, lng)
+        val lines = if (primary.isNotBlank() && area.isNotBlank() && area != primary &&
+            cleanName(icLabel, lat, lng).isNotBlank() && cleanName(icLabel, lat, lng) == primary
+        ) {
+            // 출구명 먼저, 공식 지역 방면은 둘째 줄 — 시설 POI 이름은 여기 들어오지 않는다(chooseDirectionName SSOT)
+            nameLines(primary).take(1) + nameLines(area).take(NAME_MAX_LINES - 1)
+        } else nameLines(primary)
         return SignSpec(
             arrowManeuver = arrowManeuver(maneuver),
             distance = distanceText?.trim().orEmpty(),
-            nameLines = nameLines(name),
+            nameLines = lines,
             ref = ref.trim().take(8)
         )
     }

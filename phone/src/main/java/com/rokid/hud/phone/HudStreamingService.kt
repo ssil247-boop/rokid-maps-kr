@@ -610,7 +610,12 @@ class HudStreamingService : Service() {
      */
     private fun scheduleFeedbackUploadOnExit() {
         // v0.79 (SNAPSHOT-DEDUPE-01): 같은 세션·같은 내용 스냅샷은 1회만 적재(세션 ID + 내용 해시 dedupe)
-        try { LocalStateSnapshotPolicy.writeNow(applicationContext, BuildConfig.VERSION_NAME, navSession) } catch (_: Exception) {}
+        try {
+            LocalStateSnapshotPolicy.writeNow(
+                applicationContext, BuildConfig.VERSION_NAME, navSession,
+                ttsStatus = BluetoothAudioRouter.lastDiagnosticsLine.ifBlank { BluetoothAudioRouter.lastHealthLine }
+            )
+        } catch (_: Exception) {}
         try { FeedbackUploadScheduler.enqueue(applicationContext) } catch (_: Exception) {}
     }
 
@@ -885,6 +890,42 @@ class HudStreamingService : Service() {
 
     override fun onBind(intent: Intent?): IBinder = binder
 
+    // ── v0.99: 내장 공공데이터 인덱스(IC/JC 525 · 톨게이트 398 · 표준노드링크 회전제한 44,108) ──
+    @Volatile private var bundledIndexesLoaded = false
+
+    /** v0.99: 앱 assets 텍스트 읽기(없으면 null). */
+    private fun assetTextOrNull(name: String): String? = try {
+        assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() }
+    } catch (_: Exception) { null }
+
+    /** v0.99: 내장 CSV 인덱스를 한 번만 적재한다(3경로 실주행·기본 모의주행·fromRoute 공통 SSOT). */
+    private fun ensureBundledIndexes() {
+        if (bundledIndexesLoaded) return
+        bundledIndexesLoaded = true
+        try {
+            if (!com.rokid.hud.shared.guide.HighwayIcJcIndex.isLoaded())
+                assetTextOrNull(com.rokid.hud.shared.guide.HighwayIcJcIndex.ASSET_NAME)?.let {
+                    com.rokid.hud.shared.guide.HighwayIcJcIndex.install(it)
+                }
+        } catch (_: Exception) {}
+        try {
+            if (!com.rokid.hud.shared.guide.HighwayTollgateIndex.isLoaded())
+                assetTextOrNull(com.rokid.hud.shared.guide.HighwayTollgateIndex.ASSET_NAME)?.let {
+                    com.rokid.hud.shared.guide.HighwayTollgateIndex.install(it)
+                }
+        } catch (_: Exception) {}
+        try {
+            if (!com.rokid.hud.shared.guide.TurnInfoIndex.isLoaded())
+                assetTextOrNull(com.rokid.hud.shared.guide.TurnInfoIndex.ASSET_NAME)?.let {
+                    com.rokid.hud.shared.guide.TurnInfoIndex.install(it)
+                }
+        } catch (_: Exception) {}
+        try { NearbyBuildingClient.loadHudSettings(applicationContext) } catch (_: Exception) {}
+        Log.i(TAG, "v0.99 bundled indexes icjc=${com.rokid.hud.shared.guide.HighwayIcJcIndex.size()} " +
+            "tollgate=${com.rokid.hud.shared.guide.HighwayTollgateIndex.size()} " +
+            "turninfo=${com.rokid.hud.shared.guide.TurnInfoIndex.size()}")
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // v2.17: 폰 앱 '연결 끊기' — 전경 서비스 알림을 새로 올리지 않고 바로 정리한다.
         if (intent?.action == ACTION_DISCONNECT) {
@@ -896,6 +937,7 @@ class HudStreamingService : Service() {
         startForegroundWithTypes()
         if (!running) {
             running = true
+            try { ensureBundledIndexes() } catch (_: Exception) {}
             // v2.11: 이전 버전이 저장한 원본 타일(키 없는 CartoDB 안내 이미지 등)을 재사용하지 않도록 캐시 폴더 분리
             // v2.17: '연결 끊기' 뒤 같은 인스턴스를 다시 쓰므로 캐시 객체는 한 번만 만든다(스레드 누수 방지).
             if (diskTileCache == null) {
@@ -1542,7 +1584,9 @@ class HudStreamingService : Service() {
                 // v0.83 (VOICE-REQ-REMOVE-MISPARSE-FIX-01): `voice` 로그에 headingDeg=-1 이 찍히던 원인 —
                 //   buildVoiceFeedbackMeta 가 headingDeg 를 전혀 채우지 않았다(기본 -1.0). 촍진 방위를 폴백과 함께 채운다.
                 headingDeg = currentHeadingForFeedback().let { if (it >= 0f) it.toDouble() else -1.0 },
-                direction = currentHeadingForFeedback().let { if (it >= 0f) RoadReportPrivacyFilter.compassDirection(it) else "" }
+                direction = currentHeadingForFeedback().let { if (it >= 0f) RoadReportPrivacyFilter.compassDirection(it) else "" },
+                // v0.99 (#10 `v0.99-VOICE-TTS-SILENT-DEBUG-01`): 제보 시점 TTS 상태(준비·게이트·볼륨·BT 라우팅·마지막 speak 결과)
+                ttsStatus = BluetoothAudioRouter.lastDiagnosticsLine.ifBlank { BluetoothAudioRouter.lastHealthLine }
             )
         } catch (_: Exception) {
             VoiceFeedbackMeta(epochMs = now, appVersion = BuildConfig.VERSION_NAME)
@@ -2449,10 +2493,19 @@ class HudStreamingService : Service() {
         var demoTollSource = ""
         if (demoDriving) {
             val routeForToll = try { player?.routeResult() } catch (_: Exception) { null }
-            val gates = TollgateRouteSupport.gatesFromRoute(routeForToll)
+            val gates = LinkedHashMap<String, TollGate>()
+            for (g in TollgateRouteSupport.gatesFromRoute(routeForToll)) gates[g.key] = g
+            // v0.99 (#6): 모의주행(기본·fromRoute)에도 공식 영업소 인덱스 좌표를 같은 규칙으로 보강
+            try {
+                ensureBundledIndexes()
+                for (h in com.rokid.hud.shared.guide.HighwayTollgateIndex.nearby(pos.latitude, pos.longitude, 500.0)) {
+                    val g = TollGate("ex/${h.code}", TollFarePolicy.normalizeGateName(h.displayName), h.lat, h.lng)
+                    gates.putIfAbsent(g.key, g)
+                }
+            } catch (_: Exception) {}
             var bestGate: TollGate? = null
             var bestGateD = Double.MAX_VALUE
-            for (g in gates) {
+            for (g in gates.values) {
                 val d = haversineM(pos.latitude, pos.longitude, g.lat, g.lng)
                 if (d <= 500.0 && d < bestGateD) { bestGateD = d; bestGate = g }
             }
@@ -2464,6 +2517,26 @@ class HudStreamingService : Service() {
                 val fare = TollFarePolicy.discountedWon(TollgateRouteSupport.baseFareWon(routeForToll), vehicle)
                 if (fare > 0) { demoTollFare = fare; demoTollSource = src.key }
             }
+        }
+        // v0.99 (#4·#7): 모의주행(기본·fromRoute)도 실주행과 같은 함수로 같은 좌표의 표지 상태를 싣는다
+        //   (OSM traffic_calming·기존 표지 + 어린이보호구역 + 표준노드링크 회전제한 보조 경고)
+        var demoRoadSignKind = ""
+        var demoRoadSignText = ""
+        var demoRoadSignDistM = -1
+        if (demoDriving) {
+            try {
+                val demoSuppressSchool = SchoolZoneHighwayGuard.suppress(
+                    demoRoadClass, frame.roadName, -1, frame.speedLimitKmh
+                )
+                val demoFeatures = buildRoadSignFeatures(
+                    pos.latitude, pos.longitude, demoSuppressSchool,
+                    nextTurnManeuver.ifBlank { frame.maneuver }, refresh = false
+                )
+                val disp = roadSignDisplay(demoFeatures, pos.latitude, pos.longitude, demoHeading)
+                demoRoadSignKind = disp.first
+                demoRoadSignText = disp.second
+                demoRoadSignDistM = disp.third
+            } catch (_: Exception) {}
         }
         return WalkGuidanceFilter.suppressVehicleOnly(StateMessage(
             latitude = pos.latitude,
@@ -2519,9 +2592,9 @@ class HudStreamingService : Service() {
             tollName = demoTollName,
             tollFareWon = demoTollFare,
             tollDistM = demoTollDist,
-            roadSignKind = "",
-            roadSignText = "",
-            roadSignDistM = -1,
+            roadSignKind = demoRoadSignKind,
+            roadSignText = demoRoadSignText,
+            roadSignDistM = demoRoadSignDistM,
             indoorParking = false,
             // v0.80 (REMAINING-KM-DISPLAY-01): 모의주행도 목적지까지 남은 거리를 상시 표시
             destName = destinationName,
@@ -2914,8 +2987,9 @@ class HudStreamingService : Service() {
             }
             val feature = try { RoadFeatureClient.cached(lat, lng) } catch (_: Exception) { null }
             val rank = try {
-                val idx = hybridIndex ?: FileHybridRoadIndex.load(filesDir)?.also { hybridIndex = it }
-                idx?.edgesNear(lat, lng, HybridMapPolicy.MATCH_RADIUS_M)?.firstOrNull { it.roadRank > 0 }?.roadRank ?: 0
+                val idx = hybridIndex ?: FileHybridRoadIndex.load(filesDir) { assetTextOrNull(HybridMapPolicy.INDEX_FILE_NAME) }?.also { hybridIndex = it }
+                // v0.99 (#5): 중점 1점/링크 커버리지 보정 — 등급별 적응 반경(고속 150m·일반 60m)
+                idx?.edgesNearAdaptive(lat, lng)?.firstOrNull { it.roadRank > 0 }?.roadRank ?: 0
             } catch (_: Exception) { 0 }
             val saysEntry = try {
                 HighwayEntryPolicy.fromText(instruction) == HighwayEntryState.ENTER
@@ -5855,6 +5929,68 @@ class HudStreamingService : Service() {
      * - [RoadSignAlertPolicy] 가 250m 안 전방 표지를 고르고, 표지마다 한 번만 TTS 로 알린다.
      * - 어린이보호구역 음성은 기존 어린이보호구역 안내가 맡으므로 여기서는 중복 발화하지 않는다.
      */
+    /**
+     * v0.99 (#4 `v0.99-TRAFFIC-CALMING-3PATH-01` · #7 `v0.99-NODELINK-TURNINFO-BUNDLE-01`): **표지 특징 목록 공용 빌더** —
+     * 실주행([updateRoadSignState])·기본 모의주행·`fromRoute`([demoStateMessage])가 **같은 함수**로 같은 좌표의
+     * OSM 표지(`RoadSignClient.cached`, `traffic_calming` 포함)·어린이보호구역 DB·표준노드링크 회전제한을 만든다.
+     */
+    private fun buildRoadSignFeatures(
+        lat: Double,
+        lng: Double,
+        suppressHighwaySchool: Boolean,
+        nextManeuver: String,
+        refresh: Boolean
+    ): List<RoadSignFeature> {
+        ensureBundledIndexes()
+        if (refresh) RoadSignClient.refresh(lat, lng)
+        val features = ArrayList<RoadSignFeature>()
+        // v0.86.1: 고속도로·도시고속도로 주행 중에는 OSM 표지(POI) 스쿨존도 표지·음성에 싣지 않는다
+        val highwayZoneSuppressed = suppressHighwaySchool
+        features.addAll(RoadSignClient.cached(lat, lng, 320.0).filter {
+            !(highwayZoneSuppressed && it.kind == RoadSignKind.SCHOOL_ZONE)
+        })
+        if (!highwayZoneSuppressed) {
+            try {
+                for (z in effectiveSchoolZonesNear(lat, lng, 320.0)) {
+                    features.add(RoadSignFeature("school_zone:${z.key}", RoadSignKind.SCHOOL_ZONE, z.lat, z.lng, z.name))
+                }
+            } catch (_: Exception) {
+            }
+        }
+        // v0.99 (#7): 표준노드링크 회전제한 — 다음 회전 방향과 일치하는 전일제·전면 금지만 공식 보조 경고로 합류.
+        //   시간제(turnOper=1)·조건부(001/002/012)는 제외, 목록에 없으면 아무 것도 넣지 않는다(허용 아님 — 미수록).
+        try {
+            for (w in com.rokid.hud.shared.guide.TurnInfoIndex.warningsNear(lat, lng, nextManeuver,
+                com.rokid.hud.shared.guide.TurnInfoIndex.WARN_RANGE_M)) {
+                features.add(
+                    RoadSignFeature(
+                        key = "turninfo:${w.nodeId}:${w.turnType}",
+                        kind = RoadSignKind.TURN_RESTRICTED,
+                        lat = w.lat, lng = w.lng,
+                        name = w.label,
+                        speech = w.speech
+                    )
+                )
+            }
+        } catch (_: Exception) {}
+        return features
+    }
+
+    /** v0.99 (#4): 표지 특징 목록 → HUD 표지 상태(종류·문구·거리) — 실주행·모의주행 공용. */
+    private fun roadSignDisplay(
+        features: List<RoadSignFeature>, lat: Double, lng: Double, heading: Float?
+    ): Triple<String, String, Int> {
+        val nearest = roadSignTracker.nearestAhead(lat, lng, heading, features, RoadSignAlertPolicy.ALERT_RANGE_M)
+            ?: return Triple("", "", -1)
+        val (f, d) = nearest
+        val text = when {
+            f.kind == RoadSignKind.SCHOOL_ZONE && f.name.isNotBlank() -> f.name
+            f.kind == RoadSignKind.TURN_RESTRICTED && f.name.isNotBlank() -> f.name
+            else -> f.kind.labelKo
+        }
+        return Triple(f.kind.key, text, d)
+    }
+
     private fun updateRoadSignState(loc: Location) {
         if (!isDrivingGuidance()) {
             roadSignKind = ""
@@ -5870,21 +6006,10 @@ class HudStreamingService : Service() {
         }
         val lat = loc.latitude
         val lng = loc.longitude
-        RoadSignClient.refresh(lat, lng)
-        val features = ArrayList<RoadSignFeature>()
         // v0.86.1: 고속도로·도시고속도로 주행 중에는 OSM 표지(POI) 스쿨존도 표지·음성에 싣지 않는다
         val highwayZoneSuppressed = isSchoolZoneSuppressedOnHighway(loc)
-        features.addAll(RoadSignClient.cached(lat, lng, 320.0).filter {
-            !(highwayZoneSuppressed && it.kind == RoadSignKind.SCHOOL_ZONE)
-        })
-        if (!highwayZoneSuppressed) {
-            try {
-                for (z in effectiveSchoolZonesNear(lat, lng, 320.0)) {
-                    features.add(RoadSignFeature("school_zone:${z.key}", RoadSignKind.SCHOOL_ZONE, z.lat, z.lng, z.name))
-                }
-            } catch (_: Exception) {
-            }
-        }
+        val nextManeuver = try { navigationManager?.currentManeuver.orEmpty() } catch (_: Exception) { "" }
+        val features = buildRoadSignFeatures(lat, lng, highwayZoneSuppressed, nextManeuver, refresh = true)
         val heading = lastHeadingDeg
         val now = System.currentTimeMillis()
         // v6.4.2: 정차(<1.0m/s) 보호 — 속도를 모르면(hasSpeed=false·lastSpeed<=0) null 로 두어 정차 보호를 끈다.
@@ -5898,17 +6023,10 @@ class HudStreamingService : Service() {
         )?.let { alert ->
             announceGuidance(alert.speech)
         }
-        val nearest = roadSignTracker.nearestAhead(lat, lng, heading, features, RoadSignAlertPolicy.ALERT_RANGE_M)
-        if (nearest != null) {
-            val (f, d) = nearest
-            roadSignKind = f.kind.key
-            roadSignText = if (f.kind == RoadSignKind.SCHOOL_ZONE && f.name.isNotBlank()) f.name else f.kind.labelKo
-            roadSignDistM = d
-        } else {
-            roadSignKind = ""
-            roadSignText = ""
-            roadSignDistM = -1
-        }
+        val display = roadSignDisplay(features, lat, lng, heading)
+        roadSignKind = display.first
+        roadSignText = display.second
+        roadSignDistM = display.third
         // v5.0: 급커브·사고다발 주의 구간 — 경로 곡률 + OSM sharp_curve + 사고다발 데이터(파일)
         val zones = ArrayList<CautionZone>()
         zones.addAll(routeCautionZones)
@@ -5960,6 +6078,14 @@ class HudStreamingService : Service() {
         for (g in TollgateClient.cached(lat, lng, 1200.0)) gates[g.key] = g
         val routeGates = TollgateRouteSupport.gatesFromRoute(currentRouteResultForToll)
         for (g in routeGates) gates.putIfAbsent(g.key, g)
+        // v0.99 (#6 `v0.99-EX-TOLLGATE-LOCATION-BUNDLE-01`): 한국도로공사 공식 영업소 398곳 좌표를 3경로 공통 보강
+        try {
+            ensureBundledIndexes()
+            for (h in com.rokid.hud.shared.guide.HighwayTollgateIndex.nearby(lat, lng, com.rokid.hud.shared.guide.HighwayTollgateIndex.NEARBY_RADIUS_M)) {
+                val g = TollGate("ex/${h.code}", TollFarePolicy.normalizeGateName(h.displayName), h.lat, h.lng)
+                gates.putIfAbsent(g.key, g)
+            }
+        } catch (_: Exception) {}
         val heading = lastHeadingDeg
         // v0.90 (#14): 경로 근접·진행 방향 필터 — 옆 도로·반대편 요금소 오안내 차단
         val res = tollgateTracker.update(lat, lng, heading, gates.values.toList(), currentRouteResultForToll?.waypoints)
@@ -7072,12 +7198,14 @@ class HudStreamingService : Service() {
         return try {
             if (!hybridIndexLoaded) {
                 hybridIndexLoaded = true
-                hybridIndex = FileHybridRoadIndex.load(filesDir)
-                if (hybridIndex != null) Log.i(TAG, "하이브리드 경량 인덱스 로드: ${HybridMapPolicy.INDEX_FILE_NAME}")
+                // v0.99 (#5): filesDir 우선(사용자 덮어쓰기 보존) → 없으면 assets/hybrid_node_index.csv 폴백
+                hybridIndex = FileHybridRoadIndex.load(filesDir) { assetTextOrNull(HybridMapPolicy.INDEX_FILE_NAME) }
+                if (hybridIndex != null) Log.i(TAG, "하이브리드 경량 인덱스 로드: ${HybridMapPolicy.INDEX_FILE_NAME} source=${hybridIndex?.source} edges=${hybridIndex?.edgeCount()}")
             }
             val idx = hybridIndex ?: return -1
             // v0.91 (#7): 표준노드링크 하한 20 — 10km/h 값(등급 미상에서 통과해 limit=10 오표시) 차단
-            idx.edgesNear(lat, lng, HybridMapPolicy.MATCH_RADIUS_M).firstOrNull { it.maxSpdKmh in 20..140 }?.maxSpdKmh ?: -1
+            // v0.99 (#5): 등급별 적응 반경(고속 150m·일반 60m) — 부평IC·서인천IC·계양IC·판교JCT 실매칭 확인
+            idx.limitNearAdaptive(lat, lng).let { if (it in 20..140) it else -1 }
         } catch (_: Exception) {
             -1
         }

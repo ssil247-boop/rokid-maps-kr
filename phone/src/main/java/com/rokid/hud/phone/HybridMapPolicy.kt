@@ -48,6 +48,35 @@ object HybridMapPolicy {
     const val INDEX_FILE_NAME = "hybrid_node_index.csv"
     /** 한 링크 검색 시 도로 폭 여유(m) */
     const val MATCH_RADIUS_M = 25.0
+    /**
+     * v0.99 (#5 `v0.99-NODELINK-HYBRID-INDEX-01`): **중점 1점/링크 커버리지 보정 — 적응 매칭 반경**.
+     *
+     * 번들 인덱스는 링크 폴리라인 **선상 중점 1점/링크**다(고속 링크 평균 462m·중앙값 464m, 인천 도시부 중앙값 54m).
+     * 25m 고정 반경이면 커버리지 이론치가 고속 10.5%·인천 32.1% 로 너무 낮아 공식 IC 좌표(계양IC 88m·판교JCT 67.9m)도
+     * 대부분 미매칭된다. 그래서 등급별 **적응 반경**(고속국도·도시고속도로 150m · 일반 등급 60m)으로 넓혀
+     * 부평IC·서인천IC·계양IC·판교JCT 가 실제로 매칭되게 한다. 이는 어림 보정이며, 링크 길이 자체를 저장하지는 않는다.
+     * `filesDir/hybrid_node_index.csv` 로더는 [FileHybridRoadIndex.load] 가 우선하고, 없으면 앱 `assets/hybrid_node_index.csv`
+     * (고속 32,508 + 인천 수도권 82,544 중복 1,613 제거 = 고유 113,439행, 5.13 MB)를 쓴다.
+     */
+    const val ADAPTIVE_HIGHWAY_RADIUS_M = 150.0
+    const val ADAPTIVE_METRO_RADIUS_M = 60.0
+
+    /** v0.99 (#5): 도로 등급별 적응 매칭 반경(m) — 101 고속국도·102 도시고속도로 150m, 그 밖 60m. */
+    fun adaptiveMatchRadiusM(roadRank: Int): Double =
+        if (roadRank == 101 || roadRank == 102) ADAPTIVE_HIGHWAY_RADIUS_M else ADAPTIVE_METRO_RADIUS_M
+
+    /** v0.99 (#5): 등급별 적응 반경 안의 링크 — 가까운 순. */
+    fun edgesNearAdaptive(edges: List<NodeLinkEdge>, lat: Double, lng: Double): List<NodeLinkEdge> =
+        edges.filter { distanceM(lat, lng, it.lat, it.lng) <= adaptiveMatchRadiusM(it.roadRank) }
+            .sortedBy { distanceM(lat, lng, it.lat, it.lng) }
+
+    /** v0.99 (#5): 적응 반경 안 가장 가까운 링크의 제한속도(없으면 −1). */
+    fun limitNearAdaptive(edges: List<NodeLinkEdge>, lat: Double, lng: Double): Int =
+        edgesNearAdaptive(edges, lat, lng).firstOrNull { it.maxSpdKmh in 20..140 }?.maxSpdKmh ?: -1
+
+    /** v0.99 (#5): 적응 반경 안 가장 가까운 링크의 높이 제한(m, 없으면 0). */
+    fun heightLimitNearAdaptive(edges: List<NodeLinkEdge>, lat: Double, lng: Double): Double =
+        edgesNearAdaptive(edges, lat, lng).firstOrNull { it.restH > 0.5 }?.restH ?: 0.0
 
     /** 브이월드 지도 타일은 약관상 오프라인 저장 금지 — 캐시 대상에서 제외(항상 false). */
     fun vworldTileCachingAllowed(): Boolean = false
@@ -124,22 +153,65 @@ object HybridMapPolicy {
     }
 }
 
-/** 기기 파일(`filesDir/hybrid_node_index.csv`)에서 경량 인덱스를 읽는 기본 제공자. 없으면 null. */
-class FileHybridRoadIndex(private val edges: List<NodeLinkEdge>) : HybridRoadIndex {
+/**
+ * v6.3 → v0.99 (#5): 경량 표준노드링크 인덱스 제공자.
+ * - `filesDir/hybrid_node_index.csv` 가 있으면 **항상 그것을 우선**한다(사용자 덮어쓰기 보존).
+ * - 없으면 앱 `assets/hybrid_node_index.csv` 폴백([load] 의 assetText 공급자)을 쓴다.
+ */
+class FileHybridRoadIndex(
+    private val edges: List<NodeLinkEdge>,
+    /** v0.99 (#5): 어느 경로에서 읽었는지 — `filesDir` | `assets` | `""` (진단·테스트용) */
+    val source: String = ""
+) : HybridRoadIndex {
     override fun edgesNear(lat: Double, lng: Double, radiusM: Double): List<NodeLinkEdge> =
         HybridMapPolicy.edgesNear(edges, lat, lng, radiusM)
 
     override fun heightLimitNear(lat: Double, lng: Double, radiusM: Double): Double =
         HybridMapPolicy.heightLimitNear(edges, lat, lng, radiusM)
 
+    /** v0.99 (#5): 중점 1점/링크 커버리지 보정 — 등급별 적응 반경 조회. */
+    fun edgesNearAdaptive(lat: Double, lng: Double): List<NodeLinkEdge> =
+        HybridMapPolicy.edgesNearAdaptive(edges, lat, lng)
+
+    fun limitNearAdaptive(lat: Double, lng: Double): Int =
+        HybridMapPolicy.limitNearAdaptive(edges, lat, lng)
+
+    fun heightLimitNearAdaptive(lat: Double, lng: Double): Double =
+        HybridMapPolicy.heightLimitNearAdaptive(edges, lat, lng)
+
+    fun edgeCount(): Int = edges.size
+
     companion object {
-        /** 파일이 있으면 읽고, 없으면 null(기존 OSM/TMAP 값만 사용). */
-        fun load(filesDir: File): FileHybridRoadIndex? {
+        /** 최대 파일 크기 40 MiB · 최대 줄 수 200,000 */
+        const val MAX_BYTES = 40L * 1024 * 1024
+        const val MAX_LINES = 200_000
+
+        /** v0.99 (#5): 텍스트 → 인덱스. 40 MiB·200,000줄 한도 안일 때만. */
+        fun fromText(text: String, source: String = ""): FileHybridRoadIndex? {
+            return try {
+                if (text.toByteArray(Charsets.UTF_8).size > MAX_BYTES) return null
+                if (text.count { it == '\n' } + 1 > MAX_LINES) return null
+                val edges = HybridMapPolicy.decodeIndex(text, MAX_LINES)
+                if (edges.isEmpty()) null else FileHybridRoadIndex(edges, source)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        /**
+         * v6.3: `filesDir/hybrid_node_index.csv` 우선(사용자 파일 덮어쓰기 보존).
+         * v0.99 (#5): 없으면 [assetText] 폴백(앱 번들 `assets/hybrid_node_index.csv`). 둘 다 없으면 null.
+         */
+        fun load(filesDir: File, assetText: (() -> String?)? = null): FileHybridRoadIndex? {
             return try {
                 val f = File(filesDir, HybridMapPolicy.INDEX_FILE_NAME)
-                if (!f.exists() || f.length() <= 0L || f.length() > 40L * 1024 * 1024) return null
-                val edges = HybridMapPolicy.decodeIndex(f.readText(Charsets.UTF_8))
-                if (edges.isEmpty()) null else FileHybridRoadIndex(edges)
+                if (f.exists()) {
+                    if (f.length() <= 0L || f.length() > MAX_BYTES) return null
+                    val edges = HybridMapPolicy.decodeIndex(f.readText(Charsets.UTF_8), MAX_LINES)
+                    if (edges.isNotEmpty()) return FileHybridRoadIndex(edges, "filesDir")
+                }
+                val txt = try { assetText?.invoke() } catch (_: Exception) { null }
+                if (!txt.isNullOrEmpty()) fromText(txt, "assets") else null
             } catch (_: Exception) {
                 null
             }

@@ -33,7 +33,18 @@ object NearbyBuildingPolicy {
     const val METERS_PER_LEVEL = 3.0
     const val MIN_HEIGHT_M = MIN_LEVELS * METERS_PER_LEVEL
     const val PHONE_MAX = 8
+    /** v0.98 기본값 — v0.99 (#2 `v0.99-MUSE-REVIEW-CHECKS-01`): 안경 표시 수는 설정으로 조절(기본 3동, 1~5동) */
     const val HUD_MAX = 3
+    const val HUD_MAX_DEFAULT = HUD_MAX
+    const val HUD_MAX_MIN = 1
+    const val HUD_MAX_MAX = 5
+    /** 안경 주변 건물 표시 ON/OFF 설정 키(SharedPreferences `rokid_glasses`) */
+    const val PREF_HUD_ENABLED = "nb_ol_hud_enabled"
+    const val PREF_HUD_MAX = "nb_ol_hud_max"
+    const val DEFAULT_HUD_ENABLED = true
+
+    /** v0.99 (#2): 안경 주변 건물 표시 수를 안전 범위(1~5동)로 고정. */
+    fun clampHudMax(v: Int): Int = v.coerceIn(HUD_MAX_MIN, HUD_MAX_MAX)
     /** 조회 응답 상한 — `out tags geom 24` */
     const val QUERY_LIMIT = 24
     const val CELL_TTL_MS = 30L * 60L * 1000L

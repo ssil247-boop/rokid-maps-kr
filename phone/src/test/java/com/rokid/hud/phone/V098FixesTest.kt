@@ -272,7 +272,7 @@ class V098FixesTest {
         // 내연기관 1종은 감면 없음
         assertEquals("통행료 4,800원 (경로 요금)", V53RouteOptionsPolicy.routeTollSummary(rec, "tmap", VehicleClass.GENERAL_1).text)
         // 카카오 등 실제 요금 출처가 모호하면 `예상` 으로 정직하게 구분
-        assertEquals("통행료 3,400원 (예상)", V53RouteOptionsPolicy.routeTollSummary(rec, "kakao", VehicleClass.ECO_EV).text)
+        assertEquals("통행료 3,400원 (예상 · 출처 미확인)", V53RouteOptionsPolicy.routeTollSummary(rec, "kakao", VehicleClass.ECO_EV).text)
         // 요금 없음 + 고속 없음 → 무료
         val noToll = route(8000.0, 900.0, listOf(step(8000.0, "수인로", "general")), toll = 0)
         assertEquals("무료", V53RouteOptionsPolicy.routeTollSummary(noToll, "", VehicleClass.ECO_EV).text)

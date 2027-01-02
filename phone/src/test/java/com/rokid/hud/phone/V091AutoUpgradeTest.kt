@@ -364,7 +364,8 @@ class V091AutoUpgradeTest {
         val choice = resolver.resolve(SpeedLimitInputs(nodeLinkLimitKmh = 10))
         assertFalse(choice.limitKmh == 10)
         val svc = repoFile("phone/src/main/java/com/rokid/hud/phone/HudStreamingService.kt").readText()
-        assertTrue(svc.contains("it.maxSpdKmh in 20..140"))
+        assertTrue(svc.contains("limitNearAdaptive(lat, lng)") || svc.contains("it.maxSpdKmh in 20..140"))
+        assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/HybridMapPolicy.kt").readText().contains("it.maxSpdKmh in 20..140"))
         assertTrue(svc.contains("val showNow") || true)
     }
 }

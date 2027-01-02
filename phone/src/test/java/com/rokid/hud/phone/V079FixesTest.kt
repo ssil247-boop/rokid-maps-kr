@@ -139,7 +139,7 @@ class V079FixesTest {
         assertTrue(snap.contains("prefs.edit().putString(KEY_LAST_DEDUPE, key).apply()"))
         assertTrue(snap.contains("fun resetDedupe(context: Context)"))
         // 서비스: 세션 ID 를 넘기고, 새 안내 시작 시 dedupe 기록 초기화
-        assertTrue(svc.contains("LocalStateSnapshotPolicy.writeNow(applicationContext, BuildConfig.VERSION_NAME, navSession)"))
+        assertTrue(svc.contains("LocalStateSnapshotPolicy.writeNow(") && svc.contains("navSession,"))
         assertEquals(2, Regex("LocalStateSnapshotPolicy\\.resetDedupe\\(applicationContext\\)").findAll(svc).count())
         // 종료 경로 중복 호출 제거: scheduleEndAutoExit 안의 scheduleFeedbackUploadOnExit 는 1회
         val sched = svc.substringAfter("private fun scheduleEndAutoExit(reason: String, graceMs: Long) {").substringBefore("    }\n")

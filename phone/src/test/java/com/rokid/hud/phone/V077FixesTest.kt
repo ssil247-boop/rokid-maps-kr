@@ -157,7 +157,7 @@ class V077FixesTest {
         // 서비스: 종료 경로(도착·중지·자동 종료)가 스냅샷 적재 후 업로드 예약
         assertTrue(svc.contains("private fun scheduleFeedbackUploadOnExit()"))
         // v0.79 (SNAPSHOT-DEDUPE-01): 세션 ID 를 함께 넘겨 같은 세션·같은 내용 스냅샷 중복 적재를 막는다
-        assertTrue(svc.contains("LocalStateSnapshotPolicy.writeNow(applicationContext, BuildConfig.VERSION_NAME, navSession)"))
+        assertTrue(svc.contains("LocalStateSnapshotPolicy.writeNow(") && svc.contains("navSession,"))
         assertTrue(svc.contains("try { FeedbackUploadScheduler.enqueue(applicationContext) } catch (_: Exception) {}"))
         assertTrue(svc.contains("scheduleFeedbackUploadOnExit()"))
         // 실패분은 남아 다음 실행 때 재시도

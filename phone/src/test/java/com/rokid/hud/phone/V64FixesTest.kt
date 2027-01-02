@@ -134,7 +134,7 @@ class V64FixesTest {
         assertTrue(svc.contains("fun resolveRoadClassDecision("))
         assertTrue(Regex("resolveRoadClassDecision\\(").findAll(svc).count() >= 3)
         assertTrue(svc.contains("RoadFeatureClient.cached(lat, lng)"))
-        assertTrue(svc.contains("HybridMapPolicy.MATCH_RADIUS_M"))
+        assertTrue(svc.contains("edgesNearAdaptive(lat, lng)"))
         // 지시 4: 도착/종료 자동 종료
         assertTrue(svc.contains("fun scheduleEndAutoExit("))
         assertTrue(svc.contains("endAutoExitRunnable"))
@@ -175,10 +175,10 @@ class V64FixesTest {
 
         val phoneGradle = repoFile("phone/build.gradle.kts").readText()
         assertTrue(phoneGradle.contains("androidx.work:work-runtime-ktx"))
-        assertTrue(phoneGradle.contains("versionCode = 104"))
-        assertTrue(phoneGradle.contains("versionName = \"0.98\""))
+        assertTrue(phoneGradle.contains("versionCode = 105"))
+        assertTrue(phoneGradle.contains("versionName = \"0.99\""))
         val glassesGradle = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(glassesGradle.contains("versionCode = 104"))
-        assertTrue(glassesGradle.contains("versionName = \"0.98\""))
+        assertTrue(glassesGradle.contains("versionCode = 105"))
+        assertTrue(glassesGradle.contains("versionName = \"0.99\""))
     }
 }

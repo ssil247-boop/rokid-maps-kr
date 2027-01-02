@@ -189,7 +189,9 @@ object SignBoardPolicy {
                 instruction, landmark, roadName, null, lat, lng,
                 outgoingBearingDeg = outgoingBearingDeg,
                 landmarkBearingDeg = landmarkBearingDeg,
-                extraNames = listOf(mineOsmDest, destinationTag).filter { it.isNotBlank() }.joinToString(";")
+                extraNames = listOf(mineOsmDest, destinationTag).filter { it.isNotBlank() }.joinToString(";"),
+                // v0.99 (#9): 고속도로 출구 문형에서는 공식 지역 방면이 시설 POI 랜드마크보다 우선
+                isHighwayExit = TurnDirectionLabelPolicy.isHighwayExitContext(instruction, maneuver, null, null)
             )
         )
         val renamedTag = AdminRegionRenamePolicy.rename(tagTitle, lat, lng)

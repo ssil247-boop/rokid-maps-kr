@@ -209,7 +209,9 @@ class V087GlassesTest {
         assertTrue(hudView.contains("private fun solidStructureSpec()"))
         val sideFn = hudView.substringAfter("private fun drawTripleUnderpassSideGraphic(").substringBefore("private fun drawTripleJunctionCompare(")
         assertTrue(sideFn.contains("solidStructureSpec()"))
-        assertTrue(sideFn.contains("drawSolidGreenArrow"))
+        // v0.99 (#11): 지하차도 옆길 화살표는 중앙→옆길 단일 베지어 곡선(UnderpassSideArrowPolicy)
+        assertTrue(sideFn.contains("UnderpassSideArrowPolicy.sample("))
+        assertFalse(sideFn.contains("drawSolidGreenArrow"))
         // -5번·11번: 지도 시설 아이콘 글자 없음 + 경로 회피
         val walkFn = hudView.substringAfter("private fun drawTripleWalkLandmarks(").substringBefore("private fun drawTriplePlaceOutline(")
         assertFalse("지도 시설 이름 글자 미표시", walkFn.contains("canvas.drawText(lm.name"))

@@ -39,6 +39,38 @@ object TurnDirectionLabelPolicy {
     /** 회전 위치명 판별 — 방면(나아가는 방향)이 아니라 교차로 이름. */
     private val JUNCTION_TAIL = Regex("""(?:사거리|교차로|삼거리|오거리|로터리|회전교차로)$""")
 
+    /**
+     * v0.99 (#9 `v0.99-HWY-EXIT-FIRST-AND-AREA-OVER-POI-01`): **시설·기관 POI 이름** —
+     * 고속도로 출구 방면에서는 공식 지역·신도시·권역 지명(`계양` 등)이 이런 POI(`계양경찰서`·`구청`·`학교`·`병원`·`마트` …)보다
+     * 항상 우선한다. 일반 교차로의 기존 랜드마크 우선순위는 그대로 둔다.
+     */
+    private val FACILITY_POI = Regex("""(?:경찰서|지구대|파출소|구청|시청|군청|주민센터|행정복지센터|우체국|소방서|도서관|학교|대학교|대학|병원|의원|보건소|마트|백화점|아울렛|주유소|은행|체육관|공원|아파트|역)$""")
+
+    /** v0.99 (#9): 시설·기관 POI 이름인가 — 고속도로 출구 방면 후보에서 공식 지명보다 뒤로 미룬다. */
+    fun isFacilityPoi(name: String?): Boolean {
+        val t = name?.trim().orEmpty()
+        if (t.isEmpty()) return false
+        return FACILITY_POI.containsMatchIn(t)
+    }
+
+    /**
+     * v0.99 (#9): **고속도로 출구 문맥**인가 — 안내문·기동·고속도로 안내 종류에 출구/IC/JC/exit 신호가 있을 때.
+     * 이 문맥에서는 [chooseDirectionName] 이 공식 지역·신도시·권역 방면(`계양 방면`)을 관공서·시설 랜드마크보다 우선한다.
+     */
+    fun isHighwayExitContext(
+        instruction: String? = null,
+        maneuver: String? = null,
+        highwayGuideKind: String? = null,
+        highwayGuide: String? = null
+    ): Boolean {
+        val m = maneuver?.trim()?.lowercase()?.replace('_', ' ')?.replace('-', ' ') ?: ""
+        if (m.contains("exit")) return true
+        val k = highwayGuideKind?.trim()?.lowercase().orEmpty()
+        if (k == "exit" || k == "ic" || k == "jc") return true
+        val t = (instruction.orEmpty() + " " + highwayGuide.orEmpty())
+        return t.contains("출구") || t.contains("나들목") || Regex("""(?:IC|JC|JCT)""").containsMatchIn(t)
+    }
+
     private val NAME_SPLIT = Regex("""[;|,·ㆍ/]""")
 
     private fun cleanToken(raw: String?): String {
@@ -124,9 +156,11 @@ object TurnDirectionLabelPolicy {
         lng: Double = Double.NaN,
         outgoingBearingDeg: Double = Double.NaN,
         landmarkBearingDeg: Double = Double.NaN,
-        extraNames: String? = null
+        extraNames: String? = null,
+        /** v0.99 (#9): 고속도로 출구면 공식 지역 방면이 시설 POI 랜드마크보다 우선 */
+        isHighwayExit: Boolean = false
     ): String = toScreen(
-        label(instruction, roadName, landmark, destName, lat, lng, outgoingBearingDeg, landmarkBearingDeg, extraNames)
+        label(instruction, roadName, landmark, destName, lat, lng, outgoingBearingDeg, landmarkBearingDeg, extraNames, isHighwayExit)
     )
 
     /** 방면/방면 라벨을 화면용 `○○ 방향` 으로 바꾼다. 도로명처럼 접미가 없으면 ` 방향` 을 붙인다. */
@@ -154,9 +188,10 @@ object TurnDirectionLabelPolicy {
         lng: Double = Double.NaN,
         outgoingBearingDeg: Double = Double.NaN,
         landmarkBearingDeg: Double = Double.NaN,
-        extraNames: String? = null
+        extraNames: String? = null,
+        isHighwayExit: Boolean = false
     ): String = nameOnly(
-        label(instruction, roadName, landmark, destName, lat, lng, outgoingBearingDeg, landmarkBearingDeg, extraNames)
+        label(instruction, roadName, landmark, destName, lat, lng, outgoingBearingDeg, landmarkBearingDeg, extraNames, isHighwayExit)
     )
 
     /** 안내문·랜드마크·도로명·목적지에서 짧은 방면 라벨을 만든다. 없으면 빈 문자열. */
@@ -169,9 +204,10 @@ object TurnDirectionLabelPolicy {
         lng: Double = Double.NaN,
         outgoingBearingDeg: Double = Double.NaN,
         landmarkBearingDeg: Double = Double.NaN,
-        extraNames: String? = null
+        extraNames: String? = null,
+        isHighwayExit: Boolean = false
     ): String = chooseDirectionName(
-        instruction, landmark, roadName, destName, lat, lng, outgoingBearingDeg, landmarkBearingDeg, extraNames
+        instruction, landmark, roadName, destName, lat, lng, outgoingBearingDeg, landmarkBearingDeg, extraNames, isHighwayExit
     )
 
     /**
@@ -198,16 +234,24 @@ object TurnDirectionLabelPolicy {
         lng: Double = Double.NaN,
         outgoingBearingDeg: Double = Double.NaN,
         landmarkBearingDeg: Double = Double.NaN,
-        extraNames: String? = null
+        extraNames: String? = null,
+        /**
+         * v0.99 (#9 `v0.99-HWY-EXIT-FIRST-AND-AREA-OVER-POI-01`): **고속도로 출구 문맥**이면
+         * ① 공식 지역·신도시·권역·API 방면(`계양` 등)이 ② 관공서·시설 랜드마크(`계양경찰서`·`구청`·`학교`·`병원`·`마트`)보다
+         * **항상 우선**한다. 공식 방면이 전혀 없을 때만 비(非)시설 랜드마크로 폴백한다.
+         * 일반 교차로(false)는 기존 랜드마크 우선순위를 그대로 유지한다.
+         */
+        isHighwayExit: Boolean = false
     ): String {
         fun rename(s: String?): String = AdminRegionRenamePolicy.rename(s, lat, lng)
         val instr = rename(instruction)
 
-        // ① 검증된 랜드마크 — 진출 방위 역방향(|Δ| > 90°)이면 후보에서 무조건 탈락
+        // ① 검증된 랜드마크 — 진출 방위 역방향(|Δ| > 90°)이면 후보에서 무조건 탈락.
+        //    v0.99 (#9): 고속도로 출구 문맥에서는 시설 POI 랜드마크를 공식 방면보다 먼저 쓰지 않는다.
         val lmRaw = cleanToken(rename(landmark))
-        if (lmRaw.isNotEmpty() && !isJunctionName(lmRaw) &&
+        val lmValid = lmRaw.isNotEmpty() && !isJunctionName(lmRaw) &&
             landmarkDirectionAllowed(outgoingBearingDeg, landmarkBearingDeg)
-        ) {
+        if (!isHighwayExit && lmValid) {
             return "$lmRaw 방면"
         }
 
@@ -215,6 +259,7 @@ object TurnDirectionLabelPolicy {
         val apiNames = ArrayList<String>()
         var instrRoad = ""
         var junctionFallback = ""
+        var facilityFallback = ""
         fun addToken(raw: String?) {
             for (part in (raw ?: "").split(NAME_SPLIT)) {
                 val t = cleanToken(part)
@@ -225,6 +270,11 @@ object TurnDirectionLabelPolicy {
                 }
                 if (isRoadNameLike(t)) {
                     if (instrRoad.isEmpty()) instrRoad = t
+                    continue
+                }
+                // v0.99 (#9): 고속도로 출구에서는 시설·기관 POI 를 공식 방면 후보로 쓰지 않는다
+                if (isHighwayExit && isFacilityPoi(t)) {
+                    if (facilityFallback.isEmpty()) facilityFallback = t
                     continue
                 }
                 if (t !in apiNames) apiNames.add(t)
@@ -260,6 +310,11 @@ object TurnDirectionLabelPolicy {
         val dest = cleanToken(rename(destName))
         if (dest.isNotEmpty() && !isJunctionName(dest)) return "$dest 방면"
 
+        // v0.99 (#9): 고속도로 출구에서 공식 방면이 전혀 없을 때만 — 비(非)시설 검증 랜드마크 폴백
+        if (isHighwayExit && lmValid && !isFacilityPoi(lmRaw)) {
+            return "$lmRaw 방면"
+        }
+
         // ⑤ 도로명 최후 폴백 (안내문 속 도로명 → 현재 도로명)
         if (instrRoad.isNotEmpty()) return instrRoad
         val road = cleanToken(rename(roadName))
@@ -267,6 +322,9 @@ object TurnDirectionLabelPolicy {
 
         // ⑥ 교차로 위치명은 진출 방면이 전혀 없을 때만 최후 폴백 — 반대 지명 오안내보다는 교차로 이름
         if (junctionFallback.isNotEmpty()) return "$junctionFallback 방면"
+
+        // 고속도로 출구: 공식 방면이 전혀 없을 때 시설 POI 라도 기존 지명이었으면 최후 폴백(단독 사용 금지 아님 — 지어내지 않음)
+        if (isHighwayExit && facilityFallback.isNotEmpty()) return "$facilityFallback 방면"
 
         // ⑦ 지어내지 않는다
         return ""

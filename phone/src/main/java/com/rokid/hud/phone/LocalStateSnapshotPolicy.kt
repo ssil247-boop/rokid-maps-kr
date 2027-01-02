@@ -90,7 +90,9 @@ object LocalStateSnapshotPolicy {
         suppressed: List<SuppressedCameraStore.Entry>,
         diag: List<SpeedAlertDiagStore.Entry>,
         /** v0.91 (#6): 차선 보정 스냅샷 — 교차로 신원(stepKey)과 함께 다음 주행에서 실좌표를 확정한다. */
-        laneOverrides: List<UserLaneOverride> = emptyList()
+        laneOverrides: List<UserLaneOverride> = emptyList(),
+        /** v0.99 (#10): 내비 종료 시점 TTS 상태 진단 한 줄(무음 원인 추적) */
+        ttsStatus: String = ""
     ): String {
         val o = JSONObject()
         o.put("ts", nowMs)
@@ -103,6 +105,7 @@ object LocalStateSnapshotPolicy {
         o.put("hasAudio", false)
         o.put("note", "내비 종료 로컬 스냅샷 — 제한속도 ${overrides.size} · 로드알림/고정카메라 ${alerts.size} · " +
             "이동식 ${mobileCameras.size} · 삭제억제 ${suppressed.size} · 과속진단 ${diag.size}")
+        if (ttsStatus.isNotBlank()) o.put("ttsStatus", ttsStatus.take(600))
         o.put("speedLimitOverrides", JSONArray().apply {
             for (v in overrides) put(JSONObject().apply {
                 put("lat", v.lat); put("lng", v.lng); put("kmh", v.limitKmh)
@@ -179,7 +182,10 @@ object LocalStateSnapshotPolicy {
      *   (종료 경로가 여러 번 불려도 같은 스냅샷이 3중 업로드되지 않는다).
      * @return 적재한 파일(중복·실패면 null — 실패해도 내비 종료를 막지 않는다).
      */
-    fun writeNow(context: Context, appVersion: String, sessionId: Int = -1, nowMs: Long = System.currentTimeMillis()): File? {
+    fun writeNow(
+        context: Context, appVersion: String, sessionId: Int = -1, nowMs: Long = System.currentTimeMillis(),
+        ttsStatus: String = ""
+    ): File? {
         return try {
             val app = context.applicationContext ?: context
             val overrides = try { SpeedLimitOverridePrefs.get(app).all() } catch (_: Exception) { emptyList() }
@@ -196,7 +202,7 @@ object LocalStateSnapshotPolicy {
             val key = dedupeKey(sessionId, fingerprint(overrides, alerts, mobile, suppressed, diag))
             val prefs = app.getSharedPreferences(DEDUPE_PREFS, Context.MODE_PRIVATE)
             if (prefs.getString(KEY_LAST_DEDUPE, null) == key) return null
-            val json = buildJson(nowMs, appVersion, overrides, alerts, mobile, suppressed, diag, lanes)
+            val json = buildJson(nowMs, appVersion, overrides, alerts, mobile, suppressed, diag, lanes, ttsStatus)
             val dir = File(app.filesDir, VoiceFeedbackPolicy.DIR_NAME).apply { mkdirs() }
             // 같은 ms 파일이 이미 있으면 1ms 씩 뒤로 밀어 충돌을 피한다
             var epoch = nowMs

@@ -26,6 +26,37 @@ object NearbyBuildingClient {
     @Volatile private var lastQueryAtMs = 0L
     @Volatile private var failUntilMs = 0L
     @Volatile private var inFlight = false
+    // v0.99 (#2 `v0.99-MUSE-REVIEW-CHECKS-01`): 안경 하단 미니맵 주변 건물(nbOl) 표시 ON/OFF·동 수 설정(기본 ON·3동, 1~5동)
+    @Volatile private var hudEnabled: Boolean = NearbyBuildingPolicy.DEFAULT_HUD_ENABLED
+    @Volatile private var hudMax: Int = NearbyBuildingPolicy.HUD_MAX_DEFAULT
+    private const val PREFS_GLASSES = "rokid_glasses"
+
+    /** v0.99 (#2): 설정값을 읽는다(SharedPreferences `rokid_glasses`). 없으면 기본 ON·3동. */
+    fun loadHudSettings(context: android.content.Context) {
+        try {
+            val p = context.getSharedPreferences(PREFS_GLASSES, android.content.Context.MODE_PRIVATE)
+            hudEnabled = p.getBoolean(NearbyBuildingPolicy.PREF_HUD_ENABLED, NearbyBuildingPolicy.DEFAULT_HUD_ENABLED)
+            hudMax = NearbyBuildingPolicy.clampHudMax(p.getInt(NearbyBuildingPolicy.PREF_HUD_MAX, NearbyBuildingPolicy.HUD_MAX_DEFAULT))
+        } catch (_: Exception) {
+            hudEnabled = NearbyBuildingPolicy.DEFAULT_HUD_ENABLED
+            hudMax = NearbyBuildingPolicy.HUD_MAX_DEFAULT
+        }
+    }
+
+    /** v0.99 (#2): 안경 주변 건물 표시 설정 저장(동 수는 1~5 로 고정). */
+    fun setHudSettings(context: android.content.Context, enabled: Boolean, maxCount: Int) {
+        hudEnabled = enabled
+        hudMax = NearbyBuildingPolicy.clampHudMax(maxCount)
+        try {
+            context.getSharedPreferences(PREFS_GLASSES, android.content.Context.MODE_PRIVATE).edit()
+                .putBoolean(NearbyBuildingPolicy.PREF_HUD_ENABLED, hudEnabled)
+                .putInt(NearbyBuildingPolicy.PREF_HUD_MAX, hudMax)
+                .apply()
+        } catch (_: Exception) {}
+    }
+
+    fun isHudEnabled(): Boolean = hudEnabled
+    fun hudMaxCount(): Int = NearbyBuildingPolicy.clampHudMax(hudMax)
 
     private fun cellKey(lat: Double, lng: Double): String =
         "${Math.round(lat / GRID)}:${Math.round(lng / GRID)}"
@@ -48,9 +79,10 @@ object NearbyBuildingClient {
         return NearbyBuildingPolicy.select(all, lat, lng, max)
     }
 
-    /** 안경으로 보낼 level 3 외곽선 문자열 — 상위 3동. 없으면 빈 문자열. */
+    /** 안경으로 보낼 level 3 외곽선 문자열 — v0.99 (#2) 설정 ON/OFF·동 수(기본 3동) 반영. 없으면 빈 문자열. */
     fun outlineForHud(lat: Double, lng: Double): String {
-        val top = cached(lat, lng, NearbyBuildingPolicy.HUD_MAX)
+        if (!hudEnabled) return ""
+        val top = cached(lat, lng, NearbyBuildingPolicy.clampHudMax(hudMax))
         if (top.isEmpty()) return ""
         return NearbyBuildingPolicy.encodeOutline(top)
     }

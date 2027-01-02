@@ -4013,7 +4013,11 @@ class HudView @JvmOverloads constructor(
             // v0.92 (#3): 현재 좌표로 행정명칭 현행화·인근 랜드마크 우선 가드
             state.latitude, state.longitude,
             // v0.96 (#4): OSM destination:lanes 실제 값(laneDestinations) 속 신도시·권역 지명을 보탠다
-            extraNames = state.laneDestinations
+            extraNames = state.laneDestinations,
+            // v0.99 (#9): 고속도로 출구에서는 공식 지역 방면(`계양`)이 시설 POI(`계양경찰서`)보다 우선
+            isHighwayExit = com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.isHighwayExitContext(
+                activeInstruction(), activeManeuver(), state.highwayGuideKind, state.highwayGuide
+            )
         ) else ""
         turnDirectionLabelNow = dirLabel
         val isTurnArrow = centerManeuver.isNotBlank() &&
@@ -4056,6 +4060,10 @@ class HudView @JvmOverloads constructor(
             com.rokid.hud.shared.guide.GpsPrecisionPolicy.hudDistanceText(signDistRaw, state.speed * 3.6f, state.accuracy)
         } else ""
         val signDistance = (signPrecise.ifBlank { formatDistance(signDistRaw) }).replace(" ", "")
+        // v0.99 (#9): 고속도로 출구 문맥이면 출구명 + 공식 지역 방면을 함께 — 방면은 같은 chooseDirectionName SSOT
+        val hwyExitCtx = com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.isHighwayExitContext(
+            activeInstruction(), activeManeuver(), state.highwayGuideKind, state.highwayGuide
+        )
         val roadSignSpec = if (isDriving() && !isWalkingHud() && !arrived && !transitStopLabelShown && !eyeMinimal) {
             com.rokid.hud.shared.guide.TripleRoadSignPolicy.build(
                 // v0.93 (#1): 도식 구간에서는 표지판 화살표·리본과 같은 방향 SSOT(schematic.arrowManeuver)를 쓴다
@@ -4065,7 +4073,9 @@ class HudView @JvmOverloads constructor(
                 // v0.92 (#2): IC 출구 이름(`부평IC 출구` 등)이 있으면 방면보다 우선 — 지어내지 않고 안내문에서만
                 icLabel = com.rokid.hud.shared.guide.DoubleJctPolicy.exitLabel(activeInstruction()),
                 // v0.92 (#3): 행정명칭 현행화 좌표 가드
-                lat = state.latitude, lng = state.longitude
+                lat = state.latitude, lng = state.longitude,
+                // v0.99 (#9): 고속도로 출구에서는 공식 지역 방면(`계양 방향`)을 둘째 줄에 병기
+                areaLabel = if (hwyExitCtx) dirLabel else ""
             )
         } else null
         if (gantryOn && gantryBoard != null) {
@@ -5119,7 +5129,11 @@ class HudView @JvmOverloads constructor(
             (if (state.turnCleared) "" else state.landmark).ifBlank { state.nextLandmark }, state.destName,
             state.latitude, state.longitude,
             // v0.96 (#4): OSM 차로 목적지(laneDestinations) 속 신도시·권역 지명도 실제 값만 보탠다
-            extraNames = state.laneDestinations
+            extraNames = state.laneDestinations,
+            // v0.99 (#9): 고속도로 출구 문맥 — 공식 지역 방면 우선
+            isHighwayExit = com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.isHighwayExitContext(
+                activeInstruction(), activeManeuver(), state.highwayGuideKind, state.highwayGuide
+            )
         )
         val structureLabel = HudRenderPolicy.tripleStructureLabel(state.structureKind, state.structureName)
         val fallbackText = when {
@@ -5222,7 +5236,11 @@ class HudView @JvmOverloads constructor(
             nextTurnManeuver = state.nextTurnManeuver, nextTurnInstruction = state.nextTurnInstruction,
             nextTurnDistM = state.nextTurnDistM, distToNextStep = effectiveStepDistance(),
             speedKmh = (state.speed * 3.6f).toDouble(),
-            exitStepPassed = state.turnCleared
+            exitStepPassed = state.turnCleared,
+            // v0.99 (#3): 공식 IC/JC 인덱스 근접 출구명 보강 · v0.99 (#6): 톨게이트 접근 확장
+            lat = state.latitude, lng = state.longitude,
+            tollgateName = if (state.tollName.isNotBlank() && state.tollDistM in 1..500) state.tollName else "",
+            tollgateDistM = state.tollDistM
         )
     }
 
@@ -5307,7 +5325,8 @@ class HudView @JvmOverloads constructor(
                 val label = listOf(e.exitName, if (e.showsDist) K.distanceLabel(e.distM) else "").filter { it.isNotBlank() }.joinToString(" ")
                 if (label.isNotBlank()) {
                     val lx = if (mirror) w * 0.30f else w * 0.70f
-                    drawMidExpandLabel(canvas, lx, top + 15f, if (mirror) "← $label" else "$label →", bright)
+                    // v0.99 (#1): 라벨 박스는 곡선 최상단 위(K.labelCenterY(top))로 분리 — 겹침 0px
+                    drawMidExpandLabel(canvas, lx, K.labelCenterY(top), if (mirror) "← $label" else "$label →", bright)
                 }
             }
             K.KIND_UNDERPASS_SIDE, K.KIND_OVERPASS_BELOW -> {
@@ -5327,13 +5346,13 @@ class HudView @JvmOverloads constructor(
                         val p = ringPaint().apply { color = dim; alpha = 170; textAlign = Paint.Align.CENTER; textSize = b.sz(11f) }
                         canvas.drawText(e.name, b.x(55f), b.y(60f), p)
                     }
-                    // 밝은 옆길 화살표(오른쪽)
-                    val ctrl = listOf(floatArrayOf(120f, 100f), floatArrayOf(132f, 86f), floatArrayOf(150f, 68f), floatArrayOf(176f, 44f), floatArrayOf(194f, 27f))
-                    val curve = povSpline(ctrl, 8)
-                    povPolyline(canvas, povOffsetPolyline(curve, -9f, rightHand = true).map { b.p(it[0], it[1]) }, povPaint(dim, 110, b.sz(1.6f)))
-                    povFilledArrow(canvas, curve.map { b.p(it[0], it[1]) }, bright, b.sz(12f), b.sz(24f), b.sz(15f), halo = true)
+                    // v0.99 (#11 `v0.99-UNDERPASS-SIDE-ARROW-CURVE-01`): 지하차도 아치 안에 진행 화살표 0개.
+                    //   옆길 화살표는 중앙(지하차도 방향)에서 수직 상승 출발 → 부드러운 단일 베지어로 우측(좌측은 대칭) 옆길로 휘어 빠진다.
+                    val arrow = underpassSideArrowPts(side = if (mirror) -1 else 1, lw = 220f, lh = 100f, topInset = 12f).map { b.p(it[0], it[1]) }
+                    povPolyline(canvas, povOffsetPolyline(arrow, b.sz(5f), rightHand = false), povPaint(dim, 120, b.sz(1.8f)))
+                    povFilledArrow(canvas, arrow, bright, b.sz(12f), b.sz(24f), b.sz(17f), halo = true)
                     val label = listOf("옆길", if (e.showsDist) K.distanceLabel(e.distM) else "").filter { it.isNotBlank() }.joinToString(" ")
-                    drawMidExpandLabel(canvas, if (mirror) w * 0.30f else w * 0.70f, top + 15f, if (mirror) "$label ↖" else "$label ↗", bright)
+                    drawMidExpandLabel(canvas, if (mirror) w * 0.30f else w * 0.70f, K.labelCenterY(top), if (mirror) "$label ↖" else "$label ↗", bright)
                 } else {
                     // 고가 아래길: 흐린 상판(위) + 아래 지상길 밝은 직진 화살표
                     povPolyline(canvas, listOf(b.p(10f, 40f), b.p(210f, 30f)), povPaint(dim, 150, b.sz(3.0f)))
@@ -5342,8 +5361,24 @@ class HudView @JvmOverloads constructor(
                     val curve = povBezier(ctrl[0], ctrl[1], ctrl[2], ctrl[3], 24)
                     povFilledArrow(canvas, curve.map { b.p(it[0], it[1]) }, bright, b.sz(12f), b.sz(24f), b.sz(15f), halo = true)
                     val label = listOf("아래길", if (e.showsDist) K.distanceLabel(e.distM) else "").filter { it.isNotBlank() }.joinToString(" ")
-                    drawMidExpandLabel(canvas, w / 2f, top + 15f, "$label ↑", bright)
+                    drawMidExpandLabel(canvas, w / 2f, K.labelCenterY(top), "$label ↑", bright)
                 }
+            }
+            K.KIND_TOLLGATE -> {
+                // v0.99 (#6 `v0.99-EX-TOLLGATE-LOCATION-BUNDLE-01`): 고속도로 영업소(톨게이트) 접근 — 차단기 바 + 진행 화살표
+                val b = PovBox(floatArrayOf(r[0] + 6f, top + 2f, r[2] - 6f, bottom - 2f), 220f, 100f, false)
+                // 차단기 바(가로 막대) + 기둥
+                povPolyline(canvas, listOf(b.p(52f, 48f), b.p(198f, 36f)), povPaint(bright, 255, b.sz(4.2f)))
+                povPolyline(canvas, listOf(b.p(40f, 100f), b.p(46f, 46f)), povPaint(dim, 170, b.sz(2.0f)))
+                povPolyline(canvas, listOf(b.p(66f, 100f), b.p(70f, 51f)), povPaint(dim, 170, b.sz(2.0f)))
+                povPolyline(canvas, listOf(b.p(18f, 100f), b.p(26f, 30f)), povPaint(dim, 90, b.sz(1.6f)))
+                povPolyline(canvas, listOf(b.p(196f, 100f), b.p(190f, 44f)), povPaint(dim, 90, b.sz(1.6f)))
+                // 진행 화살표(아래 → 위, 차단기 아래 통과)
+                val curve = povBezier(b.p(112f, 100f), b.p(112f, 84f), b.p(112f, 66f), b.p(112f, 40f), 24)
+                povFilledArrow(canvas, curve, bright, b.sz(12f), b.sz(24f), b.sz(17f), halo = true)
+                val label = listOf(e.name.takeIf { it.isNotBlank() }, if (e.showsDist) K.distanceLabel(e.distM) else null)
+                    .filter { !it.isNullOrBlank() }.joinToString(" · ")
+                if (label.isNotBlank()) drawMidExpandLabel(canvas, w / 2f, K.labelCenterY(top), label, bright)
             }
             K.KIND_EXIT_CHAIN -> {
                 val mirror = e.side < 0
@@ -5353,13 +5388,15 @@ class HudView @JvmOverloads constructor(
                 povPolyline(canvas, listOf(b.p(38f, 100f), b.p(46f, 44f)), povPaint(dim, 140, b.sz(2.4f)))
                 // 굵은 출구→연속 회전 곡선(아래 오른쪽에서 위로 휘어 왼쪽 화살촉)
                 val opposite = e.turnSide * e.side < 0
+                // v0.99 (#1 `v0.99-EXIT-LEFT-LABEL-OVERLAP-01`): 곡선 최상단을 라벨 박스 아래(y 로컬 ≥ 38 → 픽셀 top+41 이상)로
+                //   내려 라벨 박스(bottom = top+25)와 겹침 0px 를 보장한다.
                 val ctrl = if (opposite) listOf(
-                    floatArrayOf(108f, 100f), floatArrayOf(124f, 86f), floatArrayOf(146f, 72f), floatArrayOf(168f, 58f),
-                    floatArrayOf(184f, 46f), floatArrayOf(190f, 34f), floatArrayOf(178f, 26f), floatArrayOf(150f, 23f),
-                    floatArrayOf(112f, 22f), floatArrayOf(78f, 23f), floatArrayOf(46f, 25f), floatArrayOf(16f, 26f)
+                    floatArrayOf(108f, 100f), floatArrayOf(124f, 88f), floatArrayOf(146f, 76f), floatArrayOf(168f, 66f),
+                    floatArrayOf(186f, 58f), floatArrayOf(194f, 50f), floatArrayOf(182f, 43f), floatArrayOf(152f, 40f),
+                    floatArrayOf(112f, 38f), floatArrayOf(78f, 39f), floatArrayOf(46f, 42f), floatArrayOf(18f, 44f)
                 ) else listOf(
-                    floatArrayOf(104f, 100f), floatArrayOf(118f, 84f), floatArrayOf(136f, 68f), floatArrayOf(158f, 50f),
-                    floatArrayOf(178f, 32f), floatArrayOf(196f, 18f)
+                    floatArrayOf(104f, 100f), floatArrayOf(120f, 90f), floatArrayOf(140f, 80f), floatArrayOf(162f, 70f),
+                    floatArrayOf(184f, 60f), floatArrayOf(204f, 50f)
                 )
                 val curve = povSpline(ctrl, 8)
                 povPolyline(canvas, povOffsetPolyline(curve, 11f, rightHand = true).map { b.p(it[0], it[1]) }, povPaint(dim, 110, b.sz(1.8f)))
@@ -5367,7 +5404,7 @@ class HudView @JvmOverloads constructor(
                 val turnLabel = when { e.turnSide < 0 -> "곧 좌회전"; e.turnSide > 0 -> "곧 우회전"; else -> "" }
                 val label = listOf(e.exitName.takeIf { it.isNotBlank() }?.let { "${it} 출구" }.orEmpty(), turnLabel)
                     .filter { it.isNotBlank() }.joinToString(" → ")
-                if (label.isNotBlank()) drawMidExpandLabel(canvas, if (mirror) w * 0.33f else w * 0.67f, top + 15f, label, bright)
+                if (label.isNotBlank()) drawMidExpandLabel(canvas, if (mirror) w * 0.33f else w * 0.67f, K.labelCenterY(top), label, bright)
             }
         }
     }
@@ -5504,6 +5541,17 @@ class HudView @JvmOverloads constructor(
         return out
     }
 
+    /**
+     * v0.99 (#11 `v0.99-UNDERPASS-SIDE-ARROW-CURVE-01`): 지하차도 옆길 화살표 로컬 점열 —
+     * [com.rokid.hud.shared.guide.UnderpassSideArrowPolicy] 단일 연속 베지어(중앙 수직 상승 → 옆길 곡선)를
+     * 로컬 상자(0..lw, 0..lh)에 매핑한다. [side] −1 이면 좌우 대칭.
+     */
+    private fun underpassSideArrowPts(side: Int, lw: Float, lh: Float, topInset: Float = 0f, n: Int = 32): List<FloatArray> {
+        val g = com.rokid.hud.shared.guide.UnderpassSideArrowPolicy.sample(side, n)
+        val y0 = topInset; val y1 = lh
+        return g.map { floatArrayOf(it[0] * lw, y0 + it[1] * (y1 - y0)) }
+    }
+
     /** 곡선 중심선을 따라 양쪽으로 [w0]→[w1] 반폭 밴드(고가도로 Deck 외곽선 2줄) */
     private fun povBandEdges(center: List<FloatArray>, w0: Float, w1: Float): Pair<List<FloatArray>, List<FloatArray>> {
         val n = center.size
@@ -5627,18 +5675,22 @@ class HudView @JvmOverloads constructor(
         val b = PovBox(r, 172f, 89f, side < 0)
         val bright = hudBrightGreen
         val dim = povPaint(hudGreen, 120, b.sz(2.4f))
-        // 1) 흐린 지하차도 아치 2겹·진입 외곽선·안쪽 ↑ (전부 dim — 진입 차로는 흐리게)
+        // 1) 흐린 지하차도 아치 2겹·진입 외곽선 — v0.99 (#11 `v0.99-UNDERPASS-SIDE-ARROW-CURVE-01`):
+        //    **아치 안쪽 진행 화살표(↑) 제거** — 지하차도는 비진행(흐린 실루엣)만, 시선이 지하차도 안으로 가지 않게.
         povPolyline(canvas, listOf(b.p(22f, 88f), b.p(43f, 55f)), dim)
         povPolyline(canvas, listOf(b.p(112f, 88f), b.p(94f, 55f)), dim)
         povPolyline(canvas, povPortalPoints(b, 33f, 103f, 13f, 55f, 20f), povPaint(hudGreen, 105, b.sz(2.8f)))
         povPolyline(canvas, povPortalPoints(b, 43f, 94f, 24f, 55f, 14f), povPaint(hudGreen, 90, b.sz(2.2f)))
-        povFilledArrow(canvas, listOf(b.p(68f, 80f), b.p(68f, 40f)), hudGreen, b.sz(8f), b.sz(17f), b.sz(12f), alpha = 105)
-        // 2) 옆길 외곽선 2줄(흐림) + 굵고 진한 옆길 화살표(↗)만 밝게
+        // 2) 옆길 외곽선 2줄(흐림) + **중앙(지하차도 방향)에서 수직 상승 출발 → 부드러운 곡선으로 옆길(↗/↖)로 휘어 빠지는**
+        //    단일 연속 베지어 화살표(UnderpassSideArrowPolicy · ROUND cap/join).
         val sideLine = povPaint(hudGreen, 165, b.sz(2.6f))
         povPolyline(canvas, listOf(b.p(122f, 88f), b.p(106f, 55f)), sideLine)
         povPolyline(canvas, listOf(b.p(164f, 88f), b.p(134f, 55f)), sideLine)
-        val ramp = povBezier(b.p(130f, 84f), b.p(134f, 66f), b.p(146f, 44f), b.p(160f, 22f), 30)
-        povFilledArrow(canvas, ramp, bright, b.sz(13.5f), b.sz(28f), b.sz(22f), halo = true)
+        // PovBox(mirror = side < 0) 가 좌우를 대칭하므로 로컬 도식은 항상 오른쪽 옆길( side=+1 ) 기하로 그린다.
+        val arrowLocal = underpassSideArrowPts(side = 1, lw = 172f, lh = 89f, topInset = 3f, n = 36)
+        val arrow = arrowLocal.map { b.p(it[0], it[1]) }
+        povPolyline(canvas, povOffsetPolyline(arrow, b.sz(4.5f), rightHand = false), povPaint(hudGreen, 120, b.sz(1.8f)))
+        povFilledArrow(canvas, arrow, bright, b.sz(12f), b.sz(26f), b.sz(20f), halo = true)
     }
 
     /**
@@ -6549,10 +6601,18 @@ class HudView @JvmOverloads constructor(
             close()
         }
         canvas.drawPath(body, solidDimGreen())
-        // 2) 우리 경로 = 지상 옆길 — 밝은 녹색 솔리드 화살표
+        // 2) 우리 경로 = 지상 옆길 — v0.99 (#11): 아치 안 진행 화살표 0개.
+        //    중앙(지하차도 방향)에서 위로 직진 출발하다 부드러운 곡선(UnderpassSideArrowPolicy 단일 베지어)으로
+        //    우측 옆길(side_left 는 좌우 대칭)로 휘어 빠져나가는 밝은 녹색 화살표.
         val gx = cx + side * 22f
         canvas.drawRect(gx - side * 11f, bottom - 3f, gx + side * 11f, bottom, solidDimGreen())
-        drawSolidGreenArrow(canvas, gx, (top + bottom) / 2f + 1f, (bottom - top) * 0.86f)
+        val u0 = com.rokid.hud.shared.guide.UnderpassSideArrowPolicy.geometry(side).startX
+        val spanPx = 68f
+        val perUnit = spanPx / 0.508f
+        val arrowPts = com.rokid.hud.shared.guide.UnderpassSideArrowPolicy.sample(side, 32).map { u ->
+            floatArrayOf(ux + (u[0] - u0) * perUnit, top + 2f + u[1] * (bottom - top - 4f))
+        }
+        povFilledArrow(canvas, arrowPts, hudBrightGreen, (bottom - top) * 0.12f, (bottom - top) * 0.26f, (bottom - top) * 0.20f, halo = false)
     }
 
 
@@ -6804,16 +6864,23 @@ class HudView @JvmOverloads constructor(
             close()
         }
         canvas.drawPath(body, solidDimGreen())
-        drawSolidCutoutArrow(canvas, ux, bodyTop + (bottom - bodyTop) * 0.52f, (bottom - bodyTop) * 0.86f)
+        // v0.99 (#11 `v0.99-UNDERPASS-SIDE-ARROW-CURVE-01`): **지하차도 몸통 안 직진 컷아웃 화살표 제거** —
+        //   지하차도는 비진행(흐린 실루엣 + X 컷아웃)만. 시선이 지하차도 안으로 향하지 않게 한다.
         // v0.90 (#4): 금지(비진행) 갈래 — 검정 컷아웃 X 만(흑·녹 2색). 별도 경고색을 쓰지 않는다.
         if (com.rokid.hud.shared.guide.StructureSolidIconPolicy.forbiddenUsesOnlyTwoColorCutout()) {
             drawSolidCutoutX(canvas, ux, top + hgt * 0.20f, 7.5f)
         }
-        // 2) 우리 경로 — 지상 옆길: 밝은 녹색 솔리드 화살표 + 지면 막대
+        // 2) 우리 경로 — 지상 옆길: v0.99 (#11) 지하차도 방향(중앙)에서 위로 출발해 곡선으로 옆길로 휘어 빠지는 단일 연속 화살표
         val gx = cx + side * 28f
         canvas.drawRoundRect(gx - 16f, bottom - 3f, gx + 16f, bottom, 1.5f, 1.5f, solidGreen())
+        val sideSign = if (side < 0f) -1 else 1
+        val u0c = com.rokid.hud.shared.guide.UnderpassSideArrowPolicy.geometry(sideSign).startX
+        val perUnitC = 74f / 0.508f
+        val arrowPts = com.rokid.hud.shared.guide.UnderpassSideArrowPolicy.sample(sideSign, 32).map { u ->
+            floatArrayOf(ux + (u[0] - u0c) * perUnitC, top + 2f + u[1] * (bottom - top - 4f))
+        }
+        povFilledArrow(canvas, arrowPts, hudBrightGreen, hgt * 0.13f, hgt * 0.28f, hgt * 0.22f, halo = false)
         val arrowH = (hgt - 6f).coerceAtLeast(8f)
-        drawSolidGreenArrow(canvas, gx, bottom - 4f - arrowH * 0.41f, arrowH)
         val tp = ringPaint().apply {
             color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             textSize = 8.5f; textAlign = Paint.Align.CENTER

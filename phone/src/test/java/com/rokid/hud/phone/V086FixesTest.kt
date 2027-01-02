@@ -206,11 +206,11 @@ class V086FixesTest {
         // BluetoothAudioRouter 배선: speakAlert·speakCameraAlert 가 alertQueueMode 를 쓰고 발화 상태를 추적한다
         val alertFn = btAudio.substringAfter("fun speakAlert(text: String) {").substringBefore("/** v0.86: 도착 안내 전용 발화")
         assertTrue(alertFn.contains("val queue = alertQueueMode(text)"))
-        assertTrue(alertFn.contains("tts?.speak(text, queue, null, \"overspeed_alert\")"))
+        assertTrue(alertFn.contains("speakChecked(text, queue, \"overspeed_alert\")"))
         assertFalse(alertFn.contains("QUEUE_FLUSH"))
         val camFn = btAudio.substringAfter("fun speakCameraAlert(text: String) {").substringBefore("/** 지금 재생 중인 것이 카메라 경고 TTS 이면")
         assertTrue(camFn.contains("val queue = alertQueueMode(text)"))
-        assertTrue(camFn.contains("tts?.speak(text, queue, null, CAMERA_ALERT_ID)"))
+        assertTrue(camFn.contains("speakChecked(text, queue, CAMERA_ALERT_ID)"))
         assertFalse(camFn.contains("QUEUE_FLUSH"))
         assertTrue(btAudio.contains("private fun alertQueueMode(text: String?): Int"))
         assertTrue(btAudio.contains("GuidanceAudioPolicy.isArrivalVoice(text)"))

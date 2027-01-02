@@ -301,9 +301,9 @@ class V094AutoUpgradeTest {
             assertFalse("$f 에 its.go.kr 없음", text.contains("its.go.kr"))
         }
         // 버전
-        assertTrue(phoneGradle.contains("versionCode = 104"))
-        assertTrue(phoneGradle.contains("versionName = \"0.98\""))
-        assertTrue(glassesGradle.contains("versionCode = 104"))
-        assertTrue(glassesGradle.contains("versionName = \"0.98\""))
+        assertTrue(phoneGradle.contains("versionCode = 105"))
+        assertTrue(phoneGradle.contains("versionName = \"0.99\""))
+        assertTrue(glassesGradle.contains("versionCode = 105"))
+        assertTrue(glassesGradle.contains("versionName = \"0.99\""))
     }
 }

@@ -77,9 +77,9 @@ class V54UiWiringTest {
         assertTrue(repoFile("phone/src/main/java/com/rokid/hud/phone/RoutingEngine.kt").readText().contains("KakaoDirectionsClient"))
         assertTrue(hudView.contains("drawTripleLaneArrows"))
         // 버전 (v0.75 로 상향)
-        assertTrue(phoneGradle.contains("versionCode = 104"))
-        assertTrue(phoneGradle.contains("versionName = \"0.98\""))
-        assertTrue(glassesGradle.contains("versionCode = 104"))
-        assertTrue(glassesGradle.contains("versionName = \"0.98\""))
+        assertTrue(phoneGradle.contains("versionCode = 105"))
+        assertTrue(phoneGradle.contains("versionName = \"0.99\""))
+        assertTrue(glassesGradle.contains("versionCode = 105"))
+        assertTrue(glassesGradle.contains("versionName = \"0.99\""))
     }
 }

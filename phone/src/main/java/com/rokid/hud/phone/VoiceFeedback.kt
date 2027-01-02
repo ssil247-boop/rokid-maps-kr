@@ -51,7 +51,9 @@ data class VoiceFeedbackMeta(
     /** v0.72: 제보 시점 진행 방위(도, -1 모름) */
     val headingDeg: Double = -1.0,
     /** v0.72: 제보 시점 진행 방향(`북`·`북동` … 모르면 빈 문자열) */
-    val direction: String = ""
+    val direction: String = "",
+    /** v0.99 (#10 `v0.99-VOICE-TTS-SILENT-DEBUG-01`): 제보 시점 TTS 상태 진단(준비·게이트·볼륨·BT 라우팅·마지막 speak 결과) */
+    val ttsStatus: String = ""
 )
 
 object VoiceFeedbackPolicy {
@@ -99,6 +101,8 @@ object VoiceFeedbackPolicy {
         o.put("maneuver", meta.maneuver)
         o.put("distToNextM", meta.distToNextM)
         o.put("travelMode", meta.travelMode)
+        // v0.99 (#10): 다음 음성제보 JSON 부터 TTS 상태를 함께 남긴다(무음 원인 추적, 개인정보 없음)
+        if (meta.ttsStatus.isNotBlank()) o.put("ttsStatus", meta.ttsStatus.take(600))
         if (extraLogTail.isNotBlank()) o.put("logTail", extraLogTail.takeLast(4000))
         return o.toString()
     }
