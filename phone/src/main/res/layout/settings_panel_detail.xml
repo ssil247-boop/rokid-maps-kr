@@ -760,6 +760,217 @@
         android:background="#2A2A2A"
         android:layout_marginVertical="4dp" />
 
+    <!-- v1.00 (#1 `v1.00-OPENFREEMAP-DUAL-ENGINE-01`): 폰 지도 엔진 듀얼 토글 — 기존 OSM(기본) / 벡터지도 (3D) -->
+    <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingVertical="12dp">
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="지도 엔진 (v1.00 · 폰 전용)"
+    android:textColor="#E0E0E0"
+    android:textSize="15sp" />
+
+    <TextView
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:text="기존 OSM(기본)은 지금까지의 래스터 지도 그대로입니다. 벡터지도(3D)는 OpenFreeMap + MapLibre 로 3D 건물을 표시합니다(64비트 기기만 · 초기화/스타일 실패·오프라인 시 기존 OSM 자동 폴백 · 출처 © OpenFreeMap © OpenStreetMap 항상 표시). 안경 앱은 변경 없습니다."
+    android:textColor="#757575"
+    android:textSize="12sp"
+    android:layout_marginTop="2dp" />
+
+    <RadioGroup
+    android:id="@+id/radioGroupMapEngine"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:layout_marginTop="6dp">
+
+        <RadioButton
+        android:id="@+id/radioMapEngineOsm"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="기존 OSM (기본 · 안정)"
+        android:textColor="#E0E0E0"
+        android:checked="true" />
+
+        <RadioButton
+        android:id="@+id/radioMapEngineVector"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="벡터지도 (3D · OpenFreeMap)"
+        android:textColor="#E0E0E0" />
+    </RadioGroup>
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A"
+        android:layout_marginVertical="4dp" />
+
+    <!-- v1.00 (#1): 주간/야간 스타일 — 자동(일몰 전환: 19시~07시·터널) / 주간(Balni-Day) / 야간(Balni-Night) -->
+    <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingVertical="12dp">
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="지도 주간/야간 스타일"
+    android:textColor="#E0E0E0"
+    android:textSize="15sp" />
+
+    <TextView
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:text="벡터지도(3D)에서만 적용됩니다. 주간 Balni-Day 는 도로 대비를 높이고 안전 관련 POI만 남기며, 야간 Balni-Night 는 어두운 배경에 고속도로·간선을 밝혀 도로 식별을 돕습니다. 자동은 기존 야간 기준(19시~07시)과 터널 진입을 따릅니다."
+    android:textColor="#757575"
+    android:textSize="12sp"
+    android:layout_marginTop="2dp" />
+
+    <RadioGroup
+    android:id="@+id/radioGroupMapTheme"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:layout_marginTop="6dp">
+
+        <RadioButton
+        android:id="@+id/radioMapThemeAuto"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="자동 (일몰 전환)"
+        android:textColor="#E0E0E0"
+        android:checked="true" />
+
+        <RadioButton
+        android:id="@+id/radioMapThemeDay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="주간 (Balni-Day)"
+        android:textColor="#E0E0E0" />
+
+        <RadioButton
+        android:id="@+id/radioMapThemeNight"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="야간 (Balni-Night)"
+        android:textColor="#E0E0E0" />
+    </RadioGroup>
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A"
+        android:layout_marginVertical="4dp" />
+
+    <LinearLayout style="@style/ToggleRow">
+
+    <LinearLayout
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical">
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="주행 중 3D 기울기 (45°)"
+    android:textColor="#E0E0E0"
+    android:textSize="15sp" />
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="벡터지도(3D)에서 차량 안내 중 속도가 있을 때만 기울입니다(최대 45°, 유휴·도보·정차 시 평면). 끄면 항상 평면으로 봅니다."
+    android:textColor="#757575"
+    android:textSize="12sp"
+    android:layout_marginTop="2dp" />
+    </LinearLayout>
+
+    <Switch
+    android:id="@+id/switchMapTilt3d"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:checked="true"
+    android:thumbTint="@color/switch_thumb_tint"
+    android:trackTint="@color/switch_track_tint" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A"
+        android:layout_marginVertical="4dp" />
+
+    <!-- v1.00 (#1): 안경 주변 건물(nbOl) ON/OFF · 1~5동 — 안경 하단 미니맵·도보 전용(상단 50% 순검정 유지) -->
+    <LinearLayout style="@style/ToggleRow">
+
+    <LinearLayout
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical">
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="안경 주변 건물 (주변 대형 건물 외곽선)"
+    android:textColor="#E0E0E0"
+    android:textSize="15sp" />
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="안경 하단 미니맵·도보 화면에 현재 위치 160m 안 5층 이상 대형 건물 외곽선을 흐리게 표시합니다(기본 켜짐 · 3동). 상단 0~50% 시야는 그대로 비웁니다."
+    android:textColor="#757575"
+    android:textSize="12sp"
+    android:layout_marginTop="2dp" />
+    </LinearLayout>
+
+    <Switch
+    android:id="@+id/switchNearbyHudBuildings"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:checked="true"
+    android:thumbTint="@color/switch_thumb_tint"
+    android:trackTint="@color/switch_track_tint" />
+    </LinearLayout>
+
+    <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingVertical="8dp">
+
+    <TextView
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:text="안경 주변 건물 표시 수 (1~5동)"
+    android:textColor="#A5D6A7"
+    android:textSize="12sp" />
+
+    <Spinner
+    android:id="@+id/spinnerNearbyHudMax"
+    android:layout_width="match_parent"
+    android:layout_height="44dp"
+    android:layout_marginTop="6dp"
+    android:background="@drawable/bg_search" />
+    </LinearLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#2A2A2A"
+        android:layout_marginVertical="4dp" />
+
     <LinearLayout style="@style/ToggleRow">
 
     <LinearLayout

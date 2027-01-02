@@ -144,7 +144,8 @@ class RouteApiSettingsV33Test {
         RouteApiSettingsStore.saveSponsorUrl(legacy, "https://example.com/sponsor")
         val legacyBefore = legacy.snapshot()
         // v6.0: API 키 11(서울 T Data·경찰청 신호 키 + 카카오 REST 키 + 오피넷 키) + provider + sponsor_url + 교차로 ID = 14
-        assertEquals(14, legacyBefore.size)
+        // v1.00 (#2): 공공 API 3종(교통링크·브이월드·건축물대장) 키 추가 → 17
+        assertEquals(17, legacyBefore.size)
         assertTrue(legacyBefore.keys.containsAll(RouteApiSettingsStore.SECRET_KEYS))
 
         val secure = FakeStore()

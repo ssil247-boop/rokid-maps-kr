@@ -301,8 +301,11 @@ class V59FixesTest {
 
     @Test
     fun `8 폰 지도는 교통 혼잡 구간을 색으로 덧그리고 글래스는 trafficRanges 를 받는다`() {
-        assertTrue(main.contains("TrafficInfoPolicy.congestedSpans(trafficStr, segCount)"))
-        assertTrue(main.contains("TrafficInfoPolicy.phoneColor(ts.level)"))
+        // v1.00 (#1): 경로·교통 모델은 렌더러 중립 SSOT(MapRenderModelBuilder) 로 이동 — OSM·벡터 두 엔진이 같은 모델을 그린다
+        val mapModel = repoFile("phone/src/main/java/com/rokid/hud/phone/MapRenderModel.kt").readText()
+        assertTrue(mapModel.contains("TrafficInfoPolicy.congestedSpans(trafficRanges, segCount)"))
+        assertTrue(main.contains("TrafficInfoPolicy.phoneColor(level)"))
+        assertTrue(main.contains("MapRenderModelBuilder.routeModelFor("))
         assertTrue(svc.contains("lastTrafficRanges = trafficRanges"))
         val glassesState = repoFile("glasses/src/main/java/com/rokid/hud/glasses/HudState.kt").readText()
         val glassesBt = repoFile("glasses/src/main/java/com/rokid/hud/glasses/BluetoothClient.kt").readText()

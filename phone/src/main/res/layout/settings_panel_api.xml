@@ -783,6 +783,210 @@
             android:insetBottom="0dp" />
     </LinearLayout>
 
+    <!-- v1.00 (#2 `v1.00-USER-KEY-PUBLIC-APIS-01`): 무료 공공 API 3종 — 본인 키를 넣으면 그때만 조회, 비면 기존 무료 흐름 그대로 -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="2dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="4dp"
+        android:text="무료 공공 API (선택 · 본인 키를 넣은 항목만 동작 · 비어 있으면 기존 무료 흐름 그대로 · 키는 이 휴대폰에만 암호화 저장)"
+        android:textColor="#FFCC80"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <!-- v1.00 (#2 `v1.00-USER-KEY-PUBLIC-APIS-01`): 교통링크 OpenAPI 키 (공공데이터포털 15056674 · 국토교통부 · 실시간 링크 보조) -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="2dp"
+        android:layout_marginBottom="3dp"
+        android:text="교통링크 OpenAPI 키 (공공데이터포털 15056674 · 국토교통부 · 실시간 링크 보조)"
+        android:textColor="#A5D6A7"
+        android:textSize="12sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="6dp">
+
+        <EditText
+            android:layout_weight="1"
+            android:id="@+id/etTrafficLinkKey"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:hint="값 입력 (비워 두면 미사용)"
+            android:inputType="text"
+            android:maxLines="1"
+            android:background="@drawable/bg_search"
+            android:paddingHorizontal="12dp"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#757575"
+            android:layout_marginBottom="6dp" />
+
+        <Button
+            android:id="@+id/btnToggle_etTrafficLinkKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="👁️ 보기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#B9F6CA"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnCopy_etTrafficLinkKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="📋 복사"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FFCC80"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
+
+    <!-- v1.00 (#2 `v1.00-USER-KEY-PUBLIC-APIS-01`): 브이월드(vworld) 인증키 (역지오코딩 · 일 4만 건 · 약관상 저장·캐시 없음 · 키 없으면 미사용) -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="2dp"
+        android:layout_marginBottom="3dp"
+        android:text="브이월드(vworld) 인증키 (역지오코딩 · 일 4만 건 · 약관상 저장·캐시 없음 · 키 없으면 미사용)"
+        android:textColor="#A5D6A7"
+        android:textSize="12sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="6dp">
+
+        <EditText
+            android:layout_weight="1"
+            android:id="@+id/etVworldKey"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:hint="값 입력 (비워 두면 미사용)"
+            android:inputType="text"
+            android:maxLines="1"
+            android:background="@drawable/bg_search"
+            android:paddingHorizontal="12dp"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#757575"
+            android:layout_marginBottom="6dp" />
+
+        <Button
+            android:id="@+id/btnToggle_etVworldKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="👁️ 보기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#B9F6CA"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnCopy_etVworldKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="📋 복사"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FFCC80"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
+
+    <!-- v1.00 (#2 `v1.00-USER-KEY-PUBLIC-APIS-01`): 건축물대장 키 (공공데이터포털 15134735 · 건축HUB · 일 1만 건 · OSM 높이 누락 건물 보조) -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="2dp"
+        android:layout_marginBottom="3dp"
+        android:text="건축물대장 키 (공공데이터포털 15134735 · 건축HUB · 일 1만 건 · OSM 높이 누락 건물 보조)"
+        android:textColor="#A5D6A7"
+        android:textSize="12sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="6dp">
+
+        <EditText
+            android:layout_weight="1"
+            android:id="@+id/etBuildingLedgerKey"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:hint="값 입력 (비워 두면 미사용)"
+            android:inputType="text"
+            android:maxLines="1"
+            android:background="@drawable/bg_search"
+            android:paddingHorizontal="12dp"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#757575"
+            android:layout_marginBottom="6dp" />
+
+        <Button
+            android:id="@+id/btnToggle_etBuildingLedgerKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="👁️ 보기"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#B9F6CA"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+
+        <Button
+            android:id="@+id/btnCopy_etBuildingLedgerKey"
+            android:layout_width="wrap_content"
+            android:layout_height="42dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:layout_marginStart="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:text="📋 복사"
+            android:backgroundTint="#2A2A2A"
+            android:textColor="#FFCC80"
+            android:textSize="11sp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp" />
+    </LinearLayout>
+
     <!-- v6.2 (사용자 지시 3): 원터치 음성 피드백 자동 업로드 — 비공개 GitHub 저장소 feedback/ 폴더 -->
     <TextView
         android:layout_width="match_parent"

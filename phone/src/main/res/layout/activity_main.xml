@@ -9,11 +9,35 @@
     android:layout_height="match_parent"
     android:background="#121212">
 
-    <!-- 전면 지도: 메인·길안내 공용 -->
-    <org.osmdroid.views.MapView
-        android:id="@+id/navMapView"
+    <!-- 전면 지도: 메인·길안내 공용 — v1.00 (#1): 컨테이너 안에 기존 OSM(navMapView)과 벡터지도(MapLibre)를 겹쳐 둔다 -->
+    <FrameLayout
+        android:id="@+id/mapContainer"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent">
+
+        <org.osmdroid.views.MapView
+            android:id="@+id/navMapView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <!-- v1.00 (#1): 벡터지도(3D) 출처 — 기존 OSM 모드에서는 숨긴다. OpenFreeMap 약관 필수 표기 -->
+        <TextView
+            android:id="@+id/navVectorAttribution"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="6dp"
+            android:layout_marginBottom="2dp"
+            android:background="#99000000"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:paddingTop="1dp"
+            android:paddingBottom="1dp"
+            android:text="© OpenFreeMap © OpenStreetMap"
+            android:textColor="#FFFFFF"
+            android:textSize="10sp"
+            android:visibility="gone" />
+    </FrameLayout>
 
     <!-- ═══════════════════════════════════════════════════════════════ -->
     <!-- 메인 심플 화면                                                    -->

@@ -43,7 +43,13 @@ data class RouteApiKeys(
     /** v5.3: 카카오디벨로퍼스 REST API 키 — 카카오모빌리티 길찾기(차량) · 카카오 로컬 장소 검색(카카오맵 설정 시) */
     val kakaoRestKey: String = "",
     /** v6.0 S4-08: 오피넷(한국석유공사) 주유소 가격 인증키 — 평문 prefs 에서 암호화 저장소로 이전 */
-    val opinetKey: String = ""
+    val opinetKey: String = "",
+    /** v1.00 (#2 `v1.00-USER-KEY-PUBLIC-APIS-01`): 교통링크 OpenAPI(15056674) 본인 키 */
+    val trafficLinkKey: String = "",
+    /** v1.00 (#2): 브이월드(vworld) 오픈API 본인 키 — 역지오코딩(일 4만 건), 저장·캐시 금지 */
+    val vworldKey: String = "",
+    /** v1.00 (#2): 건축물대장(15134735) 본인 키 — 건축HUB 표제부 높이 보강(일 1만 건) */
+    val buildingLedgerKey: String = ""
 ) {
     val hasTmap: Boolean get() = tmapKey.isNotBlank()
     val hasOdsay: Boolean get() = odsayKey.isNotBlank()
@@ -57,6 +63,10 @@ data class RouteApiKeys(
     val hasPoliceSignal: Boolean get() = policeSignalKey.isNotBlank()
     /** v5.3: 카카오 REST API 키 사용 가능 여부(카카오모빌리티 길찾기·카카오 로컬 검색) */
     val hasKakao: Boolean get() = kakaoRestKey.isNotBlank()
+    /** v1.00: 공공 API 3종(교통링크·브이월드·건축물대장) — 비어 있으면 각 클라이언트가 아무 요청도 하지 않는다 */
+    val hasTrafficLink: Boolean get() = trafficLinkKey.isNotBlank()
+    val hasVworld: Boolean get() = vworldKey.isNotBlank()
+    val hasBuildingLedger: Boolean get() = buildingLedgerKey.isNotBlank()
 
     /** True when at least one source can give real-time transit arrivals. */
     val hasTransitRealtime: Boolean get() = hasDataGoKr || hasSeoulSubway
@@ -193,11 +203,16 @@ object RouteApiSettingsStore {
     const val KEY_KAKAO_REST = "kakao_rest_api_key"
     /** v6.0 S4-08: 오피넷 인증키 */
     const val KEY_OPINET = "opinet_key"
+    /** v1.00 (#2): 공공 API 3종 본인 키 */
+    const val KEY_TRAFFIC_LINK = "traffic_link_key"
+    const val KEY_VWORLD = "vworld_key"
+    const val KEY_BUILDING_LEDGER = "building_ledger_key"
 
     /** v3.2 이하 평문 저장소에 있던 API 키·비밀값 키 목록. */
     val SECRET_KEYS = listOf(
         KEY_TMAP, KEY_ODSAY, KEY_GOOGLE, KEY_NAVER_ID, KEY_NAVER_SECRET,
-        KEY_DATA_GO_KR, KEY_SEOUL_SUBWAY, KEY_SEOUL_TDATA, KEY_POLICE_SIGNAL, KEY_KAKAO_REST, KEY_OPINET
+        KEY_DATA_GO_KR, KEY_SEOUL_SUBWAY, KEY_SEOUL_TDATA, KEY_POLICE_SIGNAL, KEY_KAKAO_REST, KEY_OPINET,
+        KEY_TRAFFIC_LINK, KEY_VWORLD, KEY_BUILDING_LEDGER
     )
 
     /** 기본 후원 링크 — 성실님 카카오페이 송금 QR 링크 */
@@ -216,6 +231,9 @@ object RouteApiSettingsStore {
         val seoulItst = store.getString(KEY_SEOUL_ITST, "") ?: ""
         val kakaoRest = store.getString(KEY_KAKAO_REST, "") ?: ""
         val opinet = store.getString(KEY_OPINET, "") ?: ""
+        val trafficLink = store.getString(KEY_TRAFFIC_LINK, "") ?: ""
+        val vworld = store.getString(KEY_VWORLD, "") ?: ""
+        val buildingLedger = store.getString(KEY_BUILDING_LEDGER, "") ?: ""
         val savedProvider = store.getString(KEY_PROVIDER, null)
         val storedProvider = if (savedProvider.isNullOrBlank()) RoutingProvider.AUTO else RoutingProvider.fromKey(savedProvider)
         val hasTmap = tmap.isNotBlank()
@@ -239,7 +257,10 @@ object RouteApiSettingsStore {
             policeSignalKey = policeSignal,
             seoulSignalItstId = seoulItst,
             kakaoRestKey = kakaoRest,
-            opinetKey = opinet
+            opinetKey = opinet,
+            trafficLinkKey = trafficLink,
+            vworldKey = vworld,
+            buildingLedgerKey = buildingLedger
         )
     }
 
@@ -257,6 +278,9 @@ object RouteApiSettingsStore {
         store.putString(KEY_SEOUL_ITST, keys.seoulSignalItstId.trim())
         store.putString(KEY_KAKAO_REST, keys.kakaoRestKey.trim())
         store.putString(KEY_OPINET, keys.opinetKey.trim())
+        store.putString(KEY_TRAFFIC_LINK, keys.trafficLinkKey.trim())
+        store.putString(KEY_VWORLD, keys.vworldKey.trim())
+        store.putString(KEY_BUILDING_LEDGER, keys.buildingLedgerKey.trim())
     }
 
     /** 후원 버튼(`커피 한 잔 후원하기`)에 연결할 링크 — 기본값은 카카오페이 송금 링크. */

@@ -4725,6 +4725,9 @@ class HudStreamingService : Service() {
     /** v5.0: 자동 확대 강도(0..1) — 폰 지도가 목표 줌을 정할 때 읽는다. */
     fun dynamicZoomBoost(): Float = if (v5ExtrasOn()) dynamicZoomTracker.boost else 0f
 
+    /** v1.00 (#1 `v1.00-OPENFREEMAP-DUAL-ENGINE-01`): 벡터지도 3D 기울기 판정용 현재 속도(km/h). */
+    fun speedKmhNow(): Double = lastSpeed.coerceAtLeast(0f) * 3.6
+
     /** v0.81 (MAP-SPEED-AUTO-ZOOM-01): 차량 속도 자동 확대·축소 배율 — 저속 ×1.22 · 중속 ×1 · 고속 ×0.86(히스테리시스 ±5km/h) */
     @Volatile private var speedZoomTier: com.rokid.hud.shared.guide.SpeedAutoZoomPolicy.Tier? = null
     fun speedZoomFactor(): Float {
@@ -4931,7 +4934,14 @@ class HudStreamingService : Service() {
         Thread {
             try {
                 val info = PlaceDetailClient.reverse(applicationContext, lat, lng)
-                if (info.adminLabel.isNotBlank()) adminLabelCache = info.adminLabel
+                if (info.adminLabel.isNotBlank()) {
+                    adminLabelCache = info.adminLabel
+                } else {
+                    // v1.00 (#2 `v1.00-USER-KEY-PUBLIC-APIS-01`): 브이월드 키가 있을 때만 역지오코딩 폴백(비면 즉시 null — 무요청).
+                    //   약관상 응답을 저장하지 않는다(메모리 캐시만).
+                    val vw = try { PublicUserKeyClients.reverseGeocodeVWorld(applicationContext, lat, lng) } catch (_: Exception) { null }
+                    if (!vw.isNullOrBlank()) adminLabelCache = vw
+                }
             } catch (_: Exception) {
             } finally {
                 adminLookupRunning = false

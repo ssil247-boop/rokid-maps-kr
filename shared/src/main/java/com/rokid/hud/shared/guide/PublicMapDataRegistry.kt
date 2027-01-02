@@ -46,6 +46,19 @@ object PublicMapDataRegistry {
     const val SRC_NODELINK_TURNINFO = "nodelink_turninfo"
     const val SRC_OSM_OVERPASS = "osm_overpass"
     const val SRC_OSM_TILES = "osm_tiles"
+    /** v1.00 (#1 `v1.00-OPENFREEMAP-DUAL-ENGINE-01`): 폰 벡터지도(3D) — OpenFreeMap 벡터타일 + Balni-Day/Night 스타일 포크 */
+    const val SRC_OPENFREEMAP_VECTOR = "openfreemap_vector"
+    /** v1.00 (#2 `v1.00-USER-KEY-PUBLIC-APIS-01`): 교통링크 OpenAPI(15056674) — 사용자 본인 키 입력 시에만 */
+    const val SRC_TRAFFIC_LINK_OPENAPI = "traffic_link_openapi"
+    /** v1.00 (#2): 브이월드 오픈API — 사용자 본인 키 입력 시에만(결과 저장·캐시 금지) */
+    const val SRC_VWORLD_OPENAPI = "vworld_openapi"
+    /** v1.00 (#2): 건축HUB 건축물대장(15134735) — 사용자 본인 키 입력 시에만 */
+    const val SRC_BUILDING_LEDGER = "building_ledger"
+    /*
+     * v1.00 (#3 `v1.00-NGII-HD-MAP-STUDY-01`): 국토지리정보원 정밀도로지도(15059912)는 대용량 SHP·로그인·전용 전송 S/W·
+     * 판매/배포 시 간행심사(공간정보법 §15) 이슈로 **앱에 탑재하지 않는다**(통째 번들 금지 · 로그인/간행심사 우회 금지).
+     * 차선·정지선·신호기 사전 추출 가능성과 제약은 `notes/balni-navi-v100-ngii-hd-map-study.md` 연구 메모 참고.
+     */
     const val SRC_TMAP = "tmap_route"
     const val SRC_ODSAY = "odsay_transit"
     const val SRC_USER_REPORT = "user_report"
@@ -105,6 +118,26 @@ object PublicMapDataRegistry {
             SRC_OSM_TILES, "OpenStreetMap 타일",
             "OpenStreetMap contributors", "ODbL 1.0",
             "안경 미니맵·폰 지도 타일 (온라인 조회, 출처 표기)", bundled = false
+        ),
+        Source(
+            SRC_OPENFREEMAP_VECTOR, "OpenFreeMap 벡터지도(3D) · Balni-Day/Balni-Night 스타일",
+            "OpenFreeMap · OpenMapTiles · OpenStreetMap contributors", "ODbL 1.0 (스타일 MIT)",
+            "폰 전용 벡터지도(3D 건물 render_height) — MapLibre Native Android OpenGL 13.9.0 · 기존 OSM 듀얼 토글(기본 OSM) · 출처 © OpenFreeMap © OpenStreetMap 항상 표시 · 오프라인은 사용자가 시작하는 다운로드만(1건 ≤3,000타일·≤50MB·고유 UA)", bundled = false
+        ),
+        Source(
+            SRC_TRAFFIC_LINK_OPENAPI, "국토교통부 교통링크 OpenAPI (15056674)",
+            "국토교통부 국가공간정보센터 (data.go.kr)", "공공누리 1유형",
+            "사용자 본인 키를 입력한 경우에만 실시간 링크 속성 보조(비면 미사용 — 기존 무료 흐름 그대로)", bundled = false
+        ),
+        Source(
+            SRC_VWORLD_OPENAPI, "브이월드 오픈API (역지오코딩)",
+            "국토교통부 공간정보 오픈플랫폼 (vworld.kr)", "공공누리 1유형",
+            "사용자 본인 키를 입력한 경우에만 행정동 역지오코딩 보조(비면 미사용 — 기존 무료 흐름 그대로) — 약관상 결과 저장·로컬 캐시 금지(vworldTileCachingAllowed() == false · 공간정보 국외 반출 금지)", bundled = false
+        ),
+        Source(
+            SRC_BUILDING_LEDGER, "국토교통부 건축HUB 건축물대장 (15134735)",
+            "국토교통부 건축문화경관과 (data.go.kr)", "공공누리 1유형",
+            "사용자 본인 키를 입력한 경우에만 OSM 높이 누락 건물의 표제부 높이(heit) 보조(비면 미사용)", bundled = false
         ),
         Source(
             SRC_TMAP, "TMAP 경로·교통 정보",

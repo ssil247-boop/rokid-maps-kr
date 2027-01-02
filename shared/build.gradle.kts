@@ -16,8 +16,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    // v1.00: Kotlin 2.3.20 — kotlinOptions DSL 제거에 맞춰 compilerOptions 로 이전(jvmTarget 17 동일)
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
 }
 

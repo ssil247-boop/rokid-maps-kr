@@ -158,7 +158,8 @@ class V099FixesTest {
     fun `V099_11 지하차도 옆길 세 곳 모두 곡선 화살표를 쓰고 아치 안 화살표는 없다`() {
         // 중앙 확장(KIND_UNDERPASS_SIDE)
         val midFn = view.substringAfter("K.KIND_UNDERPASS_SIDE, K.KIND_OVERPASS_BELOW -> {").substringBefore("} else {")
-        assertTrue(midFn.contains("underpassSideArrowPts(side = if (mirror) -1 else 1, lw = 220f, lh = 100f, topInset = 12f)"))
+        // v1.00 (#4): 이중 반전 수정 — PovBox(mirror) 가 대칭하고 로컬 기하는 항상 side = 1 (하단 3분할·POV 와 동일)
+        assertTrue(midFn.contains("underpassSideArrowPts(side = 1, lw = 220f, lh = 100f, topInset = 12f)"))
         assertFalse(midFn.contains("floatArrayOf(120f, 100f)"))
         // 하단 3분할 그래픽
         val sideFn = view.substringAfter("private fun drawTripleUnderpassSideGraphic(").substringBefore("private fun drawTripleJunctionCompare(")

@@ -18,8 +18,8 @@ android {
         applicationId = "com.rokid.hud.phone"
         minSdk = 28
         targetSdk = 36
-        versionCode = 105
-        versionName = "0.99"
+        versionCode = 106
+        versionName = "1.00"
 
         buildConfigField("String", "ROKID_CLIENT_ID",
             "\"${localProps.getProperty("rokid.client.id", "")}\"")
@@ -42,8 +42,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    // v1.00: Kotlin 2.3.20 — kotlinOptions DSL 제거에 맞춰 compilerOptions 로 이전(jvmTarget 17 동일)
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
 
     testOptions {
@@ -51,7 +54,13 @@ android {
     }
 
     packaging {
-        jniLibs { useLegacyPackaging = false }
+        jniLibs {
+            useLegacyPackaging = false
+            // v1.00 (#1): MapLibre 는 arm64-v8a 만 포함한다(32비트 기기는 기존 OSM 폴백 — APK +12MB 절감).
+            excludes += "lib/armeabi-v7a/libmaplibre.so"
+            excludes += "lib/x86/libmaplibre.so"
+            excludes += "lib/x86_64/libmaplibre.so"
+        }
     }
 }
 
@@ -63,6 +72,8 @@ dependencies {
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("com.google.android.gms:play-services-location:21.1.0")
     implementation("org.osmdroid:osmdroid-android:6.1.20")
+    // v1.00 (#1 `v1.00-OPENFREEMAP-DUAL-ENGINE-01`): OpenFreeMap 벡터지도(3D) — OpenGL ES 아티팩트만(폰 전용, 안경 모듈 미포함)
+    implementation("org.maplibre.gl:android-sdk-opengl:13.9.0")
     // v3.3: API 키 암호화 저장 (EncryptedSharedPreferences, AES256_GCM)
     implementation("androidx.security:security-crypto:1.1.0")
     // v6.4 지시 3: 내비 종료 시 음성 제보 자동 일괄 업로드(WorkManager)

@@ -5348,7 +5348,10 @@ class HudView @JvmOverloads constructor(
                     }
                     // v0.99 (#11 `v0.99-UNDERPASS-SIDE-ARROW-CURVE-01`): 지하차도 아치 안에 진행 화살표 0개.
                     //   옆길 화살표는 중앙(지하차도 방향)에서 수직 상승 출발 → 부드러운 단일 베지어로 우측(좌측은 대칭) 옆길로 휘어 빠진다.
-                    val arrow = underpassSideArrowPts(side = if (mirror) -1 else 1, lw = 220f, lh = 100f, topInset = 12f).map { b.p(it[0], it[1]) }
+                    // v1.00 (#4 `v1.00-UNDERPASS-SIDE-LEFT-DOUBLE-MIRROR-01`): PovBox(mirror = side < 0) 가 이미 X축을 대칭한다.
+                    //   여기서 side=-1 을 또 넘기면 이중 반전(+1)되어 중앙 화살표가 아치 안(우측)으로 그려졌다 —
+                    //   로컬 점열은 항상 오른쪽 옆길(side = 1) 기하로 고정하고 미러링은 PovBox 만 담당한다(하단 3분할·POV 와 동일).
+                    val arrow = underpassSideArrowPts(side = 1, lw = 220f, lh = 100f, topInset = 12f).map { b.p(it[0], it[1]) }
                     povPolyline(canvas, povOffsetPolyline(arrow, b.sz(5f), rightHand = false), povPaint(dim, 120, b.sz(1.8f)))
                     povFilledArrow(canvas, arrow, bright, b.sz(12f), b.sz(24f), b.sz(17f), halo = true)
                     val label = listOf("옆길", if (e.showsDist) K.distanceLabel(e.distM) else "").filter { it.isNotBlank() }.joinToString(" ")

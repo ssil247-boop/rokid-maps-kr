@@ -390,6 +390,33 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etSeoulSignalItstId: EditText
     private lateinit var etPoliceSignalKey: EditText
     private lateinit var etSponsorUrl: EditText
+    // v1.00 (#2 `v1.00-USER-KEY-PUBLIC-APIS-01`): 무료 공공 API 3종 본인 키 입력칸 (교통링크 · 브이월드 · 건축물대장)
+    private lateinit var etTrafficLinkKey: EditText
+    private lateinit var etVworldKey: EditText
+    private lateinit var etBuildingLedgerKey: EditText
+
+    // ── v1.00 (#1 `v1.00-OPENFREEMAP-DUAL-ENGINE-01`): 폰 지도 엔진 듀얼 토글 · 벡터지도(MapLibre 3D) ──
+    private var vectorMapController: VectorMapController? = null
+    private var activeMapEngine: MapEngine = MapEngine.OSM
+    private var vectorSessionFallback: Boolean = false
+    private var currentMapStyle: MapStyleKind? = null
+    private var mapThemeMode: MapThemeMode = MapThemeMode.AUTO
+    private var mapTilt3d: Boolean = true
+    private var navVectorAttribution: TextView? = null
+    private lateinit var radioGroupMapEngine: RadioGroup
+    private lateinit var radioMapEngineOsm: RadioButton
+    private lateinit var radioMapEngineVector: RadioButton
+    private lateinit var radioGroupMapTheme: RadioGroup
+    private lateinit var radioMapThemeAuto: RadioButton
+    private lateinit var radioMapThemeDay: RadioButton
+    private lateinit var radioMapThemeNight: RadioButton
+    private lateinit var switchMapTilt3d: Switch
+    private lateinit var switchNearbyHudBuildings: Switch
+    private lateinit var spinnerNearbyHudMax: Spinner
+    /** 벡터지도에 그릴 최신 렌더러 중립 모델(3경로 공용) */
+    private var vectorRouteModel: MapRouteModel = MapRouteModel()
+    private var idleRouteWaypoints: List<Waypoint> = emptyList()
+    private var placeOutlinePolygons: List<MapPolygon> = emptyList()
     private lateinit var btnSaveApiKeys: Button
 
     private lateinit var spinnerCacheSize: Spinner
@@ -568,6 +595,10 @@ class MainActivity : AppCompatActivity() {
                 // v0.98 (#5 A3): 주변 대형 건물(높이·층수 있는 5층↑) 얇은 외곽선 + 이름 있는 건물 라벨
                 updateNearbyBuildingOutlines()
                 navMapView.invalidate()
+                // v1.00 (#1): 벡터지도(3D) 모드면 같은 위치·줌·회전·진행방향 입력으로 MapLibre 카메라·오버레이를 갱신한다
+                if (activeMapEngine == MapEngine.VECTOR) {
+                    renderVectorNow(lat, lng, navMapZoom, navMapOrientationDeg, travelHeading, walking)
+                }
             } catch (e: Exception) {
                 // v5.1: 200ms 틱에서 예외가 나도 앱을 죽이지 않고 기록만 남긴다.
                 recordNonFatal("navMapUpdate", e)
@@ -741,6 +772,10 @@ class MainActivity : AppCompatActivity() {
             m.setVisible(true)
         }
         navMapView.invalidate()
+        // v1.00 (#1): 유휴 화면도 벡터지도(3D)면 같은 중심·줌으로 카메라를 맞춘다
+        if (activeMapEngine == MapEngine.VECTOR) {
+            renderVectorNow(lat, lng, navMapZoom, 0.0, 0.0, false)
+        }
     }
 
     /**
@@ -1375,6 +1410,9 @@ class MainActivity : AppCompatActivity() {
             }
             navMapView.overlays.add(line)
             idleRouteOverlays = listOf(line)
+            // v1.00 (#1): 벡터지도(3D)에도 같은 선택 경로선을 그린다(3경로 패리티)
+            idleRouteWaypoints = result.waypoints
+            pushVectorModel()
             navMapView.invalidate()
         } catch (e: Exception) {
             recordNonFatal("drawIdleRouteOnMap", e)
@@ -1390,6 +1428,8 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
         }
         idleRouteOverlays = emptyList()
+        idleRouteWaypoints = emptyList()
+        pushVectorModel()
     }
 
     /**
@@ -2374,6 +2414,9 @@ class MainActivity : AppCompatActivity() {
         etFeedbackRepo = findViewById(R.id.etFeedbackRepo)
         etFeedbackToken = findViewById(R.id.etFeedbackToken)
         etSponsorUrl = findViewById(R.id.etSponsorUrl)
+        etTrafficLinkKey = findViewById(R.id.etTrafficLinkKey)
+        etVworldKey = findViewById(R.id.etVworldKey)
+        etBuildingLedgerKey = findViewById(R.id.etBuildingLedgerKey)
         btnSaveApiKeys = findViewById(R.id.btnSaveApiKeys)
         setupApiSettingsUi()
         maybeShowPersonalApiKeyNoticeOnce()
@@ -2407,6 +2450,8 @@ class MainActivity : AppCompatActivity() {
         fuelStatusText = findViewById(R.id.fuelStatusText)
         mobileCameraText = findViewById(R.id.mobileCameraText)
         setupDrivingAssistUi()
+        // v1.00 (#1): 지도 엔진(기존 OSM / 벡터지도 3D) · 주간/야간 스타일 · 안경 주변 건물(nbOl) 설정
+        setupMapEngineUi()
     }
 
     /** v2.22: 과속 허용 속도·HUD 좌우 위치·주유소(유종·오피넷 키) 설정 UI */
@@ -3529,6 +3574,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         backCallback?.isEnabled = true
         navMapView.onResume()
+        try { vectorMapController?.onResume() } catch (_: Throwable) {}
         // v4.5: 화면이 다시 만들어졌거나 돌아온 경우에도 실제 서비스 상태와 화면을 맞춘다.
         syncStreamingStateOnResume()
         updateGlassesStatus()
@@ -3550,12 +3596,14 @@ class MainActivity : AppCompatActivity() {
         // v6.0 P5-18: 화면을 나가면 펼쳐 둔 API 키를 다시 가린다
         maskAllApiKeys()
         navMapView.onPause()
+        try { vectorMapController?.onPause() } catch (_: Throwable) {}
     }
 
     override fun onDestroy() {
         stopLocationStatusTicker()
         uiStateHandler.removeCallbacks(streamingConnectTimeoutRunnable)
         uiStateHandler.removeCallbacks(navStartTimeoutRunnable)
+        try { vectorMapController?.onDestroy() } catch (_: Throwable) {}
         btAudioRouter.release()
         wifiShareManager.release()
         if (bound) {
@@ -3564,6 +3612,16 @@ class MainActivity : AppCompatActivity() {
         }
         bindingRequested = false
         super.onDestroy()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        try { vectorMapController?.onSaveInstanceState(outState) } catch (_: Throwable) {}
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        try { vectorMapController?.onLowMemory() } catch (_: Throwable) {}
     }
 
     // ── Glasses status · v4.5 스트리밍 상태 동기화 ─────────────────────────────
@@ -4529,6 +4587,11 @@ class MainActivity : AppCompatActivity() {
                         if (level != 1) placeOutlineOverlays.add(poly)
                     }
                     placeOutlineOverlay = first
+                    // v1.00 (#1): 벡터지도(3D)에도 같은 장소 건물 윤곽(3단)을 그린다
+                    placeOutlinePolygons = layers.map { (level, pts) ->
+                        MapPolygon("outline", level, pts.map { MapLatLng(it[0], it[1]) })
+                    }
+                    pushVectorModel()
                     navMapView.invalidate()
                 } catch (_: Exception) {
                 }
@@ -5471,6 +5534,10 @@ class MainActivity : AppCompatActivity() {
         etSeoulTDataKey.setText(keys.seoulTDataKey)
         etSeoulSignalItstId.setText(keys.seoulSignalItstId)
         etPoliceSignalKey.setText(keys.policeSignalKey)
+        // v1.00 (#2): 무료 공공 API 3종 본인 키
+        etTrafficLinkKey.setText(keys.trafficLinkKey)
+        etVworldKey.setText(keys.vworldKey)
+        etBuildingLedgerKey.setText(keys.buildingLedgerKey)
         etSponsorUrl.setText(RouteApiSettings.loadSponsorUrl(this))
         // v0.95 (#6 PERSONAL-API-KEY-NOTICE-AND-ODSAY-FIRST-01): 키가 하나도 없으면 개인 API 키 필수 안내 배너를 보여 준다
         fun refreshPersonalKeyNotice() {
@@ -5503,7 +5570,11 @@ class MainActivity : AppCompatActivity() {
                     policeSignalKey = etPoliceSignalKey.text.toString(),
                     seoulSignalItstId = etSeoulSignalItstId.text.toString(),
                     // v6.0.1 긴급 핫픽스: 누락 시 API 키 저장 때 암호화 저장된 오피넷 키가 "" 로 덮여 사라졌다
-                    opinetKey = etOpinetKey.text.toString()
+                    opinetKey = etOpinetKey.text.toString(),
+                    // v1.00 (#2): 공공 API 3종 본인 키(비면 미사용 — 기존 무료 흐름 그대로)
+                    trafficLinkKey = etTrafficLinkKey.text.toString(),
+                    vworldKey = etVworldKey.text.toString(),
+                    buildingLedgerKey = etBuildingLedgerKey.text.toString()
                 )
             )
             RouteApiSettings.saveSponsorUrl(this, etSponsorUrl.text.toString())
@@ -5540,7 +5611,10 @@ class MainActivity : AppCompatActivity() {
             etSeoulSignalItstId to "etSeoulSignalItstId",
             etPoliceSignalKey to "etPoliceSignalKey",
             etOpinetKey to "etOpinetKey",
-            etFeedbackToken to "etFeedbackToken"
+            etFeedbackToken to "etFeedbackToken",
+            etTrafficLinkKey to "etTrafficLinkKey",
+            etVworldKey to "etVworldKey",
+            etBuildingLedgerKey to "etBuildingLedgerKey"
         )
         apiKeyFields = fields
         for ((edit, name) in fields) {
@@ -5628,6 +5702,284 @@ class MainActivity : AppCompatActivity() {
             }
         }
         navFullStepsList.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, items)
+    }
+
+    // ─────────────────────────────────────────────────────────────────────
+    // v1.00 (#1 `v1.00-OPENFREEMAP-DUAL-ENGINE-01`): 벡터지도(3D) · 지도 엔진 설정
+    // ─────────────────────────────────────────────────────────────────────
+
+    /**
+     * ⚙️ 설정 > 지도 엔진(기존 OSM / 벡터지도 3D) · 주간/야간 스타일 · 3D 기울기 · 안경 주변 건물(nbOl) UI.
+     * 기본값은 **기존 OSM** — v0.99 와 동작이 같다. 벡터는 64비트·비저메모리 기기에서만 켜지고 실패 시 자동 폴백한다.
+     */
+    private fun setupMapEngineUi() {
+        navVectorAttribution = findViewById(R.id.navVectorAttribution)
+        radioGroupMapEngine = findViewById(R.id.radioGroupMapEngine)
+        radioMapEngineOsm = findViewById(R.id.radioMapEngineOsm)
+        radioMapEngineVector = findViewById(R.id.radioMapEngineVector)
+        radioGroupMapTheme = findViewById(R.id.radioGroupMapTheme)
+        radioMapThemeAuto = findViewById(R.id.radioMapThemeAuto)
+        radioMapThemeDay = findViewById(R.id.radioMapThemeDay)
+        radioMapThemeNight = findViewById(R.id.radioMapThemeNight)
+        switchMapTilt3d = findViewById(R.id.switchMapTilt3d)
+        switchNearbyHudBuildings = findViewById(R.id.switchNearbyHudBuildings)
+        spinnerNearbyHudMax = findViewById(R.id.spinnerNearbyHudMax)
+        val container = findViewById<FrameLayout>(R.id.mapContainer)
+        vectorMapController = VectorMapController(
+            activity = this,
+            container = container,
+            crashLog = { label, t -> recordNonFatal(label, t) },
+            onFallback = { reason -> onVectorFallback(reason) }
+        )
+        mapThemeMode = MapEngineSettings.loadTheme(this)
+        mapTilt3d = MapEngineSettings.loadTilt3d(this)
+        when (mapThemeMode) {
+            MapThemeMode.AUTO -> radioMapThemeAuto.isChecked = true
+            MapThemeMode.DAY -> radioMapThemeDay.isChecked = true
+            MapThemeMode.NIGHT -> radioMapThemeNight.isChecked = true
+        }
+        radioGroupMapTheme.setOnCheckedChangeListener { _, checkedId ->
+            val mode = when (checkedId) {
+                R.id.radioMapThemeDay -> MapThemeMode.DAY
+                R.id.radioMapThemeNight -> MapThemeMode.NIGHT
+                else -> MapThemeMode.AUTO
+            }
+            mapThemeMode = mode
+            MapEngineSettings.saveTheme(this, mode)
+            if (activeMapEngine == MapEngine.VECTOR && !vectorSessionFallback) {
+                val style = currentStyleForNow()
+                if (MapEnginePolicy.shouldReloadStyle(currentMapStyle, style)) {
+                    currentMapStyle = style
+                    vectorMapController?.applyStyle(style)
+                }
+            }
+        }
+        switchMapTilt3d.isChecked = mapTilt3d
+        switchMapTilt3d.setOnCheckedChangeListener { _, checked ->
+            mapTilt3d = checked
+            MapEngineSettings.saveTilt3d(this, checked)
+        }
+        val savedEngine = MapEngineSettings.loadEngine(this)
+        if (savedEngine == MapEngine.VECTOR) radioMapEngineVector.isChecked = true else radioMapEngineOsm.isChecked = true
+        radioGroupMapEngine.setOnCheckedChangeListener { _, checkedId ->
+            val engine = if (checkedId == R.id.radioMapEngineVector) MapEngine.VECTOR else MapEngine.OSM
+            MapEngineSettings.saveEngine(this, engine)
+            if (engine == MapEngine.OSM) vectorSessionFallback = false
+            applyMapEngineSetting(engine, showNotice = true)
+        }
+        // v1.00 (#1): 안경 주변 건물(nbOl) ON/OFF · 1~5동 — 기존 NearbyBuildingClient 설정 API 를 그대로 쓴다
+        try { NearbyBuildingClient.loadHudSettings(this) } catch (_: Exception) {}
+        switchNearbyHudBuildings.isChecked = try { NearbyBuildingClient.isHudEnabled() } catch (_: Exception) { true }
+        spinnerNearbyHudMax.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item, listOf("1동", "2동", "3동", "4동", "5동")
+        )
+        val hudMaxNow = try { NearbyBuildingClient.hudMaxCount() } catch (_: Exception) { com.rokid.hud.shared.guide.NearbyBuildingPolicy.HUD_MAX_DEFAULT }
+        spinnerNearbyHudMax.setSelection((hudMaxNow - 1).coerceIn(0, 4), false)
+        fun saveNearbyHudSettings() {
+            val max = spinnerNearbyHudMax.selectedItemPosition + 1
+            try { NearbyBuildingClient.setHudSettings(this, switchNearbyHudBuildings.isChecked, max) } catch (_: Exception) {}
+        }
+        switchNearbyHudBuildings.setOnCheckedChangeListener { _, _ -> saveNearbyHudSettings() }
+        spinnerNearbyHudMax.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) { saveNearbyHudSettings() }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        // 저장된 엔진으로 시작 — 기본 OSM 이면 v0.99 와 완전히 동일하게 동작한다
+        applyMapEngineSetting(savedEngine, showNotice = false)
+    }
+
+    /** 지금 시각·터널 여부로 정할 지도 스타일 — 자동은 기존 야간 기준(19~07시)을 재사용한다. */
+    private fun currentStyleForNow(): MapStyleKind {
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val inTunnel = try { service?.tunnelPortalName() != null } catch (_: Exception) { false }
+        return MapThemeSchedulePolicy.styleFor(mapThemeMode, hour, inTunnel)
+    }
+
+    private fun isGuidanceDrivingNow(): Boolean {
+        if (isWalkingGuidanceNow()) return false
+        val modeKey = (currentRouteResult?.mode ?: travelMode.key).trim().lowercase()
+        return modeKey == "driving" || travelMode == TravelMode.DRIVING
+    }
+
+    /** 요청 엔진 적용 — 벡터 지원 불가(32비트·저메모리)나 세션 폴백이면 기존 OSM 으로 떨어진다. */
+    private fun applyMapEngineSetting(requested: MapEngine, showNotice: Boolean) {
+        val is64 = try { Build.SUPPORTED_64_BIT_ABIS.isNotEmpty() } catch (_: Exception) { false }
+        val lowRam = try {
+            (getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager)?.isLowRamDevice == true
+        } catch (_: Exception) { false }
+        val reason = MapEnginePolicy.fallbackReason(requested, is64, lowRam)
+        val resolved = MapEnginePolicy.resolveEngine(requested, is64, lowRam, vectorSessionFallback)
+        if (resolved == MapEngine.VECTOR) {
+            val c = vectorMapController
+            val style = currentStyleForNow()
+            val started = try { c?.start(style) == true } catch (_: Throwable) { false }
+            if (started && !vectorSessionFallback) {
+                currentMapStyle = style
+                c?.applyStyle(style)
+                activeMapEngine = MapEngine.VECTOR
+                if (::navMapView.isInitialized) navMapView.visibility = View.GONE
+                navVectorAttribution?.visibility = View.VISIBLE
+                val (lat, lng) = try {
+                    service?.getLastLocation() ?: defaultMapCenter()
+                } catch (_: Exception) { defaultMapCenter() }
+                renderVectorNow(lat, lng, navMapZoom, navMapOrientationDeg, phoneHeadingHoldDeg, isWalkingGuidanceNow())
+                pushVectorModel()
+                return
+            }
+            // 시작 실패 → onVectorFallback 이 vectorSessionFallback=true 로 만들고 OSM 으로 내린다
+        }
+        activeMapEngine = MapEngine.OSM
+        currentMapStyle = null
+        if (::navMapView.isInitialized) {
+            navMapView.visibility = View.VISIBLE
+            try { navMapView.invalidate() } catch (_: Exception) {}
+        }
+        navVectorAttribution?.visibility = View.GONE
+        try { vectorMapController?.destroy() } catch (_: Throwable) {}
+        if (showNotice) {
+            when {
+                reason != null -> Toast.makeText(this, reason.messageKo, Toast.LENGTH_LONG).show()
+                requested == MapEngine.VECTOR && vectorSessionFallback ->
+                    Toast.makeText(this, VectorEngineFailure.INIT_FAILED.messageKo, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** 벡터 초기화·스타일 로드 실패 콜백 — 이번 세션은 기존 OSM 으로 안전 폴백(다음 앱 실행에 다시 시도). */
+    private fun onVectorFallback(reason: VectorEngineFailure) {
+        vectorSessionFallback = true
+        runOnUiThread {
+            try { vectorMapController?.destroy() } catch (_: Throwable) {}
+            activeMapEngine = MapEngine.OSM
+            currentMapStyle = null
+            if (::navMapView.isInitialized) {
+                navMapView.visibility = View.VISIBLE
+                try { navMapView.invalidate() } catch (_: Exception) {}
+            }
+            navVectorAttribution?.visibility = View.GONE
+            try { Toast.makeText(this, reason.messageKo, Toast.LENGTH_LONG).show() } catch (_: Exception) {}
+        }
+    }
+
+    /** 벡터지도 오버레이 마커 — 장소 핀·대중교통·랜드마크·아파트·다음 회전/출구 지점(3경로 공용 데이터). */
+    private fun buildVectorMarkers(lat: Double, lng: Double, headingDeg: Double): List<MapMarker> {
+        val out = ArrayList<MapMarker>()
+        try {
+            selectedDest?.let { d ->
+                if (MapDefaultCenterPolicy.isValid(d.lat, d.lng)) {
+                    out.add(MapMarker("place", MapMarker.KIND_PLACE, d.lat, d.lng, d.displayName.substringBefore(",").trim().take(20)))
+                }
+            }
+        } catch (_: Exception) {}
+        try {
+            for (p in service?.transitMapPoisNow().orEmpty()) {
+                val kind = if (p.kind == com.rokid.hud.shared.guide.TransitMapIconPolicy.KIND_SUBWAY) "transit_subway" else "transit_bus"
+                out.add(MapMarker("$kind|${p.lat}|${p.lng}|${p.name}", kind, p.lat, p.lng,
+                    com.rokid.hud.shared.guide.TransitMapIconPolicy.labelOf(p.name)))
+            }
+        } catch (_: Exception) {}
+        try {
+            val wanted = LinkedHashSet<String>()
+            val items = service?.landmarkPoisNow().orEmpty()
+            for (lm in items) {
+                val cat = com.rokid.hud.shared.guide.MapPoiIconPolicy.category(lm.kind, lm.name)
+                if (cat.isEmpty() || cat == com.rokid.hud.shared.guide.MapPoiIconPolicy.APARTMENT) continue
+                val key = "$cat|${lm.lat}|${lm.lng}|${lm.name}"
+                if (key in wanted) continue
+                if (wanted.size >= 6) break
+                wanted.add(key)
+                val kind = when (cat) {
+                    com.rokid.hud.shared.guide.MapPoiIconPolicy.SUBWAY -> "poi_subway"
+                    com.rokid.hud.shared.guide.MapPoiIconPolicy.GOV -> "poi_gov"
+                    else -> "poi_landmark"
+                }
+                out.add(MapMarker(key, kind, lm.lat, lm.lng, lm.name.trim().take(10)))
+            }
+            // 주요 아파트 — osmdroid 마커와 같은 공용 정책 결과(저줌 숨김·겹침 숨김·목적지 가점) 그대로
+            val destLat = selectedDest?.lat ?: 0.0
+            val destLng = selectedDest?.lng ?: 0.0
+            val apts = com.rokid.hud.shared.guide.ApartmentPoiPolicy.selectForMap(
+                items, navMapZoom, lat, lng, destLat = destLat, destLng = destLng
+            )
+            for (apt in apts) {
+                val label = com.rokid.hud.shared.guide.ApartmentLabelShortener.shorten(apt.name)
+                out.add(MapMarker("apt|${apt.lat}|${apt.lng}|${apt.name}", "poi_apartment", apt.lat, apt.lng, label))
+            }
+        } catch (_: Exception) {}
+        // 다음 회전/출구 지점 — 출구·회전 오버레이(없으면 표시하지 않는다)
+        try {
+            val nav = service?.navigationManager
+            val navigating = nav?.isNavigating == true
+            val steps = if (navigating) nav!!.steps else fullRouteSteps
+            val idx = if (navigating) nav!!.currentStepIndex else 0
+            val maneuver = steps.getOrNull(idx)?.maneuver.orEmpty()
+            MapRenderModelBuilder.nextTurnMarker(steps, idx, maneuver = maneuver)?.let { out.add(it) }
+        } catch (_: Exception) {}
+        return out
+    }
+
+    /** 한 시점의 벡터지도 모델 구성 — 경로(모델)·유휴경로·내 위치·마커·건물 윤곽. */
+    private fun buildVectorModel(lat: Double, lng: Double, headingDeg: Double): MapScreenModel {
+        val user = MapRenderModelBuilder.userMarker(
+            lat, lng, headingDeg, visible = MapDefaultCenterPolicy.isValid(lat, lng)
+        )
+        val polygons = ArrayList<MapPolygon>()
+        polygons.addAll(placeOutlinePolygons)
+        try {
+            if (MapDefaultCenterPolicy.isValid(lat, lng)) {
+                for (b in NearbyBuildingClient.forPhone(lat, lng)) {
+                    if (b.polygon.size >= 3) polygons.add(MapPolygon("nearby", 3, b.polygon.map { MapLatLng(it[0], it[1]) }))
+                }
+            }
+        } catch (_: Exception) {}
+        return MapScreenModel(
+            engine = MapEngine.VECTOR,
+            style = currentMapStyle ?: currentStyleForNow(),
+            route = vectorRouteModel,
+            idleRoute = MapRenderModelBuilder.idleRoute(idleRouteWaypoints),
+            user = user,
+            markers = buildVectorMarkers(lat, lng, headingDeg),
+            polygons = polygons
+        )
+    }
+
+    /** 200ms 틱·유휴 틱에서 벡터지도 카메라·오버레이를 갱신한다(같은 입력 = OSM 과 동일). */
+    private fun renderVectorNow(
+        lat: Double, lng: Double, zoom: Double, orientationDeg: Double, travelHeading: Double, walking: Boolean
+    ) {
+        val c = vectorMapController ?: return
+        if (activeMapEngine != MapEngine.VECTOR) return
+        try {
+            val style = currentStyleForNow()
+            if (MapEnginePolicy.shouldReloadStyle(currentMapStyle, style)) {
+                currentMapStyle = style
+                c.applyStyle(style)
+            }
+            val bearing = MapEnginePolicy.vectorBearingDegFromOsmOrientation(orientationDeg)
+            val h = if (::navMapView.isInitialized && navMapView.height > 0) navMapView.height else 1200
+            val speed = try { service?.speedKmhNow() ?: 0.0 } catch (_: Exception) { 0.0 }
+            val tilt = MapEnginePolicy.tiltFor(isGuidanceDrivingNow(), speed, mapTilt3d)
+            val vectorZoom = zoom + MapEnginePolicy.vectorWalkZoomBonus(walking)
+            c.applyCamera(VectorMapController.CameraSpec(
+                lat = lat, lng = lng, zoom = vectorZoom, bearingDeg = bearing,
+                tiltDeg = tilt, paddingTopPx = PhoneNavMapPolicy.userOffsetPx(h)
+            ))
+            c.renderModel(buildVectorModel(lat, lng, travelHeading))
+        } catch (e: Exception) {
+            recordNonFatal("renderVectorNow", e)
+        }
+    }
+
+    /** 경로·유휴경로·건물 윤곽이 바뀐 뒤 벡터지도에 즉시 반영(카메라는 다음 틱). */
+    private fun pushVectorModel() {
+        if (activeMapEngine != MapEngine.VECTOR) return
+        val c = vectorMapController ?: return
+        try {
+            val (lat, lng) = try { service?.getLastLocation() ?: Pair(0.0, 0.0) } catch (_: Exception) { Pair(0.0, 0.0) }
+            c.renderModel(buildVectorModel(lat, lng, phoneHeadingHoldDeg))
+        } catch (e: Exception) {
+            recordNonFatal("pushVectorModel", e)
+        }
     }
 
     private fun initNavMap() {
@@ -6044,6 +6396,7 @@ class MainActivity : AppCompatActivity() {
 
     /** v3.8: 그려 둔 경로선 오버레이(점선·실선·화살표)만 걷어낸다 — 내 위치 마커는 남긴다. */
     private fun clearRouteOverlays() {
+        vectorRouteModel = MapRouteModel()
         if (!::navMapView.isInitialized) { routeOverlays = emptyList(); return }
         if (routeOverlays.isNotEmpty()) {
             navMapView.overlays.removeAll(routeOverlays)
@@ -6060,87 +6413,77 @@ class MainActivity : AppCompatActivity() {
         clearRouteOverlays()
         val waypoints = currentRouteWaypoints
         val result = currentRouteResult
-        val mask: BooleanArray = when {
-            result != null && result.waypoints.size == waypoints.size -> PhoneNavMapPolicy.walkingSegments(result)
-            travelMode == TravelMode.WALKING -> BooleanArray((waypoints.size - 1).coerceAtLeast(0)) { true }
-            else -> BooleanArray((waypoints.size - 1).coerceAtLeast(0))
-        }
+        // v1.00 (#1 `v1.00-OPENFREEMAP-DUAL-ENGINE-01`): 렌더러 중립 모델(공용 SSOT) —
+        //   osmdroid(기존 OSM)와 MapLibre(벡터지도 3D)가 **같은 모델**을 그린다.
+        //   실주행(`onRouteCalculated`)·기본 모의주행(`onDemoStarted`)·`fromRoute` 모두 이 함수 하나를 거친다(3경로 패리티).
+        val model = MapRenderModelBuilder.routeModelFor(
+            waypoints, result, travelMode.key, try { service?.trafficRangesNow() } catch (_: Exception) { null }
+        )
+        vectorRouteModel = model
         val added = ArrayList<Overlay>()
-        for (span in RouteStylePolicy.spans(mask)) {
-            val pts = waypoints.subList(span.startSeg, span.endSeg + 2).map { GeoPoint(it.latitude, it.longitude) }
+        for (line in model.lines) {
+            val pts = line.points.map { GeoPoint(it.lat, it.lng) }
             if (pts.size < 2) continue
-            val line = Polyline().apply {
+            val overlay = Polyline().apply {
                 setPoints(pts)
                 outlinePaint.isAntiAlias = true
-                if (span.walking) {
-                    // 도보 — 파란 원형 도트 점선(•••)
-                    outlinePaint.color = Color.parseColor("#2B7BFF")
-                    outlinePaint.strokeWidth = 14f
-                    outlinePaint.strokeCap = Paint.Cap.ROUND
-                    outlinePaint.strokeJoin = Paint.Join.ROUND
-                    outlinePaint.pathEffect = DashPathEffect(floatArrayOf(0.1f, 26f), 0f)
-                } else {
-                    // 버스·지하철·차량 — 굵은 파란 실선(v4.6: 짙은 남색 케이싱 위에 밝은 파란 코어로 시인성 강화)
-                    outlinePaint.color = Color.parseColor("#08254A")
-                    outlinePaint.strokeWidth = PhoneNavMapPolicy.ROUTE_CASING_WIDTH
-                    outlinePaint.strokeCap = Paint.Cap.ROUND
-                    outlinePaint.strokeJoin = Paint.Join.ROUND
+                when (line.kind) {
+                    MapLineKind.WALK_DOT -> {
+                        // 도보 — 파란 원형 도트 점선(•••)
+                        outlinePaint.color = Color.parseColor("#2B7BFF")
+                        outlinePaint.strokeWidth = 14f
+                        outlinePaint.strokeCap = Paint.Cap.ROUND
+                        outlinePaint.strokeJoin = Paint.Join.ROUND
+                        outlinePaint.pathEffect = DashPathEffect(floatArrayOf(0.1f, 26f), 0f)
+                    }
+                    MapLineKind.ROUTE_CASING -> {
+                        // 버스·지하철·차량 — 짙은 남색 케이싱
+                        outlinePaint.color = Color.parseColor("#08254A")
+                        outlinePaint.strokeWidth = PhoneNavMapPolicy.ROUTE_CASING_WIDTH
+                        outlinePaint.strokeCap = Paint.Cap.ROUND
+                        outlinePaint.strokeJoin = Paint.Join.ROUND
+                    }
+                    MapLineKind.ROUTE_CORE -> {
+                        // 밝은 파란 코어 경로선
+                        outlinePaint.color = Color.parseColor("#1E88E5")
+                        outlinePaint.strokeWidth = PhoneNavMapPolicy.ROUTE_CORE_WIDTH
+                        outlinePaint.strokeCap = Paint.Cap.ROUND
+                        outlinePaint.strokeJoin = Paint.Join.ROUND
+                    }
+                    MapLineKind.TRAFFIC_SLOW, MapLineKind.TRAFFIC_DELAY, MapLineKind.TRAFFIC_JAM -> {
+                        // 실시간 교통 혼잡 구간 — 차량 경로에 혼잡도별 색(서행 주황 · 지체 진주황 · 정체 빨강)을 덧그린다.
+                        val level = when (line.kind) {
+                            MapLineKind.TRAFFIC_JAM -> com.rokid.hud.shared.guide.TrafficInfoPolicy.LEVEL_JAM
+                            MapLineKind.TRAFFIC_DELAY -> com.rokid.hud.shared.guide.TrafficInfoPolicy.LEVEL_DELAY
+                            else -> com.rokid.hud.shared.guide.TrafficInfoPolicy.LEVEL_SLOW
+                        }
+                        outlinePaint.color = com.rokid.hud.shared.guide.TrafficInfoPolicy.phoneColor(level)
+                        outlinePaint.strokeWidth = PhoneNavMapPolicy.ROUTE_CORE_WIDTH + 4f
+                        outlinePaint.strokeCap = Paint.Cap.ROUND
+                        outlinePaint.strokeJoin = Paint.Join.ROUND
+                    }
                 }
             }
-            added.add(line)
-            if (!span.walking) {
-                // v4.6: 이중 리본 — 케이싱 위에 밝은 코어 경로선
-                val core = Polyline().apply {
-                    setPoints(pts)
-                    outlinePaint.isAntiAlias = true
-                    outlinePaint.color = Color.parseColor("#1E88E5")
-                    outlinePaint.strokeWidth = PhoneNavMapPolicy.ROUTE_CORE_WIDTH
-                    outlinePaint.strokeCap = Paint.Cap.ROUND
-                    outlinePaint.strokeJoin = Paint.Join.ROUND
-                }
-                added.add(core)
-            }
-        }
-        // v5.9 (8): 실시간 교통 혼잡 구간 — 차량 경로에 혼잡도별 색(서행 주황 · 지체 진주황 · 정체 빨강)을 덧그린다.
-        if (travelMode == TravelMode.DRIVING && waypoints.size >= 2) {
-            val segCount = waypoints.size - 1
-            val trafficStr = if (result != null && result.waypoints.size == waypoints.size) result.trafficRanges
-                else service?.trafficRangesNow().orEmpty()
-            val spans = com.rokid.hud.shared.guide.TrafficInfoPolicy.congestedSpans(trafficStr, segCount)
-            for (ts in spans) {
-                val a = ts.startSeg.coerceIn(0, segCount - 1)
-                val b = ts.endSeg.coerceIn(a, segCount - 1)
-                val pts = waypoints.subList(a, b + 2).map { GeoPoint(it.latitude, it.longitude) }
-                if (pts.size < 2) continue
-                val cong = Polyline().apply {
-                    setPoints(pts)
-                    outlinePaint.isAntiAlias = true
-                    outlinePaint.color = com.rokid.hud.shared.guide.TrafficInfoPolicy.phoneColor(ts.level)
-                    outlinePaint.strokeWidth = PhoneNavMapPolicy.ROUTE_CORE_WIDTH + 4f
-                    outlinePaint.strokeCap = Paint.Cap.ROUND
-                    outlinePaint.strokeJoin = Paint.Join.ROUND
-                }
-                added.add(cong)
-            }
+            added.add(overlay)
         }
         // 실선 구간 위 방향 화살표(▲)
-        for (span in RouteStylePolicy.spans(mask)) {
-            if (span.walking) continue
-            val pts = waypoints.subList(span.startSeg, span.endSeg + 2)
-            for (arrow in PhoneNavMapPolicy.arrowsAlong(pts)) {
-                val tri = Polygon().apply {
-                    setPoints(PhoneNavMapPolicy.arrowTriangle(arrow).map { GeoPoint(it.latitude, it.longitude) })
-                    fillPaint.color = Color.WHITE
-                    outlinePaint.color = Color.WHITE
-                    outlinePaint.style = Paint.Style.FILL
-                }
-                added.add(tri)
+        for (arrow in model.arrows) {
+            if (arrow.triangle.size < 3) continue
+            val tri = Polygon().apply {
+                setPoints(arrow.triangle.map { GeoPoint(it.lat, it.lng) })
+                fillPaint.color = Color.WHITE
+                outlinePaint.color = Color.WHITE
+                outlinePaint.style = Paint.Style.FILL
             }
+            added.add(tri)
         }
         navMapView.overlays.addAll(added)
         routeOverlays = added
         navMapView.invalidate()
+        // v1.00 (#1): 벡터지도(3D)모드면 같은 모델을 MapLibre 에도 즉시 반영
+        pushVectorModel()
     }
+
 
     /**
      * v3.9: 전면 지도 상단 배너 — 지금 가장 급한 한 줄을 띄운다.
