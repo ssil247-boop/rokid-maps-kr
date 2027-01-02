@@ -28,7 +28,9 @@ class V68GlassesTest {
         assertTrue(hudView.contains("private fun tripleCenterManeuver(): String"))
         assertTrue(hudView.contains("HudRenderPolicy.turnExitHeadingDeg(state.waypoints, state.turnLat, state.turnLng)"))
         assertTrue(hudView.contains("val centerManeuver = tripleCenterManeuver()"))
-        assertTrue(hudView.contains("drawManeuverArrow(canvas, startX + iconSize / 2f, rowCy, iconSize, centerManeuver"))
+        // v1.01 (#3): 거리 옆 아이콘은 지하차도 옆길 문맥에서 ↗/↖ 로 통일(아니면 centerManeuver 그대로)
+        assertTrue(hudView.contains("drawManeuverArrow(canvas, startX + iconSize / 2f, rowCy, iconSize, iconManeuver"))
+        assertTrue(hudView.contains("val iconManeuver = underpassSideIcon.ifEmpty { centerManeuver }"))
         assertTrue(hudView.contains("state.nextTurnCaution"))
         assertTrue(hudView.contains("주의요망"))
         // 굵기(weight) 강조 지원

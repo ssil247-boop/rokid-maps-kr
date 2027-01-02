@@ -306,9 +306,9 @@ class V100FixesTest {
         val rootGradle = repoFile("rokid-maps/build.gradle.kts").readText()
         assertTrue(phoneGradle.contains("org.maplibre.gl:android-sdk-opengl:13.9.0"))
         assertTrue("arm64 우선(32비트 제외)", phoneGradle.contains("excludes += \"lib/armeabi-v7a/libmaplibre.so\""))
-        assertTrue(phoneGradle.contains("versionCode = 106") && phoneGradle.contains("versionName = \"1.00\""))
+        assertTrue(phoneGradle.contains("versionCode = 107") && phoneGradle.contains("versionName = \"1.01\""))
         assertFalse("안경 모듈에 MapLibre 없음", glassesGradle.contains("maplibre"))
-        assertTrue(glassesGradle.contains("versionCode = 106") && glassesGradle.contains("versionName = \"1.00\""))
+        assertTrue(glassesGradle.contains("versionCode = 107") && glassesGradle.contains("versionName = \"1.01\""))
         assertTrue("Kotlin 2.3.20", rootGradle.contains("version \"2.3.20\""))
         assertTrue("compilerOptions DSL", repoFile("shared/build.gradle.kts").readText().contains("compilerOptions"))
 

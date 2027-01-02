@@ -294,9 +294,9 @@ class V089Wave1Test {
     fun `V089 버전은 95 와 0_89 이다`() {
         val phone = repoFile("phone/build.gradle.kts").readText()
         val glasses = repoFile("glasses/build.gradle.kts").readText()
-        assertTrue(phone.contains("versionCode = 106"))
-        assertTrue(phone.contains("versionName = \"1.00\""))
-        assertTrue(glasses.contains("versionCode = 106"))
-        assertTrue(glasses.contains("versionName = \"1.00\""))
+        assertTrue(phone.contains("versionCode = 107"))
+        assertTrue(phone.contains("versionName = \"1.01\""))
+        assertTrue(glasses.contains("versionCode = 107"))
+        assertTrue(glasses.contains("versionName = \"1.01\""))
     }
 }

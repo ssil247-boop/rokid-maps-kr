@@ -221,7 +221,8 @@ class V095HudPreviewRenderTest {
         val st = baseState(now).copy(
             instruction = "우측 지상 옆길 — 계양지하차도", maneuver = "straight", stateManeuver = "straight", rawManeuver = "straight",
             underpass = "side", underpassName = "계양지하차도", highwayGuideSide = "right",
-            distToNextStep = 120.0, speed = 11.1f, speedLimitKmh = 60
+            // v1.01 (#4): 중앙 확장 거리 밖 — 우측 칸 POV 도식(썬큰 포털 + 옆길 화살표)을 검증
+            distToNextStep = 1500.0, speed = 11.1f, speedLimitKmh = 60
         )
         val bmp = render(480, 640, st, "HUD_V095_UNDERPASS_SIDE_OUT", "preview_03_underpass_side_480x640.png")
         assertTrue("녹색 픽셀 ${totalGreen(bmp)}", totalGreen(bmp) > 800)

@@ -129,8 +129,9 @@ class V078GlassesTest {
         assertTrue(hudView.contains("private fun drawTripleYForkGraphic(canvas: Canvas, w: Float, h: Float)"))
         assertTrue(hudView.contains("private fun drawTripleFiveWayDiagram(canvas: Canvas, w: Float, h: Float)"))
         // 지하차도 비교: X 자리 표시 + 라벨
+        // v1.01 (#3): 사선 옹벽·깊이 리브·원형 × 가 추가되며 본문이 길어졌다 — 함수 끝까지 본다
         val start = hudView.indexOf("private fun drawTripleUnderpassCompare(")
-        val body = hudView.substring(start, start + 3600)
+        val body = hudView.substring(start, start + 5600)
         assertTrue(body.contains("JunctionComparePolicy.underpassCompareLabel(state.underpass)"))
         assertTrue(body.contains("JunctionComparePolicy.underpassSideIsLeft(state.underpass)"))
         // 고가 비교

@@ -57,10 +57,13 @@ object UnderpassSideArrowPolicy {
         }
     }
 
+    /** v1.01: 옆길 화살표 시작 x(단위 상자) — SunkenUnderpassPolicy 가 옹벽 바깥 여부를 검증할 때 쓴다. */
+    const val RIGHT_START_X = 0.40f
+
     /** 오른쪽 옆길 — 중앙에서 수직 상승 출발, 오른쪽 위로 부드럽게 휘어 빠진다. */
     private val RIGHT = Geometry(
         side = 1,
-        startX = 0.40f, startY = 1.00f,
+        startX = RIGHT_START_X, startY = 1.00f,
         c1x = 0.40f, c1y = 0.58f,
         c2x = 0.56f, c2y = 0.46f,
         endX = 0.80f, endY = 0.30f,

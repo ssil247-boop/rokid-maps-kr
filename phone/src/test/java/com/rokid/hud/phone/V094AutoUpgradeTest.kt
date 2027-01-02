@@ -178,8 +178,11 @@ class V094AutoUpgradeTest {
         assertTrue(block.contains("val line1 = com.rokid.hud.shared.guide.RightPovPolicy.exitLine(pov.exitName, pov.distM)"))
         assertTrue(block.contains("if (line1.isNotEmpty()) {"))
         assertTrue(block.contains("if (pov.showsDirection) {"))
-        assertTrue(block.contains("val fit = fitTextToWidth(line1, p, r1[2] - tx, 0.55f)"))
-        assertTrue(block.contains("val fit = fitTextToWidth(pov.directionName, p, r2[2] - tx, 0.55f)"))
+        // v1.01 (#5): 라벨 여백·축약 정리 — 오른쪽 여백(2f·s)을 남기고 긴 방면명은 `방면` 접미를 먼저 뗀다
+        assertTrue(block.contains("val fit = fitTextToWidth(line1, p, (r1[2] - tx - 2f * s).coerceAtLeast(10f), 0.55f)"))
+        assertTrue(block.contains("val maxW2 = (r2[2] - tx - 2f * s).coerceAtLeast(10f)"))
+        assertTrue(block.contains("name2 = name2.removeSuffix(\"방면\").trimEnd()"))
+        assertTrue(block.contains("val fit = fitTextToWidth(name2, p, maxW2, 0.62f)"))
         assertTrue(block.contains("drawPovBoxedArrow("))
         // 작은 라벨(`경인고속도로`·`좌회전` 등) 제거 — 문자열 라벨을 직접 그리지 않는다
         assertFalse(block.contains("\"경인고속도로\""))
@@ -301,9 +304,9 @@ class V094AutoUpgradeTest {
             assertFalse("$f 에 its.go.kr 없음", text.contains("its.go.kr"))
         }
         // 버전
-        assertTrue(phoneGradle.contains("versionCode = 106"))
-        assertTrue(phoneGradle.contains("versionName = \"1.00\""))
-        assertTrue(glassesGradle.contains("versionCode = 106"))
-        assertTrue(glassesGradle.contains("versionName = \"1.00\""))
+        assertTrue(phoneGradle.contains("versionCode = 107"))
+        assertTrue(phoneGradle.contains("versionName = \"1.01\""))
+        assertTrue(glassesGradle.contains("versionCode = 107"))
+        assertTrue(glassesGradle.contains("versionName = \"1.01\""))
     }
 }

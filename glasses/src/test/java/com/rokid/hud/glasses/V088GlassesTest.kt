@@ -167,11 +167,13 @@ class V088GlassesTest {
         // v0.93 (#1): 고가 진입·옆길은 TMAP식 굵은 도식(고가/아래길 배지)으로 그린다 — 3분할 고정 모드로 검증
         val top = baseState(now).copy(
             instruction = "고가도로 진입 — 부평 방면", structureKind = "overpass", structureName = "부평고가교",
-            perspectiveLaneAuto = false
+            perspectiveLaneAuto = false,
+            // v1.01 (#4): 중앙 확장 거리 밖 — 중앙 확장 대신 하단 3분할 고가 도식을 그대로 검증한다
+            distToNextStep = 1500.0
         )
         val ground = baseState(now).copy(
             instruction = "고가 옆길(지상) — 부평 방면", structureKind = "overpass_side", structureName = "부평고가교",
-            perspectiveLaneAuto = false
+            perspectiveLaneAuto = false, distToNextStep = 1500.0
         )
         val bmpTop = render(480, 640, top)
         val bmpGround = render(480, 640, ground)
@@ -199,11 +201,13 @@ class V088GlassesTest {
         // v0.95 (#4·#9): 지하차도 옆길은 우측 칸 전용 POV(KIND_UNDERPASS_SIDE) — 아치·진입 화살표는 흐리고 옆길 화살표만 밝다
         val right = baseState(now).copy(
             instruction = "우측 지상 옆길 — 문학지하차도", underpass = "side", underpassName = "문학지하차도",
-            highwayGuideSide = "right", perspectiveLaneAuto = false
+            highwayGuideSide = "right", perspectiveLaneAuto = false,
+            // v1.01 (#4): 중앙 확장 거리 밖에서 우측 칸 POV 도식을 검증(중앙 확장 중에는 2줄 요약 카드)
+            distToNextStep = 1500.0
         )
         val left = baseState(now).copy(
             instruction = "좌측 지상 옆길 — 문학지하차도", underpass = "side_left", underpassName = "문학지하차도",
-            highwayGuideSide = "left", perspectiveLaneAuto = false
+            highwayGuideSide = "left", perspectiveLaneAuto = false, distToNextStep = 1500.0
         )
         val pR = com.rokid.hud.shared.guide.RightPovPolicy.resolve(
             underpass = "side", underpassName = "문학지하차도", distToNextStep = 80.0

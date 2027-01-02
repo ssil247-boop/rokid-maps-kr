@@ -56,7 +56,9 @@ class V093AutoUpgradeTest {
         assertTrue(view.contains("!schematicOn && state.v5ExtrasEnabled && HudRenderPolicy.tripleShowsTunnelPortal"))
         assertTrue(view.contains("!schematicOn && state.v5ExtrasEnabled && HudRenderPolicy.tripleShowsUnderpassPortal"))
         // 표지판·리본과 같은 방향 SSOT(arrowManeuver)
-        assertTrue(view.contains("maneuver = if (schematic != null) schematic.arrowManeuver else centerManeuver"))
+        // v1.01 (#3): 지하차도 옆길 문맥에서는 iconManeuver(↗/↖) — 아니면 centerManeuver 그대로
+        assertTrue(view.contains("maneuver = if (schematic != null) schematic.arrowManeuver else iconManeuver"))
+        assertTrue(view.contains("val iconManeuver = underpassSideIcon.ifEmpty { centerManeuver }"))
         // 일반 교차로는 기존 단순 회전 화살표 유지(도식은 고속·지하·고가에서만)
         assertTrue(HighwaySchematicPolicy.resolve(maneuver = "left") == null)
         assertTrue(HighwaySchematicPolicy.resolve(highwayEntry = "caution") == null)

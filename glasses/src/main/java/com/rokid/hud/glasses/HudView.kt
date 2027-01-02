@@ -3036,14 +3036,69 @@ class HudView @JvmOverloads constructor(
         // v0.74 (ARROW-CURVE-01): 직진은 곧은 세로 화살표, 좌회전·우회전·대각선·급회전은 진행 줄기가
         //   각각 왼쪽·오른쪽으로 뚜렷하게 휘어진 곡선형 화살표로 그린다(CurvedTurnArrowPolicy 기하).
         val curvedKind = com.rokid.hud.shared.guide.CurvedTurnArrowPolicy.kindOf(key)
+        // v1.01 (#6 `v1.01-BOLD-ROUNDED-TURN-ARROW-01`): 일반 교차로 회전은 로키드 카페 참고 사진처럼
+        //   **굵고 균일한 단색 라운드 몸통 + 큼직한 쉐브론 화살촉**(drawBoldRoundedTurnArrow)으로 그린다.
+        //   헷갈리는 지점(지하차도·IC 분기·연속 회전)은 TMAP형 중앙 확장 도식이 담당한다(역할 분리).
         when {
             key == "arrive" -> canvas.drawCircle(cx, cy, size * 0.26f, arrowHeadPaint)
-            key == "uturn" -> drawUturnArrow(canvas, cx, cy, size)
             key == "roundabout" -> drawRoundaboutArrow(canvas, cx, cy, size)
-            curvedKind == com.rokid.hud.shared.guide.CurvedTurnArrowPolicy.Kind.STRAIGHT ->
-                drawStraightArrow(canvas, cx, cy, size, 0f)
-            else -> drawCurvedTurnArrow(canvas, cx, cy, size, curvedKind)
+            else -> drawBoldRoundedTurnArrow(
+                canvas, cx, cy, size,
+                com.rokid.hud.shared.guide.BoldRoundedArrowPolicy.directionFor(
+                    when (key) {
+                        "uturn" -> "uturn"
+                        "slight_left" -> "slight_left"
+                        "slight_right" -> "slight_right"
+                        "sharp_left" -> "left"
+                        "sharp_right" -> "right"
+                        else -> curvedKind.name.lowercase()
+                    }
+                ),
+                color = color, weight = effectiveWeight
+            )
         }
+    }
+
+    /**
+     * v1.01 (#6 `v1.01-BOLD-ROUNDED-TURN-ARROW-01`): **굵은 단색 라운드 방향 화살표** —
+     * 로키드 카페 참고 사진(`200m` 우회전 `↱`)처럼 둥근 모서리로 꺾이는 굵고 균일한 솔리드 몸통 +
+     * 큼직한 쉐브론 화살촉. 6방향(`straight`·`right`·`left`·`slight_right`·`slight_left`·`uturn`)을
+     * [com.rokid.hud.shared.guide.BoldRoundedArrowPolicy] 기하 SSOT 로 그린다(비용 0원).
+     * [cx],[cy] 중심, [size] 상자 한 변.
+     */
+    private fun drawBoldRoundedTurnArrow(
+        canvas: Canvas, cx: Float, cy: Float, size: Float, direction: String,
+        color: Int = hudBrightGreen, weight: Float = 1f
+    ) {
+        val g = com.rokid.hud.shared.guide.BoldRoundedArrowPolicy.geometry(direction)
+        val stroke = (size * com.rokid.hud.shared.guide.BoldRoundedArrowPolicy.STROKE_FRACTION * weight).coerceAtLeast(2f)
+        val shaft = ringPaint().apply {
+            style = Paint.Style.STROKE
+            this.color = color
+            strokeWidth = stroke
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        val path = ringPath().apply {
+            moveTo(cx + g.startX * size, cy + g.startY * size)
+            for (s in g.segs) {
+                when (s) {
+                    is com.rokid.hud.shared.guide.BoldRoundedArrowPolicy.Seg.L -> lineTo(cx + s.x * size, cy + s.y * size)
+                    is com.rokid.hud.shared.guide.BoldRoundedArrowPolicy.Seg.Q -> quadTo(
+                        cx + s.cx * size, cy + s.cy * size, cx + s.x * size, cy + s.y * size
+                    )
+                }
+            }
+        }
+        canvas.drawPath(path, shaft)
+        val head = ringPath().apply {
+            moveTo(cx + g.tipX * size, cy + g.tipY * size)
+            lineTo(cx + g.leftX * size, cy + g.leftY * size)
+            lineTo(cx + g.notchX * size, cy + g.notchY * size)
+            lineTo(cx + g.rightX * size, cy + g.rightY * size)
+            close()
+        }
+        canvas.drawPath(head, ringPaint().apply { style = Paint.Style.FILL; this.color = color })
     }
 
     /**
@@ -3203,9 +3258,11 @@ class HudView @JvmOverloads constructor(
         if (midExpand != null && com.rokid.hud.shared.guide.ConfusingRoadExpandPolicy.canExpand(
                 w, h, HudRenderPolicy.tripleBandTop(w, h))) {
             drawTripleLeftZone(canvas, w, h)
-            if (pov != null) drawTripleRightPovZone(canvas, w, h, pov) else drawTripleCenterZone(canvas, w, h)
+            // v1.01 (#4 `v1.01-HWY-EXIT-CONNECTED-FORK-01`): 중앙 확장 중에는 하단 우측(안내 칸)의
+            //   중복 대형 거리·표지판 카드·POV 도식을 숨기고 **간결한 2줄 요약 카드**만 남겨 시선을 중앙 한 곳으로 집중한다.
             drawTripleMiniMap(canvas, w, h)
             drawConfusingMidExpand(canvas, w, h, midExpand)
+            drawTripleMidExpandSummaryCard(canvas, w, h, midExpand)
             drawEyeBreakBadge(canvas, w, h)
             return
         }
@@ -3880,6 +3937,14 @@ class HudView @JvmOverloads constructor(
         // v0.69 (4·7): 고가·지하차도 상황에서는 가운데 화살표를 진하게 그린다(문구·그림과 3종 세트)
         val structureBold = state.underpass.isNotBlank() ||
             state.structureKind == "overpass" || state.structureKind == "overpass_side"
+        // v1.01 (#3 `v1.01-UNDERPASS-COMPARE-CONSISTENCY-01`): 지하차도 옆길 문맥에서는 거리 옆 아이콘·표지판 화살표도
+        //   `↗`/`↖` 로 통일한다(우측 옆길 안내 바로 아래에 큰 `↑` 직진 화살표가 떠서 상충되던 문제 제거).
+        val underpassSideIcon = when (state.underpass) {
+            "side" -> "slight_right"
+            "side_left" -> "slight_left"
+            else -> ""
+        }
+        val iconManeuver = underpassSideIcon.ifEmpty { centerManeuver }
 
         if (idle) {
             // 안내가 없을 때(안전운전·대기) — 상단 대신 가운데 구역에 짧게 브랜드 표시
@@ -3979,7 +4044,7 @@ class HudView @JvmOverloads constructor(
                 drawHighwaySchematic(canvas, startX, row[1] + 1f, startX + iconSize, row[3] - 1f, bigSchematic, withBadge = true)
             } else {
                 // v6.8 (A-07): 연속 회전 주의요망 구간에서는 안내 방향을 더 진하게(굵게) 그린다
-                drawManeuverArrow(canvas, startX + iconSize / 2f, rowCy, iconSize, centerManeuver,
+                drawManeuverArrow(canvas, startX + iconSize / 2f, rowCy, iconSize, iconManeuver,
                     weight = if (state.nextTurnCaution) 1.35f else 1f, bold = structureBold)
             }
             if (distW > 0f) {
@@ -4067,7 +4132,7 @@ class HudView @JvmOverloads constructor(
         val roadSignSpec = if (isDriving() && !isWalkingHud() && !arrived && !transitStopLabelShown && !eyeMinimal) {
             com.rokid.hud.shared.guide.TripleRoadSignPolicy.build(
                 // v0.93 (#1): 도식 구간에서는 표지판 화살표·리본과 같은 방향 SSOT(schematic.arrowManeuver)를 쓴다
-                maneuver = if (schematic != null) schematic.arrowManeuver else centerManeuver, distanceText = signDistance,
+                maneuver = if (schematic != null) schematic.arrowManeuver else iconManeuver, distanceText = signDistance,
                 dirLabel = dirLabel, roadName = state.roadName, fallbackText = roadText,
                 ref = state.roadRef,
                 // v0.92 (#2): IC 출구 이름(`부평IC 출구` 등)이 있으면 방면보다 우선 — 지어내지 않고 안내문에서만
@@ -5307,53 +5372,75 @@ class HudView @JvmOverloads constructor(
             K.KIND_IC_FORK -> {
                 val mirror = e.side < 0
                 val b = PovBox(floatArrayOf(r[0] + 6f, top + 2f, r[2] - 6f, bottom - 2f), 220f, 100f, mirror)
-                // 흐린 직진 본선 2줄(왼쪽)
-                povPolyline(canvas, listOf(b.p(24f, 100f), b.p(48f, 18f)), povPaint(dim, 140, b.sz(2.4f)))
-                povPolyline(canvas, listOf(b.p(62f, 100f), b.p(70f, 40f)), povPaint(dim, 140, b.sz(2.4f)))
-                povPolyline(canvas, listOf(b.p(36f, 100f), b.p(54f, 30f)), povPaint(dim, 80, b.sz(1.6f)))
-                // 밝은 램프 곡선(오른쪽으로 휘어 올라감)
-                val ctrl = listOf(
-                    floatArrayOf(96f, 100f), floatArrayOf(104f, 86f), floatArrayOf(116f, 72f), floatArrayOf(132f, 60f),
-                    floatArrayOf(150f, 49f), floatArrayOf(170f, 42f), floatArrayOf(190f, 37f), floatArrayOf(208f, 31f)
+                // v1.01 (#4 `v1.01-HWY-EXIT-CONNECTED-FORK-01`): 본선 도로바닥에서 램프 도로바닥이 바로 갈라지는
+                //   **Y형 일체형 도식** — 흐린 본선 카펫(왼쪽) + 밝은 램프 카펫(오른쪽)이 고어 지점에서 이어진다.
+                // 1) 흐린 직진 본선 카펫(사다리꼴 채움) + 외곽선 2줄 + 가운데 점선
+                val mainBody = ringPath().apply {
+                    moveTo(b.x(24f), b.y(100f)); lineTo(b.x(46f), b.y(10f))
+                    lineTo(b.x(80f), b.y(10f)); lineTo(b.x(98f), b.y(100f)); close()
+                }
+                canvas.drawPath(mainBody, povPaint(dim, 42, 0f, fill = true))
+                povPolyline(canvas, listOf(b.p(24f, 100f), b.p(46f, 10f)), povPaint(dim, 150, b.sz(2.4f)))
+                povPolyline(canvas, listOf(b.p(98f, 100f), b.p(80f, 10f)), povPaint(dim, 150, b.sz(2.4f)))
+                val dash = povPaint(dim, 110, b.sz(1.6f))
+                dash.pathEffect = android.graphics.DashPathEffect(floatArrayOf(b.sz(4.2f), b.sz(3.6f)), 0f)
+                povPolyline(canvas, listOf(b.p(61f, 100f), b.p(63f, 10f)), dash)
+                // 2) 램프 카펫(선택) — 본선 오른쪽 가장자리 고어(y≈78)에서 바로 갈라져 올라간다(Y 일체)
+                val rampLeftCtrl = listOf(
+                    floatArrayOf(93f, 78f), floatArrayOf(102f, 66f), floatArrayOf(118f, 52f), floatArrayOf(138f, 40f),
+                    floatArrayOf(160f, 30f), floatArrayOf(182f, 23f)
                 )
-                val curve = povSpline(ctrl, 8)
-                // 램프 녹색 띠(채움) + 바깥 외곽선
-                val edge = povOffsetPolyline(curve, 11f, rightHand = true)
-                povPolyline(canvas, edge.map { b.p(it[0], it[1]) }, povPaint(dim, 120, b.sz(1.8f)))
-                povFilledArrow(canvas, curve.map { b.p(it[0], it[1]) }, bright, b.sz(11f), b.sz(24f), b.sz(16f), halo = true)
-                // 라벨 박스: `북여주IC →`
-                val label = listOf(e.exitName, if (e.showsDist) K.distanceLabel(e.distM) else "").filter { it.isNotBlank() }.joinToString(" ")
-                if (label.isNotBlank()) {
-                    val lx = if (mirror) w * 0.30f else w * 0.70f
-                    // v0.99 (#1): 라벨 박스는 곡선 최상단 위(K.labelCenterY(top))로 분리 — 겹침 0px
-                    drawMidExpandLabel(canvas, lx, K.labelCenterY(top), if (mirror) "← $label" else "$label →", bright)
+                val rampRightCtrl = listOf(
+                    floatArrayOf(108f, 100f), floatArrayOf(122f, 84f), floatArrayOf(144f, 64f), floatArrayOf(166f, 47f),
+                    floatArrayOf(188f, 34f), floatArrayOf(206f, 25f)
+                )
+                val rampLeft = povSpline(rampLeftCtrl, 6).map { b.p(it[0], it[1]) }
+                val rampRight = povSpline(rampRightCtrl, 6).map { b.p(it[0], it[1]) }
+                val rampFill = ringPath().apply {
+                    moveTo(rampLeft[0][0], rampLeft[0][1])
+                    for (i in 1 until rampLeft.size) lineTo(rampLeft[i][0], rampLeft[i][1])
+                    for (i in rampRight.size - 1 downTo 0) lineTo(rampRight[i][0], rampRight[i][1])
+                    close()
+                }
+                canvas.drawPath(rampFill, povPaint(bright, 78, 0f, fill = true))
+                povPolyline(canvas, rampRight, povPaint(dim, 185, b.sz(2.2f)))
+                povPolyline(canvas, rampLeft, povPaint(dim, 130, b.sz(1.8f)))
+                // 3) 본선 내부에서 출발하는 테이퍼드 리본 화살표(밑 넓음 → 촉으로 가늘어짐)
+                val arrowCtrl = listOf(
+                    floatArrayOf(82f, 97f), floatArrayOf(94f, 82f), floatArrayOf(110f, 66f), floatArrayOf(130f, 52f),
+                    floatArrayOf(152f, 39f), floatArrayOf(174f, 30f), floatArrayOf(198f, 22f)
+                )
+                val arrow = povSpline(arrowCtrl, 7).map { b.p(it[0], it[1]) }
+                povFilledArrow(canvas, arrow, bright, b.sz(11.5f), b.sz(25f), b.sz(17f), halo = true)
+                // 굵고 간결한 내부 쉐브론 2개(어두운 컷) — 광학 떨림·눈부심 완화
+                drawCarpetChevrons(canvas, arrow, count = 2, size = b.sz(8.5f), strokeW = b.sz(2.8f), color = Color.BLACK)
+                // 4) 표지판식 방면 배지 — `부평IC 480m · 계양 ↗` (거리 숫자 크게)
+                val areaName = midExpandAreaName()
+                val parts = com.rokid.hud.shared.guide.MidExpandVisualPolicy.icForkSign(
+                    e.exitName, e.distM, areaName, e.side
+                )
+                if (parts.isNotEmpty()) {
+                    drawMidExpandSignLabel(canvas, if (mirror) w * 0.30f else w * 0.70f, K.labelCenterY(top), parts, bright)
                 }
             }
             K.KIND_UNDERPASS_SIDE, K.KIND_OVERPASS_BELOW -> {
                 val mirror = e.side < 0
                 val b = PovBox(floatArrayOf(r[0] + 6f, top + 2f, r[2] - 6f, bottom - 2f), 220f, 100f, mirror)
                 if (e.kind == K.KIND_UNDERPASS_SIDE) {
-                    // 흐린 지하차도 아치(왼쪽)
-                    val arch = ringPath().apply {
-                        moveTo(b.x(18f), b.y(96f)); lineTo(b.x(18f), b.y(52f))
-                        cubicTo(b.x(18f), b.y(12f), b.x(92f), b.y(12f), b.x(92f), b.y(52f)); lineTo(b.x(92f), b.y(96f))
-                    }
-                    canvas.drawPath(arch, povPaint(dim, 130, b.sz(2.2f)))
-                    povPolyline(canvas, listOf(b.p(38f, 96f), b.p(50f, 44f)), povPaint(dim, 80, b.sz(1.4f)))
-                    povPolyline(canvas, listOf(b.p(72f, 96f), b.p(64f, 44f)), povPaint(dim, 80, b.sz(1.4f)))
-                    povPolyline(canvas, listOf(b.p(1f, 94f), b.p(20f, 57f)), povPaint(dim, 90, b.sz(1.4f)))
-                    if (e.name.isNotBlank()) {
-                        val p = ringPaint().apply { color = dim; alpha = 170; textAlign = Paint.Align.CENTER; textSize = b.sz(11f) }
-                        canvas.drawText(e.name, b.x(55f), b.y(60f), p)
-                    }
-                    // v0.99 (#11 `v0.99-UNDERPASS-SIDE-ARROW-CURVE-01`): 지하차도 아치 안에 진행 화살표 0개.
+                    // v1.01 (#2 `v1.01-UNDERPASS-SUNKEN-GEOMETRY-01`): 내려가는 지하차도(썬큰 포털) —
+                    //   상판 가로 슬래브 + 난간 + 사선 옹벽 + 안쪽으로 좁아지는 깊이 리브 + 원형 `×` 진입금지.
+                    drawSunkenUnderpassPortal(canvas, b, e.name)
+                    // v0.99 (#11 `v0.99-UNDERPASS-SIDE-ARROW-CURVE-01`): 지하차도 안에 진행 화살표 0개.
                     //   옆길 화살표는 중앙(지하차도 방향)에서 수직 상승 출발 → 부드러운 단일 베지어로 우측(좌측은 대칭) 옆길로 휘어 빠진다.
                     // v1.00 (#4 `v1.00-UNDERPASS-SIDE-LEFT-DOUBLE-MIRROR-01`): PovBox(mirror = side < 0) 가 이미 X축을 대칭한다.
-                    //   여기서 side=-1 을 또 넘기면 이중 반전(+1)되어 중앙 화살표가 아치 안(우측)으로 그려졌다 —
+                    //   여기에 side=-1 을 또 넘기면 이중 반전(+1)되어 중앙 화살표가 아치 안(우측)으로 그려졌다 —
                     //   로컬 점열은 항상 오른쪽 옆길(side = 1) 기하로 고정하고 미러링은 PovBox 만 담당한다(하단 3분할·POV 와 동일).
                     val arrow = underpassSideArrowPts(side = 1, lw = 220f, lh = 100f, topInset = 12f).map { b.p(it[0], it[1]) }
+                    // v1.01 (#1): 노면 카펫 은은한 발광 + 테이퍼드 리본 화살표 + 굵은 내부 쉐브론 2개
+                    drawRoadCarpet(canvas, arrow, bright, alpha = 58, wStart = b.sz(23f), wEnd = b.sz(15f))
                     povPolyline(canvas, povOffsetPolyline(arrow, b.sz(5f), rightHand = false), povPaint(dim, 120, b.sz(1.8f)))
                     povFilledArrow(canvas, arrow, bright, b.sz(12f), b.sz(24f), b.sz(17f), halo = true)
+                    drawCarpetChevrons(canvas, arrow, count = 2, size = b.sz(6.5f), strokeW = b.sz(2.4f), color = Color.BLACK)
                     val label = listOf("옆길", if (e.showsDist) K.distanceLabel(e.distM) else "").filter { it.isNotBlank() }.joinToString(" ")
                     drawMidExpandLabel(canvas, if (mirror) w * 0.30f else w * 0.70f, K.labelCenterY(top), if (mirror) "$label ↖" else "$label ↗", bright)
                 } else {
@@ -5389,21 +5476,44 @@ class HudView @JvmOverloads constructor(
                 // 흐린 본선(왼쪽 직진)
                 povPolyline(canvas, listOf(b.p(18f, 100f), b.p(34f, 24f)), povPaint(dim, 140, b.sz(2.4f)))
                 povPolyline(canvas, listOf(b.p(38f, 100f), b.p(46f, 44f)), povPaint(dim, 140, b.sz(2.4f)))
-                // 굵은 출구→연속 회전 곡선(아래 오른쪽에서 위로 휘어 왼쪽 화살촉)
+                // v1.01 (#5 `v1.01-EXIT-CHAIN-SMOOTH-SCURVE-01`): 날카로운 `<` 부메랑 대신 **완만한 2단 C/S 곡선**
+                //   (출구로 올라갔다가 큰 반지름으로 부드럽게 되꺾음). v0.99 (#1): 곡선 최상단은 라벨 박스 아래(y ≥ 38 로컬).
                 val opposite = e.turnSide * e.side < 0
-                // v0.99 (#1 `v0.99-EXIT-LEFT-LABEL-OVERLAP-01`): 곡선 최상단을 라벨 박스 아래(y 로컬 ≥ 38 → 픽셀 top+41 이상)로
-                //   내려 라벨 박스(bottom = top+25)와 겹침 0px 를 보장한다.
+                //   v1.01: 화살촉 반폭(≈13)까지 라벨 박스 아래로 — 곡선 상단을 로컬 y ≥ 38 로 내렸다
                 val ctrl = if (opposite) listOf(
-                    floatArrayOf(108f, 100f), floatArrayOf(124f, 88f), floatArrayOf(146f, 76f), floatArrayOf(168f, 66f),
-                    floatArrayOf(186f, 58f), floatArrayOf(194f, 50f), floatArrayOf(182f, 43f), floatArrayOf(152f, 40f),
-                    floatArrayOf(112f, 38f), floatArrayOf(78f, 39f), floatArrayOf(46f, 42f), floatArrayOf(18f, 44f)
+                    floatArrayOf(100f, 100f), floatArrayOf(116f, 90f), floatArrayOf(136f, 81f), floatArrayOf(156f, 72f),
+                    floatArrayOf(176f, 63f), floatArrayOf(189f, 53f), floatArrayOf(186f, 44f), floatArrayOf(168f, 40f),
+                    floatArrayOf(140f, 39f), floatArrayOf(106f, 40f), floatArrayOf(70f, 42f), floatArrayOf(36f, 44f),
+                    floatArrayOf(12f, 46f)
                 ) else listOf(
-                    floatArrayOf(104f, 100f), floatArrayOf(120f, 90f), floatArrayOf(140f, 80f), floatArrayOf(162f, 70f),
-                    floatArrayOf(184f, 60f), floatArrayOf(204f, 50f)
+                    floatArrayOf(100f, 100f), floatArrayOf(116f, 90f), floatArrayOf(136f, 81f), floatArrayOf(156f, 72f),
+                    floatArrayOf(178f, 60f), floatArrayOf(196f, 48f), floatArrayOf(210f, 36f)
                 )
-                val curve = povSpline(ctrl, 8)
-                povPolyline(canvas, povOffsetPolyline(curve, 11f, rightHand = true).map { b.p(it[0], it[1]) }, povPaint(dim, 110, b.sz(1.8f)))
-                povFilledArrow(canvas, curve.map { b.p(it[0], it[1]) }, bright, b.sz(12f), b.sz(26f), b.sz(17f), halo = true)
+                val curve = povSpline(ctrl, 8).map { b.p(it[0], it[1]) }
+                // 노면 카펫(은은한 발광) + 바깥 외곽선
+                drawRoadCarpet(canvas, curve, bright, alpha = 58, wStart = b.sz(21f), wEnd = b.sz(13f))
+                povPolyline(canvas, povOffsetPolyline(curve, b.sz(11f), rightHand = true), povPaint(dim, 110, b.sz(1.8f)))
+                povFilledArrow(canvas, curve, bright, b.sz(12f), b.sz(26f), b.sz(17f), halo = true)
+                drawCarpetChevrons(canvas, curve, count = 2, size = b.sz(6.5f), strokeW = b.sz(2.4f), color = Color.BLACK)
+                // ①/② 순서 배지 — 겹침 0px (MidExpandVisualPolicy.badgeRects)
+                val mv = com.rokid.hud.shared.guide.MidExpandVisualPolicy
+                val badge1 = mv.firstBadge(e.side)
+                val badge2 = mv.secondBadge(e.turnSide)
+                if (badge1.isNotBlank()) {
+                    val rects = mv.badgeRects(w, top, bottom, e.side, badge1, badge2)
+                    val texts = listOf(badge1, badge2)
+                    for (i in rects.indices) {
+                        val br = rects[i]
+                        canvas.drawRoundRect(br[0], br[1], br[2], br[3], 4.5f, 4.5f, ringPaint().apply { style = Paint.Style.FILL; color = Color.BLACK })
+                        canvas.drawRoundRect(br[0], br[1], br[2], br[3], 4.5f, 4.5f, ringPaint().apply { style = Paint.Style.STROKE; strokeWidth = 1.5f; color = bright })
+                        val bp = ringPaint().apply {
+                            color = bright; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                            textSize = mv.BADGE_TEXT_SIZE; textAlign = Paint.Align.CENTER
+                        }
+                        bp.textSize = HudRenderPolicy.fitTextSize(bp.textSize, bp.measureText(texts[i]), (br[2] - br[0]) - 8f, 0.7f)
+                        canvas.drawText(texts[i], (br[0] + br[2]) / 2f, (br[1] + br[3]) / 2f - (bp.descent() + bp.ascent()) / 2f, bp)
+                    }
+                }
                 val turnLabel = when { e.turnSide < 0 -> "곧 좌회전"; e.turnSide > 0 -> "곧 우회전"; else -> "" }
                 val label = listOf(e.exitName.takeIf { it.isNotBlank() }?.let { "${it} 출구" }.orEmpty(), turnLabel)
                     .filter { it.isNotBlank() }.joinToString(" → ")
@@ -5428,6 +5538,267 @@ class HudView @JvmOverloads constructor(
             color = tint; style = Paint.Style.STROKE; strokeWidth = 1.6f
         })
         canvas.drawText(text, (l + r) / 2f, cy - (p.descent() + p.ascent()) / 2f, p)
+    }
+
+    /** v1.01 (#4): 중앙 확장 IC/JC 분기·요약 카드가 쓰는 방면 지명(실데이터만, 없으면 빈 문자열). */
+    private fun midExpandAreaName(): String = com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.nameOnly(
+        com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.screenLabel(
+            activeInstruction(), state.roadName, state.landmark, state.destName, state.latitude, state.longitude,
+            extraNames = state.laneDestinations,
+            isHighwayExit = com.rokid.hud.shared.guide.TurnDirectionLabelPolicy.isHighwayExitContext(
+                activeInstruction(), activeManeuver(), state.highwayGuideKind, state.highwayGuide
+            )
+        )
+    )
+
+    /**
+     * v1.01 (#4 `v1.01-HWY-EXIT-CONNECTED-FORK-01`): **표지판식 방면 배지** — `부평IC 480m · 계양 ↗`.
+     * 거리 숫자([MidExpandVisualPolicy.DIST_TEXT_SCALE] 배)를 크게 강조하고 이름·방면은 한 줄에 나란히 둔다.
+     * 상자 높이·중심은 기존 [drawMidExpandLabel] 과 같은 `labelCenterY(top)` 기준(상단 띠 y 0.50h 아래).
+     */
+    private fun drawMidExpandSignLabel(
+        canvas: Canvas, cx: Float, cy: Float,
+        parts: List<com.rokid.hud.shared.guide.MidExpandVisualPolicy.Part>, tint: Int
+    ) {
+        if (parts.isEmpty()) return
+        val mv = com.rokid.hud.shared.guide.MidExpandVisualPolicy
+        val base = 15.5f
+        val paints = parts.map { p ->
+            val size = when (p.kind) {
+                "dist" -> base * mv.DIST_TEXT_SCALE
+                "area", "arrow" -> 13.5f
+                else -> base
+            }
+            ringPaint().apply {
+                color = tint
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = size; textAlign = Paint.Align.LEFT
+            }
+        }
+        val widths = FloatArray(parts.size)
+        val gaps = FloatArray(parts.size)
+        var contentW = 0f
+        for (i in parts.indices) {
+            widths[i] = paints[i].measureText(parts[i].text)
+            gaps[i] = when {
+                i == 0 -> 0f
+                parts[i].kind == "dist" -> 6f
+                parts[i].kind == "arrow" -> 5f
+                else -> 15f // `·` 들어가는 자리
+            }
+            contentW += widths[i] + gaps[i]
+        }
+        val padX = 9f; val boxH = 26f
+        var l = cx - contentW / 2f - padX
+        var r = cx + contentW / 2f + padX
+        if (l < 4f) { r += 4f - l; l = 4f }
+        if (r > canvas.width - 4f) { l -= r - (canvas.width - 4f); r = canvas.width - 4f }
+        val t = cy - boxH / 2f; val b = cy + boxH / 2f
+        canvas.drawRoundRect(l, t, r, b, 5f, 5f, ringPaint().apply { color = Color.BLACK; style = Paint.Style.FILL })
+        canvas.drawRoundRect(l, t, r, b, 5f, 5f, ringPaint().apply { color = tint; style = Paint.Style.STROKE; strokeWidth = 1.8f })
+        var x = l + (r - l - contentW) / 2f
+        val dot = ringPaint().apply {
+            color = tint; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            textSize = base; textAlign = Paint.Align.CENTER
+        }
+        for (i in parts.indices) {
+            if (parts[i].kind == "area" && gaps[i] > 0f) {
+                canvas.drawText("·", x + gaps[i] / 2f, cy - (dot.descent() + dot.ascent()) / 2f, dot)
+            }
+            x += gaps[i]
+            val p = paints[i]
+            canvas.drawText(parts[i].text, x, cy - (p.descent() + p.ascent()) / 2f, p)
+            x += widths[i]
+        }
+    }
+
+    /** v1.01 (#1): 곡선 중심선을 따라 [wStart]→[wEnd] 폭으로 채우는 노면 카펫(은은한 발광). */
+    private fun drawRoadCarpet(canvas: Canvas, pts: List<FloatArray>, color: Int, alpha: Int, wStart: Float, wEnd: Float) {
+        if (pts.size < 2) return
+        val n = pts.size
+        val left = ArrayList<FloatArray>(n)
+        val right = ArrayList<FloatArray>(n)
+        for (i in 0 until n) {
+            val a = pts[if (i == 0) 0 else i - 1]
+            val b = pts[if (i == n - 1) n - 1 else i + 1]
+            var tx = b[0] - a[0]; var ty = b[1] - a[1]
+            val len = kotlin.math.hypot(tx.toDouble(), ty.toDouble()).toFloat().coerceAtLeast(0.0001f)
+            tx /= len; ty /= len
+            val nx = -ty; val ny = tx
+            val t = i.toFloat() / (n - 1).coerceAtLeast(1)
+            val hw = (wStart + (wEnd - wStart) * t) * 0.5f
+            left.add(floatArrayOf(pts[i][0] + nx * hw, pts[i][1] + ny * hw))
+            right.add(floatArrayOf(pts[i][0] - nx * hw, pts[i][1] - ny * hw))
+        }
+        val path = ringPath().apply {
+            moveTo(left[0][0], left[0][1])
+            for (i in 1 until n) lineTo(left[i][0], left[i][1])
+            for (i in n - 1 downTo 0) lineTo(right[i][0], right[i][1])
+            close()
+        }
+        canvas.drawPath(path, povPaint(color, alpha, 0f, fill = true))
+    }
+
+    /**
+     * v1.01 (#1): 카펫/리본 화살표 안쪽의 **굵고 매끄러운 쉐브론**(가운데 방향 `>` 꺾쇠)을 [count] 개만 그린다.
+     * 잘게 쪼개지 않고 2개만 두어 주행 중 광학 떨림·눈부심을 막는다. 화살촉 구간(끝 24%)은 피한다.
+     */
+    private fun drawCarpetChevrons(
+        canvas: Canvas, pts: List<FloatArray>, count: Int, size: Float, strokeW: Float, color: Int
+    ) {
+        if (pts.size < 3 || count <= 0) return
+        val n = pts.size
+        val cum = FloatArray(n)
+        for (i in 1 until n) {
+            cum[i] = cum[i - 1] + kotlin.math.hypot((pts[i][0] - pts[i - 1][0]).toDouble(), (pts[i][1] - pts[i - 1][1]).toDouble()).toFloat()
+        }
+        val total = cum[n - 1]
+        if (total < 8f) return
+        val fracs = if (count == 1) floatArrayOf(0.42f) else floatArrayOf(0.30f, 0.50f)
+        val paint = povPaint(color, 255, strokeW)
+        for (k in 0 until minOf(count, fracs.size)) {
+            val d = total * fracs[k]
+            var i = 0
+            while (i < n - 2 && cum[i + 1] < d) i++
+            val seg = (cum[i + 1] - cum[i]).coerceAtLeast(0.0001f)
+            val t = ((d - cum[i]) / seg).coerceIn(0f, 1f)
+            val x = pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t
+            val y = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t
+            var ux = pts[i + 1][0] - pts[i][0]; var uy = pts[i + 1][1] - pts[i][1]
+            val ul = kotlin.math.hypot(ux.toDouble(), uy.toDouble()).toFloat().coerceAtLeast(0.0001f)
+            ux /= ul; uy /= ul
+            val qx = -uy; val qy = ux
+            val tipX = x + ux * size * 0.45f; val tipY = y + uy * size * 0.45f
+            val bx = x - ux * size * 0.55f; val by = y - uy * size * 0.55f
+            povPolyline(canvas, listOf(
+                floatArrayOf(bx + qx * size * 0.72f, by + qy * size * 0.72f),
+                floatArrayOf(tipX, tipY),
+                floatArrayOf(bx - qx * size * 0.72f, by - qy * size * 0.72f)
+            ), paint)
+        }
+    }
+
+    /**
+     * v1.01 (#2 `v1.01-UNDERPASS-SUNKEN-GEOMETRY-01`): **내려가는 지하차도(썬큰 포털)** —
+     * 상판 가로 슬래브 + 난간 + 사선 옹벽 + 안쪽으로 좁아지는 깊이 리브 2겹 + 원형 `×` 진입금지.
+     * 비선택(진행하지 않는 길) 실루엣이므로 모두 흐린 녹지(alpha ≤ 195)로만 그린다(밝은 진행 화살표 0).
+     */
+    private fun drawSunkenUnderpassPortal(
+        canvas: Canvas, b: PovBox, name: String,
+        boxW: Float = com.rokid.hud.shared.guide.SunkenUnderpassPolicy.BOX_W,
+        boxH: Float = com.rokid.hud.shared.guide.SunkenUnderpassPolicy.BOX_H
+    ) {
+        val P = com.rokid.hud.shared.guide.SunkenUnderpassPolicy
+        val g = hudBrightGreen
+        val cx = P.CX
+        // 로컬 220×100 기하를 상자 크기(220×100 또는 POV 172×89)에 맵핑
+        val kx = boxW / P.BOX_W
+        val ky = boxH / P.BOX_H
+        val k = (kx + ky) / 2f
+        fun q(x: Float, y: Float): FloatArray = b.p(x * kx, y * ky)
+        fun sw(v: Float): Float = b.sz(v * k)
+        // v1.01: 모든 포털 요소를 반투명 레이어(alpha 0.70)에 합성해 그린다 — 겹치는 선이 쌓여도 최대 178 을 넘지 않아
+        //   비선택 실루엣(밝은 진행 화살표 아님)이 화살표보다 밝아지지 않는다.
+        val layer = Paint().apply { alpha = (255 * 0.70f).toInt() }
+        canvas.saveLayer(null, layer)
+        // 1) 내려간 몸통(상판 아래 → 지면) 어두운 채움
+        val pit = ringPath().apply {
+            val a = q(cx - P.WALL_TOP_HALF, P.DECK_BOTTOM); moveTo(a[0], a[1])
+            val b2 = q(cx + P.WALL_TOP_HALF, P.DECK_BOTTOM); lineTo(b2[0], b2[1])
+            val c2 = q(cx + P.WALL_BOT_HALF, P.GROUND_Y); lineTo(c2[0], c2[1])
+            val d2 = q(cx - P.WALL_BOT_HALF, P.GROUND_Y); lineTo(d2[0], d2[1])
+            close()
+        }
+        canvas.drawPath(pit, povPaint(g, 60, 0f, fill = true))
+        // 2) 깊이 리브 2겹 — 안쪽으로 좁아지는 사다리꼴(아래로 내려가는 깊이감)
+        for (band in P.DEPTH_BANDS) {
+            val hw = band[0]; val ty = band[1]
+            povPolyline(canvas, listOf(q(cx - hw, ty), q(cx + hw, ty)), povPaint(g, 165, sw(1.6f)))
+            povPolyline(canvas, listOf(q(cx - hw, ty), q(cx - (hw - 4f), P.GROUND_Y)), povPaint(g, 165, sw(1.6f)))
+            povPolyline(canvas, listOf(q(cx + hw, ty), q(cx + (hw - 4f), P.GROUND_Y)), povPaint(g, 165, sw(1.6f)))
+        }
+        // 3) 사선 옹벽 2줄(상판 아래 → 지면 안쪽으로 좁아짐) + 지면선
+        povPolyline(canvas, listOf(
+            q(P.leftWallX(P.DECK_BOTTOM), P.DECK_BOTTOM), q(P.leftWallX(P.GROUND_Y), P.GROUND_Y)
+        ), povPaint(g, 255, sw(2.6f)))
+        povPolyline(canvas, listOf(
+            q(P.rightWallX(P.DECK_BOTTOM), P.DECK_BOTTOM), q(P.rightWallX(P.GROUND_Y), P.GROUND_Y)
+        ), povPaint(g, 255, sw(2.6f)))
+        povPolyline(canvas, listOf(
+            q(cx - P.DECK_HALF - 2f, P.GROUND_Y), q(cx + P.DECK_HALF + 2f, P.GROUND_Y)
+        ), povPaint(g, 205, sw(1.8f)))
+        // 4) 상판 가로 슬래브 + 난간(가로 난간살 + 세로 기둥 5개)
+        val deckMid = (P.DECK_TOP + P.DECK_BOTTOM) / 2f
+        povPolyline(canvas, listOf(q(cx - P.DECK_HALF, deckMid), q(cx + P.DECK_HALF, deckMid)), povPaint(g, 255, sw(5.4f)))
+        val railY = P.DECK_TOP - P.RAIL_H
+        povPolyline(canvas, listOf(q(cx - P.DECK_HALF + 2f, railY), q(cx + P.DECK_HALF - 2f, railY)), povPaint(g, 225, sw(1.6f)))
+        for (k2 in 0..4) {
+            val rx = cx - P.DECK_HALF + 4f + k2 * (2f * P.DECK_HALF - 8f) / 4f
+            povPolyline(canvas, listOf(q(rx, railY), q(rx, P.DECK_TOP)), povPaint(g, 225, sw(1.4f)))
+        }
+        // 5) 원형 `×` 진입금지 표시(굵은 원 + X)
+        val xc = q(P.X_CX, P.X_CY)
+        canvas.drawCircle(xc[0], xc[1], sw(P.X_R), povPaint(g, 255, sw(2.6f)))
+        val d = P.X_R * 0.60f
+        povPolyline(canvas, listOf(q(P.X_CX - d, P.X_CY - d), q(P.X_CX + d, P.X_CY + d)), povPaint(g, 255, sw(2.5f)))
+        povPolyline(canvas, listOf(q(P.X_CX + d, P.X_CY - d), q(P.X_CX - d, P.X_CY + d)), povPaint(g, 255, sw(2.5f)))
+        // 6) 이름 — 난간 위 작은 글씨(라벨 박스 아래·겹침 0)
+        if (name.isNotBlank()) {
+            val tp = ringPaint().apply {
+                color = g; alpha = 245; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER; textSize = sw(9.5f)
+            }
+            tp.textSize = HudRenderPolicy.fitTextSize(tp.textSize, tp.measureText(name), sw(76f), 0.6f)
+            val np = q(cx, railY - 3.5f)
+            canvas.drawText(name, np[0], np[1], tp)
+        }
+        canvas.restore()
+    }
+
+    /**
+     * v1.01 (#4): 중앙 확장 중 하단 우측(안내 칸)의 **간결한 2줄 요약 카드** —
+     * 중복 대형 거리·표지판 카드·POV 도식을 대신해 시선을 중앙 도식 한 곳으로 모은다.
+     */
+    private fun drawTripleMidExpandSummaryCard(
+        canvas: Canvas, w: Float, h: Float, e: com.rokid.hud.shared.guide.ConfusingRoadExpandPolicy.Expand
+    ) {
+        val mv = com.rokid.hud.shared.guide.MidExpandVisualPolicy
+        val lines = mv.summaryLines(e, midExpandAreaName()).filter { it.isNotBlank() }
+        if (lines.isEmpty()) return
+        val z = HudRenderPolicy.tripleGuideZone(w, h, state.mapOnRight)
+        val s = HudRenderPolicy.tripleCenterScale(w, h)
+        val left = z[0] + 3f
+        val right = z[2] - 3f
+        val top = z[1] + (4f + (if (state.batteryBottom && !state.mapOnRight) HudRenderPolicy.POV_BATTERY_OFFSET else 0f)) * s
+        val bottom = z[1] + 118f * s
+        canvas.drawRoundRect(left, top, right, bottom, 6f, 6f, ringPaint().apply { style = Paint.Style.FILL; color = Color.BLACK })
+        canvas.drawRoundRect(left, top, right, bottom, 6f, 6f, ringPaint().apply { style = Paint.Style.STROKE; strokeWidth = 1.6f; color = hudGreen })
+        val innerW = (right - left) - 10f
+        val lineH = (bottom - top) * 0.36f
+        var cy = top + (bottom - top) * 0.30f
+        for ((i, text) in lines.withIndex()) {
+            val p = ringPaint().apply {
+                color = if (i == 0) hudBrightGreen else hudGreen
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                textSize = (if (i == 0) 15.5f else 12.5f) * s
+                textAlign = Paint.Align.CENTER
+            }
+            val fit = fitTextToWidth(text, p, innerW, 0.55f)
+            canvas.drawText(fit, (left + right) / 2f, cy - (p.descent() + p.ascent()) / 2f, p)
+            cy += lineH
+        }
+        // v1.01 (#4): 톨게이트 거리 보조 배지(`TG 487m`)는 요약 카드와 같은 안내 칸의 배지 줄에 유지한다(실데이터만).
+        val tg = com.rokid.hud.shared.guide.HighwaySchematicPolicy.tgBadge(state.tollDistM)
+        if (tg.isNotBlank()) {
+            val row = HudRenderPolicy.tripleBadgeRect(w, h, state.mapOnRight)
+            val tp = ringPaint().apply {
+                color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD); textSize = 11.5f * s
+            }
+            val bw = (tp.measureText(tg) + 14f * s).coerceAtMost(row[2] - row[0])
+            val bh = (row[3] - row[1])
+            val bl = (row[0] + row[2]) / 2f - bw / 2f
+            drawInvertedBadge(canvas, bl, row[1], bw, bh, tg)
+        }
     }
 
     /** v0.94: 우측 칸 POV 도식 — 하단 3분할의 우측(안내) 칸만 대신 그린다(좌 속도/ETA·중앙 지도는 그대로). */
@@ -5577,12 +5948,16 @@ class HudView @JvmOverloads constructor(
     }
 
     /**
-     * 밝게 채운 굵은 진행 화살표 — [pts] 중심선을 따라 굵은 줄기 + 삼각 화살촉.
+     * v1.01 (#1 `v1.01-TAPERED-RIBBON-ARROW-01`): **테이퍼드 리본 화살표** — 밑이 넓고 화살촉 쪽으로
+     * 자연스럽게 가늘어지는 채운 리본 몸통 + 살짝 파인 쉐브론 화살촉. v1.00 까지의 균일 캡슐형(둥근
+     * 시작점이 허공에 뜨고 화살촉이 둔탁하던 모양)을 대신한다.
+     * [pts] 중심선을 따라 [shaftW] → [shaftW]×[taper] 로 가늘어지고, 끝에 [headLen] × [headW] 쉐브론 촉.
      * [halo] 를 켜면 바깥에 검정 테두리를 깔아 흐린 선 위를 지날 때도 또렷하게 분리된다.
      */
     private fun povFilledArrow(
         canvas: Canvas, pts: List<FloatArray>, color: Int,
-        shaftW: Float, headW: Float, headLen: Float, halo: Boolean = false, alpha: Int = 255
+        shaftW: Float, headW: Float, headLen: Float, halo: Boolean = false, alpha: Int = 255,
+        taper: Float = 0.72f
     ) {
         if (pts.size < 2) return
         var total = 0f
@@ -5591,54 +5966,81 @@ class HudView @JvmOverloads constructor(
         }
         if (total <= headLen + 1f) return
         val baseAt = total - headLen
-        var acc = 0f
-        var baseIdx = 0
-        var baseX = pts[0][0]
-        var baseY = pts[0][1]
-        for (i in 0 until pts.size - 1) {
-            val a = pts[i]; val b = pts[i + 1]
-            val l = kotlin.math.hypot((b[0] - a[0]).toDouble(), (b[1] - a[1]).toDouble()).toFloat()
-            if (l <= 0.0001f) continue
-            if (acc + l >= baseAt) {
-                val t = (baseAt - acc) / l
-                baseX = a[0] + (b[0] - a[0]) * t
-                baseY = a[1] + (b[1] - a[1]) * t
-                baseIdx = i
-                break
-            }
-            acc += l
+        // 누적 길이·접선 — 리본 몸통 다각형과 화살촉 밑변을 만든다
+        val cum = FloatArray(pts.size)
+        for (i in 1 until pts.size) {
+            cum[i] = cum[i - 1] + kotlin.math.hypot((pts[i][0] - pts[i - 1][0]).toDouble(), (pts[i][1] - pts[i - 1][1]).toDouble()).toFloat()
         }
+        fun pointAt(d: Float): FloatArray {
+            if (d <= 0f) return floatArrayOf(pts[0][0], pts[0][1])
+            if (d >= total) return floatArrayOf(pts.last()[0], pts.last()[1])
+            var i = 0
+            while (i < pts.size - 2 && cum[i + 1] < d) i++
+            val seg = (cum[i + 1] - cum[i]).coerceAtLeast(0.0001f)
+            val t = ((d - cum[i]) / seg).coerceIn(0f, 1f)
+            return floatArrayOf(pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t)
+        }
+        val basePt = pointAt(baseAt)
         val tip = pts.last()
-        var dx = tip[0] - baseX
-        var dy = tip[1] - baseY
+        var dx = tip[0] - basePt[0]
+        var dy = tip[1] - basePt[1]
         val dl = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(0.001f)
         dx /= dl; dy /= dl
         val px = -dy
         val py = dx
-        val shaftPath = ringPath().apply {
-            moveTo(pts[0][0], pts[0][1])
-            for (i in 1..baseIdx) lineTo(pts[i][0], pts[i][1])
-            lineTo(baseX, baseY)
+        // 몸통 중심선: 시작 … 화살촉 밑변까지
+        val center = ArrayList<FloatArray>()
+        for (i in pts.indices) {
+            if (cum[i] >= baseAt) break
+            center.add(pts[i])
+        }
+        center.add(basePt)
+        // 테이퍼드 리본 다각형(왼쪽 가장자리 + 오른쪽 가장자리 역순)
+        val n = center.size
+        val leftPts = ArrayList<FloatArray>(n)
+        val rightPts = ArrayList<FloatArray>(n)
+        for (i in 0 until n) {
+            val a = center[if (i == 0) 0 else i - 1]
+            val b = center[if (i == n - 1) n - 1 else i + 1]
+            var tx = b[0] - a[0]
+            var ty = b[1] - a[1]
+            val len = kotlin.math.hypot(tx.toDouble(), ty.toDouble()).toFloat().coerceAtLeast(0.0001f)
+            tx /= len; ty /= len
+            val nx = -ty
+            val ny = tx
+            val t = if (n <= 1) 0f else i.toFloat() / (n - 1)
+            val hw = shaftW * 0.5f * (1f + (taper - 1f) * t)
+            leftPts.add(floatArrayOf(center[i][0] + nx * hw, center[i][1] + ny * hw))
+            rightPts.add(floatArrayOf(center[i][0] - nx * hw, center[i][1] - ny * hw))
+        }
+        val ribbon = ringPath().apply {
+            moveTo(leftPts[0][0], leftPts[0][1])
+            for (i in 1 until n) lineTo(leftPts[i][0], leftPts[i][1])
+            for (i in n - 1 downTo 0) lineTo(rightPts[i][0], rightPts[i][1])
+            close()
+        }
+        // 쉐브론 화살촉(밑변이 살짝 파인 4각형) — halo 는 같은 모양을 조금 키워 검정으로 먼저 깐다
+        fun headPath(scaleW: Float, shift: Float): Path {
+            val bw = headW * 0.5f * scaleW
+            val tipX = tip[0] + dx * shift; val tipY = tip[1] + dy * shift
+            val notchX = basePt[0] + dx * (headLen * 0.20f) - dx * shift * 0.5f
+            val notchY = basePt[1] + dy * (headLen * 0.20f) - dy * shift * 0.5f
+            return ringPath().apply {
+                moveTo(tipX, tipY)
+                lineTo(basePt[0] + px * bw, basePt[1] + py * bw)
+                lineTo(notchX, notchY)
+                lineTo(basePt[0] - px * bw, basePt[1] - py * bw)
+                close()
+            }
         }
         if (halo) {
             val hw = shaftW * 0.42f
-            canvas.drawPath(shaftPath, povPaint(Color.BLACK, 255, shaftW + hw))
-            val hh = ringPath().apply {
-                moveTo(tip[0] + dx * hw * 0.5f, tip[1] + dy * hw * 0.5f)
-                lineTo(baseX + px * (headW * 0.5f + hw * 0.5f), baseY + py * (headW * 0.5f + hw * 0.5f))
-                lineTo(baseX - px * (headW * 0.5f + hw * 0.5f), baseY - py * (headW * 0.5f + hw * 0.5f))
-                close()
-            }
-            canvas.drawPath(hh, povPaint(Color.BLACK, 255, 0f, fill = true))
+            // 리본 외곽 검정 테두리(굵은 검정 스트로크 + 리본보다 넓은 검정 화살촉)
+            povPolyline(canvas, center, povPaint(Color.BLACK, 255, shaftW + hw))
+            canvas.drawPath(headPath(1f + (hw / headW.coerceAtLeast(1f)), hw * 0.25f), povPaint(Color.BLACK, 255, 0f, fill = true))
         }
-        canvas.drawPath(shaftPath, povPaint(color, alpha, shaftW))
-        val head = ringPath().apply {
-            moveTo(tip[0], tip[1])
-            lineTo(baseX + px * headW * 0.5f, baseY + py * headW * 0.5f)
-            lineTo(baseX - px * headW * 0.5f, baseY - py * headW * 0.5f)
-            close()
-        }
-        canvas.drawPath(head, povPaint(color, alpha, 0f, fill = true))
+        canvas.drawPath(ribbon, povPaint(color, alpha, 0f, fill = true))
+        canvas.drawPath(headPath(1f, 0f), povPaint(color, alpha, 0f, fill = true))
     }
 
     /** 속을 비운 둥근 터널 포털 아치(윗모서리만 둥글게) — 아래는 트여 있다 */
@@ -5678,12 +6080,9 @@ class HudView @JvmOverloads constructor(
         val b = PovBox(r, 172f, 89f, side < 0)
         val bright = hudBrightGreen
         val dim = povPaint(hudGreen, 120, b.sz(2.4f))
-        // 1) 흐린 지하차도 아치 2겹·진입 외곽선 — v0.99 (#11 `v0.99-UNDERPASS-SIDE-ARROW-CURVE-01`):
-        //    **아치 안쪽 진행 화살표(↑) 제거** — 지하차도는 비진행(흐린 실루엣)만, 시선이 지하차도 안으로 가지 않게.
-        povPolyline(canvas, listOf(b.p(22f, 88f), b.p(43f, 55f)), dim)
-        povPolyline(canvas, listOf(b.p(112f, 88f), b.p(94f, 55f)), dim)
-        povPolyline(canvas, povPortalPoints(b, 33f, 103f, 13f, 55f, 20f), povPaint(hudGreen, 105, b.sz(2.8f)))
-        povPolyline(canvas, povPortalPoints(b, 43f, 94f, 24f, 55f, 14f), povPaint(hudGreen, 90, b.sz(2.2f)))
+        // 1) 흐린 지하차도 — v1.01 (#2 `v1.01-UNDERPASS-SUNKEN-GEOMETRY-01`): 중앙 확장과 같은 **썬큰 포털**(상판·난간·사선 옹벽·깊이 리브·원형 ×)
+        //    v0.99 (#11 `v0.99-UNDERPASS-SIDE-ARROW-CURVE-01`): 아치 안쪽 진행 화살표(↑) 없음 — 지하차도는 비진행(흐린 실루엣)만.
+        drawSunkenUnderpassPortal(canvas, b, "", boxW = 172f, boxH = 89f)
         // 2) 옆길 외곽선 2줄(흐림) + **중앙(지하차도 방향)에서 수직 상승 출발 → 부드러운 곡선으로 옆길(↗/↖)로 휘어 빠지는**
         //    단일 연속 베지어 화살표(UnderpassSideArrowPolicy · ROUND cap/join).
         val sideLine = povPaint(hudGreen, 165, b.sz(2.6f))
@@ -5692,8 +6091,10 @@ class HudView @JvmOverloads constructor(
         // PovBox(mirror = side < 0) 가 좌우를 대칭하므로 로컬 도식은 항상 오른쪽 옆길( side=+1 ) 기하로 그린다.
         val arrowLocal = underpassSideArrowPts(side = 1, lw = 172f, lh = 89f, topInset = 3f, n = 36)
         val arrow = arrowLocal.map { b.p(it[0], it[1]) }
+        drawRoadCarpet(canvas, arrow, bright, alpha = 58, wStart = b.sz(18f), wEnd = b.sz(12f))
         povPolyline(canvas, povOffsetPolyline(arrow, b.sz(4.5f), rightHand = false), povPaint(hudGreen, 120, b.sz(1.8f)))
         povFilledArrow(canvas, arrow, bright, b.sz(12f), b.sz(26f), b.sz(20f), halo = true)
+        drawCarpetChevrons(canvas, arrow, count = 2, size = b.sz(6f), strokeW = b.sz(2.2f), color = Color.BLACK)
     }
 
     /**
@@ -5942,7 +6343,7 @@ class HudView @JvmOverloads constructor(
                 color = hudBrightGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textSize = h1 * 0.94f; textAlign = Paint.Align.LEFT
             }
-            val fit = fitTextToWidth(line1, p, r1[2] - tx, 0.55f)
+            val fit = fitTextToWidth(line1, p, (r1[2] - tx - 2f * s).coerceAtLeast(10f), 0.55f)
             canvas.drawText(fit, tx, (r1[1] + r1[3]) / 2f - (p.descent() + p.ascent()) / 2f, p)
         }
         // ── 줄 2: [↰] 부평방면 (다음 회전 방면명 — 실데이터 있을 때만) ──
@@ -5956,7 +6357,12 @@ class HudView @JvmOverloads constructor(
                 color = hudGreen; typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 textSize = h2 * 0.96f; textAlign = Paint.Align.LEFT
             }
-            val fit = fitTextToWidth(pov.directionName, p, r2[2] - tx, 0.55f)
+            // v1.01 (#5): 하단 우측 라벨 여백·축약 정리 — 긴 방면명은 `방면` 접미를 먼저 떼고,
+            //   오른쪽 여백(2f·s)을 남긴 폭 안에서 글자 축소 → 그래도 넘치면 말줄임(빡빡함 제거)
+            val maxW2 = (r2[2] - tx - 2f * s).coerceAtLeast(10f)
+            var name2 = pov.directionName.trim()
+            if (name2.endsWith("방면") && p.measureText(name2) * 0.62f > maxW2) name2 = name2.removeSuffix("방면").trimEnd()
+            val fit = fitTextToWidth(name2, p, maxW2, 0.62f)
             canvas.drawText(fit, tx, (r2[1] + r2[3]) / 2f - (p.descent() + p.ascent()) / 2f, p)
         }
         // ── 도식: 흐린 본선(직진) + 고어 삼각형 + 굵은 출구→연속회전 곡선 화살표 ──
@@ -6850,37 +7256,55 @@ class HudView @JvmOverloads constructor(
         val hgt = (bottom - top).coerceAtLeast(12f)
         val leftSide = com.rokid.hud.shared.guide.JunctionComparePolicy.underpassSideIsLeft(state.underpass)
         val side = if (leftSide) -1f else 1f
-        // 1) 비진행 쪽 — 지하차도 입구 실루엣(둥근 상판 바 + 사다리꼴 몸통, 흐린 녹색) + 검정 컷아웃 화살표
+        // 1) 비진행 쪽 — v1.01 (#3 `v1.01-UNDERPASS-COMPARE-CONSISTENCY-01`): 상자형 포털 → **사선 옹벽으로 내려가는
+        //    지하차도(×)** — 상판 슬래브 + 사선 옹벽 몸통 + 안쪽으로 좁아지는 깊이 리브 2줄 + 원형 `×` 진입금지.
         val ux = cx - side * 30f
         val halfW = 16f
-        val barH = hgt * 0.24f
+        val barH = hgt * 0.20f
         canvas.drawRoundRect(
-            ux - halfW * 1.06f, top, ux + halfW * 1.06f, top + barH,
-            barH * 0.34f, barH * 0.34f, solidDimGreen()
+            ux - halfW * 1.12f, top, ux + halfW * 1.12f, top + barH,
+            barH * 0.30f, barH * 0.30f, solidDimGreen()
         )
         val bodyTop = top + barH + 1.5f
         val body = ringPath().apply {
-            moveTo(ux - halfW * 0.86f, bodyTop)
-            lineTo(ux + halfW * 0.86f, bodyTop)
-            lineTo(ux + halfW, bottom)
-            lineTo(ux - halfW, bottom)
+            moveTo(ux - halfW * 0.94f, bodyTop)
+            lineTo(ux + halfW * 0.94f, bodyTop)
+            lineTo(ux + halfW * 0.62f, bottom)
+            lineTo(ux - halfW * 0.62f, bottom)
             close()
         }
         canvas.drawPath(body, solidDimGreen())
-        // v0.99 (#11 `v0.99-UNDERPASS-SIDE-ARROW-CURVE-01`): **지하차도 몸통 안 직진 컷아웃 화살표 제거** —
-        //   지하차도는 비진행(흐린 실루엣 + X 컷아웃)만. 시선이 지하차도 안으로 향하지 않게 한다.
-        // v0.90 (#4): 금지(비진행) 갈래 — 검정 컷아웃 X 만(흑·녹 2색). 별도 경고색을 쓰지 않는다.
-        if (com.rokid.hud.shared.guide.StructureSolidIconPolicy.forbiddenUsesOnlyTwoColorCutout()) {
-            drawSolidCutoutX(canvas, ux, top + hgt * 0.20f, 7.5f)
+        // 깊이 리브 2줄(검정 컷) — 위에서 아래로 좁아지는 사다리꼴 깊이감
+        val cutColor = com.rokid.hud.shared.guide.StructureSolidIconPolicy.CUTOUT_COLOR
+        val ribPaint = ringPaint().apply {
+            style = Paint.Style.STROKE; strokeWidth = 1.4f; color = cutColor; strokeCap = Paint.Cap.ROUND
         }
-        // 2) 우리 경로 — 지상 옆길: v0.99 (#11) 지하차도 방향(중앙)에서 위로 출발해 곡선으로 옆길로 휘어 빠지는 단일 연속 화살표
-        val gx = cx + side * 28f
-        canvas.drawRoundRect(gx - 16f, bottom - 3f, gx + 16f, bottom, 1.5f, 1.5f, solidGreen())
+        for (depth in listOf(0.30f, 0.54f)) {
+            val ry = bodyTop + (bottom - bodyTop) * depth
+            val rw = halfW * (0.94f - 0.32f * depth) - 2f
+            canvas.drawLine(ux - rw, ry, ux + rw, ry, ribPaint)
+        }
+        // v0.99 (#11): 지하차도 안 진행 화살표 0 — **원형 `×` 진입금지**만(흑·녹 2색 컷아웃)
+        if (com.rokid.hud.shared.guide.StructureSolidIconPolicy.forbiddenUsesOnlyTwoColorCutout()) {
+            val xCy = bodyTop + (bottom - bodyTop) * 0.62f
+            val xR = minOf(hgt * 0.22f, 9.5f)
+            canvas.drawCircle(ux, xCy, xR, ringPaint().apply {
+                style = Paint.Style.STROKE; strokeWidth = 1.8f; color = cutColor
+            })
+            drawSolidCutoutX(canvas, ux, xCy, xR * 1.10f)
+        }
+        // 2) 우리 경로 — 지상 옆길: v1.99 지하차도 방향에서 출발해 곡선으로 옆길로 휘어 빠지는 단일 연속 화살표
+        //    v1.01 (#3): 바닥 옆길 `↗` 곡선 — 포털 바닥 옆 모서리에서 출발한다.
         val sideSign = if (side < 0f) -1 else 1
+        val gx = ux + sideSign * (halfW * 0.62f + 12f)
+        canvas.drawRoundRect(gx - 12f, bottom - 3f, gx + 12f, bottom, 1.5f, 1.5f, solidGreen())
         val u0c = com.rokid.hud.shared.guide.UnderpassSideArrowPolicy.geometry(sideSign).startX
         val perUnitC = 74f / 0.508f
         val arrowPts = com.rokid.hud.shared.guide.UnderpassSideArrowPolicy.sample(sideSign, 32).map { u ->
-            floatArrayOf(ux + (u[0] - u0c) * perUnitC, top + 2f + u[1] * (bottom - top - 4f))
+            floatArrayOf(
+                ux + sideSign * (halfW * 0.62f) + (u[0] - u0c) * perUnitC,
+                top + 2f + u[1] * (bottom - top - 4f)
+            )
         }
         povFilledArrow(canvas, arrowPts, hudBrightGreen, hgt * 0.13f, hgt * 0.28f, hgt * 0.22f, halo = false)
         val arrowH = (hgt - 6f).coerceAtLeast(8f)

@@ -150,8 +150,14 @@ class V074GlassesTest {
     fun `V074_g6 중앙 회전 화살표는 좌우회전에 곡선형 화살표를 쓰고 직진은 곧은 화살표를 쓴다`() {
         val arrow = hudView.substringAfter("private fun drawManeuverArrow(").substringBefore("private fun applyGpsConfidenceStyle(")
         assertTrue("곡선 화살표 기하 사용", arrow.contains("CurvedTurnArrowPolicy.kindOf(key)"))
-        assertTrue("곡선 화살표 렌더러", arrow.contains("drawCurvedTurnArrow(canvas, cx, cy, size, curvedKind)"))
-        assertTrue("직진은 곧은 세로 화살표", arrow.contains("Kind.STRAIGHT ->") && arrow.contains("drawStraightArrow(canvas, cx, cy, size, 0f)"))
+        // v1.01 (#6 `v1.01-BOLD-ROUNDED-TURN-ARROW-01`): 일반 회전은 굵은 단색 라운드 화살표(6방향 SSOT)로 그린다 —
+        //   v0.74 의 얇은 곡선/곧은 화살표 렌더러는 이 헬퍼로 대체됐다.
+        assertTrue("굵은 라운드 화살표 렌더러", arrow.contains("drawBoldRoundedTurnArrow("))
+        assertTrue("방향 SSOT", arrow.contains("BoldRoundedArrowPolicy.directionFor("))
+        val bold = hudView.substringAfter("private fun drawBoldRoundedTurnArrow(").substringBefore("v0.74 (ARROW-CURVE-01): 곡선형 회전 화살표")
+        assertTrue("6방향 정책 기하", bold.contains("BoldRoundedArrowPolicy.geometry(direction)"))
+        assertTrue("굵은 단색 몸통", bold.contains("STROKE_FRACTION"))
+        assertTrue("쉐브론 화살촉", bold.contains("g.notchX"))
         // 대각선·급회전을 회전된 직선 화살표로 대신하던 옛 배선은 없어졌다
         assertFalse(arrow.contains("drawStraightArrow(canvas, cx, cy, size, -42f)"))
         assertFalse(arrow.contains("drawStraightArrow(canvas, cx, cy, size, 42f)"))
@@ -161,7 +167,8 @@ class V074GlassesTest {
         assertTrue("3차 베지어 줄기", fn.contains("arrowPath.cubicTo("))
         assertTrue("화살촉 삼각형", fn.contains("arrowPath.lineTo(cx + s.leftX * size"))
         assertTrue(fn.contains("CurvedTurnArrowPolicy.shape(kind)"))
-        assertTrue(hudView.contains("curvedKind == com.rokid.hud.shared.guide.CurvedTurnArrowPolicy.Kind.STRAIGHT"))
+        // v1.01 (#6): CurvedTurnArrowPolicy.Kind(STRAIGHT·SLIGHT_LEFT·LEFT…)를 굵은 라운드 6방향으로 매핑한다
+        assertTrue(arrow.contains("else -> curvedKind.name.lowercase()"))
     }
 
     // ── WALKMAP-01: 도보·자전거 고배율 미니맵 + 타일 상한 ────────────────
